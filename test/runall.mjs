@@ -1,0 +1,312 @@
+/* ============================== 一键回归 (runall) ==============================
+   跑法:  node test/runall.mjs
+          node test/runall.mjs --only=doc
+          node test/runall.mjs --only=setcheck,mobmenu
+          node test/runall.mjs --base=http://127.0.0.1:8787/ --timeout=900000
+
+   为什么要有它: 这些套件都要打同一个在跑的服务, 一支一支手敲 BASE=... node 容易漏,
+   而漏掉的那支往往正是会被改坏的那支. 这里按固定顺序串行跑完, 最后打一行 SUMMARY.
+
+   ⚠ 别默认全量. 全量约 5 分钟, 其中 setcheck 85 秒 + selftest 92 秒是大头;
+     只删一段注释却跑全量, 四分钟买不到任何信息 (本次就是). --only 有四个常用分组,
+     见下面 GROUPS: doc 4 秒 / ui 30 秒 / phone 57 秒 / settings 2 分半.
+     攒一批改动再跑一次全量, 比每改一句跑一次划算.
+
+   为什么是"能丢后台"的形态: 全量一轮要几分钟到十几分钟, 前台终端被占住.
+   - 全部输出同时落一份日志到系统临时目录, 前台断了也不丢;
+   - 后台跑完 grep 一行 SUMMARY 就知道结论;
+   - 每支有硬超时, 卡住就杀掉记失败, 不会像手工跑那样一直挂着.
+   退出码 0 = 全部通过, 1 = 有失败或超时.
+
+   ⚠ 串行, 不并行: 这几支都要抢 Chrome 的调试端口, 并行会互相打崩.
+   ⚠ 只读: 本脚本不改任何配置, 与直接跑各支等价.
+
+   ---- 2026-12-10: 三道闸, 起因是"全量跑了 22 分钟还不出 SUMMARY" ----
+   实测结论(见 test/README.md 的"并行污染"一节): 当时**外部还有另一批测试在跑**,
+   与本脚本抢 8795/8797/8798/8799/9335/9336/8896/9352 这几个端口. 各支耗时加总
+   10.2 分钟, 而实际 22.1 分钟 -- 差的 11.9 分钟全耗在端口互撞的重试与超时上.
+   单独跑(无外部干扰)实测 10m10s, 与加总完全吻合.
+
+   所以本脚本自己没错, 错在"没有任何东西在启动时告诉你端口已经被人占了". 补三道闸:
+     1) 起跑前扫一遍要用的端口, 被占就**立刻报错退出** (不再静默地和别人抢);
+     2) 子进程显式 stdio: 'pipe' + 给 log 流加背压兜底 (原来靠默认值, 意图不明确);
+     3) close 之外补 exit 兜底: close 可能因孙进程持有管道而迟到, exit 一到就放行,
+        避免"子进程已退出但本脚本仍在等"的那类假挂起.
+   ============================================================================== */
+
+import { spawn } from 'node:child_process';
+import fs from 'node:fs';
+import net from 'node:net';
+import os from 'node:os';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const DIR = path.dirname(fileURLToPath(import.meta.url));
+const ROOT = path.resolve(DIR, '..');
+const argv = process.argv.slice(2);
+const opt = (k, d) => {
+  const hit = argv.find((a) => a.startsWith('--' + k + '='));
+  return hit ? hit.slice(k.length + 3) : d;
+};
+
+const BASE = opt('base', process.env.BASE || 'http://127.0.0.1:8787/');
+const TIMEOUT = Number(opt('timeout', '900000'));
+const ONLY = String(opt('only', '')).split(',').map((s) => s.trim()).filter(Boolean);
+
+/* 常用组合: 按"这次动了什么"选, 不必记住十几个 id.
+   doc      -- 只动注释 / 文档 / 界面文案的说明部分, 行为零变化, 跑一次体检就够 (约 4 秒)
+   ui       -- 动了排版但没碰手机手势: 手机卡片几何 + 宽屏断点
+   phone    -- 动了手机那一档 (媒体查询 / 触屏闸 / 手势)
+   folders  -- 只动共享文件夹的分区 (列表 / 网格 / 目录层 / 角标), 不碰添加浮层
+   overlay  -- 只动添加浮层与目录独立名单
+   settings -- 上面两者都动了, 或者拿不准
+   sec      -- 动了鉴权 / 会话 / 权限矩阵 / 管理通道密码学 (2026-12-10 新增) */
+const GROUPS = {
+  doc: ['commentlint', 'fwlint'],
+  ui: ['mobilecheck', 'widecheck', 'landscapecheck', 'p1check', 'commentlint', 'fwlint'],
+  phone: ['mobilecheck', 'mobmenu', 'landscapecheck', 'commentlint'],
+  folders: ['setcheck', 'commentlint'],
+  overlay: ['setovroot', 'commentlint'],
+  settings: ['setcheck', 'setovroot', 'dlgback', 'guardback', 'landscapecheck', 'logpoll', 'logboundcheck', 'commentlint'],
+  /* sec 只放"没进默认全量"的那两支. admcheck / admui / synclive 已经在默认表里,
+     不必重复列 -- 列了也只是再跑一遍, 白花时间. */
+  sec: ['admsec', 'admcrypto'],
+};
+
+const SUITES = [
+  { id: 'setcheck', file: 'setcheck.mjs', base: true, note: '设置页九分区, 列表与网格几何' },
+  { id: 'setovroot', file: 'setovroot.mjs', base: true, note: '添加浮层, 目录独立名单' },
+  { id: 'dlgback', file: 'dlgback.mjs', base: true, note: '提示弹窗的返回键消费(真 Chrome 历史 traverse)' },
+  { id: 'guardback', file: 'guardback.mjs', base: true, note: '三处双击返回守卫(真 Chrome 历史 traverse)' },
+  { id: 'mobilecheck', file: 'mobilecheck.mjs', base: true, note: '手机状态卡排版' },
+  { id: 'mobmenu', file: 'mobmenu.mjs', base: true, note: '手机手势与菜单' },
+  { id: 'widecheck', file: 'widecheck.mjs', base: true, note: '宽屏布局' },
+  { id: 'landscapecheck', file: 'landscapecheck.mjs', base: false, note: '横屏中间档(胶囊/侧栏/930 边界, 自起实例)' },
+  { id: 'logpoll', file: 'logpoll.mjs', base: false, note: '运行日志/审计轮询自激与只读态(自起实例)' },
+  { id: 'logboundcheck', file: 'logboundcheck.mjs', base: false, note: '900000 裁剪/rotated 回退/5MB 档(自起实例)' },
+  /* 远程管理员 UI: 唯一覆盖"远程视角 + 服务端 403 矩阵镜像"的用例, 属安全相关,
+     2026-11-12 起纳入(此前在表外, 6 条假红潜伏了没人知道). 自起实例, 无真局域网时自 skip. */
+  { id: 'admui', file: 'admui.mjs', base: false, note: '远程管理员 UI / 403 矩阵镜像(自起实例, 无 LAN 时跳过)' },
+  /* 远程管理员协议与授权: 2026-11-13 纳入. 起因是 Host 白名单从 lanUrls() 拆出来
+     (展示层与认证层不再共用数据源), 而那条约束只有这一支能验 -- admui 在"只有 VPN
+     地址"的机器上会自 skip, 正好漏掉最需要它的场景. 自起实例 + 临时数据目录. */
+  { id: 'admcheck', file: 'admcheck.mjs', base: false, note: '远程管理员协议/授权 + Host 白名单(自起实例)' },
+  /* 跨管理员失效信号: 2026-11-19 纳入. 自起实例 + 两个 CDP 页, 验 payload 只含 key,
+     A 写操作后 B 即时重画, 以及只读管理员按自己权限取数. */
+  { id: 'synclive', file: 'synclive.mjs', base: false, note: '跨管理员失效信号推送 / 双浏览器即时刷新(自起实例)' },
+  /* 设备 Chrome 链路: 需要 LS_PASS 与 CDP 9223, 缺任一项脚本自己 skip 并 exit 0, 不会把全量弄红. */
+  { id: 'p1check', file: 'p1check.mjs', base: true, note: '设备 Chrome 完整登录(无密码/CDP 时跳过)' },
+  { id: 'selftest', file: 'selftest.js', base: false, note: '缩略图版式 (自起服务)' },
+  /* ---- 零依赖四支 (2026-12-10 纳入) ----
+     这四支原来都在表外. 加进来的依据不是"文件头说它零依赖", 而是逐支实跑过:
+     admcrypto 38/0 (0.6s) / cachecheck 79/0 (1.5s) / playcancel 19/0 (5.6s) / perfcheck 通过 (1.1s).
+     合起来给全量加约 9 秒, 相对 10 分钟可忽略.
+     ⚠ playcancel 需要 ffmpeg (现造 3 个短片), 本机有; 没有 ffmpeg 的机器上它会红,
+       那不是"测试坏了", 是环境缺件 -- 到时看它自己的报错信息.
+     ⚠ 这四支放在 selftest 之后, 让"起真浏览器的那批"先跑完好收工, 纯静态的放最后. */
+  { id: 'admcrypto', file: 'admcrypto.mjs', base: false, note: '纯 JS 密码学对拍 SHA-256/HMAC/PBKDF2' },
+  { id: 'cachecheck', file: 'cachecheck.mjs', base: false, note: '静态文件 304 协商 + 缓存数字口径' },
+  { id: 'playcancel', file: 'playcancel.mjs', base: false, note: '取消转封装只做减法(需 ffmpeg)' },
+  { id: 'perfcheck', file: 'perfcheck.mjs', base: false, note: '静态文件 200 vs 304 两条路径耗时' },
+  /* ---- 已知未绿, 只在 sec 分组里跑 (2026-12-10 登记) ----
+     admsec 实测 210 通过 / 2 失败, 两条都是"远程权限迁移"的断言:
+       XX 老配置无 cache 字段 -> 继承旧 look 的值
+       XX 老配置无 play 字段  -> 继承 cache=false
+     实际返回里 cache/play 都是 true. 这可能指向**真实的权限迁移 bug**
+     (2026-11-16 那次"远程权限扩充与按账号"改过迁移逻辑), 也可能只是测试过期.
+     两者都还没定案, 所以它**不进默认全量** -- 挂进去会把 18/18 变成 19/20,
+     而那条红的原因尚未查清, 等于给回归加了一条"看惯了就不管"的噪声.
+     定案方式见桌面文档 计划-LanShelf-六项整改-2026-12-10-v2.md 的 P1-3:
+     读 server.js:1857 的 normAdminPerms 迁移分支, 对照 admsec 构造的老配置, 判明是
+     "源码行为正确" 还是 "源码行为错了". 结论出来后再决定是修断言还是修代码. */
+  { id: 'admsec', file: 'admsec.mjs', base: false, groupOnly: true, note: '(已知 flaky, 待定案) 远程管理员安全面 / CSRF / 枚举 / 限速' },
+  { id: 'commentlint', file: 'commentlint.mjs', base: false, note: '注释体检', baseline: 32 },
+  { id: 'fwlint', file: 'fwlint.mjs', base: false, note: '全角符号(零容忍)' },
+  { id: 'tierlint', file: 'tierlint.mjs', base: false, note: '按钮档位 == 弹窗档位(静态)' },
+];
+
+const miss = ONLY.filter((id) => !SUITES.some((s) => s.id === id) && !GROUPS[id]);
+if (miss.length) { console.log('!! 不认识的套件: ' + miss.join(', ') + '\n   可选: ' + SUITES.map((s) => s.id).join(', ') + '\n   分组: ' + Object.keys(GROUPS).join(', ')); process.exit(1); }
+/* "默认全量" = 表里所有**没有标 groupOnly 的**项.
+   为什么要这个标志 (2026-12-10 踩出来的): 把 admsec 加进 SUITES 只是为了让 --only=sec
+   能选中它, 但 picks 那行原来写的是 SUITES.map(所有 id), 于是它同时也进了默认全量.
+   结果是一份已知 flaky 的套件被当成"回归", SUMMARY 从 23/23 变成 22/23, 而那条红
+   与本次改动毫无关系 -- 正是文档里反复说的"看惯了就不管的噪声".
+   加了这个标志之后: 显式 --only 与分组仍能选中它, 默认全量不含它. */
+const picks = ONLY.length ? ONLY : SUITES.filter((s) => !s.groupOnly).map((s) => s.id);
+const wanted = [...new Set(picks.flatMap((id) => GROUPS[id] || [id]))];
+const picked = SUITES.filter((s) => wanted.includes(s.id));
+
+const outDir = path.join(os.tmpdir(), 'lanshelf-check');
+fs.mkdirSync(outDir, { recursive: true });
+const stamp = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
+const logPath = path.join(outDir, 'check-' + stamp + '.log');
+const log = fs.createWriteStream(logPath, { flags: 'a' });
+
+const say = (t) => { console.log(t); log.write(t + '\n'); };
+const dur = (ms) => ms < 60000
+  ? (ms / 1000).toFixed(1) + 's'
+  : Math.floor(ms / 60000) + 'm' + String(Math.round((ms % 60000) / 1000)).padStart(2, '0') + 's';
+
+say('回归开始  ' + new Date().toLocaleString('zh-CN'));
+say('实例      ' + BASE);
+say('套件      ' + picked.map((s) => s.id).join(' > '));
+say('日志      ' + logPath);
+
+if (picked.some((s) => s.base)) {
+  let alive = false;
+  try {
+    const r = await fetch(BASE, { method: 'HEAD', signal: AbortSignal.timeout(5000) });
+    alive = r.status < 500;
+  } catch { alive = false; }
+  if (!alive) { say('\n!! 服务没在跑: ' + BASE + '\n   先 npm start, 或用 --base= 指到别的实例'); process.exit(1); }
+}
+
+/* ---------------------------------------------------------------- 闸 1: 端口预检
+   为什么要有: 2026-12-10 那次"全量跑了 22 分钟不出 SUMMARY", 根因是**外部还有另一批
+   测试在跑**, 与本脚本抢同一批端口. 各支耗时加总 10.2 分钟, 实际 22.1 分钟, 差的
+   11.9 分钟全耗在互撞的重试与超时上. 无干扰时实测 10m10s, 与加总完全吻合.
+
+   端口从各支源码里现抠, 不维护第二份硬编码表 -- 那份表迟早与源码不一致, 而"不一致的
+   端口表"比没有更坏 (它会放行真正的冲突). 抠取的三个模式覆盖了现有的全部写法:
+     Number(process.env.XPORT || 8893)      /  const PORT = 8799
+     const BASE = process.env.BASE || 'http://127.0.0.1:8799/'
+     Number(process.env.CDP_PORT || 9337)   /  const CDP = Number(...)
+   ⚠ 第三个模式(BASE 里的 URL 端口)是 2026-12-10 补的: 只写前两个时漏掉了 8799 --
+     setcheck / sethash 的端口藏在 BASE 的默认值里, 不在 PORT 常量上. 漏一个就等于
+     放行一类冲突, 而 8799 恰好是 4 支套件共用的那个.
+   不用 --port 之类的宽松匹配: 558 / 188 这类协议常量会被误报成端口. */
+function portsOf(file) {
+  let src;
+  try { src = fs.readFileSync(path.join(DIR, file), 'utf8'); } catch { return []; }
+  const out = new Set();
+  for (const m of src.matchAll(/process\.env\.[A-Z0-9_]+\s*\|\|\s*(\d{4,5})/g)) out.add(Number(m[1]));
+  for (const m of src.matchAll(/\bconst\s+(?:PORT|CDP|APORT|OPORT|MPORT|WPORT|LPORT)\s*=\s*(\d{4,5})\b/g)) out.add(Number(m[1]));
+  for (const m of src.matchAll(/['"]http:\/\/127\.0\.0\.1:(\d{4,5})\/?['"]/g)) out.add(Number(m[1]));
+  return [...out].filter((n) => n >= 1024 && n <= 65535);
+}
+
+/* 自己的 BASE 端口不算冲突: 那是"本该有人在听"的实例 (可能是 8787 或 --base= 指的). */
+const basePort = Number(new URL(BASE).port || 80);
+const need = new Map();                     // port -> [suite id...]
+for (const s of picked) {
+  for (const p of portsOf(s.file)) {
+    if (p === basePort) continue;
+    if (!need.has(p)) need.set(p, []);
+    need.get(p).push(s.id);
+  }
+}
+
+function listening(port) {
+  return new Promise((resolve) => {
+    const s = net.connect({ port, host: '127.0.0.1' });
+    const done = (v) => { try { s.destroy(); } catch (_) {} resolve(v); };
+    s.setTimeout(300, () => done(false));
+    s.on('connect', () => done(true));
+    s.on('error', () => done(false));
+  });
+}
+
+const busyPorts = [];
+for (const [port, ids] of [...need].sort((a, b) => a[0] - b[0])) {
+  if (await listening(port)) busyPorts.push({ port, ids });
+}
+if (busyPorts.length) {
+  say('\n!! 端口已被占用, 拒绝启动. 有另一批测试 / 另一个实例在跑:');
+  for (const b of busyPorts) say('     ' + b.port + '  (' + b.ids.join(', ') + ')');
+  say('\n   两条出路: 等那边跑完; 或者用环境变量把本轮的端口挪开 (见 test/README.md 的端口表).');
+  say('   不静默继续的理由: 互抢端口的症状是"某支莫名其妙慢十倍"或"莫名超时",');
+  say('   结论会指向错误的套件, 排障成本远高于在这里停一下.');
+  log.end();
+  process.exit(1);
+}
+say('端口预检  全部空闲 (' + need.size + ' 个)');
+
+const run = (s) => new Promise((resolve) => {
+  const t0 = Date.now();
+  const env = { ...process.env };
+  if (s.base) env.BASE = BASE;
+  say('\n--- ' + s.id + ' (' + s.note + ') ' + '-'.repeat(Math.max(4, 46 - s.id.length - s.note.length)));
+  let buf = '';
+  // 闸 2: stdio 显式写 'pipe'. 原来靠 spawn 的默认值(也是 pipe), 意图不明确 --
+  // 有人以为"默认就是继承终端", 于是改成 'inherit' 后子进程输出会绕过本脚本,
+  // 既不进日志也不做 OK 行过滤, 表现是"日志里少了一大段".
+  const child = spawn(process.execPath, [path.join(DIR, s.file)], { cwd: ROOT, env, stdio: 'pipe' });
+  let timedOut = false;
+  let settled = false;
+  const timer = setTimeout(() => { timedOut = true; child.kill('SIGKILL'); }, TIMEOUT);
+  /* 闸 3: exit 兜底. close 与 exit 的区别是 close 要等**所有 stdio 管道关闭**;
+     套件起过 Chrome 或常驻子服务时, 孙进程可能短暂持有那两根管道, close 就会迟到几秒
+     到几分钟. 早先那版只在 close 里 resolve, 于是"子进程明明已经退出, 本脚本还在等".
+     exit 一到就先放行 (给 close 100ms 机会把最后一段输出吐干净), 超时则强制 resolve.
+     正常路径下 close 先到, settled 已是 true, 这里的定时器自己清掉, 不重复 resolve. */
+  const finish = (code) => {
+    if (settled) return;
+    settled = true;
+    clearTimeout(timer);
+    resolve({ id: s.id, code: timedOut ? 'timeout' : code, ms: Date.now() - t0, buf });
+  };
+  const pipe = (d) => {
+    const t = d.toString();
+    buf += t;
+    log.write(t);
+    for (const line of t.split('\n')) {
+      if (!line.trim()) continue;
+      if (/^\s+OK\s\s/.test(line)) continue;
+      if (/^\s+ok\s\s/i.test(line)) continue;
+      console.log(line);
+    }
+  };
+  child.stdout.on('data', pipe);
+  child.stderr.on('data', pipe);
+  child.on('error', (e) => { buf += '\n[spawn error] ' + e.message; finish(-1); });
+  child.on('exit', (code) => { setTimeout(() => finish(code), 100).unref(); });
+  child.on('close', (code) => finish(code));
+});
+
+const score = (buf, code) => {
+  const m = [
+    /通过 (\d+) \/ 失败 (\d+)/,
+    /通过 (\d+) 条, 失败 (\d+) 条/,
+    /(\d+) 通过 \/ (\d+) 失败/,
+    /(\d+) PASS \/ (\d+) FAIL/,
+  ].map((re) => buf.match(re)).find(Boolean);
+  if (m) return m[1] + ' 通过 / ' + m[2] + ' 失败';
+  const bad = buf.match(/违规 (\d+) 处/);
+  if (bad) return '违规 ' + bad[1] + ' 处';
+  const fw = buf.match(/fwlint\s+(\d+) 文件, 零全角/);
+  if (fw) return fw[1] + ' 文件, 零全角';
+  return code === 0 ? '完成' : '异常退出 code ' + code;
+};
+
+const results = [];
+for (const s of picked) {
+  const r = await run(s);
+  r.label = score(r.buf, r.code);
+  r.pass = r.code === 0;
+  if (s.baseline != null) {
+    const hit = r.buf.match(/违规 (\d+) 处/);
+    const n = hit ? Number(hit[1]) : -1;
+    r.pass = n >= 0 && n <= s.baseline;
+    r.label = '违规 ' + (n < 0 ? '?' : n) + ' 处 (基线 ' + s.baseline + ')';
+  }
+  r.bad = r.buf.split('\n').filter((l) => /^\s+XX\s|^\s+FAIL\s|^ERR\s/.test(l)).slice(0, 20);
+  results.push(r);
+  say((r.pass ? '[ok] ' : '[XX] ') + s.id.padEnd(12) + r.label.padEnd(22) + dur(r.ms));
+}
+
+say('\n' + '='.repeat(64));
+for (const r of results) {
+  say((r.pass ? '[ok] ' : '[XX] ') + r.id.padEnd(12) + r.label);
+  if (r.bad.length) r.bad.forEach((l) => say('       ' + l.trim()));
+}
+const failed = results.filter((r) => !r.pass);
+const total = results.reduce((a, r) => a + r.ms, 0);
+say('='.repeat(64));
+say('SUMMARY ' + (results.length - failed.length) + '/' + results.length + ' 通过'
+  + (failed.length ? ', 失败: ' + failed.map((r) => r.id).join(', ') : '')
+  + ', 总耗时 ' + dur(total));
+say('日志 ' + logPath);
+
+log.end();
+process.exit(failed.length ? 1 : 0);

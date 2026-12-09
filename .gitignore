@@ -1,0 +1,56 @@
+# LanShelf 的忽略清单
+#
+# 判断依据只有一条: 这个文件是"源码/配置的输入", 还是"跑起来之后的产物或历史".
+# 产物与历史不进版本库 -- 它们要么能重新生成, 要么已经被 backup/ 管着.
+#
+# 反过来, 下面这几类**必须**进库 (不写进来就等于没写):
+#   server.js  public/  tray.ps1  启动托盘.vbs  package.json  README.md
+#   test/  tools/thumb.ps1  tools/everything/  tools/dev/
+
+# ---------------------------------------------------------------- 运行时配置
+# 含 PBKDF2 派生物 (users.json) 与服务端密钥 (admin-secret.key / file-token.key).
+# 这些是"这台机器上实际在用的凭据", 不该跟着仓库走.
+folders.json
+users.json
+admin.json
+admin-secret.key
+file-token.key
+theme.json
+browse.json
+covers.json
+thumbs.json
+search.json
+
+# ---------------------------------------------------------------- 运行产物
+logs/
+debug.log
+%{http_code}n
+
+# ---------------------------------------------------------------- 手工快照与过程存档
+# backup/ 现在由 tools/dev/snapshot.ps1 管理 (11 个文件的哈希清单).
+# 里面还有 62 MB 的截图与整份 index.html 副本 -- 一旦进 git 历史就删不掉.
+backup/
+test-manual/
+
+# ---------------------------------------------------------------- 测试产物
+# 各套件每次跑都写一份带时间戳的结果, 曾经在 test/ 根堆到 143 个.
+test/*-output-*
+test/*-result-*
+test/*.log
+
+# ---------------------------------------------------------------- 取证大件与改前副本
+# 这五个与 backup/ 的职责完全重复, 但体积占了候选总量的 75%:
+#   test/logcat-decisive-probe.log                    11.95 MB (Android logcat, 61933 行, 无引用)
+#   test/备份-index-2026-11-21-文案锁收口前.html        1.56 MB
+#   test/备份-index-2026-11-22-隐藏面板计数收口前.html  1.57 MB
+#   test/备份-setcheck-2026-11-21-文案锁收口前.mjs.bak  0.41 MB
+#   test/备份-setcheck-2026-11-22-隐藏面板计数收口前.mjs.bak 0.42 MB
+# 排除后: 候选 205 个 21.3 MB -> 199 个 5.3 MB.
+# 它们仍然留在工作区里, 只是不进版本库.
+test/备份-*
+
+# ---------------------------------------------------------------- 系统
+desktop.ini
+node_modules/
+Thumbs.db
+.DS_Store

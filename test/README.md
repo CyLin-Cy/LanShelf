@@ -1,0 +1,192 @@
+# test/ - 开发期自检脚本
+
+本目录只放**开发期用的自检脚本**, 不参与运行. 整个目录可以移出发布包, 删掉不影响服务.
+
+> 边界提醒: 给人读的开发文档 (`fixlist-remux-cancel.md` / `fixlist-history.md`) 原本在
+> `../docs/`, 该目录已于 2026-11 归档丢失; 新写的开发文档不要再放进本目录.
+> 判据是 "能不能跑" - 要 `node xxx.mjs` 执行的才留在这里.
+
+> **2026-11-09 归档 (档 2)**: 一次性诊断脚本 / 日志 / 截图 / 过程记录已移到同级
+> `../test-manual/` (**只移不删**, 清单见 `../test-manual/README.md`).
+> ⚠ `package.json` 的 `test` 已改指 `node test/runall.mjs`. 但**别依赖这一点**: `node --test`
+> 的默认 glob 是 `**/test/**/*.{cjs,mjs,js}` **含子目录**, 任何人手敲一次它,
+> 常驻服务 (`listen` 不退出) 或连真机/adb 的脚本就会让全量回归挂死或乱连设备 --
+> **放子目录也没用, 必须移出 `test/` 根**. (2026-11-09 实测: 本机 Node v22.22.2 上
+> `node --test test/` 这种传目录的写法直接报 `Cannot find module`, 压根跑不起来.)
+> 本目录另保留少量活跃结论文档 (定案 / 须知 / 归档 / 待办 + `docs/` 配图), 属例外.
+> 找不到时按名字搜: `须知-` 是操作纪律, `待办-` 是等决策项, `归档-` 是一次性计划的完结存档.
+
+## 为什么不放在 tools/ 里
+
+`tools/` 混着两类完全不同的东西:
+
+- **运行时资产**: `thumb.ps1` (缩略图兜底引擎) 与 `everything/` (可选搜索后端). 这两个被
+  `server.js` 直接引用, 删了缩略图接口会 500.
+- **开发期脚本**: 全是当时为了钉住某个 bug 写的一次性验证工具.
+
+按生命周期混在一处, 后果是清理时不敢删, 也不敢整体打包排除. 所以按 Node 官方约定拆出 `test/`.
+
+选 `test/` (单数) 而不是 `tests/` 或 `__tests__/`: `node --test` 的默认 glob 里包含
+`**/test/**/*.{cjs,mjs,js}`, 也就是这个目录下的**所有文件**都会被自动当测试执行,
+不限定文件名后缀, 也不要求用 `node:test` 模块写 - 只要进程退出码为 0 就算通过.
+本目录的脚本本来就是"退出码 0 = 全过, 1 = 有失败"的形态, 所以直接契合.
+
+## 怎么跑
+
+```bash
+# 单个跑 (推荐, 输出更完整)
+node test/dpcheck.mjs
+
+# 一把全跑 (串行, 约 5 分钟; 11 支套件), 可丢后台
+npm test              # = node test/runall.mjs
+
+# 只跑某一组 (doc / ui / phone / folders / overlay / settings)
+npm run check -- --only=doc
+npm run check -- --only=setcheck,mobmenu
+
+# 想连 transcodecheck (ffmpeg 现造 9 个短片, 很慢) 就单独跑
+node test/transcodecheck.mjs
+```
+
+### 按改动选套件, 别默认全量
+
+全量一轮约 5 分钟, 大头是 setcheck 85 秒与 selftest 92 秒. 只删一段注释却跑全量,
+四分钟买不到任何信息. 照这张表挑:
+
+| 这次动了什么 | 命令 | 耗时 |
+| --- | --- | --- |
+| 只动注释 / 文档 / 说明性文案 | `npm run check:doc` | ~4 秒 |
+| 排版 (手机卡片几何, 宽屏断点) | `npm run check:ui` | ~30 秒 |
+| 手机那一档 (媒体查询 / 触屏闸 / 手势) | `npm run check:phone` | ~1 分钟 |
+| 只动共享文件夹分区 (列表 / 网格 / 目录层 / 角标) | `npm run check:folders` | ~1 分半 |
+| 只动添加浮层与目录独立名单 | `npm run check:overlay` | ~1 分钟 |
+| 上面两处都动了 | `npm run check:settings` | ~2 分半 |
+| 共享选择器 / 公共函数 / 一次攒了很多改动 | `npm run check` | ~5 分钟 |
+
+判据是"这段代码被几个套件同时看着". 改了 `.sp-frow .mini` 这种三个宿主共用的选择器,
+或者动了 `spInputTouch()` 这种到处被读的函数, 就该上全量.
+
+⚠ 有一类例外: 注释里被断言锁住的字面串 (setovroot 里有 `/独立权限/` 这种直接扫
+innerHTML 的, setcheck 末尾还有一批"字面必须还在"的钉子). 删那种注释要跟着改断言,
+`check:doc` 会红 -- 红了就说明你删的注释不是纯注释.
+
+`runall.mjs` 按固定顺序跑 setcheck / setovroot / dlgback / guardback / mobilecheck /
+mobmenu / widecheck / selftest / commentlint, 每支带硬超时, 全部输出另存一份日志到系统临时目录, 最后打一行
+`SUMMARY n/m 通过`. 后台跑的话等它结束再 grep 这一行即可:
+
+```bash
+npm run check > /tmp/check.out 2>&1 &
+grep SUMMARY /tmp/check.out
+```
+
+`runall` 只跑那几支需要真实例的套件, 用来贴着手改 UI; `transcodecheck` 要 ffmpeg
+现造文件, 很慢, 不并进来, 需要时单独跑.
+
+## 脚本清单
+
+| 文件 | 钉住什么 | 额外前提 |
+| --- | --- | --- |
+| `selftest.js` | 缩略图版式. 手机档不许出现 `<img>/<video>/<audio>` (否则 via 等国产浏览器长按会弹自己的菜单), 桌面档反过来必须 > 0 (右键"图片另存为"要能用). 顺带跑 4 种模式的移动端排版 | 无头 Chrome |
+| `transcodecheck.mjs` | 转封装/转码整条链的每条不变量. 临时端口起一份真 `server.js`, ffmpeg 现造 9 个短片, 只走 HTTP 断言 | ffmpeg + ffprobe |
+| `dpcheck.mjs` | 详情面板的纯函数 (`parseTkhdDims` / `mkvReadTracks` 等). 直接从 `server.js` 抠函数定义求值, 不启动服务 | 无 |
+| `mobilecheck.mjs` | 移动端状态卡排版. headless Chrome 设备模拟 361x614, 断言卡片几何无重叠 | Chrome + 一个在跑的服务 |
+| `mobmenu.mjs` | 共享文件夹的**手机**手势与 ⋮ 菜单. 361x780 触摸模拟: 长按进选择模式 / 多选只剩批量动作 / 批量隐藏与全部恢复 / 菜单在 361 宽不截断不出屏 | Chrome |
+| `playcancel.mjs` | "取消转封装"只做减法 - 不许起任务, 不许落缓存. 对 native 视频与从没打开过的非原生视频都要成立 | 无 |
+| `cachecheck.mjs` | 静态文件 `no-store` -> `no-cache` 后 304 协商是否真通; 以及 `/api/thumbcache` 的缓存数字口径 | 无 |
+| `perfcheck.mjs` | 静态文件"全量 200" vs "304 协商"两条路径的耗时对比 | 无 |
+| `dlgback.mjs` | 提示弹窗的返回键消费. 真 Chrome 用 `Page.navigateToHistoryEntry` 做浏览器级历史 traverse, 验弹窗开着按返回只关弹窗, 留在高级设置页; 兼钉点[取消]/Esc, 刷新, 目录层内弹窗, 真实按钮, 工具栏前进回放 | Chrome + 一个在跑的服务 |
+| `guardback.mjs` | 三处双击返回守卫(高级设置页 / 添加浮层 / 目录选择器). 同样用浏览器级历史 traverse, 验第一击留在原界面, 第二击才退出; 目录选择器先逐级退回 🏠 此电脑 才轮到守卫; 兼钉两种设置页形态, 页面内按钮不受守卫影响, 弹窗叠加, 前进回放自愈, 刷新后守卫条目复用仍是两次退出 | Chrome + 一个在跑的服务 |
+| `logpoll.mjs` | 运行日志/管理审计两支轮询: 服务端不写自引用行,只读态不启轮询,403 后归零停表且可恢复,rotated 成功路径不回归. 自起实例 + 临时日志目录 | Chrome |
+| `logboundcheck.mjs` | 运行日志边界: 900000 字符裁剪(面板与缓冲必须一致),off>size 的 rotated 回退,5MB 档的 maxKB 上限与单次 256KB. 自起实例 + 临时日志目录, **不碰真实 logs/** | Chrome |
+| `admui.mjs` | 远程管理员在真浏览器里的整条路: 从局域网 IP 打开(只读) -> 页面登录 SCRAM -> 各分区解锁 -> **服务端 403 矩阵在 UI 上的镜像**(哪些键该灰/该放行) -> 踢自己 -> 退出 -> 四档布局. 含一条元断言钉"远程置灰走 aria-disabled" | Chrome + 一个非 loopback 的局域网 IPv4 (没有则跳过, 可用 `ADMUI_LAN_IP` 指定) |
+| `p1check.mjs` | 设备 Chrome 完整链路: 站点登录页 -> `/api/login` -> 主应用 -> 管理员 SCRAM -> 日志轮询 -> 站点退出 -> 无效 sid 的真实 401 -> 恢复; 兼钉限流两侧(未登录浏览不累计 / 连续错误密码仍 429) | 设备 Chrome + `LS_PASS`, 缺任一项自动跳过 |
+| `logstreamcheck.mjs` | **取证工具, 不进 runall**: 两端(桌面 Chrome + 移动端)分机/并发/登出/轮转四阶段的原始数字, 用来做整改前后对照 | 双 CDP + `LS_PASS` |
+
+### 双击守卫的已知边界
+
+- **刷新已修复**(2026-11-07): 刷新保留当前条目的 `history.state`, 页面重载时曾重复压一条守卫条目, 导致多按几次返回才退得出去. 现在 `spGuardPush` 直接复用栈顶已有的本界面守卫条目, 弹窗开着刷新留下的孤儿条目由 `replaceState` 原地改写成守卫条目, 且 `spFrameSeq` 从当前条目 id 接上避免重复 id. 全程不新增可见界面, 不动 popstate 路由. `guardback.mjs` 的 H 组钉住"刷新后历史长度不变 / 仍是两次退出", I 组钉住"第一击后刷新"与"弹窗开着刷新"(后者 3 击, 旧弹窗条目本身仍要被吃掉). 样本阶段的"点击继续遮罩"因此不再需要.
+- 主页**内嵌**设置页刷新后设置页自身不恢复(既有的驻留恢复 / hash 所有权问题, 与守卫无关), 此时守卫不介入; 独立文档 `/settings` 无此问题.
+- 工具栏前进落回守卫条目时会清掉 armed 并重新开始计数(等于守卫自愈, 不会出现样本里"前进后一次返回就退出"). `guardback.mjs` 的 G 组已钉, 这一项属于已完成, 不是待办.
+- 两击之间**没有时间窗**: 第一击之后 armed 一直留到退出或重新进目录层. 加时间窗需要超时后改动当前历史位置(补影子条目或发 forward), 会让历史结构与初始化路径再次错位, 且收益有限, 当前定案不做.
+
+## 隔离性
+
+除 `mobilecheck.mjs` 外, 全部脚本都不碰正在跑的 8787 服务:
+
+- 自己起临时端口 + 临时数据/缓存/令牌目录拉起一份 `server.js`
+- 不写 `logs/`
+- `LOCALAPPDATA` 也指到临时目录, 所以连 `local.token` 都不动用户那一份
+
+`mobilecheck.mjs` 是唯一需要现成服务的, 默认打 `http://127.0.0.1:8787/`, 可用 `BASE=` 换地址:
+
+```bash
+BASE=http://127.0.0.1:8799/ node test/mobilecheck.mjs
+```
+
+## 并行污染 (2026-12-10)
+
+**不要同时跑两批测试.** 各支套件自己起服务与 Chrome, 端口是写死在源码里的默认值, 两批
+一起跑就会抢同一批端口. 症状不是"报错", 而是**某支莫名其妙慢十倍或莫名超时** -- 结论会
+指向错误的套件.
+
+一次实测的账:
+
+```
+各支耗时加总            10.2 分钟
+实际一轮(有外部干扰)     22.1 分钟     差 11.9 分钟
+实际一轮(无干扰, 插桩)   10m10s        与加总完全吻合
+```
+
+差的 11.9 分钟全耗在端口互撞的重试与超时上. 当时外部那批测试占着
+8795 / 8797 / 8798 / 8799 / 9335 / 9336 / 8896 / 9352, 与全量自用的
+8794 / 8799 / 9336 / 9352 重叠.
+
+现在 `runall.mjs` 起跑前会扫一遍这些端口, 被占就**立刻报错退出**, 并列出哪个端口
+被哪几支套件需要. 端口从各支源码现抠 (`process.env.X || N` / `const PORT = N` /
+`BASE` 默认 URL 里的端口三种写法), 不维护第二份硬编码表.
+
+几条踩过的坑:
+
+- **`--only=a,b` 不能穿过 PowerShell 的 `Start-Job`**: 逗号会被当成数组分隔符,
+  `--only=fwlint,tierlint` 变成两个参数, Node 只看到 `--only=fwlint`.
+  验证结果就是"跑 2 支却只出 1 支", 很容易被误读成 flaky. 要隔离跑就写个小 .ps1 或在
+  子 shell 里跑, 别用 `Start-Job { node ... --only=a,b }`.
+- **`getComputedStyle` 的序列化拼写会随浏览器版本变**: Chrome 158 起
+  `align-items: flex-start` 算出来是 `flow-start` (CSS Box Alignment 改名). 断言这类
+  属性要接受新旧两个名, 别锁浏览器版本 -- 锁版本会让整个项目对升级过敏.
+- **`close` 事件可能比 `exit` 晚很多**: 套件起过 Chrome 或常驻子服务时, 孙进程可能
+  短暂持有 stdio 管道. `runall` 因此补了 `exit` 兜底.
+
+## 常用环境变量
+
+| 变量 | 用在 | 作用 |
+| --- | --- | --- |
+| `CHROME_PATH` | `selftest.js` / `mobilecheck.mjs` | Chrome 可执行文件路径 |
+| `SELFTEST_CDP_PORT` | `selftest.js` | 调试端口, 默认 9361 |
+| `SELFTEST_DUMP` | `selftest.js` | 导出中间结果 |
+| `SELFTEST_UA` | `selftest.js` | 覆盖 UA |
+| `BASE` | `mobilecheck.mjs` | 被测服务地址 |
+| `ADMUI_LAN_IP` | `admui.mjs` | 强制指定造"远程"用的局域网地址. 不指定时按私网段打分取最优(192.168 > 10 > 172.16-31), 排除 CGNAT 与 link-local; 只剩 loopback/VPN 时脚本自己跳过 |
+| `LS_USER` / `LS_PASS` | `p1check.mjs` / `logstreamcheck.mjs` | 站点账号密码. `p1check` 没有 `LS_PASS` 就跳过 |
+| `P1_CDP` / `P1_BASE` | `p1check.mjs` | 设备 Chrome 的调试端口(默认 9223)与被测地址. 真机可 `adb forward tcp:9224 ...` 后传 `P1_CDP=9224` |
+| `MOB_CDP` / `MOB_BASE` / `DESK_CDP` | `logstreamcheck.mjs` | 移动端与桌面端的调试端口与地址 |
+| `LB_PORT` / `LB_CDP_PORT` | `logboundcheck.mjs` | 自起实例端口(默认 8902)与无头 Chrome 调试端口(默认 9361) |
+| `DIR` | `mobilecheck.mjs` | 选择界面档位 |
+| `TC_FFMPEG` / `TC_FFPROBE` | `transcodecheck.mjs` | 指定 ffmpeg / ffprobe |
+| `MPORT` / `CDP_PORT` | `mobmenu.mjs` | 临时端口, 默认 8908 / 9352. ⚠ 端口被占用会直接报错退出, 不静默跑在别人的实例上 |
+| `PLAYCANCEL_PORT` | `playcancel.mjs` | 临时端口 |
+
+## 约定
+
+- 每个脚本都自带一段头部注释, 说明**为什么需要它** (通常是某次用户报的 bug) 和**要钉住的不变量**.
+  改这块代码前先读那段, 比读断言更快理解意图.
+- 新增脚本请沿用"退出码 0 = 过, 非 0 = 挂"的形态, 这样 `runall` 能直接按退出码判定,
+  换环境用 `node --test` 也能统一收集结果.
+- 路径一律从脚本自身位置推 (`import.meta.dirname` 或 `__dirname`), 不要写死绝对路径,
+  否则从别的目录跑会 ENOENT, 或者静默去校验另一份安装目录里的旧源码 (假阳性).
+- **产物默认不写桌面**, 落 `test/` 或 `test-manual/` (过程存档区); 需要给人看就用预览面板打开.
+  历史上往桌面放过一批样板和定案, 后来要逐份归档 + 改文档指针, 是白花的力气.
+- **例外: 用户点名"临时放桌面 + 结案归档"时照办** (2026-11-12 二次明确). 此时按两段生命周期走:
+  起草期放 `~/Desktop/`, 文件名带 `排查方案-` / `草案-` 前缀; **结案时移入 `test/`** 并把
+  前缀改成 `定案-`, 桌面副本删除. 正文同样守零全角, 免得归档时还要再转一遍标点.
+  判据: 桌面只是中转站, 不是终点 -- 没跟"结案归档"这句一起说, 就按默认条走.

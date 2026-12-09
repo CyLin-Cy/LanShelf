@@ -1,0 +1,34 @@
+{
+  "meta": {
+    "url": "http://192.168.0.150:8787/settings#~2",
+    "target": "via",
+    "timestamp": "2026-11-09T23:14:11.056Z",
+    "userAgent": "Mozilla/5.0 (Linux; Android 15; sdk_gphone64_x86_64 Build/AE3A.240806.036) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.6367.219 Mobile Safari/537.36",
+    "viewport": {
+      "width": 361,
+      "height": 794
+    },
+    "deviceScaleFactor": 3.5
+  },
+  "summary": {
+    "consoleTotal": 0,
+    "consoleErrors": 0,
+    "consoleWarnings": 0,
+    "pageErrors": 0,
+    "networkTotal": 0,
+    "networkFailed": 0
+  },
+  "console": [],
+  "pageErrors": [],
+  "network": [],
+  "evaluate": {
+    "expression": "[history.length,navigation.currentEntry.index,''+JSON.stringify(history.state).slice(0,40)]",
+    "ok": true,
+    "value": [
+      5,
+      4,
+      "{\"spdir\":\"G:\\\\\",\"spWho\":\"browse\",\"id\":2}"
+    ]
+  },
+  "screenshot": "mobile-debug-2026-11-09T23-14-11-063Z.png"
+}
