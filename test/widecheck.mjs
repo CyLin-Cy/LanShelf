@@ -328,10 +328,13 @@ try {
   ok(c.display === 'block' && c.secW === 620, '暗色下单列与 620 都还在', c.display + ' / ' + c.secW);
   await EV('document.documentElement.removeAttribute("data-theme")');
 
-  /* ---------- 网格宽度上限与 720 断点(2026-11-11) ----------
-     给"档位没变, 卡片变了"那轮收的护栏. measureCardGrid(null) 自己造 25 张假卡,
-     不依赖这台临时实例里有没有真实文件, 所以可以安全地在主页量纯几何. */
-  console.log('\n[网格 宽度上限 / 720 断点]');
+  /* ---------- 网格铺满 / 720 断点 ----------
+     2026-11-11 收的护栏原先钉"2560 宽网格容器封顶 1600px"; 2026-12-10 该上限按用户要求
+     撤掉(三处共用的 --grid-max), 判据跟着翻面: 容器必须**铺满**内容区, 而"卡片别无限
+     撑大"改由 --card-min 的 clamp 上限承担(大号档 360). 两条一起看才咬得住:
+     只钉铺满的话, 有人把 --card-min 上限一调大, 卡片变宽也照样绿.
+     measureCardGrid(null) 自己造 25 张假卡, 不依赖这台临时实例里有没有真实文件. */
+  console.log('\n[网格 铺满 / 720 断点]');
   await cmd('Page.navigate', { url: BASE });
   await sleep(2200);
   await EV("setViewMode('grid','l'); 1");
@@ -344,14 +347,25 @@ try {
       p.style.cssText='position:absolute;left:-99999px;top:0;width:'+mainContentWidth()+'px;visibility:hidden';
       document.body.appendChild(p);
       var pw=Math.round(p.getBoundingClientRect().width);p.remove();
-      return JSON.stringify({win:innerWidth,probeW:pw,
+      var vg=document.getElementById('vgrid');
+      return JSON.stringify({win:innerWidth,probeW:pw,mainW:Math.round(mainContentWidth()),
+        vgMaxW:vg?getComputedStyle(vg).maxWidth:null,
+        vgW:vg?Math.round(vg.getBoundingClientRect().width):null,
         cols:m.cols,cardW:Math.round(m.cardW*10)/10,cardH:Math.round(m.cardH*10)/10});})()`));
   };
   const g2560 = await gm(2560);
-  ok(g2560.probeW > 0 && g2560.probeW <= 1600,
-    '2560 宽: 网格容器封顶 1600px(探针宽度)', JSON.stringify(g2560));
+  /* 铺满: 探针宽度应当就是 #main 内容区宽度, 且明显越过旧上限 1600.
+     留 2px 余量 -- clientWidth 与 getBoundingClientRect 的取整口径差 1 是常态. */
+  ok(g2560.probeW > 1600 && near(g2560.probeW, g2560.mainW, 2),
+    '2560 宽: 网格容器铺满内容区(不再封顶 1600px)', JSON.stringify(g2560));
+  ok(g2560.vgMaxW === 'none' && near(g2560.vgW, g2560.probeW, 2),
+    '2560 宽: 窗口化宿主 .vgrid 也铺满(与探针同宽, 无 max-width)',
+    g2560.vgMaxW + ' / ' + g2560.vgW + ' vs ' + g2560.probeW);
+  ok(g2560.cardW <= 361,
+    '2560 宽: 卡片仍被 --card-min 上限(大号 360)压住, 富余宽度转成更多列',
+    g2560.cardW + ' / cols=' + g2560.cols);
   ok(Math.abs(g2560.cardW - g2560.cardH) < 1.5,
-    '2560 宽: 探针量出的整卡仍是 1:1(封顶没让探针与真卡片错位)',
+    '2560 宽: 探针量出的整卡仍是 1:1(铺满没让探针与真卡片错位)',
     g2560.cardW + ' / ' + g2560.cardH);
   const g720 = await gm(720), g721 = await gm(721);
   ok(g720.cardW > 0 && g721.cardW / g720.cardW < 2,

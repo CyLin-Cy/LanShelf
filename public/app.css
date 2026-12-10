@@ -515,13 +515,17 @@
      几乎等于原 4:3 的 356, 视觉最平滑. 小号 200 / 中号 280 不动(1:1 后高度
      只差 +2 / +14, 本来就接近方形). */
   body.grid-l{--card-min:clamp(146px,calc(48.75vw - 127.5px),360px);--grid-gap:22px;--name-fs:16px;--sub-fs:12.5px;--ico-fs:68px;--badge-fs:12px}
-  /* 网格宽度上限(2026-11-11): 超宽屏不再无限撑大卡片. 1600px 是内容区上限,
-     不是视口上限 -- 主页有 padding 与滚动条 gutter, 约 1640 视口才触发.
-     ⚠ 这份上限必须同时给 .grid 与 .vgrid: measureCardGrid() 用 .grid 探针量列宽,
-       真卡片按量出来的列宽绝对定位. 只给一边会让两者算出的列宽不一致, 方卡错位.
-       共享文件夹那份普通 grid 见 .sp-fgrid. */
-  :root{--grid-max:1600px}
-  .grid{display:grid;gap:var(--grid-gap,14px);max-width:var(--grid-max,1600px);margin-inline:auto;
+  /* 网格铺满内容区(2026-12-10): 2026-11-11 的"超宽屏 1600 封顶"按用户要求撤掉,
+     卡片区重新铺满 #main 的内容区, 不再左右居中留白.
+     撤的是三处共用的 --grid-max 变量本身(.grid / .vgrid / .sp-fgrid), 三处必须一起撤:
+     measureCardGrid() 用 .grid 探针量列宽, 真卡片按量出来的列宽绝对定位, 只给一边留上限
+     会让探针与真卡片算出的列宽不一致, 方卡错位(11-11 加这条时就写明了, 撤的时候一样成立).
+     "别无限撑大卡片"的诉求现在由 --card-min 的 clamp 上限(200/280/360)承担:
+     列宽封顶, 多出来的宽度换成**更多列**, 而不是更宽的卡片.
+     真要再给内容区封顶, 别再往这三个选择器上各写一份 -- 封 main 一处即可,
+     mainContentWidth() 从 mainEl.clientWidth 现算, 会自然跟着收窄.
+     备份: test/备份-appcss-2026-12-10-撤网格封顶前.css */
+  .grid{display:grid;gap:var(--grid-gap,14px);
     grid-template-columns:repeat(auto-fill,minmax(var(--card-min,200px),1fr));align-content:start}
   /* 整卡 1:1 用的高度.默认给一个**永远不会生效**的值(none):`height:none` 是无效声明
      会被丢掉,于是 JS 还没写出 --card-square 之前,卡片高度退回"4:3 缩略图 + 文字区"的
@@ -729,8 +733,8 @@
 
 
   /* ---------- 网格"窗口化"容器 ---------- */  /* 只放可视行 +/-1 行的卡片,其余靠 spacer 撑高;卡片用绝对定位钉在各自的行列上 */
-  /* 与 .grid 探针同一份上限: 真实宿主也封顶并居中, 卡片 left 相对它计算. */
-  .vgrid{position:relative;margin:0 auto;max-width:var(--grid-max,1600px)}
+  /* 与 .grid 探针同口径: 真实宿主也铺满(2026-12-10 撤掉 1600 上限), 卡片 left 相对它计算. */
+  .vgrid{position:relative;margin:0 auto}
   /* 卡片容器与 spacer 必须分开:卡片容器每次重画都整体替换 innerHTML */
   .vgrid-cards{position:absolute;inset:0}
   .vgrid-spacer{width:1px;margin:0;padding:0;pointer-events:none;visibility:hidden}
@@ -2566,10 +2570,11 @@
     --sp-mw:48px;--sp-mfs:19px;--sp-rh:58px}
   /* 小号把"进入 >"藏掉: 130px 列宽里路径已经截断, 再挂提示就是两行都残; 完整路径有 title */
   #spFolders[data-sz="s"] .sp-fmeta .p .go{display:none}
-  /* 2026-11-11: 与主页同一份宽度上限. 这里是普通 CSS grid, 卡片 aspect-ratio:1
-     会自己跟着列宽走, 不需要 JS 配合. 添加浮层 / 目录选择器也用这条规则,
-     它们本来就窄于上限, 不受影响. */
-  .sp-fgrid{display:grid;gap:var(--sp-g,14px);max-width:var(--grid-max,1600px);margin-inline:auto;
+  /* 2026-12-10: 主页那份 1600 宽度上限已撤, 这里跟着一起撤 -- 三处共用同一个变量,
+     只撤主页会让"共享文件夹铺满、主页留白"两种观感并存. 这里是普通 CSS grid,
+     卡片 aspect-ratio:1 会自己跟着列宽走, 不需要 JS 配合.
+     添加浮层 / 目录选择器本来就窄于上限, 撤不撤都与它们无关. */
+  .sp-fgrid{display:grid;gap:var(--sp-g,14px);
     grid-template-columns:repeat(auto-fill,minmax(var(--sp-c,190px),1fr));align-content:start}
   .sp-fcell{display:flex;flex-direction:column;gap:7px;min-width:0}
   /* ⚠ .sp-fcard 2026-11-09 起是 **1:1 方卡**(用户定案:整个项目的"网格"卡片统一 1:1).
