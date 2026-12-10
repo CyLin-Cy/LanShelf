@@ -495,7 +495,7 @@ ok('mkv spot 越界(长度撒谎)不抛异常',
 // ---- 静态结构:详情面板的头部 + 主体两段(底部整块已删) ---------------------
 {
   const { html, panel } = readPanelMarkup();
-  const bare = stripComments(html);
+  /* 这一段要同时看**标记**(class="dp-head")与**定义**(.dp-head{) 两半:        标记在 index.html 的 HTML 骨架里        定义在 app.css 里 (2026-12-10 从 index.html 抽出)      所以这里**必须拼接** -- 与上面那批只查 HTML 结构的断言不同, 它们的判据是      "定义恰好一套 + 标记恰好一处", 两者缺一半这条就永远假红.      仍然要 stripComments: CSS 注释里也提到 dp-head / dp-x, 不剥会多数一遍. */   const bare = stripComments(html) + '\n' + stripComments(readFileSync(path.join(ROOT, 'public', 'app.css'), 'utf8'));
 
   ok('结构-0 面板顶层是 role="dialog" + aria-labelledby', /id="detailPanel"[^>]*role="dialog"/.test(panel));
   ok('结构-0b 面板自己不带 aria-modal(它没有焦点圈禁;写了等于零信息)',
@@ -740,6 +740,14 @@ ok('字幕-12 expiredCache: mtime 严格小于 cutoff 才算过期',
      (vOpenToast 也走 showViewerHint)会凭空弹出一颗取消按钮,还把原生控制条收走.
      根治 = 把"显示按钮行"从通用提示里摘掉:提示函数一次都不许碰它. */
   const html = stripComments(readFileSync(HTML, 'utf8'));
+  /* 样式表在 2026-12-10 从 index.html 抽到 public/app.css.
+     本文件后半段有一批"结构-N"断言直接查 CSS 规则片段 (dp-head / dp-body 的 width /
+     height / padding / 选择器特异性). 那些规则现在在 app.css 里, 所以这里另读一份.
+     !!! 仍然要 stripComments: 那批断言里有按"选择器 + 声明"匹配的正则,
+       注释里的示例文本会误命中.
+     !!! 不要用 html 拼 app.css: 前半段那些断言查的是 HTML 结构与 JS 函数,
+       拼接会让它们在 CSS 里误命中, 判据变松. */
+  const cssSrc = stripComments(readFileSync(path.join(ROOT, 'public', 'app.css'), 'utf8'));
   // ⚠ sliceBetween/findFn 是给 server.js 的 src 用的,这里要按 index.html 自己切一段
   const cutHtml = (a, b) => {
     const i = html.indexOf('\nfunction ' + a + '(');
@@ -765,10 +773,10 @@ ok('字幕-12 expiredCache: mtime 严格小于 cutoff 才算过期',
   ok('结构-17b 按钮行的文案(取消 + 转码/转封装)与 flex-wrap 兜底都在',
     /'取消' \+ w/.test(html) && /function convertWord\(kind\)/.test(html)
     && /kind === 'transcode' \? '转码' : '转封装'/.test(html)
-    && /#vConvert\{[^}]*flex-wrap:wrap/.test(html)
+    && /#vConvert\{[^}]*flex-wrap:wrap/.test(cssSrc)
     && /--convertW/.test(html),
     '取消=' + /'取消' \+ w/.test(html) + ' convertWord=' + /function convertWord\(kind\)/.test(html)
-    + ' flex-wrap=' + /#vConvert\{[^}]*flex-wrap:wrap/.test(html));
+    + ' flex-wrap=' + /#vConvert\{[^}]*flex-wrap:wrap/.test(cssSrc));
 
   /* 结构-18: "任务不随页面消失"这条约定的**当前**形态.
      2026-10-17 之前靠"用户点过[后台转封装]就豁免清扫"; 现在改成根本不清扫 -- 任务由用户点
@@ -793,3 +801,4 @@ ok('字幕-12 expiredCache: mtime 严格小于 cutoff 才算过期',
 console.log(`dpcheck:通过 ${pass} 条,失败 ${fails.length} 条`);
 for (const f of fails) console.log('  ✗ ' + f);
 process.exit(fails.length ? 1 : 0);
+
