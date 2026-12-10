@@ -63,7 +63,7 @@ const ONLY = String(opt('only', '')).split(',').map((s) => s.trim()).filter(Bool
    sec      -- 动了鉴权 / 会话 / 权限矩阵 / 管理通道密码学 (2026-12-10 新增) */
 const GROUPS = {
   doc: ['commentlint', 'fwlint', 'versionlint', 'themelint'],
-  ui: ['mobilecheck', 'widecheck', 'landscapecheck', 'p1check', 'commentlint', 'fwlint'],
+  ui: ['mobilecheck', 'widecheck', 'landscapecheck', 'p1check', 'tmodel', 'commentlint', 'fwlint'],
   phone: ['mobilecheck', 'mobmenu', 'landscapecheck', 'commentlint'],
   folders: ['setcheck', 'commentlint'],
   overlay: ['setovroot', 'commentlint'],
@@ -110,6 +110,15 @@ const SUITES = [
   { id: 'cachecheck', file: 'cachecheck.mjs', base: false, note: '静态文件 304 协商 + 缓存数字口径' },
   { id: 'playcancel', file: 'playcancel.mjs', base: false, note: '取消转封装只做减法(需 ffmpeg)' },
   { id: 'perfcheck', file: 'perfcheck.mjs', base: false, note: '静态文件 200 vs 304 两条路径耗时' },
+  /* 卡片尺寸模型 T (2026-12-11 纳入). 背景: 用户报"拉窗口时卡片一直跳", 根因是
+     .grid 用 minmax(--card-min,1fr), 列数阶跃时 1fr 把余量摊给列 -> 卡片暴涨.
+     改成"列宽 = clamp 曲线本身 + 余量居中留白"后, 卡宽与列数解耦.
+     这支钉的是改造后的不变量: 桌面段卡宽恒定 / 中间段连续 / 全程无 >10px 跳变 /
+     无横向溢出 / 卡片 1:1 / 余量居中 / 手机段仍 1fr 铺满 / 共享文件夹卡宽恒定.
+     自起实例 + 临时数据目录, 不碰真实 folders.json. 实测 9 通过 / 0 失败 (约 40s).
+     ⚠ 判据与 vresize.mjs 互补: vresize 管"拖动跟不跟手/节点复不复用",
+       这支管"尺寸模型对不对", 两者都要跑. */
+  { id: 'tmodel', file: 'tmodel.mjs', base: false, note: '卡片尺寸模型 T: 零阶跃/居中留白/手机段铺满(自起实例)' },
   /* ---- 已知未绿, 只在 sec 分组里跑 (2026-12-10 登记) ----
      admsec 实测 210 通过 / 2 失败, 两条都是"远程权限迁移"的断言:
        XX 老配置无 cache 字段 -> 继承旧 look 的值

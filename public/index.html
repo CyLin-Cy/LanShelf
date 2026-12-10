@@ -714,7 +714,7 @@
         <h4 id="spAddTitle">添加文件夹</h4>
         <p class="sub">只读显示, 不会移动 / 改名 / 删除磁盘上的东西</p>
       </div>
-      <!-- 引导提示条(2026-11-03, docs/Coach-Mark-引导提示条-制作方法.md 方案 A): 教
+      <!-- 引导提示条(2026-11-03, (原 Coach-Mark-引导提示条-制作方法.md, 所在 docs/ 目录已于 2026-11 归档丢失) 方案 A): 教
            "点按=进入 / 长按=选中"这对无视觉线索的触屏手势. 静态挂在 .hd 与 .bd 之间 --
            #spAddBody 每次重渲染整段换掉, 挂里面会跟着消失. 只在触屏显示(spAddCoachSync),
            [知道]关本次, [不再显示]经 1 档确认后永久关, 有效使用(选中>=1)满 2 次自动已读. -->
@@ -1203,10 +1203,14 @@ function cardImageThumb(e, cssW) {
   return `<img loading="lazy" decoding="async" data-card="1" data-rel="${esc(e.rel)}" src="${thumbUrl(e.rel, cssW)}"${srcsetAttrs(e.rel, cssW)}`
     + ` alt="" data-thumb="1" onerror="this.replaceWith(iconSpan('🖼'))">`;
 }
-/** 卡片实际铺多宽(网格窗口化时量出来的;量不到就给当前档位的保守值) */
+/** 卡片实际铺多宽(网格窗口化时量出来的;量不到就给当前档位的保守值)
+ *  ⚠ 兜底值必须和 CSS 的 --card-w 上限一致(2026-12-11 T 模型):
+ *     l 档是 360 而不是 400 -- 2026-11-09 整卡统一 1:1 时就把大号 400 改成了 360
+ *     (见 app.css 里那段注释), 这里一直漏改. 只在 vgMetrics 还没量出来时才会走到,
+ *     但一旦走到, 缩略图会按 400 的档位去取, 拿到的图比卡片大一档(白下多一次请求). */
 function gridCardWidth() {
   if (vgMetrics && vgMetrics.cardW) return vgMetrics.cardW;
-  return state.gridSize === 'l' ? 400 : (state.gridSize === 'm' ? 280 : 200);
+  return state.gridSize === 'l' ? 360 : (state.gridSize === 'm' ? 280 : 200);
 }
 
 /* ------------------------------------------------------------------ data */
@@ -1456,14 +1460,32 @@ function measureCardGrid(container, keepPosition) {
     if (keepPosition) mainEl.scrollTop = keepPosition;
     const cs0 = getComputedStyle(probe);
     const g0 = parseFloat(cs0.columnGap) || 0;
-    const cols0 = Math.max(1, Math.floor((width + g0) / (200 + g0)));
-    const cardW0 = (width - (cols0 - 1) * g0) / cols0;
-    return { cardW: cardW0, cardH: cardW0 * 0.9 + 46, rowPitch: cardW0 * 0.9 + 46 + g0, gap: g0, cols: cols0, width };
+    /* 2026-12-11(T 模型): 兜底公式跟着改. 桌面段卡片是 1:1 定宽, 列宽 = --card-w 的值;
+       手机段仍是 minmax(--card-min,1fr), 列宽由容器摊. 两种情况都用"读 CSS 变量 + 摊余量"算,
+       不再用原来的 `cardW * 0.9 + 46`(那是 4:3 缩略图 + 文字区的旧公式, T 下高度已经 = 列宽). */
+    const csRoot = getComputedStyle(probe);
+    const cardWVar = parseFloat(csRoot.getPropertyValue('--card-w')) || 0;
+    const cardMinVar = parseFloat(csRoot.getPropertyValue('--card-min')) || 200;
+    const basis = cardWVar > 0 ? cardWVar : cardMinVar;
+    const cols0 = Math.max(1, Math.floor((width + g0) / (basis + g0)));
+    const cardW0 = cardWVar > 0 ? cardWVar : (width - (cols0 - 1) * g0) / cols0;
+    // 余量居中(T 模型)或铺满(1fr), 两种情况都是均分到两侧
+    const slack0 = Math.max(0, width - (cols0 * cardW0 + (cols0 - 1) * g0));
+    return { cardW: cardW0, cardH: cardW0, rowPitch: cardW0 + g0,
+      gap: g0, cols: cols0, width, offsetX: slack0 / 2 };
   }
   const cs = getComputedStyle(cards[0]);
   const first = cards[0].getBoundingClientRect();
   const gap = parseFloat(getComputedStyle(probe).columnGap) || 0;
   const rowGap = parseFloat(getComputedStyle(probe).rowGap) || gap;
+  /* 2026-12-11(T 模型): 首张卡离探针内容区左缘的距离 = 居中留白.
+     为什么量而不算: 余量怎么分由 CSS 的 justify-content 决定, 两边各算一份迟早对不上
+     (11-11 撤 --grid-max 时就踩过"探针与真卡片列宽不一致 -> 方卡错位").
+     直接读渲染结果, CSS 改 justify-content 时这里自动跟着走.
+     1fr 模式(手机段)下这个值恒为 0, 所以同一套代码兼容两种模型. */
+  const probeRect = probe.getBoundingClientRect();
+  const probePL = parseFloat(getComputedStyle(probe).paddingLeft) || 0;
+  const offsetX = Math.max(0, first.left - probeRect.left - probePL);
   // 第一行有几张:top 与首张相同的都算
   const firstRow = cards.filter((c) => Math.abs(c.getBoundingClientRect().top - first.top) < 2);
   const cols = Math.max(1, firstRow.length);
@@ -1472,7 +1494,7 @@ function measureCardGrid(container, keepPosition) {
   const rowPitch = secondTop ? (secondTop - first.top) : (first.height + rowGap);
   probe.remove();
   if (keepPosition) mainEl.scrollTop = keepPosition;
-  return { cardW: first.width, cardH: first.height, rowPitch, gap, cols, width };
+  return { cardW: first.width, cardH: first.height, rowPitch, gap, cols, width, offsetX };
 }
 
 /** 手机端"整卡正方形"用的列宽:**在量测探针里量出来的**(见 measureCardGrid) --
@@ -1513,7 +1535,7 @@ function gridCardNode(list, i, top, left, w) {
 function paintGridWindow(list, force) {
   const cardsHost = document.getElementById('vgridcards');
   if (!cardsHost || !vgMetrics) return false;
-  const { cardW, rowPitch, gap, cols } = vgMetrics;
+  const { cardW, rowPitch, gap, cols, offsetX } = vgMetrics;
   const total = list.length;
   const rows = Math.ceil(total / cols);
   const buffer = rowPitch;                             // 视口外各留一行缓冲
@@ -1528,7 +1550,7 @@ function paintGridWindow(list, force) {
     for (let c = 0; c < cols; c++) {
       const i = r * cols + c;
       if (i >= total) break;
-      slice.push(gridCardOuterHtml(list, i, top, Math.round(c * (cardW + gap)), cardW));
+      slice.push(gridCardOuterHtml(list, i, top, Math.round(offsetX + c * (cardW + gap)), cardW));
     }
   }
   cardsHost.innerHTML = slice.join('');
@@ -1549,7 +1571,7 @@ function paintGridWindow(list, force) {
 function paintGridReuse(list, m) {
   const cardsHost = document.getElementById('vgridcards');
   if (!cardsHost) return;
-  const { cardW, rowPitch, gap, cols } = m;
+  const { cardW, rowPitch, gap, cols, offsetX } = m;
   const total = list.length;
   const rows = Math.ceil(total / cols);
   const buffer = rowPitch;
@@ -1566,7 +1588,7 @@ function paintGridReuse(list, m) {
       const i = r * cols + c;
       if (i >= total) break;
       still.add(i);
-      const left = Math.round(c * (cardW + gap));
+      const left = Math.round((offsetX || 0) + c * (cardW + gap));
       const el = have.get(i);
       if (el) {
         el.style.top = top + 'px';
@@ -12860,7 +12882,7 @@ async function spBrowseAct(act, btn) {
    手机: **当前没有多选入口** -- 这是 2026-10-31 回退"无模式勾选圈"之后的中间态, 不是遗漏.
          现在手机上轻点卡片 = 进入(唯一的行为), 上下滑 = 滚动, 多选暂时做不了.
          下一版是**方案 C: 长按起手 + 滑动连选(仿 Google Photos)**, 实现方案与改动范围写在
-         docs/手机端多选-方案C-长按滑动连选.md -- 那份文档是自包含的, 照着做即可.
+         该设计文档已随 docs/ 于 2026-11 归档丢失; 现行实现即本段代码, 结论见 test/定案-多选返回键退多选-2026-11-10.md.
          落地时会带回一条底部吸附操作栏(和 C 方案一起设计), 那才是手机上批量的出口.
 
    为什么退回勾选圈(A 方案): 每格一颗常驻圆钮确实解决了"入口看得见", 但它是**常驻控件** --
@@ -13456,7 +13478,7 @@ function spCellTapPointer(path, e) {
 }
 
 /* ================================================================ 手机端触摸手势(方案 C, 2026-10-31)
-   长按起手 + 滑动连选. 设计文档: docs/手机端多选-方案C-长按滑动连选.md.
+   长按起手 + 滑动连选. 设计文档已随 docs/ 于 2026-11 归档丢失; 结论见 test/定案-多选返回键退多选-2026-11-10.md 与 test/定案-折叠驻留-2026-11-12.md.
 
    这一段的四条硬规矩(改之前先读, 全是踩过的):
      1 **一根手指的一次生命周期只有一种语义.** 长按成功后, 同一次触摸的后续 move 一律
@@ -13917,7 +13939,7 @@ function spAddCountPaint() {
 function spAddHintText() { return ''; }
 
 /* ---- 引导提示条(#spAddCoach, 2026-11-03): 教"点按进入 / 长按选中" ----
-   触屏上这对手势毫无视觉线索, 符合 coach mark 的判据(docs/Coach-Mark-引导提示条-
+   触屏上这对手势毫无视觉线索, 符合 coach mark 的判据(原 Coach-Mark-引导提示条-
    制作方法.md: 摸索 10 分钟也发现不了才配提示). 显示条件四个同时成立: 浮层开着 +
    触屏(spInputTouch) + 未被永久关闭 + 有效使用不足 2 次. [知道]只关本次(下次开窗
    再现); [不再显示]经 1 档确认后永久关. 计数与分区共享: 长按手势是同一套(spLpAttach

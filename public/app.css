@@ -507,26 +507,50 @@
      ⚠ 代价: 561~880 附近的部分宽度列数比原来少(680 从 4 列变 3 列, 760 从
        1 列巨卡变 2 列), 卡片更大; <=560 与 >=900 都与改前逐像素一致.
      ⚠ 只过渡 --card-min, 不动 --grid-gap / 字号: 那是手机与桌面的既定排版差异,
-       实测把 gap 一并过渡只是多改两个变量, 换不回收益. */
-  body.grid-s{--card-min:clamp(68px,calc(30.07vw - 100.7px),200px);--grid-gap:14px;--name-fs:13px;--sub-fs:11px;--ico-fs:46px;--badge-fs:11px}
-  body.grid-m{--card-min:clamp(100px,calc(41vw - 130px),280px);--grid-gap:18px;--name-fs:14px;--sub-fs:11.5px;--ico-fs:54px;--badge-fs:11px}
+       实测把 gap 一并过渡只是多改两个变量, 换不回收益.
+
+     ===== 2026-12-11: 换成"T 模型"(卡片尺寸与窗口解耦) =====
+     背景: 用户报"拉窗口时卡片一直跳动, 看多了眩晕". 逐帧量证据视频 29 帧,
+     25 帧与 minmax(...,1fr) 的公式误差 < 1.5px, 确认根因就是 1fr:
+       列数整数阶跃 + 1fr 把余量摊给列 = 锯齿 (窗口越窄跳越狠:
+       9->8 列 +26.6px, 8->7 +30.4px, 7->6 +35.5px, 6->5 +42.6px, 5->4 +53.2px).
+     现在改成: **列宽就是 clamp 曲线本身**, 列数只决定"能塞几个", 余量留白.
+       grid-template-columns: repeat(auto-fill, var(--card-w))
+     这样列宽与列数彻底解耦 -> 零阶跃 (实测最大变化 0.5px, 就是 vw 的连续量).
+     行业对照(实测/读码): Windows 资源管理器单元 105x118 恒定, 只变列数;
+     Nextcloud 用 repeat(auto-fill, var(--row-width)) 固定宽 + space-around.
+     ⚠ 三档变量分成了两个:
+       --card-w   桌面的**列宽本身**(T 模型用, 带 clamp 以保留 561~1000 的过渡)
+       --card-min 手机段的**列宽下限**(1fr 模式仍要它当 minmax 下限)
+     手机段(<=560)按用户 2026-12-11 定案**保持 1fr 铺满**(真机 361px 上
+     T 会空 51px / 15%, 手机上留白感知明显), 所以下面 .grid 有两条规则. */
+  body.grid-s{--card-w:clamp(68px,calc(30.07vw - 100.7px),200px);--card-min:68px;--grid-gap:14px;--name-fs:13px;--sub-fs:11px;--ico-fs:46px;--badge-fs:11px}
+  body.grid-m{--card-w:clamp(100px,calc(41vw - 130px),280px);--card-min:100px;--grid-gap:18px;--name-fs:14px;--sub-fs:11.5px;--ico-fs:54px;--badge-fs:11px}
   /* 大号 400 -> 360(2026-11-09, 整卡统一 1:1 的配套): 1:1 后卡片高 = 列宽,
      400 那档会从"356 高"直接跳到 400x400, 比原来壮一圈; 360 的方卡高 360,
      几乎等于原 4:3 的 356, 视觉最平滑. 小号 200 / 中号 280 不动(1:1 后高度
      只差 +2 / +14, 本来就接近方形). */
-  body.grid-l{--card-min:clamp(146px,calc(48.75vw - 127.5px),360px);--grid-gap:22px;--name-fs:16px;--sub-fs:12.5px;--ico-fs:68px;--badge-fs:12px}
-  /* 网格铺满内容区(2026-12-10): 2026-11-11 的"超宽屏 1600 封顶"按用户要求撤掉,
-     卡片区重新铺满 #main 的内容区, 不再左右居中留白.
-     撤的是三处共用的 --grid-max 变量本身(.grid / .vgrid / .sp-fgrid), 三处必须一起撤:
-     measureCardGrid() 用 .grid 探针量列宽, 真卡片按量出来的列宽绝对定位, 只给一边留上限
-     会让探针与真卡片算出的列宽不一致, 方卡错位(11-11 加这条时就写明了, 撤的时候一样成立).
-     "别无限撑大卡片"的诉求现在由 --card-min 的 clamp 上限(200/280/360)承担:
-     列宽封顶, 多出来的宽度换成**更多列**, 而不是更宽的卡片.
-     真要再给内容区封顶, 别再往这三个选择器上各写一份 -- 封 main 一处即可,
-     mainContentWidth() 从 mainEl.clientWidth 现算, 会自然跟着收窄.
-     备份: test/备份-appcss-2026-12-10-撤网格封顶前.css */
+  body.grid-l{--card-w:clamp(146px,calc(48.75vw - 127.5px),360px);--card-min:146px;--grid-gap:22px;--name-fs:16px;--sub-fs:12.5px;--ico-fs:68px;--badge-fs:12px}
+  /* 网格宽度策略沿革(留作记录, 现状已不是"铺满"):
+     2026-11-11 曾给 .grid/.vgrid/.sp-fgrid 共用一个 --grid-max=1600 封顶;
+     2026-12-10 按用户要求撤掉, 改成铺满内容区;
+     2026-12-11 换成 T 模型后, **铺满改由"留白居中"承担**: 列宽是常量,
+     余量不再摊给列, 而是均分到两侧(justify-content:center + JS 的 offsetX).
+     所以现在既不是"封顶"也不是"铺满", 而是"卡片定宽 + 两侧对称留白".
+     真要再给内容区封顶, 封 main 一处即可 -- mainContentWidth() 从
+     mainEl.clientWidth 现算, 会自然跟着收窄.
+     备份: test/备份-appcss-2026-12-10-撤网格封顶前.css
+           test/备份-appcss-2026-12-11-改T模型前.css */
   .grid{display:grid;gap:var(--grid-gap,14px);
-    grid-template-columns:repeat(auto-fill,minmax(var(--card-min,200px),1fr));align-content:start}
+    grid-template-columns:repeat(auto-fill,var(--card-w,200px));
+    justify-content:center;align-content:start}
+  /* 手机段(<=560px): 保持 1fr 铺满, 列宽下限仍用 --card-min.
+     ⚠ justify-content 必须显式还原成 normal: 1fr 已经吃满容器, center 虽无效果,
+     但留着会让"这条媒体查询到底改了什么"变得难读. */
+  @media (max-width:560px){
+    .grid{grid-template-columns:repeat(auto-fill,minmax(var(--card-min,68px),1fr));
+      justify-content:normal}
+  }
   /* 整卡 1:1 用的高度.默认给一个**永远不会生效**的值(none):`height:none` 是无效声明
      会被丢掉,于是 JS 还没写出 --card-square 之前,卡片高度退回"4:3 缩略图 + 文字区"的
      自然高(不会塌成 0).量出列宽之后 measureCardGrid() 存进 squareColW,
@@ -2573,9 +2597,16 @@
   /* 2026-12-10: 主页那份 1600 宽度上限已撤, 这里跟着一起撤 -- 三处共用同一个变量,
      只撤主页会让"共享文件夹铺满, 主页留白"两种观感并存. 这里是普通 CSS grid,
      卡片 aspect-ratio:1 会自己跟着列宽走, 不需要 JS 配合.
-     添加浮层 / 目录选择器本来就窄于上限, 撤不撤都与它们无关. */
+     添加浮层 / 目录选择器本来就窄于上限, 撤不撤都与它们无关.
+
+     2026-12-11(T 模型, 与主页同步): 去掉 minmax 的 1fr, 列宽就是 --sp-c 常量,
+     余量留白居中. 这里比主页**更该改**: --sp-c 是纯 px 常量(没有 clamp 缓冲),
+     1fr 模式下容器一窄列数掉到 1 列, 一张卡就吃满整个容器 --
+     实测容器 620 时 s 档最大跳变 139px, m 档 165px, l 档 203px, 比主页更狠.
+     现在列宽恒定, 只变列数. */
   .sp-fgrid{display:grid;gap:var(--sp-g,14px);
-    grid-template-columns:repeat(auto-fill,minmax(var(--sp-c,190px),1fr));align-content:start}
+    grid-template-columns:repeat(auto-fill,var(--sp-c,190px));
+    justify-content:center;align-content:start}
   .sp-fcell{display:flex;flex-direction:column;gap:7px;min-width:0}
   /* ⚠ .sp-fcard 2026-11-09 起是 **1:1 方卡**(用户定案:整个项目的"网格"卡片统一 1:1).
      这里和主页网格机制不同, 刻意不复用 --card-square: 主页是窗口化绝对定位, 卡片不在网格里,
@@ -4175,7 +4206,10 @@
        id 选择器必须显式压过上面那条全局 2 列档. 卡内元素收一档.
        列表行: 全局手机档把 .sp-frow 拆成"名称 + 34px 操作列", 选择器行没有
        ⋮ 操作列, 右列是"当前生效/大小"注记, 要写回两列布局. */
-    #spPick .sp-fgrid{grid-template-columns:repeat(auto-fill,minmax(92px,1fr));gap:8px}
+    /* 2026-12-11(T 模型): 92px 改成固定列宽 + 居中留白, 与全站网格一致.
+       92px 是按 361 宽落 3 列(约 105px/卡)定的, 固定后仍是 3 列, 只是不再被 1fr 撑到 105. */
+    #spPick .sp-fgrid{grid-template-columns:repeat(auto-fill,92px);gap:8px;
+      justify-content:center}
     #spPick .sp-fcard{border-radius:8px}
     #spPick .sp-fthumb .ico{font-size:26px}
     #spPick .sp-fmeta{padding:6px 7px 7px}

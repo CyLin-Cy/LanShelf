@@ -165,10 +165,15 @@ try {
   })()`);
 
   console.log('== 1. 首页网格: 拖窄之后卡片宽度跟不跟 ==');
+  /* 2026-12-11(T 模型) 改判据: 卡宽在桌面段(>=1000px)**本来就该恒定**,
+     所以"初始宽度量到了"不能再要求 w > 200 -- 1280 视口下量出来正好是 200.
+     改成"量到了并且是个正数", 宽度是否合理由下面第 2 节的自洽判据管. */
   const g0 = JSON.parse(await geo());
-  ok(!!g0 && g0.w > 200, '初始宽度量到了', g0 && g0.w);
+  ok(!!g0 && g0.w > 50, '初始宽度量到了', g0 && g0.w);
   // 打标记: 节点被重建过这个标记就没了
   await EV(`(function(){var c=document.querySelector('#vgrid .card[data-i="0"]'); if(c) c.dataset.probe='keep'; return !!c;})()`);
+  /* 从 1280 拖到 900 会跨出桌面段(>=1000)进入中间段, 卡宽必然变(200 -> 169.9),
+     所以这条判据仍然成立; 只是"变化"的来源从"1fr 摊余量"变成"clamp 曲线本身". */
   await setWH(900, 900);
   await sleep(110);                       // 两三帧: rAF 那条路径应该已经跑过, 150ms 的合流还没到
   const g1 = JSON.parse(await geo());
@@ -193,23 +198,35 @@ try {
     var w=parseFloat(cards[0].style.width);
     var gap=leftArr.length>1 ? (leftArr[1]-leftArr[0]-w) : 0;
     var pitch=topArr.length>1 ? (topArr[1]-topArr[0]) : 0;
+    /* 2026-12-11(T 模型): 列宽不再吃满容器, 余量居中留白, 所以第一列的 left 不再等于 0.
+       判据从"left 是 (w+gap) 的整数倍"改成"left 减去首列偏移后是 (w+gap) 的整数倍".
+       首列偏移取最小的那个 left, 它同时也是 measureCardGrid 量出来的 offsetX. */
+    var origin = leftArr.length ? leftArr[0] : 0;
     var badLeft=0, badTop=0, dup={}, dupN=0;
     cards.forEach(function(c){
       var i=Number(c.dataset.i), l=parseFloat(c.style.left), t=parseFloat(c.style.top);
-      var col=Math.round(l/(w+gap)); if(Math.abs(l-col*(w+gap))>1) badLeft++;
+      var col=Math.round((l-origin)/(w+gap)); if(Math.abs((l-origin)-col*(w+gap))>1) badLeft++;
       if(pitch>0){ var row=Math.floor(i/leftArr.length); if(Math.abs(t-row*pitch)>1) badTop++; }
       var k=t+'|'+l; if(dup[k]) dupN++; dup[k]=1;
     });
     var spacer=document.querySelector('#vgrid .vgrid-spacer');
     var maxBottom=0; cards.forEach(function(c){ maxBottom=Math.max(maxBottom, parseFloat(c.style.top)+c.getBoundingClientRect().height); });
+    /* 居中留白: 右缘余量应与左缘相等(±2px), 这是"居中"而不是"贴左"的判据 */
+    var hostW = document.getElementById('vgrid').getBoundingClientRect().width;
+    var rightEdge = origin + leftArr.length*w + (leftArr.length-1)*gap;
+    var slackL = origin, slackR = hostW - rightEdge;
     return JSON.stringify({n:cards.length, cols:leftArr.length, w:w, gap:gap, pitch:pitch,
-      badLeft:badLeft, badTop:badTop, dupN:dupN,
+      badLeft:badLeft, badTop:badTop, dupN:dupN, origin:origin,
+      slackL:Math.round(slackL*10)/10, slackR:Math.round(slackR*10)/10,
       spacerH:spacer?parseFloat(spacer.style.height):0, maxBottom:Math.round(maxBottom)});
   })()`));
   ok(layout.n > 0 && layout.badLeft === 0, '每张卡的 left 与列宽/间距对得上',
-    layout.badLeft + ' 张不对 (列宽 ' + layout.w + ', 间距 ' + layout.gap + ')');
+    layout.badLeft + ' 张不对 (列宽 ' + layout.w + ', 间距 ' + layout.gap + ', 首列偏移 ' + layout.origin + ')');
   ok(layout.badTop === 0, '每张卡的 top 与行距对得上', layout.badTop + ' 张不对 (行距 ' + layout.pitch + ')');
   ok(layout.dupN === 0, '没有两张卡叠在同一格', layout.dupN);
+  /* 居中留白: 两侧余量相等. 900 视口下卡宽 169.9 是"中间段", 留白应当存在且对称. */
+  ok(Math.abs(layout.slackL - layout.slackR) <= 2, '余量居中(左右留白相等)',
+    '左 ' + layout.slackL + ' / 右 ' + layout.slackR);
   ok(layout.spacerH >= layout.maxBottom - 1, 'spacer 撑得够(最后一排没被截)',
     layout.spacerH + ' / ' + layout.maxBottom);
 
