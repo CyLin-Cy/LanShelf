@@ -150,6 +150,35 @@ try {
   const r4 = await get('/index.html?x=1');   // 换 query, 避免复用连接缓存
   ok(r4.headers['cache-control'] === 'no-cache', 'index.html?x=1 同样 no-cache');
 
+  /* ---------- /settings 的 ETag 必须含 app.css 指纹(2026-12-10 修) ----------
+     背景(踩过的坑): T7 把样式表从 index.html 抽到 public/app.css, serveSettings 改成
+     读 app.css 内联进 <style>. 但 ETag 还是只由 index.html 的 size+mtime 算出来 --
+     于是**只改 app.css 时设置页永远不刷新**: index.html 没动 -> ETag 不变 ->
+     浏览器带 If-None-Match 来 -> 304 -> 继续用含旧内联 CSS 的整页缓存.
+     症状极具误导性: 源码里 CSS 已经改干净了, /app.css 单独访问也是新的,
+     但设置页布局纹丝不动, 看起来像"CSS 没删干净".
+     2026-12-10 的"共享文件夹两侧留白"就是这么被误报的(用户截图里 9 列 = 旧封顶 1600
+     的布局, 而源码早已铺满 13 列). 所以这条断言钉的是"CSS 变了, 设置页 ETag 必须变". */
+  console.log('/settings 的 ETag 必须跟随 app.css');
+  const st1 = await get('/settings');
+  ok(st1.status === 200, '/settings HTTP 200', '实测 ' + st1.status);
+  ok(!!st1.headers.etag, '/settings 带 ETag', '实测 ' + JSON.stringify(st1.headers.etag));
+  const st2 = await get('/settings', { 'If-None-Match': st1.headers.etag });
+  ok(st2.status === 304, '/settings 协商命中回 304', '实测 ' + st2.status);
+  /* 只动 app.css 的 mtime(内容一字不改), ETag 必须跟着变 -- 这是"含 css 指纹"的判据.
+     ⚠ 用 mtime 而不是改内容: 改内容会污染工作区, 而 ETag 的输入本来就含 mtime. */
+  const cssAbs = path.join(ROOT, 'public', 'app.css');
+  const cssBefore = fs.statSync(cssAbs);
+  fs.utimesSync(cssAbs, cssBefore.atime, new Date(cssBefore.mtimeMs + 2000));
+  const st3 = await get('/settings');
+  ok(st3.headers.etag !== st1.headers.etag,
+    '只改 app.css 时 /settings 的 ETag 跟着变(否则浏览器永远吃旧内联 CSS)',
+    st1.headers.etag + ' -> ' + st3.headers.etag);
+  const st4 = await get('/settings', { 'If-None-Match': st1.headers.etag });
+  ok(st4.status === 200, '拿旧 ETag 来必须回 200(强制重新下发), 不许 304', '实测 ' + st4.status);
+  /* 还原 mtime, 别把工作区的时间戳留在改过的状态 */
+  fs.utimesSync(cssAbs, cssBefore.atime, cssBefore.mtime);
+
   console.log('缓存数字口径(/api/thumbcache)');
   const jget = (p) => new Promise((resolve, reject) => {
     http.get({ host: '127.0.0.1', port: PORT, path: p }, (res) => {

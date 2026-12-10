@@ -330,10 +330,12 @@ try {
 
   /* ---------- 网格铺满 / 720 断点 ----------
      2026-11-11 收的护栏原先钉"2560 宽网格容器封顶 1600px"; 2026-12-10 该上限按用户要求
-     撤掉(三处共用的 --grid-max), 判据跟着翻面: 容器必须**铺满**内容区, 而"卡片别无限
-     撑大"改由 --card-min 的 clamp 上限承担(大号档 360). 两条一起看才咬得住:
-     只钉铺满的话, 有人把 --card-min 上限一调大, 卡片变宽也照样绿.
-     measureCardGrid(null) 自己造 25 张假卡, 不依赖这台临时实例里有没有真实文件. */
+     撤掉(三处共用的 --grid-max), 判据跟着翻面: 容器必须**铺满**内容区, 而"卡片别被视口
+     拉成巨卡"改由 --card-min 的 clamp 上限承担(大号档 360).
+     ⚠ 卡片实际列宽会略大于 --card-min: 它是 minmax 的**下限**, 1fr 再把取整余量摊给每列,
+     所以 2560 下 360 档量出来约 401((2517 - 5x22) / 6). 这里钉的是"别离谱", 不是"等于 360".
+     ⚠ 临时实例可能一个文件都没有 -> 主页没有 #vgrid 真节点, 所以 .vgrid 用探针量,
+     不去 getElementById (第一版就是这么假红的). */
   console.log('\n[网格 铺满 / 720 断点]');
   await cmd('Page.navigate', { url: BASE });
   await sleep(2200);
@@ -347,10 +349,13 @@ try {
       p.style.cssText='position:absolute;left:-99999px;top:0;width:'+mainContentWidth()+'px;visibility:hidden';
       document.body.appendChild(p);
       var pw=Math.round(p.getBoundingClientRect().width);p.remove();
-      var vg=document.getElementById('vgrid');
+      var v=document.createElement('div');v.className='vgrid';
+      v.style.cssText='position:absolute;left:-99999px;top:0;width:'+mainContentWidth()+'px;visibility:hidden';
+      document.body.appendChild(v);
+      var vmax=getComputedStyle(v).maxWidth;
+      var vw=Math.round(v.getBoundingClientRect().width);v.remove();
       return JSON.stringify({win:innerWidth,probeW:pw,mainW:Math.round(mainContentWidth()),
-        vgMaxW:vg?getComputedStyle(vg).maxWidth:null,
-        vgW:vg?Math.round(vg.getBoundingClientRect().width):null,
+        vgMaxW:vmax,vgW:vw,
         cols:m.cols,cardW:Math.round(m.cardW*10)/10,cardH:Math.round(m.cardH*10)/10});})()`));
   };
   const g2560 = await gm(2560);
@@ -358,11 +363,11 @@ try {
      留 2px 余量 -- clientWidth 与 getBoundingClientRect 的取整口径差 1 是常态. */
   ok(g2560.probeW > 1600 && near(g2560.probeW, g2560.mainW, 2),
     '2560 宽: 网格容器铺满内容区(不再封顶 1600px)', JSON.stringify(g2560));
-  ok(g2560.vgMaxW === 'none' && near(g2560.vgW, g2560.probeW, 2),
-    '2560 宽: 窗口化宿主 .vgrid 也铺满(与探针同宽, 无 max-width)',
+  ok(g2560.vgMaxW === 'none' && g2560.vgW === g2560.probeW,
+    '2560 宽: 窗口化宿主 .vgrid 也铺满(与 .grid 同宽, 没有 max-width)',
     g2560.vgMaxW + ' / ' + g2560.vgW + ' vs ' + g2560.probeW);
-  ok(g2560.cardW <= 361,
-    '2560 宽: 卡片仍被 --card-min 上限(大号 360)压住, 富余宽度转成更多列',
+  ok(g2560.cardW < 360 * 1.25,
+    '2560 宽: 卡片列宽仍贴着 --card-min 档位(360 档的取整余量内, 没被视口拉成巨卡)',
     g2560.cardW + ' / cols=' + g2560.cols);
   ok(Math.abs(g2560.cardW - g2560.cardH) < 1.5,
     '2560 宽: 探针量出的整卡仍是 1:1(铺满没让探针与真卡片错位)',

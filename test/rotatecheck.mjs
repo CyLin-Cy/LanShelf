@@ -1,5 +1,6 @@
 /* 真实转屏专项 (2026-11-11 建).
-   目的: 验证 2026-11-11 那次"网格容器 1600 封顶 + 720 断点 clamp"在**真 OS 旋转**下
+   目的: 验证 2026-11-11 那轮"720 断点跨断点一体化 clamp"(2026-12-10 起网格已铺满,
+         1600 封顶撤掉)在**真 OS 旋转**下
          (而不是 CDP Emulation.setDeviceMetricsOverride 假改视口) 是否站得住:
            361(竖, <=720) -> 747(横, >720) -> 361(竖)
          每阶段读 innerWidth / clientWidth / 100vw / --card-min / --card-square /
@@ -139,6 +140,8 @@ const RECORDER = `(function(){
       narrow720:matchMedia('(max-width:720px)').matches,
       bodyClass:document.body.className,
       cardMin:body.getPropertyValue('--card-min').trim(),
+      /* 2026-12-10 起 --grid-max 已随"网格铺满"撤掉, 这里恒为空串: 字段留着是为了
+         与旧日志对拍时列宽一致, 不是断言. 真要看铺满与否去 widecheck 的那一段. */
       gridMax:root.getPropertyValue('--grid-max').trim(),
       cardSquareHost:vg?getComputedStyle(vg).getPropertyValue('--card-square').trim():null,
       cardSquareRoot:root.getPropertyValue('--card-square').trim(),

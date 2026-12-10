@@ -12336,9 +12336,10 @@ function serveSettings(req, res) {
      多一次 /app.css 请求等于多一次首屏阻塞), 所以这里必须内联, 不能改成 <link>.
      !!! 读不到 app.css 就走下面那条 500: 设置页没有样式等于不可用, 不能静默降级. */
   let styleCss = '';
+  let cssRec = null;
   try {
-    const css = readStaticCached(path.join(PUBLIC_DIR, 'app.css'));
-    if (css && css.buf) styleCss = '<style>\n' + css.buf.toString('utf8') + '\n</style>';
+    cssRec = readStaticCached(path.join(PUBLIC_DIR, 'app.css'));
+    if (cssRec && cssRec.buf) styleCss = '<style>\n' + cssRec.buf.toString('utf8') + '\n</style>';
   } catch (_) { styleCss = ''; }
   // 从 SP:SETDOM 标记注释**之后**开始切(2026-11-03 用户报"设置页 [🔳 查看] 失效"的修法):
   // 标记契约是"标记到结束标记之间的内容原样搬走", 不能从 <div id="setPage" 切 --
@@ -12378,7 +12379,16 @@ function serveSettings(req, res) {
       '$1' + (t.light ? '#f4f6fa' : '#0e1116') + '$2');
   }
   const buf = Buffer.from(body, 'utf8');
-  const etag = rec.etag.replace(/"$/, '-set-' + t.pref + '-'
+  /* ETag 必须同时含 app.css 的指纹(2026-12-10 修: T7 把样式表抽出去之后漏了这一步).
+     ⚠ 症状: 只改 app.css 时设置页**永远不刷新** -- 旧 ETag 只由 index.html 的
+       size+mtime 算出, index.html 没动 -> ETag 不变 -> 浏览器带 If-None-Match 来
+       -> 服务端 304 -> 浏览器继续用**含旧内联 CSS 的整页缓存**. 表现是改了 CSS
+       但设置页布局纹丝不动, 而 /app.css 单独访问却是新的 (那条路径的 ETag 正确),
+       于是很容易误判成"CSS 没改干净". 2026-12-10 的"共享文件夹两侧留白"就是这么
+       被误报的: 源码里 --grid-max 已删干净, 用户看到的却是旧 CSS 的 9 列布局.
+     cssRec 为空(读不到 app.css)时退回原口径, 不额外制造一个会变的 ETag. */
+  const cssTag = cssRec ? '-' + cssRec.etag.replace(/^"|"$/g, '') : '';
+  const etag = rec.etag.replace(/"$/, cssTag + '-set-' + t.pref + '-'
     + (t.light === null ? 'x' : (t.light ? 'l' : 'd')) + '"');
   if (String(req.headers['if-none-match'] || '').split(',').some((v) => v.trim() === etag)) {
     res.writeHead(304, { 'ETag': etag, 'Cache-Control': 'no-cache' });
