@@ -883,8 +883,13 @@
        **需要宽度**的内容(PGS/VobSub 的整段解释,剪不掉的超长文件名)仍然被 max-width 截在 260. */
   .ov-submenu{width:max-content;max-width:min(260px,calc(100vw - 24px));
     overflow-y:auto;overscroll-behavior:contain;-webkit-overflow-scrolling:touch;
-    touch-action:pan-y;              /* 明确只吃竖向滚: 别让浏览器先猜你是不是要横滑翻页 */
-    scrollbar-width:thin;scrollbar-color:var(--scroll) transparent}
+    touch-action:pan-y}              /* 明确只吃竖向滚: 别让浏览器先猜你是不是要横滑翻页 */
+  /* ⚠ 这里**不许**再写 scrollbar-width / scrollbar-color(2026-12-11 实测后删掉).
+     标准属性一旦出现, 下面的 ::-webkit-scrollbar{width:8px} 会被**整个忽略**,
+     实际走浏览器默认的 thin = 10px. 实测三组(同机 Chrome 158):
+       标准两件 + webkit 8px -> 10px | 只留 webkit 8px -> 8px | 只留 scrollbar-color + webkit -> 15px
+     也就是说以前注释里写的"8px 宽"是假的, 一直是 10px. 现在删掉标准两件, 8px 才真生效.
+     全项目统一走 webkit 这一套(见上面 :root 附近的全局 ::-webkit-scrollbar), 不混用. */
   /* ★ 子项**不许被压扁**(2026-10-18 真机截图暴露的): .vmenu 是 flex 列, 子项默认 flex-shrink:1 --
      一旦有 max-height, 它们会先把自己缩到文字高度(手机 38 -> ~25, 桌面 32 -> 28), 于是
      "没有滚动条, 只是每行挤在一起"看起来像没生效. flex:0 0 auto = 高度锁死, 撑不下就交给面板滚.
@@ -1249,8 +1254,11 @@
        少覆盖一条就会看到"三颗灰胶囊"或"点一下整行抖".
      ⚠ 渐隐层必须放在滚动容器**外面**(放里面它会跟着一起滚), 并且 pointer-events:none(否则吃掉点击). */
   #vChoose .vc-audio-wrap{position:relative;margin-top:7px}
-  #vChoose .vc-audio{max-height:32vh;overflow:auto;overscroll-behavior:contain;touch-action:pan-y;
-    scrollbar-width:thin;scrollbar-color:rgba(255,255,255,.34) transparent}
+  #vChoose .vc-audio{max-height:32vh;overflow:auto;overscroll-behavior:contain;touch-action:pan-y}
+  /* ⚠ 这里**不许**再写 scrollbar-width / scrollbar-color(2026-12-11 实测后删掉).
+     理由同 .ov-submenu 上面那段: 标准属性一出现, 下面 ::-webkit-scrollbar{width:3px}
+     就被整个忽略, 实际走浏览器默认 thin = 10px. 实测: 现状 10px / 删掉标准两件后 3px.
+     差 7px 在 3px 这种"极细条"上非常明显, 所以这条以前根本没落地. */
   #vChoose .vc-audio::-webkit-scrollbar{width:3px}
   #vChoose .vc-audio::-webkit-scrollbar-thumb{background:rgba(255,255,255,.34);border-radius:2px}
   #vChoose .vc-audio-fade{display:none;position:absolute;left:0;right:4px;bottom:0;height:34px;
@@ -1496,12 +1504,14 @@
        overscroll-behavior:contain 防的是"滑到菜单底继续滑"把后面的页面一起带走. */
     #moreMenu{
       max-height:calc(100dvh - 16px - env(safe-area-inset-bottom,0px));
-      overflow-y:auto;overscroll-behavior:contain;-webkit-overflow-scrolling:touch;
-      scrollbar-width:thin;scrollbar-color:var(--scroll) transparent}
+      overflow-y:auto;overscroll-behavior:contain;-webkit-overflow-scrolling:touch}
     /* 菜单自己的滚动条:8px 宽(全局那条是 11px,菜单里细一点才不挤掉文字),
        滑块用全局那个 --scroll 色,轨道透明,滑块两侧留 2px 内边距免得贴住菜单圆角.
        ⚠ 安卓上的滚动条是覆盖式(只在滑动时露一下),所以除了这根条,
-       下面还给上下沿各留一手渐隐(#moreMenu.ov-t / .ov-b). */
+       下面还给上下沿各留一手渐隐(#moreMenu.ov-t / .ov-b).
+       ⚠ **不许**再加 scrollbar-width / scrollbar-color: 标准属性会让下面这条
+       ::-webkit-scrollbar{width:8px} 整个失效, 退回浏览器默认的 thin=10px.
+       实测依据与完整三组对照见 .ov-submenu 上面那段注释(2026-12-11). */
     #moreMenu::-webkit-scrollbar{width:8px}
     #moreMenu::-webkit-scrollbar-track{background:transparent}
     #moreMenu::-webkit-scrollbar-thumb{background:var(--scroll);border-radius:8px;border:2px solid var(--bg2)}
@@ -1560,6 +1570,20 @@
        藏掉之后 gutters 也是 0(实测仍是 4/3/2 列,不横滚,不白空). */
     main{scrollbar-width:none}
     main::-webkit-scrollbar{width:0;height:0}
+    /* 设置页的滚动容器是 .sp-main(**不是** <main>), 上面那两条选择器匹配不到它,
+       所以这里必须单独写一条(2026-12-11 用户报"高级设置页还有滚动条").
+       实测漏掉的后果(400x820 移动视口访问 /settings):
+         .sp-main 占位 11px, scrollbarWidth="auto", 内容 770px / 视口 770px
+         -- 完全不需要滚动, 右侧仍少 11px, 就是"幽灵槽位"换了个容器.
+       还连带一个交互问题: 那 11px 的滚动条太窄, 手指按住拖动时稍微一偏就出
+       轨道矩形, 拖动立刻中断(真机视频逐帧取证, 见 test/ 下滚动条取证文档).
+       藏掉之后两个问题一起消失 -- 没有滚动条可拖, 只剩内容区原生滑动.
+       ⚠ 设置页**全屏日志/审计**(#spLogText / #spAuditText)不在此列, 它们要保留
+         滚动条(用户 2026-12-11 定: 需要知道日志还有多少). 那两个容器是 .sp-log,
+         不是 .sp-main, 本条不影响它们.
+       ⚠ #setPage.logbig / .auditbig 那两条 scrollbar-gutter:auto 也保留不动. */
+    .sp-main{scrollbar-width:none}
+    .sp-main::-webkit-scrollbar{width:0;height:0}
     body.grid-s{--grid-gap:6px;--name-fs:10.5px;--sub-fs:9px;--ico-fs:24px;--badge-fs:9px}
     body.grid-m{--grid-gap:7px;--name-fs:11.5px;--sub-fs:9.5px;--ico-fs:28px;--badge-fs:9.5px}
     body.grid-l{--grid-gap:8px;--name-fs:12.5px;--sub-fs:10px;--ico-fs:34px;--badge-fs:10px}
@@ -2821,7 +2845,8 @@
     font:inherit;font-size:14px;line-height:1;cursor:pointer}
   .sp-ovrow:hover .undo{color:#c0392b}
   html[data-theme="dark"] .sp-ovrow:hover .undo{color:#ff8a8a}
-  /* 隐藏名单没有上限(可能十几条): 弹窗不许铺到屏幕外, 超了就自己滚 */
+  /* 隐藏名单没有上限(可能十几条): 弹窗不许铺到屏幕外, 超了就自己滚.
+     2026-12-11: 手机段藏掉滚动条(用户要求"六项滚动条都隐藏"), 见文件末尾那条汇总规则 */
   .sp-menu[data-ov]{max-height:70vh;max-width:calc(100vw - 28px);overflow:auto}
   /* 快捷签做成按钮: 网格不摊明细, 点它弹出这一格的设置清单(2026-10-23 定案,
      原来是切到列表视图). 清单里每行一个 ↺ 直接回默认, 底下不加任何出口 --
@@ -4455,5 +4480,48 @@
     .card:hover:not(:active){transform:none;border-color:var(--line);box-shadow:none}
     /* 头部那颗 ☰ / 🔍 在菜单展开时是"按下"的样子(.btn[aria-expanded=true]),
        它不是 hover, 这里不能把它一起还原. 见上面 .row1 .btn[aria-expanded="true"] */
+  }
+
+  /* ===== 手机段: 把所有"非内容主体"的滚动条一并藏掉 (2026-12-11 用户定案) =====
+     背景: 用户报"移动端滚动条并非全面隐藏干净". 首页 main 与设置页 .sp-main
+     各有一条独立的隐藏规则(见各自定义处), 但项目里还有 6 个局部滚动容器漏着.
+     用户定案: **这六项全部隐藏**.
+
+     为什么可以无脑藏 -- 判据是"藏掉之后还能不能滚", 而不是"有没有提示":
+       `scrollbar-width:none` / `::-webkit-scrollbar{width:0}` 都只影响**画不画**,
+       不影响能不能滚. 手指滑动 / 滚轮 / scrollTop 赋值 / 键盘 PageUp 全都照常
+       (同 main 那条注释里的实测结论).
+
+     ⚠ 这六处**都没有** mask 渐隐兜底(实测 grep 确认: sp-menu / sp-adlg /
+       cov-scroll / sp-dlg / sp-ubox / sp-nav 均无 ov-t / ov-b / mask-image).
+       也就是说藏掉之后, "下面还有内容"这件事只能靠用户自己滑一下才知道.
+       用户已知此代价并要求隐藏, 此处记录在案.
+
+     ⚠ **不在此列**(刻意保留滚动条, 别顺手加进来):
+       - #spLogText / #spAuditText (全屏日志/审计): 用户要求保留, 要看到还有多少
+       - #moreMenu (手机 ☰ 菜单) / .ov-submenu (灯箱字幕菜单): 浮层被裁, 藏了就没提示,
+         且两者都有 ov-t/ov-b 渐隐兜底, 是项目里唯一"滚动条 + 渐隐"双提示的地方
+       - #vChoose .vc-audio (音轨列表): 3px 极细条, 已单独调好
+
+     放在文件最末: 位置在全部既有规则之后, 同样的特异性下后者胜出, 不会被前面覆盖. */
+  @media (max-width:720px){
+    /* 1. 设置页的隐藏名单弹窗(可能十几条) */
+    .sp-menu[data-ov]{scrollbar-width:none}
+    .sp-menu[data-ov]::-webkit-scrollbar{width:0;height:0}
+    /* 2. 添加/编辑浮层的内容区 */
+    .sp-adlg .bd{scrollbar-width:none}
+    .sp-adlg .bd::-webkit-scrollbar{width:0;height:0}
+    /* 3. 封面名单滚动区(长名单只滚行) */
+    .cov-scroll{scrollbar-width:none}
+    .cov-scroll::-webkit-scrollbar{width:0;height:0}
+    /* 4. 目录选择 / 输入框浮层的内容区 */
+    .sp-dlg .bd{scrollbar-width:none}
+    .sp-dlg .bd::-webkit-scrollbar{width:0;height:0}
+    /* 5. 用户与账号的 chips 区(40vh 封顶) */
+    .sp-ubox{scrollbar-width:none}
+    .sp-ubox::-webkit-scrollbar{width:0;height:0}
+    /* 6. 窄档把侧栏收成的那个 3 列网格浮层 */
+    .sp-nav{scrollbar-width:none}
+    .sp-nav::-webkit-scrollbar{width:0;height:0}
   }
 
