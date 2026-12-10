@@ -45,6 +45,7 @@ const THUMB_SCRIPT = path.join(BASE_DIR, 'tools', 'thumb.ps1');
  * 程序目录能不能写:装到 Program Files(默认只给 Users 读取+执行),只读共享,
  * 某些 U 盘上时,配置和缓存**一个都存不下来**.启动时实测一次(写个小文件再删).
  */
+/* ==== utilities ==== */
 function dirWritable(dir) {
   const probe = path.join(dir, `.write-test.${process.pid}`);
   try { fs.writeFileSync(probe, 'x'); fs.unlinkSync(probe); return true; }
@@ -483,6 +484,7 @@ let ffmpegShadowed = '';
 /** 环境变量给的值可能是 exe,也可能是目录,还常带引号 -- 统一成"候选 exe 路径".
  *  目录就补 ffmpeg.exe(FFMPEG=...\ffmpeg\bin 这种填法太常见了);
  *  其余原样返回,让后面的 statSync/-version 去判真假. */
+/* ==== ffmpeg 探测与编码器 ==== */
 function normFfmpegEnv(v) {
   if (!v) return '';
   let s = String(v).trim();
@@ -759,6 +761,7 @@ function normRelKey(s) {
  *    名单        -> 名单(去非字符串 / 空串 / 大小写不敏感的重复项)
  *  不是数组属于"配置被写坏了":按最保守的 [](仅本机可见)处理,并记一条日志 --
  *  默默吞掉非法值的话,用户之后根本查不出这条权限是怎么来的. */
+/* ==== 文件夹(根目录)配置 ==== */
 function normalizeUsers(raw, label) {
   if (raw === undefined || raw === null) return undefined;
   if (!Array.isArray(raw)) {
@@ -1144,6 +1147,7 @@ function realRoot(p) {
 // overrides 的 key 一律用 normRelKey() 规范化后再存再比.
 
 /** 这个用户能看见的文件夹列表(不改原数组).本机拿全量 */
+/* ==== 共享文件夹的用户权限 ==== */
 function rootsFor(user) {
   const all = getRoots();
   if (user === null) return all.slice();
@@ -1273,6 +1277,7 @@ const AUTH_TTL = 15 * 60 * 1000;   // 校验通过后的内存缓存时长
 // 本机(127.0.0.1)不在此列 -- 它永远是超级管理员, 没有 role, 也不能被降级.
 const ROLE_VIEWER = 'viewer';
 const ROLE_ADMIN = 'admin';
+/* ==== 登录与用户 ==== */
 function normRole(v) { return v === ROLE_ADMIN ? ROLE_ADMIN : ROLE_VIEWER; }
 
 let users = null;
@@ -1485,6 +1490,7 @@ function writeTokenFile() {
 /** 建缓存根目录(mkdir, 幂等). 原来的 migrateLegacyCache 兼带"把老版本留在 DATA_DIR 的
  *  .thumbcache / search.idx 搬过来", 2026-10-28 随 legacy 一并移除: 项目未发布,
  *  "老版本遗留"这个场景不存在, mkdir 是这里唯一还必要的工作. */
+/* ==== 缩略图缓存位置与自动清理 ==== */
 function ensureCacheRoot() {
   try { fs.mkdirSync(CACHE_ROOT, { recursive: true }); }
   catch (e) { log('创建缓存目录失败:', e.message); }
@@ -1672,6 +1678,7 @@ const authFails = new Map();      // ip -> { n, until }
 const AUTH_FAIL_FREE = 5;         // 前 5 次不惩罚(正常手滑)
 const AUTH_BACKOFF_MAX = 30000;
 
+/* ==== 限速 ==== */
 function authBackoffMs(ip) {
   const rec = authFails.get(ip);
   if (!rec) return 0;
@@ -1854,6 +1861,7 @@ const ADMIN_PERM_KEYS = Object.keys(ADMIN_PERM_DEFAULTS);
 /* migrate = true: 按"老配置"处理, 新项一律 false.
    migrate = false: 按用户选择处理, 新项认显式 true.
    (2026-11-16 踩过: 只写一个模式时, 迁移会把残留 browseopts:true 继承进来, admcheck 第 15 节当场抓到.) */
+/* ==== 远程管理员通道: 配置与权限 ==== */
 function normAdminPerms(src, migrate) {
   const o = (src && typeof src === 'object') ? src : {};
   /* X1 迁移: 老 admin.json 没有 cache 字段时, 取旧 look 的值给它, 而不是吃缺省 true.
@@ -2074,6 +2082,7 @@ function xorBuf(a, b) {
 
 /** 挑战和登录两边的"被签名的串". 两端必须逐字一致, 所以只在这一处定义 --
  *  以前踩过"两处各拼一遍, 中间改了一处没改另一处"的当. */
+/* ==== 远程管理员通道: 登录协议 ==== */
 function adminAuthMessage(user, cnonce, snonce, saltB64, iterations, combined) {
   return [String(user), String(cnonce), String(snonce), String(saltB64),
     String(iterations), String(combined)].join('|');
@@ -2137,6 +2146,7 @@ function clearAdminFail(req, user) {
 
 // ---------------------------------------------------------------- 审计
 
+/* ==== 审计 ==== */
 function adminAudit(rec) {
   try {
     fs.mkdirSync(LOG_DIR, { recursive: true });
@@ -2240,6 +2250,7 @@ const CONTENT_IDLE_MS = 12 * 3600 * 1000;    // 12 小时不动就失效
 const CONTENT_MAX_MS = 7 * 24 * 3600 * 1000; // 最长 7 天
 const CONTENT_COOKIE = 'fb-sid';
 
+/* ==== 会话 (内容通道) ==== */
 function contentCookie(sid, maxAgeSec) {
   const parts = [
     CONTENT_COOKIE + '=' + encodeURIComponent(sid),
@@ -2310,6 +2321,7 @@ function dropContentSession(req) {
   if (raw) contentSessions.delete(sha256Hex(raw));
 }
 
+/* ==== 远程管理员通道: 会话与失效信号 ==== */
 function adminSweep() {
   const now = Date.now();
   for (const [k, c] of adminChallenges) if (c.expires < now) adminChallenges.delete(k);
@@ -2437,6 +2449,7 @@ function adminSessionFrom(req) {
  *  把 Tailscale 这类 VPN 地址踢出白名单 -- 2026-11-13 实测 100.93.34.126 正是靠这个
  *  副作用才能登录, 而当时没有任何一处代码或测试写明"这是被依赖的".
  *  ⚠ 这里**不要**加私网过滤: CGNAT(100.64/10) / link-local 都可能是真实访问入口. */
+/* ==== 入口判据 (Host / Origin / 本机) ==== */
 function hostAllowAddresses() {
   const out = [];
   try {
@@ -3159,6 +3172,7 @@ async function handleAdminApi(req, res, p, u) {
 const THEME_MODES = ['auto', 'light', 'dark'];
 
 /** 偏好 + 系统亮暗 -> { pref, light }.认不出来的偏好一律当 auto. */
+/* ==== utilities: 主题 ==== */
 function themeResolve(pref, sysLight) {
   const p = THEME_MODES.indexOf(pref) >= 0 ? pref : 'auto';
   if (p === 'light') return { pref: p, light: true };
@@ -3270,6 +3284,7 @@ const ERR_PAGE_THEME =
 /** 错误页的头部:doctype + <html>(带上服务端算好的主题属性)+ 视口 + theme-color.
  *  页面里**不再有**第二个"怎么算主题"的脚本 -- 那份逻辑只在 themeResolve() 一处,
  *  和 SPA 共用同一张规则表(两份必须人工对齐). */
+/* ==== utilities: 错误页与登录页 ==== */
 function errPageHead(req) {
   const t = themeInfoFor(req);
   return '<!doctype html><html' + t.attrs + '>' +
@@ -3424,6 +3439,7 @@ const collator = new Intl.Collator('zh-Hans-CN', { numeric: true, sensitivity: '
 
 // ------------------------------------------------- image metadata (no deps)
 
+/* ==== utilities: 图片元数据 ==== */
 function exifOrientation(seg) {
   if (seg.length < 14) return 1;
   if (seg.toString('latin1', 0, 6) !== 'Exif\0\0') return 1;
@@ -3564,6 +3580,7 @@ function isNativeVideoExt(name) {
   return NATIVE_VIDEO_EXT.has(path.extname(name).toLowerCase());
 }
 
+/* ==== 列表 ==== */
 async function makeEntry(abs, name, isDir) {
   let st = null;
   try { st = await fsp.stat(abs); } catch { /* ignore */ }
@@ -3663,6 +3680,7 @@ const SEARCH_CFG_KEYS = Object.keys(SEARCH_CFG_DEFAULT);
  *  把它写进来就行,不用再改服务端那边的判断. */
 const SEARCH_STARTUP_ONLY_KEYS = [];
 
+/* ==== 搜索索引 (含 Everything 加速) ==== */
 function normalizeSearchCfg(raw) {
   const o = (raw && typeof raw === 'object') ? raw : {};
   const intIn = (v, min, max, dflt) => {
@@ -4838,6 +4856,7 @@ let coversStamp = -1;
 let coversCheckedAt = 0;
 const DEFAULT_COVER_AUTO = true;
 
+/* ==== 缩略图: 封面 ==== */
 function normalizeCovers(list) {
   const out = [];
   const seen = new Set();
@@ -5275,6 +5294,7 @@ async function entryKindOf(it, abs, ownerRoot) {
  * 不会改目录 mtime"这个已知盲区的兜底(见 LIST_CACHE_TTL_MS 的注释).
  * 弱 ETag 让浏览器那侧也能拿到 304:命中时连 JSON 都不用重发. */
 const listCache = new Map();   // `${abs}|r|kind` -> { at, dirMtimeMs, body }
+/* ==== 列表: 目录缓存 ==== */
 function listCacheKey(absDir, recursive, kind) {
   return `${normalizePathKey(absDir)}|${recursive ? 'r' : 's'}|${kind || ''}`;
 }
@@ -5466,6 +5486,7 @@ const CACHE_MEDIA_RE = /^[0-9a-z]{2,12}$/;    // 自己建的桶名(小写字母
 const CACHE_DEPTH = 2;                        // 分片级数(见 cachePath)
 
 /** 这个缓存根下自己建的桶名(空值 = 老版本的一级布局,那里文件直接躺在分片目录里) */
+/* ==== 缩略图: 缓存路径与并发闸 ==== */
 function isCacheMediaDir(name) {
   return CACHE_MEDIA_RE.test(name) && !CACHE_SHARD_RE.test(name);
 }
@@ -6086,6 +6107,7 @@ function pumpPlay() {
  *   hooks.onChild(fn)   子进程刚起来时回调一次,拿到上面那个句柄
  * 不传 hooks 时行为和以前一模一样,老调用点(thumb.ps1 / ffmpeg 抽帧)不用改.
  */
+/* ==== 缩略图: 生成 ==== */
 function runChild(cmd, args, label, timeoutMs, hooks) {
   const limitMs = timeoutMs || THUMB_TIMEOUT_MS;
   return new Promise((resolve, reject) => {
@@ -6226,6 +6248,7 @@ function normDir(v) {
  * 这里**只列目录,不做真加载**:存在性检查交给 detectSharp() 的 statSync,不存在的一档直接跳过,
  * 免得为"压根没有的候选"白跑几次 require.resolve(sharp 的探测比 ffmpeg 的 -version 重得多).
  */
+/* ==== 缩略图: 图片引擎 (sharp / 兜底) ==== */
 function sharpCandidates() {
   const list = [];
   const add = (raw, src) => {
@@ -6957,6 +6980,7 @@ const PLAY_CACHE_MAX = Number(process.env.PLAY_CACHE_MAX || 0);
 
 /** 转封装缓存超过上限就把最久没用过的删掉(都是可再生文件,删了下次播放再转).
  *  PLAY_CACHE_MAX 为 0 时直接返回 -- 不限制就什么都不删. */
+/* ==== 播放用转封装 ==== */
 async function trimPlayCache(root, needBytes) {
   if (!PLAY_CACHE_MAX || PLAY_CACHE_MAX <= 0) return 0;   // 不限制
   const files = [];
@@ -7980,6 +8004,7 @@ const playAbort = new Map();    // key -> runChild 给的句柄(见 ensurePlayab
  *  ⚠ 别按"兄弟目录"去缓存根上找: cacheDir() 返回的**就是** .thumbcache 这一层,
  *    所以 subs 在它里面 -- cacheStat 与 clearCache 都是按 root/subs 拼的路径.
  *    (2026-10-27 改注释: 原文写"兄弟目录", 与实现差一层.) */
+/* ==== 字幕 ==== */
 function subCacheDir() {
   return path.join(cacheDir(), 'subs');
 }
@@ -8473,6 +8498,7 @@ const TS_VIDEO_TYPES = new Set(['0x01', '0x02', '0x10', '0x1b', '0x24']);
 const TS_AUDIO_TYPES = new Set(['0x03', '0x04', '0x0f', '0x11', '0x81', '0x87', '0x82']);
 
 /** 读文件的一段(默认 4MB),失败就返回 null */
+/* ==== MPEG-TS 探测 ==== */
 function readChunkSync(file, start, len) {
   let fd;
   try {
@@ -8572,6 +8598,7 @@ function parseTsChunk(buf) {
 const probeCache = new Map();
 
 /** 在 buf(它对应文件里的 bufOffset 处)里按 box 走,返回 type 的负载绝对偏移 */
+/* ==== MP4 box 解析 ==== */
 function findBox(buf, start, limit, type, bufOffset) {
   const base = bufOffset || 0;
   let p = start;
@@ -8911,6 +8938,7 @@ function mp4CodecsOk(abs, st) {
    "未知"处理(先不显示按钮,等真转完再按实际档位回填,见 playStatus 的 lossy). */
 
 /** EBML 的 ID(保留 marker 位,按原样比较;ID 最长 4 字节) */
+/* ==== Matroska / WebM ==== */
 function ebmlId(buf, off) {
   if (off >= buf.length) return null;
   const first = buf[off];
@@ -9447,6 +9475,7 @@ function outPlayable(p, srcHadAudio) {
 /** 探测一个文件(按扩展名分派),结果按 路径+大小+mtime 缓存 */
 /** AVI(RIFF)的总时长:RIFF > LIST hdrl > avih 里的 dwMicroSecPerFrame * dwTotalFrames.
  *  时长本来就在文件开头那几百字节里, 以前 .avi 却只能靠 ffprobe(没装就没有时长角标). */
+/* ==== raw files: 时长探测 ==== */
 function riffDuration(buf) {
   if (buf.length < 12) return 0;
   if (buf.toString('latin1', 0, 4) !== 'RIFF' || buf.toString('latin1', 8, 12) !== 'AVI ') return 0;
@@ -9602,6 +9631,7 @@ function probeTs(abs, st) {
 // --------------------------------------------------------------- raw files
 
 /** 同一个文件的 ETag:大小 + 修改时间足够判断"变没变" */
+/* ==== utilities: Range / HTTP 响应 ==== */
 function etagOf(st) {
   return `W/"${st.size.toString(16)}-${Math.round(st.mtimeMs).toString(16)}"`;
 }
@@ -9829,6 +9859,7 @@ function isLocalPageRequest(req) {
  */
 const FILE_TOKEN_KEY_FILE = path.join(DATA_DIR, 'file-token.key');
 let fileTokenKey = '';
+/* ==== raw files: 直链签名 ==== */
 function fileTokenSecret() {
   if (fileTokenKey) return fileTokenKey;
   try {
@@ -9988,6 +10019,7 @@ async function listRoots(list, withAbs = true) {
  * 网页登录: 校验账号密码, 通过就发一张 HttpOnly cookie.
  * 失败同样计入 authBackoff, 免得登录表单变成不限速的猜密码入口.
  */
+/* ==== 路由 ==== */
 async function handleContentLogin(req, res) {
   getUsers();
   if (usersBroken) return sendJson(res, 503, { error: '用户配置损坏, 请到运行服务的那台电脑修复 users.json' });
@@ -12206,6 +12238,7 @@ async function handle(req, res) {
 const staticCache = new Map();
 const STATIC_CACHE_MAX = 32;
 
+/* ==== raw files: 静态文件 ==== */
 function readStaticCached(abs) {
   let st;
   try { st = fs.statSync(abs); } catch { return null; }
@@ -12424,6 +12457,7 @@ process.on('unhandledRejection', (e) => log('unhandledRejection', e && e.stack ?
  * Node writes to a real console through WriteConsoleW (code-page independent),
  * so this only matters for legacy/redirected consoles - nudge it and report.
  */
+/* ==== 初始化 ==== */
 function consoleSupportsUtf8() {
   if (process.platform !== 'win32') return true;
   if (!process.stdout.isTTY) return true; // captured output is UTF-8 already

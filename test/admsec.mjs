@@ -18,6 +18,16 @@
 
    用法: node test/admsec.mjs
 */
+/* node --test 的默认 glob 会扫 test 目录下全部 .cjs/.mjs/.js, 含子目录. 任何人手敲一次
+   `node --test` 就会把本文件当测试拉起 -- 而本套件会自起服务 / 起 Chrome / 连真机,
+   常驻不退出, 于是整轮回归挂死. 这一段把"靠人记住"变成"代码可判".
+   NODE_TEST_CONTEXT 是 node --test 注入子进程的环境变量, 直接 node 跑时为 undefined.
+   exit(0) 是必须的: node --test 按退出码判定, 0 = 通过, 既不挂死也不弄红. */
+if (process.env.NODE_TEST_CONTEXT) {
+  console.log('SKIP: 本套件需手动跑 (node test/admsec.mjs), 见 test/README.md 的"并行污染"一节');
+  process.exit(0);
+}
+
 import { spawn } from 'node:child_process';
 import http from 'node:http';
 import crypto from 'node:crypto';
@@ -160,6 +170,17 @@ try {
      于是 1.2 秒后仍命中 stamp === adminCfgStamp 早退, 读到上一次 POST 的内存配置 -> flaky.
      新写法: 轮询 GET 直到读到期望值或超时, 不依赖固定等待; 判据仍由调用方的 ok() 出结果.
      timeout 5000ms 远大于 1 秒节流, 即使碰到慢盘也有余量. */
+  /* ⚠ 2026-12-10 二次修: 轮询本身不够.
+     服务端 getAdminCfg 有两条早退 -- 1 秒节流 与 mtime 比对. 若 mtime 没推进, 轮询 5 秒
+     也永远读到旧值 (这就是之前 5 次里 2 次红的真因; 轮询只是把"固定等 1.2 秒"换成
+     "有界等 5 秒", 没解决根因). 本机实测连续 20 次原地写只有 11 次真的推进 mtime.
+     真正的解药是写完显式 utimes: 让 mtime 一定变, 两条早退都失效.
+     轮询仍然保留 -- 1 秒节流还在, 写完立刻 GET 会命中节流缓存. */
+  function writeAdminJson(file, obj) {
+    fs.writeFileSync(file, JSON.stringify(obj, null, 2));
+    const t = new Date(Date.now() + 1000);
+    try { fs.utimesSync(file, t, t); } catch (_) { /* 退化为旧行为 */ }
+  }
   async function awaitAdminPerms(match) {
     const deadline = Date.now() + 5000;
     let last = null;
@@ -530,7 +551,7 @@ try {
     old.remotePerms = Object.assign({}, old.remotePerms, { look: false });
     delete old.remotePerms.cache;
     delete old.permLog;
-    fs.writeFileSync(admFile, JSON.stringify(old, null, 2));
+    writeAdminJson(admFile, old);
     r = await awaitAdminPerms((p) => p && p.cache === false && p.look === false);
     ok(r.status === 200 && r.json.remotePerms.cache === false && r.json.remotePerms.look === false,
       '远程权限: 老配置无 cache 字段 → 继承旧 look 的值(不让升级悄悄放权)',
@@ -547,7 +568,7 @@ try {
     old.remotePerms = Object.assign({}, old.remotePerms, { look: true, cache: false });
     delete old.remotePerms.play;
     delete old.permLog;
-    fs.writeFileSync(admFile, JSON.stringify(old, null, 2));
+    writeAdminJson(admFile, old);
     r = await awaitAdminPerms((p) => p && p.cache === false && p.play === false);
     ok(r.status === 200 && r.json.remotePerms.cache === false && r.json.remotePerms.play === false,
       '远程权限: 老配置无 play 字段 -> 继承 cache=false(不让升级悄悄放权)',
@@ -558,7 +579,7 @@ try {
     old2.remotePerms = Object.assign({}, old2.remotePerms, { look: true, cache: true });
     delete old2.remotePerms.play;
     delete old2.permLog;
-    fs.writeFileSync(admFile, JSON.stringify(old2, null, 2));
+    writeAdminJson(admFile, old2);
     r = await awaitAdminPerms((p) => p && p.cache === true && p.play === true);
     ok(r.status === 200 && r.json.remotePerms.cache === true && r.json.remotePerms.play === true,
       '远程权限: 老配置无 play 字段 -> 继承 cache=true(不让升级悄悄收权)',

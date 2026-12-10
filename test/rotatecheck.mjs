@@ -16,15 +16,27 @@
          服务已起. 默认沿用 Via 当前页面的 host (http://192.168.0.150:8787/), 避免换 host 踩 §5 第 12 条.
    产物: stdout 判定表 + test/rotatecheck-output-<时间戳>.json (原始证据).
 */
+/* node --test 的默认 glob 会扫 test 目录下全部 .cjs/.mjs/.js, 含子目录. 任何人手敲一次
+   `node --test` 就会把本文件当测试拉起 -- 而本套件会自起服务 / 起 Chrome / 连真机,
+   常驻不退出, 于是整轮回归挂死. 这一段把"靠人记住"变成"代码可判".
+   NODE_TEST_CONTEXT 是 node --test 注入子进程的环境变量, 直接 node 跑时为 undefined.
+   exit(0) 是必须的: node --test 按退出码判定, 0 = 通过, 既不挂死也不弄红. */
+if (process.env.NODE_TEST_CONTEXT) {
+  console.log('SKIP: 本套件需手动跑 (node test/rotatecheck.mjs), 见 test/README.md 的"并行污染"一节');
+  process.exit(0);
+}
+
 import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
+import os from 'node:os';
 
 const DEV = 'emulator-5554';
 const CDP_PORT = 9224;
 const CDP_HTTP = `http://127.0.0.1:${CDP_PORT}`;
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-const OUT = path.join(import.meta.dirname, `rotatecheck-output-${new Date().toISOString().replace(/[:.]/g, '-')}.json`);
+const OUT = path.join(os.tmpdir(), 'lanshelf-check', `rotatecheck-output-${new Date().toISOString().replace(/[:.]/g, '-')}.json`);
+fs.mkdirSync(path.dirname(OUT), { recursive: true });   // os.tmpdir()/lanshelf-check 可能不存在
 
 const adb = (args) => execFileSync('adb', ['-s', DEV, ...args], {
   encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], timeout: 20000,

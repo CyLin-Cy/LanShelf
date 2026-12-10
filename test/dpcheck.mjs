@@ -258,6 +258,12 @@ ok('mkv spot 越界(长度撒谎)不抛异常',
     // dlg 给空对象而不是 null: popstate 段直接读 SP.dlg.resolve, null 会炸成 TypeError
     SP: { sec: '', browse: null, dlg: {} },
     spOpen: () => false, closeSetPage() {},
+    /* 2026-12-10 补桩. 真实现见 index.html 的 spShadowSelfBack: 读 spShadow.selfBack,
+       1200ms 内算"刚按过返回"并清零. 这里给中性值 false -- 本文件验的是详情面板与灯箱
+       两级, 与"返回键自愈"无关; 给 false 等于"没按过", 不改变任何判据走向.
+       ⚠ 不要图省事在用例里 try/catch: 缺桩就该显式失败, 否则下次 index.html 加依赖
+         又会被静默吞掉. */
+    spShadowSelfBack: () => false, spShadow: { selfBack: 0, ids: {} },
   };
   // ⚠ dpEl / dpIdx / dpItem / dpInfo / dpProbeDone / dpTimer / dpBtn / dpHistPushed 由 stateSrc
   //   自己 const/let 声明(它开头的 $('detailPanel') 也要用 $),所以这几个不能当参数传 --
@@ -565,8 +571,19 @@ ok('mkv spot 越界(长度撒谎)不抛异常',
      运行时只会在 DOM 上挂一次 -- 静态扫源码看到两处属假阳性, 不是真重复.
      白名单只收这一类"同一处 innerHTML 的互斥分支", 别往里加别的:
      真重复 id 会让 $() 永远只取到第一个, 第二颗点了没反应, 是必须修的产品 bug. */
-  const DUP_ID_OK = new Set(['spUserAdd']);
-  const ids = [...html.matchAll(/\sid="([^"]+)"/g)].map((m) => m[1]);
+  /* 白名单: 只收"同一处渲染的互斥分支", 别往里加别的.
+     2026-12-10 补三个 (都是 if/else 或三元的互斥分支, 运行时只挂一次):
+       spBrowseMB   19556/19558  mbDeny ? 锁定态 : 可编辑态
+       spLogText    20798/20811  常规档 : 全屏档
+       spAuditText  20962/20974  同上
+     判据: 两处出现在同一个函数的 if/else 两侧, 不是两次独立渲染.
+     真重复 id 会让 $() 永远只取到第一个, 第二颗点了没反应, 是必须修的产品 bug. */
+  const DUP_ID_OK = new Set(['spUserAdd', 'spBrowseMB', 'spLogText', 'spAuditText']);
+  /* ⚠ 动态拼接的 id 要跳过: id="' + id + '" 里的字面量 ' + id + ' 会被正则当成一个 id,
+     于是同一段代码里三处拼接被报成"重复 id" (2026-12-10 实测). 判据: 含单引号或加号的
+     一律是拼接出来的, 静态扫源码判不了它运行时的值, 只能跳过. */
+  const ids = [...html.matchAll(/\sid="([^"]+)"/g)].map((m) => m[1])
+    .filter((v) => !/['+]/.test(v));
   const dup = [...new Set(ids.filter((v, i) => ids.indexOf(v) !== i))].filter((v) => !DUP_ID_OK.has(v));
   ok('结构-7 整份文档没有重复 id(白名单: spUserAdd 为互斥分支)',
     dup.length === 0, dup.slice(0, 5).join(','));

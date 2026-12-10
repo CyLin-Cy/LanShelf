@@ -1,5 +1,14 @@
 /* Dedicated VISIBLE real Chrome for LanShelf OS-level mouse/keyboard testing.
    Uses its own profile + CDP port so it never collides with the sample Chrome. */
+/* node --test 的默认 glob 会扫 test 目录下全部 .cjs/.mjs/.js, 含 lib 这类子目录.
+   本文件是辅助模块 (手动跑的调试/探针工具), 被 --test 拉起会起 Chrome 或连 CDP,
+   常驻不退出, 整轮回归挂死. 这一段把"靠人记住"变成"代码可判".
+   NODE_TEST_CONTEXT 是 node --test 注入子进程的环境变量, 直接 node 跑时为 undefined. */
+if (process.env.NODE_TEST_CONTEXT) {
+  console.log('SKIP: 本文件需手动跑 (node test/lib/launch-lanshelf-chrome.mjs), 见 test/README.md');
+  process.exit(0);
+}
+
 import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';

@@ -12,6 +12,16 @@
 
    用法: node test/admcheck.mjs
 */
+/* node --test 的默认 glob 会扫 test 目录下全部 .cjs/.mjs/.js, 含子目录. 任何人手敲一次
+   `node --test` 就会把本文件当测试拉起 -- 而本套件会自起服务 / 起 Chrome / 连真机,
+   常驻不退出, 于是整轮回归挂死. 这一行把"靠人记住"变成"代码可判".
+   NODE_TEST_CONTEXT 是 node --test 注入子进程的环境变量, 直接 node 跑时为 undefined.
+   exit(0) 是必须的: node --test 按退出码判定, 0 = 通过, 既不挂死也不弄红. */
+if (process.env.NODE_TEST_CONTEXT) {
+  console.log('SKIP: 本套件需手动跑 (node test/' + 'admcheck.mjs' + '), 见 test/README.md 的"并行污染"一节');
+  process.exit(0);
+}
+
 import { spawn } from 'node:child_process';
 import http from 'node:http';
 import crypto from 'node:crypto';
@@ -24,6 +34,38 @@ const ROOT = path.resolve(import.meta.dirname, '..');
    一起挪到 8893. 两支串行跑, 端口相同不会互相撞, 但仍可用 APORT 覆盖. */
 const PORT = Number(process.env.APORT || 8893);
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+/* ---------------------------------------------------------------- 迁移测试的两个助手
+   为什么需要它们 (2026-12-10 flaky 修复):
+   服务端 getAdminCfg 有两条早退:
+     1) 1 秒节流:  now - adminCfgCheckedAt < 1000  -> 直接返回内存里的配置
+     2) mtime 比对: stamp === adminCfgStamp        -> 直接返回内存里的配置
+   测试用 writeFileSync **原地写** admin.json, 而服务端自己的写入走 rename (原子写).
+   本机实测: 连续 20 次原地写, mtime 只有 11 次真的推进 -- 这台机器的 NTFS mtime
+   精度约 15.6ms, 落在同一窗口内的写入不改时间戳.
+   于是"等 1.4 秒再 GET"有相当概率仍读到旧配置 -> 断言随机红.
+
+   ⚠ 只靠轮询也不够: 若 mtime 永不推进, 轮询 5 秒照样读不到新值 (admsec 就是这么红的).
+     真正的解药是**让 mtime 一定变** -- writeAdminJson 写完显式 utimes 到未来 1 秒.
+
+   awaitAdminCfg 仍然要轮询: 因为 1 秒节流还在, 写完立刻 GET 会命中节流缓存. */
+function writeAdminJson(file, obj) {
+  fs.writeFileSync(file, JSON.stringify(obj, null, 2));
+  const t = new Date(Date.now() + 1000);
+  try { fs.utimesSync(file, t, t); } catch (_) { /* 极端情况下退化为旧行为 */ }
+}
+/* headers 由调用方显式传入, 不依赖外层 localHdr 的可见性 -- 那个常量在 try 块里,
+   而这个函数定义在块外. 靠闭包"恰好能取到"是脆的, 显式传参更稳. */
+async function awaitAdminCfg(match, headers) {
+  const deadline = Date.now() + 5000;
+  let last = null;
+  while (Date.now() < deadline) {
+    last = await req({ path: '/api/admin/config', headers: headers || {} });
+    if (last.status === 200 && match(last.json)) return last;
+    await sleep(120);
+  }
+  return last;
+}
 
 let pass = 0, fail = 0;
 const ok = (c, label, extra) => {
@@ -414,12 +456,11 @@ try {
        ③ 老文件没有 sessTtl -> 缺省 true(保持升级前的"有时限"). */
   console.log('\n== 15. 老 admin.json 迁移 ==');
   const admPath = path.join(dataDir, 'admin.json');
-  fs.writeFileSync(admPath, JSON.stringify({
+  writeAdminJson(admPath, {
     remoteEnabled: true, idleMinutes: 45, maxHours: 2,
     remotePerms: { log: true, logRaw: true, browseopts: true, roots: true },
-  }, null, 2));
-  await sleep(1400);   // getAdminCfg 有 1 秒 mtime 缓存, 不睡会读到上一份
-  r = await req({ path: '/api/admin/config', headers: localHdr });
+  });
+  r = await awaitAdminCfg((j) => j && j.maxMinutes === 120 && j.idleMinutes === 45, localHdr);
   ok(r.status === 200 && r.json.maxMinutes === 120 && r.json.maxHours === undefined,
     '迁移: maxHours(2 小时) -> maxMinutes(120), 不是 2 分钟', r.text.slice(0, 200));
   ok(r.json.idleMinutes === 45, '迁移: idleMinutes 原样保留(不被 max 的换算牵连)', r.text.slice(0, 200));

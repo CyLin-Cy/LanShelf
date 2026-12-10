@@ -14,6 +14,16 @@
    ⚠ 只读: 不点任何保存 / 删除 / 重建.
    用法: node test/sethash.mjs      (BASE 默认 http://127.0.0.1:8799/)
 */
+/* node --test 的默认 glob 会扫 test 目录下全部 .cjs/.mjs/.js, 含子目录. 任何人手敲一次
+   `node --test` 就会把本文件当测试拉起 -- 而本套件会自起服务 / 起 Chrome / 连真机,
+   常驻不退出, 于是整轮回归挂死. 这一段把"靠人记住"变成"代码可判".
+   NODE_TEST_CONTEXT 是 node --test 注入子进程的环境变量, 直接 node 跑时为 undefined.
+   exit(0) 是必须的: node --test 按退出码判定, 0 = 通过, 既不挂死也不弄红. */
+if (process.env.NODE_TEST_CONTEXT) {
+  console.log('SKIP: 本套件需手动跑 (node test/sethash.mjs), 见 test/README.md 的"并行污染"一节');
+  process.exit(0);
+}
+
 import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -77,13 +87,21 @@ try {
       + 'addEventListener("unhandledrejection",function(e){__errs.push("rejection: "+String((e.reason&&e.reason.message)||e.reason));});',
   });
 
+  /* 2026-12-10 修正: 加两个字段, 让断言能区分"主页内嵌浮层"与"独立设置页文档".
+     2026-11-03 的"设置页抽离"把 #set 的行为从**页内浮层**改成**导航到 /settings**,
+     那是只带 #setPage 子树的独立文档 (body[data-page=settings], 只有 4 个元素),
+     里面本来就没有 #main. 本文件写于 2026-10-21, 早于那次抽离, 所以旧断言
+     "底层列表照常加载(mainKids > 0)" 在独立文档里永远为假 -- 那不是产品缺陷,
+     是断言在量一个已经不存在的结构. */
   const snap = `JSON.stringify({
     show: document.getElementById('setPage').classList.contains('show'),
     hash: location.hash,
     sec: (typeof SP === 'object' && SP) ? SP.sec : '',
     foldersHidden: document.getElementById('spFolders') ? document.getElementById('spFolders').hidden : null,
     mainTxt: (document.getElementById('main') || {}).innerText || '',
-    mainKids: (document.getElementById('main') || {}).childElementCount || 0
+    mainKids: (document.getElementById('main') || {}).childElementCount || 0,
+    path: location.pathname,
+    isSetDoc: document.body.dataset.page === 'settings'
   })`;
 
   /* ① 带 #set 冷启动进来 */
@@ -91,10 +109,23 @@ try {
   await sleep(2600);
   let s = JSON.parse(await EV(snap) || '{}');
   ok(s.show === true, '① 带 #set 进来: 设置页自动打开了', 'show=' + s.show);
-  // 清掉 hash 是为了不留一条"刷新又弹一次"的地址, 也让关掉设置页时 history.back() 有干净的落点
-  ok(s.hash === '', '① hash 已清掉(不是 #set 留在地址栏)', 'hash=' + JSON.stringify(s.hash));
-  // 底层列表: 必须真的加载了东西, 不能是"找不到目录 set"那种错误页
-  ok(s.mainKids > 0 && !/找不到目录/.test(s.mainTxt), '① 底层列表照常加载(没把 set 当目录)', (s.mainTxt || '').slice(0, 60));
+  /* ①-a hash: 要钉的是"#set 没留在地址栏"(否则刷新又弹一次), 而不是"hash 恰好是空串".
+     2026-11-07 的"前进/刷新恢复激活闭环"引入了 #~N 这个历史条目续号标记 (见 index.html
+     里 spUrlSeq 那段), 所以地址栏现在带一个 #~1 是**设计**, 不是残留. 判据改成"不含 set". */
+  ok(!/set/i.test(s.hash), '① hash 里没有残留 set(不是 #set 留在地址栏)',
+    'hash=' + JSON.stringify(s.hash));
+  /* ①-b 底层列表: 2026-11-03 抽离之后 #set 导航到 /settings 独立文档, 那里没有 #main.
+     所以分两条判:
+       - 独立设置页文档 (isSetDoc): 断言它**不该**有 #main, 且页面不是错误页;
+       - 万一将来又改回页内浮层: 断言底层列表照常加载 (保留原来的判据). */
+  if (s.isSetDoc) {
+    ok(s.path === '/settings' && s.mainKids === 0 && !/找不到目录/.test(s.mainTxt),
+      '① 独立设置页文档: 路径是 /settings 且没有 #main(抽离后的正确形态)',
+      'path=' + s.path + ' mainKids=' + s.mainKids);
+  } else {
+    ok(s.mainKids > 0 && !/找不到目录/.test(s.mainTxt),
+      '① 页内浮层形态: 底层列表照常加载(没把 set 当目录)', (s.mainTxt || '').slice(0, 60));
+  }
 
   /* ② 关掉 -> 再让 hash 变成 #set(hashchange 那条路) */
   await EV('document.getElementById("spBack").click()');

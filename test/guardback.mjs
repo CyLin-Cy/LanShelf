@@ -15,6 +15,16 @@
      node test/guardback.mjs
      BASE=http://127.0.0.1:8787/ node test/guardback.mjs
 */
+/* node --test 的默认 glob 会扫 test 目录下全部 .cjs/.mjs/.js, 含子目录. 任何人手敲一次
+   `node --test` 就会把本文件当测试拉起 -- 而本套件会自起服务 / 起 Chrome / 连真机,
+   常驻不退出, 于是整轮回归挂死. 这一行把"靠人记住"变成"代码可判".
+   NODE_TEST_CONTEXT 是 node --test 注入子进程的环境变量, 直接 node 跑时为 undefined.
+   exit(0) 是必须的: node --test 按退出码判定, 0 = 通过, 既不挂死也不弄红. */
+if (process.env.NODE_TEST_CONTEXT) {
+  console.log('SKIP: 本套件需手动跑 (node test/' + 'guardback.mjs' + '), 见 test/README.md 的"并行污染"一节');
+  process.exit(0);
+}
+
 import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';

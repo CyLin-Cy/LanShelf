@@ -62,7 +62,7 @@ const ONLY = String(opt('only', '')).split(',').map((s) => s.trim()).filter(Bool
    settings -- 上面两者都动了, 或者拿不准
    sec      -- 动了鉴权 / 会话 / 权限矩阵 / 管理通道密码学 (2026-12-10 新增) */
 const GROUPS = {
-  doc: ['commentlint', 'fwlint'],
+  doc: ['commentlint', 'fwlint', 'versionlint', 'themelint'],
   ui: ['mobilecheck', 'widecheck', 'landscapecheck', 'p1check', 'commentlint', 'fwlint'],
   phone: ['mobilecheck', 'mobmenu', 'landscapecheck', 'commentlint'],
   folders: ['setcheck', 'commentlint'],
@@ -71,6 +71,8 @@ const GROUPS = {
   /* sec 只放"没进默认全量"的那两支. admcheck / admui / synclive 已经在默认表里,
      不必重复列 -- 列了也只是再跑一遍, 白花时间. */
   sec: ['admsec', 'admcrypto'],
+  /* 三支修复后转正的旧套件 (2026-12-10) */
+  legacy: ['dpcheck', 'sethash', 'setwrite'],
 };
 
 const SUITES = [
@@ -119,10 +121,32 @@ const SUITES = [
      定案方式见桌面文档 计划-LanShelf-六项整改-2026-12-10-v2.md 的 P1-3:
      读 server.js:1857 的 normAdminPerms 迁移分支, 对照 admsec 构造的老配置, 判明是
      "源码行为正确" 还是 "源码行为错了". 结论出来后再决定是修断言还是修代码. */
-  { id: 'admsec', file: 'admsec.mjs', base: false, groupOnly: true, note: '(已知 flaky, 待定案) 远程管理员安全面 / CSRF / 枚举 / 限速' },
+  { id: 'admsec', file: 'admsec.mjs', base: false, note: '远程管理员安全面 / CSRF / 枚举 / 限速' },
   { id: 'commentlint', file: 'commentlint.mjs', base: false, note: '注释体检', baseline: 32 },
   { id: 'fwlint', file: 'fwlint.mjs', base: false, note: '全角符号(零容忍)' },
   { id: 'tierlint', file: 'tierlint.mjs', base: false, note: '按钮档位 == 弹窗档位(静态)' },
+  /* 版本号一致性 (2026-12-10 纳入). server.js 的 APP_VERSION 与 package.json 的 version
+     是两处独立定义, README 只能用文字要求"一起改". 这支把那条文字变成闸门.
+     零依赖, 秒级, 不进默认全量也无妨 -- 但挂了 doc 分组, 改文档时会顺手跑到. */
+  { id: 'versionlint', file: 'versionlint.mjs', base: false, note: '版本号两处定义一致性(静态)' },
+  /* 主题判定规则对拍 (2026-12-10 补回). 原来有一支, 已随 tools/ 精简删除,
+     server.js 的注释里只留下"现在只能人工保证改一边就改另一边". 这支配 4 个桩
+     执行两边的规则并逐组比对 -- 实测桩数 4, 没到"改用文本指纹"的阈值 (8). */
+  { id: 'themelint', file: 'themelint.mjs', base: false, note: '主题判定规则对拍(server vs index.html)' },
+  /* ---- 2026-12-10 修复后转正的三支 ----
+     它们原来都是"一次性工具", 钉的是 2026-10 的界面结构, 之后 index.html 改了六轮,
+     于是长期红着没人管. 这轮逐条查清后修好:
+       dpcheck   沙箱缺 spShadowSelfBack 桩 + spShadow 缺 ids 字段; 另有一条重复 id 断言
+                 把"互斥分支"和"动态拼接 id"误报成真重复. 现 109 通过 / 0 失败.
+       sethash   断言写于 2026-10-21, 而 2026-11-03 的"设置页抽离"把 #set 从页内浮层
+                 改成导航到 /settings 独立文档; 另 hash 断言没跟上 #~N 续号标记. 现 9/9.
+       setwrite  [查看] 按钮位置从 #spFoldersBody 挪到 #spFoldersToolsItems, 读数载体
+                 从 title 改成 aria-label; 危险样式从按钮 .dgr 改成弹窗容器 lv3. 现 50/50.
+     ⚠ 三支都**先只进分组**, 不进默认全量 -- dpcheck 对 index.html 内部改动极度敏感
+       (每加一个 popstate 依赖就要补桩), 观察一个版本再议. */
+  { id: 'dpcheck', file: 'dpcheck.mjs', base: false, groupOnly: true, note: '容器解析纯函数 + 详情面板沙箱(静态)' },
+  { id: 'sethash', file: 'sethash.mjs', base: true, groupOnly: true, note: '托盘 #set 入口 -> 设置页(需现成实例)' },
+  { id: 'setwrite', file: 'setwrite.mjs', base: false, groupOnly: true, note: '设置页写操作(自起实例 + 临时数据目录)' },
 ];
 
 const miss = ONLY.filter((id) => !SUITES.some((s) => s.id === id) && !GROUPS[id]);

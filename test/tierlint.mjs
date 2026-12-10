@@ -26,8 +26,23 @@
 import fs from 'node:fs';
 
 /* TIERLINT_SRC 是守卫自测入口(2026-11-14): 指向一份旧备份, 用来验证新增的 E 段
-   确实咬得住回归 -- 一条永远绿的检查等于没有. 平日不设, 走正常的 public/index.html. */
-const src = fs.readFileSync(process.env.TIERLINT_SRC || new URL('../public/index.html', import.meta.url), 'utf8');
+   确实咬得住回归 -- 一条永远绿的检查等于没有. 平日不设, 走正常的 public/index.html.
+
+   ---- 2026-12-10: 为"样式表将来抽出去"预留拼接口 ----
+   现在全部规则都在 index.html 的 <style> 里, 只读那一个文件就够.
+   2026-12-10 曾把 4396 行 CSS 抽成独立文件试过一次, 那次因为别的断言大量依赖
+   CSS 与 HTML 同处一个文件而**整体回滚**了 (见桌面计划里的 T7). 但"哪天再抽"
+   这个方向没被否决, 所以这里留一个拼接口: 同目录下有那份样式文件就读进来拼上,
+   没有就只扫 HTML.
+   ⚠ 拼接顺序不影响判据 -- 这一支只做选择器与属性的静态匹配, 不依赖规则先后. */
+const HTML_SRC = process.env.TIERLINT_SRC || new URL('../public/index.html', import.meta.url);
+const srcHtml = fs.readFileSync(HTML_SRC, 'utf8');
+let srcCss = '';
+try {
+  /* 同目录下的样式文件 (抽出去之后才会存在). 读不到就空串, 不影响当前行为. */
+  srcCss = fs.readFileSync(new URL('./app.css', HTML_SRC), 'utf8');
+} catch (_) { srcCss = ''; }
+const src = srcHtml + '\n' + srcCss;
 const lines = src.split('\n');
 let n = 0, fail = 0;
 const ok = (c, msg, detail) => {

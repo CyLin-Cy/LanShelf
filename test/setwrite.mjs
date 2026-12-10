@@ -13,6 +13,16 @@
    用法: node test/setwrite.mjs
    产物: %TEMP%\lanshelf-set\write-*.png
 */
+/* node --test 的默认 glob 会扫 test 目录下全部 .cjs/.mjs/.js, 含子目录. 任何人手敲一次
+   `node --test` 就会把本文件当测试拉起 -- 而本套件会自起服务 / 起 Chrome / 连真机,
+   常驻不退出, 于是整轮回归挂死. 这一段把"靠人记住"变成"代码可判".
+   NODE_TEST_CONTEXT 是 node --test 注入子进程的环境变量, 直接 node 跑时为 undefined.
+   exit(0) 是必须的: node --test 按退出码判定, 0 = 通过, 既不挂死也不弄红. */
+if (process.env.NODE_TEST_CONTEXT) {
+  console.log('SKIP: 本套件需手动跑 (node test/setwrite.mjs), 见 test/README.md 的"并行污染"一节');
+  process.exit(0);
+}
+
 import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -291,8 +301,15 @@ try {
   await click('#spFoldersBody .sp-viewb');
   await click('#spViewMenu [data-mode="grid"]');
   await sleep(400);
-  ok(((await EV('(document.querySelector("#spFoldersBody .sp-viewb")||{}).title||""')) || '').indexOf('网格') >= 0,
-    '切到网格后查看按钮的读数跟着走');
+  /* 2026-12-10 修正两处:
+     ① 选择器位置: [🔳 查看] 挂在分区工具条的 #spFoldersToolsItems 里 (index.html:4941),
+        不在 #spFoldersBody 内 -- 它跟面包屑走, 不属于列表容器.
+     ② 读数载体: 那颗按钮的读数是 **aria-label** ("查看, 当前 网格 中号"), 没有 title 属性.
+        旧断言查 title 永远拿到空串, 与"读数对不对"无关.
+     判据: aria-label 里要出现当前视图名 (网格 / 列表). */
+  ok(((await EV('(document.querySelector("#spFoldersToolsItems .sp-viewb")||{}).getAttribute && document.querySelector("#spFoldersToolsItems .sp-viewb").getAttribute("aria-label")') || '')).indexOf('网格') >= 0,
+    '切到网格后查看按钮的读数跟着走',
+    await EV('(document.querySelector("#spFoldersToolsItems .sp-viewb")||{}).outerHTML ? document.querySelector("#spFoldersToolsItems .sp-viewb").getAttribute("aria-label") : "(找不到按钮)"'));
   ok(await EV('!!document.querySelector("#spFoldersBody .sp-fcard .badge")'), '网格里有规则条数角标');
   await click('#spFoldersBody .sp-fcard .badge');
   await sleep(400);
@@ -369,8 +386,14 @@ try {
     '取消改密码后点删除, 确定键没有残留置灰');
   // 同类残留一起钉: 危险确认给确定键挂 dgr, 下一个普通对话框必须回到 pri --
   // class 复位靠 open 时的 toggle, 与 disabled 同性质, 这里钉住防止将来有人挪走那两行.
-  ok(await EV('document.getElementById("spAskOk").classList.contains("dgr")'),
-    '删除确认的确定键是危险样式');
+  /* 2026-12-10 修正: 危险样式**不再挂在按钮自己身上**, 改由弹窗容器的 lv 档位驱动.
+     2026-11-02 的"按钮风险档定案"(index.html 的 .sp-btn.lv* 注释块)把红/橙实底收进
+     .sp-dlg.lv1/.lv2/.lv3 的父选择器 -- 按钮恒为 class="sp-btn pri", 危险色靠
+     `.sp-dlg.lv3 .ft #spAskOk{...}` 这类规则染上.
+     所以判据改成: 弹窗容器带 lv3 (删除是致命档). 旧断言查按钮的 .dgr 永远为假. */
+  ok(await EV('document.getElementById("spAsk").classList.contains("lv3")'),
+    '删除确认的弹窗是危险档(lv3, 由容器驱动不是按钮挂 dgr)',
+    await EV('document.getElementById("spAsk").className'));
   await click('#spAskCancel');
   await sleep(200);
   await click('#spUsersBody [data-a="pass"]');

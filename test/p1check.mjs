@@ -18,16 +18,28 @@
    可选: P1_CDP (默认 9223) / P1_BASE (默认 http://192.168.0.150:8787/) / LS_USER
    无密码或 CDP 不通时**跳过**并 exit 0 (runall 里不会红), 真跑才断言.
 */
+/* node --test 的默认 glob 会扫 test 目录下全部 .cjs/.mjs/.js, 含子目录. 任何人手敲一次
+   `node --test` 就会把本文件当测试拉起 -- 而本套件会自起服务 / 起 Chrome / 连真机,
+   常驻不退出, 于是整轮回归挂死. 这一行把"靠人记住"变成"代码可判".
+   NODE_TEST_CONTEXT 是 node --test 注入子进程的环境变量, 直接 node 跑时为 undefined.
+   exit(0) 是必须的: node --test 按退出码判定, 0 = 通过, 既不挂死也不弄红. */
+if (process.env.NODE_TEST_CONTEXT) {
+  console.log('SKIP: 本套件需手动跑 (node test/' + 'p1check.mjs' + '), 见 test/README.md 的"并行污染"一节');
+  process.exit(0);
+}
+
 import fs from 'node:fs';
 import path from 'node:path';
+import os from 'node:os';
 
 const CDP_PORT = Number(process.env.P1_CDP || 9223);
 const BASE = process.env.P1_BASE || 'http://192.168.0.150:8787/';
 const USER = process.env.LS_USER || 'Beta';
 const PASS = process.env.LS_PASS || '';
 const LOG = 'E:/LanShelf/logs/server.out.log';
-const OUT = path.join(import.meta.dirname,
+const OUT = path.join(os.tmpdir(), 'lanshelf-check',
   `p1check-output-${new Date().toISOString().replace(/[:.]/g, '-')}.json`);
+fs.mkdirSync(path.dirname(OUT), { recursive: true });   // os.tmpdir()/lanshelf-check 可能不存在
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 let pass = 0;
