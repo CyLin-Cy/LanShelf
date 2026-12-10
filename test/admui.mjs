@@ -64,12 +64,19 @@ const ok = (c, label, extra) => {
 /* 灰阶收口(2026-11-17)静态断言: 三条死规则连注释引用一起删干净, 防以后又长回来.
    读源码文本判, 不靠渲染 -- 这几条本来就没有赋值点, 渲染层永远量不到. */
 const HTML_SRC = fs.readFileSync(path.join(ROOT, 'public', 'index.html'), 'utf8');
+/* 样式表在 2026-12-10 从 index.html 抽到 public/app.css.
+   本文件的静态断言分两类, 载体不同:
+     结构/代码类 (查 data-a / 函数名 / JS 字符串) -> HTML_SRC
+     样式规则类 (查 CSS 选择器与声明)             -> CSS_SRC
+   !!! 不要拼成一个: 拼接会让结构类断言在 app.css 里误命中, 判据变松. */
+let CSS_SRC = '';
+try { CSS_SRC = fs.readFileSync(path.join(ROOT, 'public', 'app.css'), 'utf8'); } catch (_) { CSS_SRC = ''; }
 const DEAD_SELS = ['.sp-nav button:disabled', '.sp-menu button:disabled', '.vmenu button[disabled]'];
 ok(DEAD_SELS.every((s) => HTML_SRC.indexOf(s) < 0),
   '静态: 三条死规则与注释引用全清(.sp-nav/.sp-menu/vmenu 的 disabled 选择器)',
   JSON.stringify(DEAD_SELS.map((s) => [s, HTML_SRC.indexOf(s)])));
-ok(HTML_SRC.indexOf('.sp-in[readonly][aria-disabled="true"]') >= 0
-  && HTML_SRC.indexOf('var(--bg3);cursor:not-allowed}') >= 0,
+ok(CSS_SRC.indexOf('.sp-in[readonly][aria-disabled="true"]') >= 0
+  && CSS_SRC.indexOf('var(--bg3);cursor:not-allowed}') >= 0,
   '静态: 锁住输入框规则在位(readonly + aria-disabled 走灰底灰字)');
 /* 数值框统一(2026-11-18)静态断言: 新 helper 在位, 且三颗数值框不再走 readonly 版.
    路径框三处(spSharpPath / spCacheDir / spFfmpegPath)仍用 spNeedInput, 所以不断言它清零. */
@@ -99,9 +106,9 @@ const GRAY45 = ['.sp-btn[aria-disabled="true"]{opacity:.45',
   'background:var(--bg3);opacity:.45}',
   '.vmenu button[aria-disabled="true"]{opacity:.45',
   '.ap-go:disabled{opacity:.45'];
-ok(GRAY45.every((s) => HTML_SRC.indexOf(s) >= 0),
+ok(GRAY45.every((s) => CSS_SRC.indexOf(s) >= 0),
   '静态: 四处锁态 opacity 全为 .45(按钮/分段/右键菜单/登录提交)',
-  JSON.stringify(GRAY45.map((s) => [s, HTML_SRC.indexOf(s) >= 0])));
+  JSON.stringify(GRAY45.map((s) => [s, CSS_SRC.indexOf(s) >= 0])));
 
 if (!CHROME) { console.log('找不到 Chrome, 可用 CHROME_PATH 指定'); process.exit(1); }
 

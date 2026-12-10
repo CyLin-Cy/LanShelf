@@ -10971,6 +10971,12 @@ async function handle(req, res) {
   // 独立设置页文档(2026-11-03 抽离): 组装自 index.html, 见 serveSettings 的注释
   if (p === '/settings' || p === '/settings.html') return serveSettings(req, res);
   if (p === '/favicon.ico' || p === '/favicon.svg') return serveStatic(res, path.join(PUBLIC_DIR, 'favicon.svg'), 'image/svg+xml', 'private, max-age=3600', req);
+  /* 样式表 (2026-12-10 从 index.html 内联抽出来). 与 favicon 同类: 随包静态资源,
+     没有任何权限或路径校验需求, 所以不进 /api.
+     !!! 缓存用 no-cache 不是 no-store: 它已带内容 ETag (serveStatic 按 size + mtime 算),
+       要的是"可以落盘, 但每次先来问一句" -- 没改就是 304, 改了必然是新的.
+       写成 no-store 会让每次刷新都全量重下 367 KB. */
+  if (p === '/app.css') return serveStatic(res, path.join(PUBLIC_DIR, 'app.css'), 'text/css; charset=utf-8', 'no-cache', req);
   // 设置页"字幕样式"预览窗的两个素材(2026-10-21): 9 秒三段纯色静音 mp4(约 5KB) + 一条密笔画中文 vtt.
   // 为什么走 serveRaw 而不是 serveStatic: 预览要按场景 seek(0.15 / 3.15 / 6.15 秒),
   // 没有 Range 支持的话浏览器只能整份重下, seek 会卡住; serveRaw 本来就带 Range / ETag / 304.
@@ -12325,7 +12331,15 @@ function serveSettings(req, res) {
   const t = themeInfoFor(req);
   const tpl = rec.buf.toString('utf8');
   const themeJs = tpl.slice(tpl.indexOf('<script>'), tpl.indexOf('</script>') + 9);
-  const styleCss = tpl.slice(tpl.indexOf('<style>'), tpl.indexOf('</style>') + 8);
+  /* 2026-12-10: 样式表抽到 public/app.css 之后, 这里不再从 index.html 里切 <style>,
+     改成读那个文件再包一层 <style>. 设置页要的是**内联**样式 (它是独立文档,
+     多一次 /app.css 请求等于多一次首屏阻塞), 所以这里必须内联, 不能改成 <link>.
+     !!! 读不到 app.css 就走下面那条 500: 设置页没有样式等于不可用, 不能静默降级. */
+  let styleCss = '';
+  try {
+    const css = readStaticCached(path.join(PUBLIC_DIR, 'app.css'));
+    if (css && css.buf) styleCss = '<style>\n' + css.buf.toString('utf8') + '\n</style>';
+  } catch (_) { styleCss = ''; }
   // 从 SP:SETDOM 标记注释**之后**开始切(2026-11-03 用户报"设置页 [🔳 查看] 失效"的修法):
   // 标记契约是"标记到结束标记之间的内容原样搬走", 不能从 <div id="setPage" 切 --
   // 否则将来任何放在标记内, setPage 子树外的元素(现在: #spViewMenu)都会被静默丢掉.

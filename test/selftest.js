@@ -37,6 +37,9 @@ const { spawn, spawnSync } = require('node:child_process');
 //   test/, public/index.html 会找不到(ENOENT). 别改回 __dirname.
 const ROOT = path.resolve(__dirname, '..');
 const INDEX = path.join(ROOT, 'public', 'index.html');
+/* 样式表 (2026-12-10 从 index.html 抽出来). 桩服务必须原样提供它,
+   否则页面无样式, 所有几何断言都会量到默认值. */
+const APP_CSS = path.join(ROOT, 'public', 'app.css');
 const CHROME = process.env.CHROME_PATH || 'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe';
 const DBG = Number(process.env.SELFTEST_CDP_PORT || 9361);
 const MOBILE_UA = 'Mozilla/5.0 (Linux; Android 14; PJD110) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Mobile Safari/537.36';
@@ -136,6 +139,13 @@ const waitBox = { on: false };
         res.writeHead(code, Object.assign({ 'Content-Type': type, 'Cache-Control': 'no-store' }, extra || {}));
         res.end(body);
       };
+      /* 样式表在 2026-12-10 抽到了 public/app.css, 桩服务必须跟着提供它.
+         !!! 漏了这一条, 页面就没有任何样式: 首屏所有几何断言量到的都是无样式的默认值
+           (背景图 "auto" / .mini "345x0" / 卡片互相压在一起). 实测踩过 --
+           第一版以为只要改等待时间就能修, 实际是桩服务根本没回这个文件. */
+      if (u.pathname === '/app.css') {
+        return send(200, 'text/css; charset=utf-8', fs.readFileSync(APP_CSS));
+      }
       if (u.pathname === '/' || u.pathname === '/index.html') {
         return send(200, 'text/html; charset=utf-8', fs.readFileSync(INDEX));
       }
@@ -452,7 +462,52 @@ async function withChrome(fn) {
       return r.result && r.result.result ? r.result.result.value : undefined;
     };
     await S('Page.enable'); await S('Runtime.enable');
-    return await fn({ S, EV });
+    /* ---- 等页面与样式都就绪 (2026-12-10) ----
+       样式表抽出到 public/app.css 之后, 首屏多一次网络请求. 原来固定的 sleep(3000)
+       不再可靠: 有些断言量到的是"CSS 还没生效"的中间态 (实测背景图取到 "auto",
+       .mini 尺寸取到 "345x0" -- 那些都是无样式时的默认值).
+       这里不猜时间, 直接问到"样式真的生效了"为止. 判据用两个都必须为真的信号:
+         1) document.readyState === 'complete'
+         2) 有一条只有 app.css 才提供的规则真的算出来了
+            (取 .thumb 的 background-size: 抽出去的样式里它被设成 contain;
+             样式没生效时 computed 是 "auto")
+       超时就抛, 不静默放行 -- 那样断言又会量到中间态. */
+    const waitStyled = async (label) => {
+      const deadline = Date.now() + 15000;
+      let last = null;
+      while (Date.now() < deadline) {
+        try {
+          /* 判据用浏览器自己的状态, 不猜具体规则:
+               1) readyState === 'complete'
+               2) document.styleSheets 里有一条外链样式表的 cssRules 已可读
+                  (同源才读得到; 读得到说明 CSS 已解析完成, 不只是"下载完")
+             !!! 不能用"某条规则算出来的值"当判据: 第一版拿 .thumb 的 background-size,
+               结果桌面档那元素本来就不存在 (桌面用 <img>), 取到 "auto" 永远不满足. */
+          const probe = await EV(`(function(){
+            var sheets = document.styleSheets, ext = 0, rules = 0;
+            for (var i = 0; i < sheets.length; i++) {
+              var ss = sheets[i];
+              if (!ss.href) continue;
+              try {
+                if (ss.cssRules && ss.cssRules.length) { ext++; rules += ss.cssRules.length; }
+              } catch (e) { /* 跨源读不到, 不算 */ }
+            }
+            return JSON.stringify({
+              rs: document.readyState,
+              main: !!document.getElementById('main'),
+              ext: ext,
+              rules: rules
+            });
+          })()`);
+          const o = JSON.parse(probe || '{}');
+          last = o;
+          if (o.rs === 'complete' && o.main && o.ext >= 1 && o.rules > 100) return o;
+        } catch (_) { /* 还没加载好 */ }
+        await sleep(200);
+      }
+      throw new Error('页面样式未就绪(' + label + '): ' + JSON.stringify(last));
+    };
+    return await fn({ S, EV, waitStyled });
   } finally {
     try { chr.kill(); } catch (_) { /* 已经退了 */ }
     await sleep(300);
@@ -1444,11 +1499,11 @@ const RMX_PROBE = `(async function(){
   const { srv, port, hits } = await startStub(await makeThumbJpeg());
   const url = 'http://127.0.0.1:' + port + '/';
   if (process.env.SELFTEST_DUMP) {
-    const d = await withChrome(async ({ S, EV }) => {
+    const d = await withChrome(async ({ S, EV, waitStyled }) => {
       await S('Emulation.setUserAgentOverride', { userAgent: process.env.SELFTEST_UA === 'desk' ? DESKTOP_UA : MOBILE_UA });
       await S('Emulation.setDeviceMetricsOverride', { width: 361, height: 800, deviceScaleFactor: process.env.SELFTEST_UA === 'desk' ? 1 : 3, mobile: process.env.SELFTEST_UA !== 'desk' });
       await S('Page.navigate', { url });
-      await sleep(3000);
+      await waitStyled('navigate');
       return EV(`JSON.stringify({ probe: ${PROBE}, html: document.getElementById('main').innerHTML.slice(0, 1400) })`);
     });
     console.log(d);
@@ -1457,11 +1512,11 @@ const RMX_PROBE = `(async function(){
   }
   try {
     /* ---------------- 手机档 ---------------- */
-    const mobile = await withChrome(async ({ S, EV }) => {
+    const mobile = await withChrome(async ({ S, EV, waitStyled }) => {
       await S('Emulation.setUserAgentOverride', { userAgent: MOBILE_UA });
       await S('Emulation.setDeviceMetricsOverride', { width: 361, height: 800, deviceScaleFactor: 3, mobile: true });
       await S('Page.navigate', { url });
-      await sleep(3000);
+      await waitStyled('navigate');
       return EV(PROBE);
     });
     /* ---- 手机档:网格 ---- */
@@ -1507,13 +1562,13 @@ const RMX_PROBE = `(async function(){
       mobile.totalMedia === 0 && mobile.totalRows >= 3, 'totalMedia=' + mobile.totalMedia + ' totalRows=' + mobile.totalRows);
 
     /* ---------------- 桌面档(同一个桩,只换 UA + 换成桌面窗口尺寸) ---------------- */
-    const desk = await withChrome(async ({ S, EV }) => {
+    const desk = await withChrome(async ({ S, EV, waitStyled }) => {
       await S('Emulation.setUserAgentOverride', { userAgent: DESKTOP_UA });
       // 桌面档故意换大窗口(1280×900):"缩略图里有媒体节点"这条在桌面端本来就是**要看到**的,
       // 用手机那个 361 宽会把卡片压到 80px,断言的就不是桌面真实版式了.
       await S('Emulation.setDeviceMetricsOverride', { width: 1280, height: 900, deviceScaleFactor: 1, mobile: false });
       await S('Page.navigate', { url });
-      await sleep(3000);
+      await waitStyled('navigate');
       return EV(PROBE);
     });
     const dg = desk.grid;

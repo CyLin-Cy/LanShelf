@@ -64,7 +64,25 @@ const chrome = spawn(CHROME, [
      加了颗按钮, 忘了在对应的处理器里接.
    ⚠ 必须按**容器**对账, 不能全局: acc 在 spOnCover 里是有人接的, 全局对账会通过,
      而缓存页当时就是坏的. */
+/* 样式表在 2026-12-10 从 index.html 抽到了 public/app.css.
+
+   ---- 为什么这里要分成两份文本 ----
+   本文件有两类断言, 它们要读的载体不同:
+     ① 结构 / 代码类 (282 处里的 266 处): 查 HTML 结构 (`data-a="..."`), 函数定义,
+        JS 里的字符串. 这些**必须**读 index.html -- 它们钉的是那个文件的内容.
+     ② 样式规则类 (16 处): 查 CSS 规则片段 (`\.sp-prev video{[^}]*object-fit:cover`).
+        这些规则现在在 app.css 里.
+   所以: `HTML_SRC` 保持原义 (整个 index.html), 另加 `CSS_SRC` (整个 app.css).
+   **不要**把两者拼成一个 `HTML_SRC` -- 那样 ① 类断言会在 app.css 里误命中,
+   变成"规则在别处也算过", 判据就松了.
+
+   读不到 app.css 时 `CSS_SRC` 为空串, 那 16 条样式断言会明确失败 --
+   这正是要的效果: 载体文件缺失是必须修的, 不该静默通过. */
 const HTML_SRC = fs.readFileSync(new URL('../public/index.html', import.meta.url), 'utf8');
+let CSS_SRC = '';
+try {
+  CSS_SRC = fs.readFileSync(new URL('../public/app.css', import.meta.url), 'utf8');
+} catch (_) { CSS_SRC = ''; }
 /* 容器 id -> 处理器名: 直接读点击委托那张表, 不手工维护第二份 */
 const BOUND = (() => {
   const m = {};
@@ -282,8 +300,8 @@ try {
      移开鼠标蓝底才浮出来(与样板 mockup-sp-nav.html 的"即点即蓝"相反).
      行为断言没法在 JS click 里做(:hover 要真鼠标), 这里钉字面: 三条 hover 规则
      必须都带 :not([aria-current="true"]) 排除当前分区. */
-  ok((HTML_SRC.match(/\.sp-nav button:hover:not\(:disabled\):not\(\[aria-current="true"\]\)/g) || []).length >= 3
-    && (HTML_SRC.match(/\.sp-nav button:focus-visible:not\(:disabled\):not\(\[aria-current="true"\]\)/g) || []).length >= 1,
+  ok((CSS_SRC.match(/\.sp-nav button:hover:not\(:disabled\):not\(\[aria-current="true"\]\)/g) || []).length >= 3
+    && (CSS_SRC.match(/\.sp-nav button:focus-visible:not\(:disabled\):not\(\[aria-current="true"\]\)/g) || []).length >= 1,
     '设置页: 侧栏 hover/focus 规则排除当前分区(即点即蓝, 不被 hover 灰压住)');
   /* 置灰的色相(2026-11-02 二改): 不许因容器不同长出两种样子 -- 旧况是 .acts 里的[清除]
      红字红边, .sp-foot 里的[删除索引]灰字红边. 一度统一成中性灰, 用户看过否掉了(一排
@@ -291,8 +309,8 @@ try {
      行为层面两个状态都真实出现(空桶[清除] / 无索引[删除索引]), 但要在真页面里量计算样式
      得造两个分区状态, 字面钉住更稳: 少了那条 (0,3,0) 的规则, 或漏了 hover 变体
      ((0,3,1), 挡 .sp-foot button:disabled:hover 的灰字), 置灰的 lv3 就会变回灰. */
-  ok(/\.sp-btn:disabled\{opacity:\.45;cursor:default;color:var\(--fg3\);border-color:var\(--line\)\}/.test(HTML_SRC)
-    && /\.sp-btn\.lv3:disabled,\.sp-btn\.lv3:disabled:hover,\.sp-btn\.lv3:disabled:focus-visible\{[^}]*color:#c0392b[^}]*opacity:\.45\}/.test(HTML_SRC),
+  ok(/\.sp-btn:disabled\{opacity:\.45;cursor:default;color:var\(--fg3\);border-color:var\(--line\)\}/.test(CSS_SRC)
+    && /\.sp-btn\.lv3:disabled,\.sp-btn\.lv3:disabled:hover,\.sp-btn\.lv3:disabled:focus-visible\{[^}]*color:#c0392b[^}]*opacity:\.45\}/.test(CSS_SRC),
     '设置页: 置灰只压亮度 -- lv3 保留淡红字/淡红框, 不随容器变灰');
   /* 页头(CC52): h2 与导航同词(全项目六页皆然). lead 那句四类缓存说明
      2026-11-02 用户点单撤了(分区说明文案全线下线), h2 之外只验 lead 不存在. */
@@ -6028,14 +6046,14 @@ try {
      1px 纯黑竖线(亮场景下扎眼). 素材 480x360 与 CSS aspect-ratio 4/3 比例锁死相等,
      cover 与 contain 几何只差亚像素, 字幕包围盒实测逐像素一致 -- 改 cover 无副作用.
      ⚠ 若换了非 4:3 素材, cover 会裁画面, 那时要重新权衡(见 index.html 里那段注释). */
-  ok(/\.sp-prev video\{[^}]*object-fit:cover/.test(HTML_SRC)
-    && !/\.sp-prev video\{[^}]*object-fit:contain/.test(HTML_SRC),
+  ok(/\.sp-prev video\{[^}]*object-fit:cover/.test(CSS_SRC)
+    && !/\.sp-prev video\{[^}]*object-fit:contain/.test(CSS_SRC),
     '字幕样式: 预览视频 object-fit 是 cover(消右缘 1px 黑线, 回退 contain 会复发)');
   /* 圆角的源码级钉子(2026-11-02): 预览圆角必须走 clip-path, 不许回 border-radius.
      <video> 挂 border-radius 时 GPU 合成的视频层在四个圆角画黑色杂弧(亮场景全可见,
      headless 复现不了), clip-path 绘制期裁剪不走那条合成路径. 摘掉钉子 = 黑角复发. */
-  ok(/\.sp-prev video\{[^}]*clip-path:inset\(0 round 10px\)/.test(HTML_SRC)
-    && !/\.sp-prev video\{[^}]*border-radius/.test(HTML_SRC),
+  ok(/\.sp-prev video\{[^}]*clip-path:inset\(0 round 10px\)/.test(CSS_SRC)
+    && !/\.sp-prev video\{[^}]*border-radius/.test(CSS_SRC),
     '字幕样式: 预览圆角走 clip-path(视频层 border-radius 会画黑角, 回退即复发)');
   /* 历史栈错位自愈的钉子: browse/add/pick 三棵树进层都是"push 一条层记录",
      从深层返回后画面层与当前历史条目可能对不上, 不核对就 push, 过期条目会永久
@@ -6072,7 +6090,7 @@ try {
   ok(/spPushTrail\('pick', DIR\.path, p\)/.test(HTML_SRC)
     && /if \(spPushTrail\('browse', f\.path, bStart\)\) SP\.browse\.trail = true;/.test(HTML_SRC),
     '历史栈: 路径框深跳与浏览树深起点必须铺满中间层(spPushTrail)');
-  ok(HTML_SRC.indexOf('#spPick .sp-fgrid{grid-template-columns:repeat(auto-fill,minmax(92px,1fr));gap:8px}') >= 0,
+  ok(CSS_SRC.indexOf('#spPick .sp-fgrid{grid-template-columns:repeat(auto-fill,minmax(92px,1fr));gap:8px}') >= 0,
     '选择器: 手机网格 3 列(92px 档)源码钉子');
   /* 引导提示条(#spAddCoach)的字面钉子(2026-11-03): 教"点按进入/长按选中"的触屏 coach
      mark, 方案 A(docs/Coach-Mark-引导提示条-制作方法.md). 四组各防一种退化:
@@ -6084,9 +6102,9 @@ try {
     && /data-aa="coachoff">不再显示<\/button>/.test(HTML_SRC)
     && /data-aa="coachok">知道<\/button>/.test(HTML_SRC),
     '引导条: 骨架在添加浮层(文案/两颗按钮/hidden 默认收起)');
-  ok(/\.sp-coach\{display:flex;align-items:center;gap:8px;flex-wrap:wrap;/.test(HTML_SRC)
-    && /\.sp-coach\[hidden\]\{display:none\}/.test(HTML_SRC)
-    && /\.sp-coach \.sp-btn\{flex:0 0 auto;min-height:36px/.test(HTML_SRC),
+  ok(/\.sp-coach\{display:flex;align-items:center;gap:8px;flex-wrap:wrap;/.test(CSS_SRC)
+    && /\.sp-coach\[hidden\]\{display:none\}/.test(CSS_SRC)
+    && /\.sp-coach \.sp-btn\{flex:0 0 auto;min-height:36px/.test(CSS_SRC),
     '引导条: CSS 单行布局 + wrap 兜底 + 36px 触屏热区');
   ok(/const SP_COACH_KEY = 'fb-sp-add-hint';/.test(HTML_SRC)
     && /const SP_COACH_NEED = 2;/.test(HTML_SRC)
@@ -6341,8 +6359,8 @@ ok(prevBd.dark && prevBd.dark.bd === prevBd.dark.fg3 && prevBd.dark.bd !== prevB
   '字幕样式: 暗色下预览框边框 = --fg3(不再等于 --line)', JSON.stringify(prevBd.dark));
 ok(prevBd.light && prevBd.light.bd === prevBd.light.fg3 && prevBd.light.bd !== prevBd.light.line,
   '字幕样式: 亮色下预览框边框 = --fg3(两主题都改)', JSON.stringify(prevBd.light));
-ok(/\.sp-prev video\{[^}]*border:1px solid var\(--fg3\)/.test(HTML_SRC)
-  && !/\.sp-prev video\{[^}]*border:1px solid var\(--line\)/.test(HTML_SRC),
+ok(/\.sp-prev video\{[^}]*border:1px solid var\(--fg3\)/.test(CSS_SRC)
+  && !/\.sp-prev video\{[^}]*border:1px solid var\(--line\)/.test(CSS_SRC),
   '字幕样式: 边框色的源码钉子(回退到 --line 即复发)');
 /* 场景按钮浮层(2026-11-14 方案甲): 暗场景下浮层底与画面只差 1.03:1, 加一圈固定半透明白边.
    同 A 项用探针比颜色, 不写 WCAG 亮度函数. */
@@ -6371,7 +6389,7 @@ ok(scenesBd.found === true && scenesBd.dark && scenesBd.light
   && scenesBd.dark.style === 'solid' && scenesBd.light.style === 'solid',
   '字幕样式: 场景浮层两主题都有 1px 半透明白边(暗场景不再糊进画面)',
   JSON.stringify(scenesBd));
-ok(/\.sp-scenes\{[^}]*border:1px solid rgba\(255,255,255,\.2\)/.test(HTML_SRC),
+ok(/\.sp-scenes\{[^}]*border:1px solid rgba\(255,255,255,\.2\)/.test(CSS_SRC),
   '字幕样式: 场景浮层边框的源码钉子(改回无边框即复发)', '');
 /* 预览资源缺失提示(2026-11-14 定案: 乙 胶囊 + XL + 微亮底).
    宿主资源齐全, 缺失态用合成 video.error 注入(不真删文件), 成功态用 loadedmetadata 注入;
@@ -6462,12 +6480,12 @@ ok(missNarrow.visible === true && missNarrow.nowrap === 'nowrap' && missNarrow.r
   '预览资源缺失: 361 窄档单行不折行', JSON.stringify(missNarrow));
 ok(missNarrow.visible === true && missNarrow.overlap === false && missNarrow.inBox === true,
   '预览资源缺失: 361 窄档不与场景浮层重叠且不溢出预览框', JSON.stringify(missNarrow));
-ok(/\.sp-missing\{[^}]*position:absolute;inset:0/.test(HTML_SRC)
-  && /\.sp-missing\{[^}]*pointer-events:none/.test(HTML_SRC)
-  && /\.sp-missing\.on\{display:flex\}/.test(HTML_SRC),
+ok(/\.sp-missing\{[^}]*position:absolute;inset:0/.test(CSS_SRC)
+  && /\.sp-missing\{[^}]*pointer-events:none/.test(CSS_SRC)
+  && /\.sp-missing\.on\{display:flex\}/.test(CSS_SRC),
   '预览资源缺失: 叠层不进文档流 + on 才显示的源码钉子');
-ok(/\.sp-missing \.txt\{[^}]*font-size:15px/.test(HTML_SRC)
-  && /\.sp-missing \.txt\{[^}]*background:rgba\(36,44,56,\.96\)/.test(HTML_SRC),
+ok(/\.sp-missing \.txt\{[^}]*font-size:15px/.test(CSS_SRC)
+  && /\.sp-missing \.txt\{[^}]*background:rgba\(36,44,56,\.96\)/.test(CSS_SRC),
   '预览资源缺失: XL + 微亮底定案值的源码钉子');
 ok(/id="spMissing"/.test(HTML_SRC)
   && /spPrev\.addEventListener\('error', \(\) => spShowMissing\(true\)\)/.test(HTML_SRC)
@@ -6591,9 +6609,9 @@ ok(/仅 sharp 引擎支持生成/.test(HTML_SRC)
 }
 /* 批A (2026-11-22) 掩码框居中 + 遮挡态静默: 两条居中钩子并列, 静默开关同构, 旧文案归零. */
 {
-  const pairRule = HTML_SRC.indexOf('.sp-linerow .grow .sp-in.num[data-sk],\n  .sp-linerow .grow .sp-in.num.sp-ttl-mask{text-align:center}') >= 0;
-  const maskHook = (HTML_SRC.match(/\.sp-in\.num\.sp-ttl-mask\{text-align:center\}/g) || []).length;
-  const rightBase = (HTML_SRC.match(/\.sp-in\.num\{width:74px;flex:0 0 auto;text-align:right/g) || []).length;
+  const pairRule = CSS_SRC.indexOf('.sp-linerow .grow .sp-in.num[data-sk],\n  .sp-linerow .grow .sp-in.num.sp-ttl-mask{text-align:center}') >= 0;
+  const maskHook = (CSS_SRC.match(/\.sp-in\.num\.sp-ttl-mask\{text-align:center\}/g) || []).length;
+  const rightBase = (CSS_SRC.match(/\.sp-in\.num\{width:74px;flex:0 0 auto;text-align:right/g) || []).length;
   const silentCalls = (HTML_SRC.match(/spNumLock\('', '', 'sp-in num sp-ttl-mask', true, true\)/g) || []).length;
   const numLockCalls = (HTML_SRC.match(/spNumLock\(/g) || []).length;
   const sig = HTML_SRC.indexOf('function spNumLock(reason, detail, extraClass, noTitle, lockSilent)') >= 0;
@@ -6635,10 +6653,10 @@ ok(/仅 sharp 引擎支持生成/.test(HTML_SRC)
     && SRV_C.indexOf('if (isSys) cell.sys = true;') >= 0;
   const oldGone = SRV_C.indexOf('const sys = getBrowseOpts().hideSystem && isSysDirName(d.name);') < 0;
   const oldRowCss = HTML_SRC.indexOf('.sp-fcell.sysonly .sp-fcard,.sp-frow.sysonly{border-style:dashed}') < 0;
-  const cssGrid = HTML_SRC.indexOf('.sp-fcell.sysonly .sp-fcard{border-style:dashed}') >= 0;
-  const cssNmDashedGone = HTML_SRC.indexOf('.sp-frow.sysonly .nm{outline:1px dashed var(--line);outline-offset:3px;border-radius:6px}') < 0;
-  const sysTagDashed = HTML_SRC.indexOf('.sp-frow .tag.sys{background:transparent;border-style:dashed') >= 0;
-  const syshidKept = HTML_SRC.indexOf('.sp-fcell.syshid .sp-fcard{border-style:dashed}') >= 0;
+  const cssGrid = CSS_SRC.indexOf('.sp-fcell.sysonly .sp-fcard{border-style:dashed}') >= 0;
+  const cssNmDashedGone = CSS_SRC.indexOf('.sp-frow.sysonly .nm{outline:1px dashed var(--line);outline-offset:3px;border-radius:6px}') < 0;
+  const sysTagDashed = CSS_SRC.indexOf('.sp-frow .tag.sys{background:transparent;border-style:dashed') >= 0;
+  const syshidKept = CSS_SRC.indexOf('.sp-fcell.syshid .sp-fcard{border-style:dashed}') >= 0;
   const map = (HTML_SRC.match(/spHideSystem\(\) \? 'syshid' : 'sysonly'/g) || []).length;
   ok(split && oldGone && oldRowCss && cssGrid && cssNmDashedGone && sysTagDashed && syshidKept && map === 2,
     '批C+E1 再收口: 服务端拆 isSys/hideSys, 前端两处 syshid/sysonly, 网格虚线在卡片, 列表无虚线, 系统角标虚线保留',
@@ -6668,8 +6686,8 @@ ok(/仅 sharp 引擎支持生成/.test(HTML_SRC)
     JSON.stringify({ closeClean, noDirectClass }));
   /* E2 清高亮(2026-11-23): 两条 hover 规则都用 :not(.sp-hovclear) 收窄;
      二次击挂类, 第一击摘类, pointer 切回清类三处都在; 同时最多一行带类(先清全场). */
-  const hovCssRow = HTML_SRC.indexOf('.sp-frow[data-a]:not(.sp-hovclear):hover') >= 0;
-  const hovCssTag = HTML_SRC.indexOf('.sp-frow:not(.sp-hovclear) .ops .tag:hover') >= 0;
+  const hovCssRow = CSS_SRC.indexOf('.sp-frow[data-a]:not(.sp-hovclear):hover') >= 0;
+  const hovCssTag = CSS_SRC.indexOf('.sp-frow:not(.sp-hovclear) .ops .tag:hover') >= 0;
   const hovAdd = HTML_SRC.indexOf("classList.add('sp-hovclear')") >= 0;
   const hovClearAll = (HTML_SRC.match(/classList\.remove\('sp-hovclear'\)/g) || []).length;
   const hovPointer = HTML_SRC.indexOf('spLpDetach();') >= 0
@@ -6889,12 +6907,12 @@ await sleep(500);
     String(p2Rows.filter((r) => r.followedByHidden).length));
   /* P2 那条"收 10px 不会少 hover 区"的依据是源码事实: 当前没有 .sp-linerow:hover 底色.
      将来若有人加了, 这条会红, 提醒重新评估 P2, 而不是让依据悄悄失效. */
-  ok(!/\.sp-linerow:hover\s*\{/.test(HTML_SRC),
+  ok(!/\.sp-linerow:hover\s*\{/.test(CSS_SRC),
     '议题三 P2 依据: 源码里没有 .sp-linerow:hover 底色规则(收 10px 不会少 hover 区)', '');
-  ok(/内容 < 结果 < 动作/.test(HTML_SRC) && /三档/.test(HTML_SRC)
-    && /别随手插 12 \/ 16/.test(HTML_SRC),
+  ok(/内容 < 结果 < 动作/.test(CSS_SRC) && /三档/.test(CSS_SRC)
+    && /别随手插 12 \/ 16/.test(CSS_SRC),
     '议题三 P4: .acc > .bd 上写了三档项间距的契约注释(0 / 10 / 20, 数值不改)', '');
-  ok(/首末元素责任表/.test(HTML_SRC) && /P5 ②/.test(HTML_SRC),
+  ok(/首末元素责任表/.test(CSS_SRC) && /P5 ②/.test(CSS_SRC),
     'P5 ③: 首末元素责任表已写进 .acc > .bd 契约(数值未改, 供以后重写时照表换算)', '');
 
   /* 议题六 §12 A(2026-11-15): 设置页五颗复位按钮统一 aria-disabled + data-lock.
@@ -7186,7 +7204,7 @@ await sleep(500);
 {
   const gapNew = HTML_SRC.indexOf("'>可见用户 ·<span class=\"us-gap\">' + spUsersBrief(ownUsers) + '</span></button>'") >= 0;
   const gapOld = HTML_SRC.indexOf("'>可见用户 · ' + spUsersBrief(ownUsers)") < 0;
-  const gapCss = HTML_SRC.indexOf('.sp-ovrow .lb .us-gap{margin-left:4px}') >= 0;
+  const gapCss = CSS_SRC.indexOf('.sp-ovrow .lb .us-gap{margin-left:4px}') >= 0;
   const gapRow = HTML_SRC.indexOf('spEsc(label) + (usersHtml !== undefined ? \' ·<span class="us-gap">\' + usersHtml + \'</span>\' : \'\')') >= 0;
   ok(gapNew && gapOld && gapCss && gapRow,
     'M1 中点间距: ownRow 与通用 row 都用 us-gap 承载 4px, CSS 统一覆盖两类 lb',
@@ -7203,9 +7221,9 @@ await sleep(500);
   const covNew = HTML_SRC.indexOf("'<p class=\"emptyline caution\">' + ICON_WARN") >= 0;
   const covIco = HTML_SRC.indexOf('class="cov-warn-ico"') >= 0
     && HTML_SRC.indexOf('M8 2.2 1.6 13h12.8L8 2.2z') >= 0;
-  const covCss = HTML_SRC.indexOf('.cov-warn-ico{width:14px;height:14px;margin-right:6px;vertical-align:-2px;color:var(--warn)}') >= 0
-    && HTML_SRC.indexOf('.emptyline.caution{color:var(--warn)}') >= 0;
-  const globalWarn = HTML_SRC.indexOf('.warn{background:var(--warn-bg)') >= 0;
+  const covCss = CSS_SRC.indexOf('.cov-warn-ico{width:14px;height:14px;margin-right:6px;vertical-align:-2px;color:var(--warn)}') >= 0
+    && CSS_SRC.indexOf('.emptyline.caution{color:var(--warn)}') >= 0;
+  const globalWarn = CSS_SRC.indexOf('.warn{background:var(--warn-bg)') >= 0;
   ok(covOld && covNew && covIco && covCss && globalWarn,
     '封面提示警告号: 关态去 .warn 横幅, 换 inline SVG, 全局 .warn 定义仍在',
     JSON.stringify({ covOld, covNew, covIco, covCss, globalWarn }));
@@ -7213,3 +7231,4 @@ await sleep(500);
 
 console.log('\n通过 ' + pass + ' / 失败 ' + fail);
 process.exit(fail ? 1 : 0);
+
