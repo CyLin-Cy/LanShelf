@@ -4544,46 +4544,56 @@
     #vChoose .vc-card{scrollbar-width:none}
     #vChoose .vc-card::-webkit-scrollbar{width:0;height:0}
 
-    /* ===== 10. 保留滚动条的容器: 加宽"能拖到的范围", 视觉宽度不变 (2026-12-11) =====
-       背景: 用户报"按住滚动条拖动, 手指轻微左移脱离滚动条范围就拖不动".
-       报告第十章曾把结论写成"藏掉 .sp-main 滚动条 -> 自动消失", 那条是**错的**:
-       视频里录的是审计全屏态, 实测那根滚动条属于 #spAuditText, 而它在用户明确
-       要求**保留**的名单里(要看到日志还有多少). 所以这个问题一直没被解决.
+    /* ===== 10. 手机段退回原生 overlay 滚动条 (2026-12-11 用户定案 A) =====
+       背景: 用户报"按住滚动条拖动, 手指轻微左移脱离范围就拖不动".
+       查下来根因不在拖动本身, 而在**滚动条的种类**:
 
-       真机实测 (emulator-5554, 361x645 @3.5, 触摸事件):
-         11px 轨道 -> 横向移出  6px 就断 (与视频取证的约 -8px 同量级)
-         20px 轨道 -> 横向移出  9px 断
-         28px 轨道 -> 横向移出 12px 断
-         44px 轨道 -> 横向移出 20px 断
+       真机实测 (emulator-5554, 361x645 @DPR3.5, overflow:scroll 强制出条):
+         不写任何滚动条规则        -> offsetWidth === clientWidth, 条宽严格 0  -> overlay
+         写 ::-webkit-scrollbar{width:11px} -> 11px                        -> classic
+       桌面同一份 HTML:
+         不写规则                  -> 15px (Chrome 默认)                    -> classic
 
-       修法: 轨道加宽, 但 thumb 用**透明边框 + background-clip:padding-box**
-       把着色区收回原来的视觉宽度. 实测 Chrome 的命中测试用的是滚动条的
-       **边框盒**(不是着色区) -- 见 test/sbdragprobe.mjs: 28px 轨道 + 11.5px
-       透明边框(着色区 5px)在 dx=14/24 处仍能拖动, 证明命中区跟着边框盒走.
-       所以外观一点不变, 可拖范围却宽了.
+       也就是说: **移动端原生是 overlay(不占布局 / 不可拖)**, 而项目在 L143 写的
+       全局 ::-webkit-scrollbar{width:11px} 把它强制变成了 classic.
+       那 11px 占位与"拖出范围就断"**都是这条规则引入的**, 不是移动端原生行为.
+       移动端 overlay 压根没有"拖动"这回事(只能滑内容), 所以不可能有这个 bug.
 
-       为什么选 28px 而不是更宽: 代价是内容宽度. 实测(同视口):
-         轨道 11px -> 文字可用宽 322px (基线)
-         轨道 20px -> 313px (代价  9px)
-         轨道 28px -> 305px (代价 17px)
-         轨道 36px -> 297px (代价 25px)
-       28px 把阈值从 6px 推到 12px(翻倍), 代价 17px. 再往上收益递减而代价线性增长,
-       且日志是等宽字体长行, 横向空间比触控容错更值钱. 取 28px.
+       所以本段做两件事:
+         (1) 撤掉上一轮的 28px 加宽(那是绕路: 治了症状, 还白吃 17px 文字宽);
+         (2) 让手机段回到 overlay.
 
-       ⚠ 只对**手机上真的会拖**的两个容器生效: #spAuditText / #spLogText (.sp-log).
-         桌面鼠标有 pointer capture, 横向移出 30px 仍能拖(实测), 不需要这条 --
-         而且桌面加宽会白白吃掉 17px 文本宽, 所以整条包在 max-width:720px 里.
-       ⚠ 别把这条写成全局 ::-webkit-scrollbar{width:28px}: 那会把首页 main 与
-         所有浮层的滚动条一起加宽, 那些在手机上已经藏掉了(上面 1-9 条). */
-    #spLogText::-webkit-scrollbar,
-    #spAuditText::-webkit-scrollbar{width:28px;height:28px}
-    #spLogText::-webkit-scrollbar-thumb,
-    #spAuditText::-webkit-scrollbar-thumb{
-      background:var(--scroll);border-radius:8px;
-      border:11.5px solid transparent;background-clip:padding-box}
-    #spLogText::-webkit-scrollbar-thumb:hover,
-    #spAuditText::-webkit-scrollbar-thumb:hover{background:var(--scroll-hover)}
-    #spLogText::-webkit-scrollbar-track,
-    #spAuditText::-webkit-scrollbar-track{background:transparent}
+       ⚠ 关键实测: 一旦写了 ::-webkit-scrollbar, 就**回不去** overlay.
+         六种候选写法在移动模拟下逐个验过(见 test/sboverlayrestore.mjs):
+           基线(全局 11px 不覆盖)          -> 11px  classic
+           ::-webkit-scrollbar{width:auto}     -> 15px  classic (更糟, 变成浏览器默认宽)
+           ::-webkit-scrollbar{width:initial}  -> 15px  classic (同上)
+           scrollbar-width:auto                -> 11px  classic
+           scrollbar-width:thin                ->  0px  overlay  <- 唯一可行
+           scrollbar-width:none                ->  0px  overlay  (但完全不画, 不要)
+         所以这里必须用**标准属性 thin**, 不能用 webkit 那套去"改回去".
+
+       ⚠ thin 的语义差异: 桌面 Chrome 上 thin = 10px 经典滚动条(仍占位),
+         只有移动端才解释成 overlay. 所以这条只在 max-width:720px 里生效,
+         桌面不受影响(桌面需要常驻滚动条来拖动, 那是鼠标的正确交互).
+
+       ⚠ 与 L143 全局规则的关系: 全局那条不动. 它服务桌面(11px 统一外观),
+         手机段由这里的 thin 覆盖. 两条都保留, 各管一段.
+
+       ⚠ 用户已知的取舍: 走 overlay 后, #spLogText / #spAuditText 的滚动条
+         平时**看不见**(只在滚动时短暂浮现), 不再能一眼看出"日志还有多少".
+         这是用户 2026-12-11 明确选择的方案 A: 用"看不见条"换"0 占位 + 无拖动问题".
+         如果将来要恢复"看得见进度", 正确做法是加一条进度读数(如 "120/450 行"),
+         而不是把滚动条改回经典 -- 后者会把 17px 和拖动 bug 一起带回来.
+
+       ⚠ 别把 main / .sp-main 加进这个选择器组: 它们在 L1571 / L1585 用
+         scrollbar-width:none 彻底藏掉, 而 thin 会在滚动时闪现一条 overlay 条 --
+         那是回归(用户要求首页与设置页主体完全不画条). none 与 thin 都是 0 占位,
+         但 none 连"滚动时闪一下"都没有, 主体要的是 none 那档. */
+    #spLogText,
+    #spAuditText,
+    #moreMenu,
+    .ov-submenu,
+    #vChoose .vc-audio{scrollbar-width:thin}
   }
 

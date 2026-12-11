@@ -63,7 +63,12 @@ const FIX = [
     html: `<div class="sp-ubox">${LINES}</div>` },
   { key: '.sp-nav', sel: '.sp-nav', expect: 'hide',
     html: `<nav class="sp-nav show">${LINES}</nav>` },
-  { key: '#moreMenu', sel: '#moreMenu', expect: 'keep',
+  /* ---- 下面四条是"保留滚动条"的容器. 2026-12-11 方案 A 之后, 它们在手机段
+     全部退回原生 overlay: sbW === 0 且 scrollbar-width === 'thin'.
+     所以 expect 从 'keep'(占宽) 改成 'overlay'(0 占位但可滚).
+     判据不能只看 sbW===0: none 也是 0, 但 none 是"完全不画", thin 是"滚动时闪一下".
+     用户要的是后者 -- 保留可滚性, 只是不再常驻一条窄条. */
+  { key: '#moreMenu', sel: '#moreMenu', expect: 'overlay',
     html: `<div id="moreMenu" style="display:block">${LINES}</div>` },
   /* ⚠ .ov-submenu 是特例: 它自己没有 max-height (app.css L291 的 .vmenu 只有 padding,
      高度由 openSubMenu 的 JS 按可用空间算). 合成 DOM 给不出那个高度, 于是永不溢出,
@@ -71,10 +76,12 @@ const FIX = [
      它的真实高度约束由 test/mobmenu.mjs 覆盖. */
   { key: '.ov-submenu', sel: '.ov-submenu', expect: 'skip',
     html: `<div class="ov-submenu" style="display:block;width:240px;max-height:200px">${LINES}</div>` },
-  { key: '#vChoose .vc-audio', sel: '#vChoose .vc-audio', expect: 'keep',
+  { key: '#vChoose .vc-audio', sel: '#vChoose .vc-audio', expect: 'overlay',
     html: `<div id="vChoose" class="show" style="display:block"><div class="vc-card" style="display:block"><div class="vc-audio">${LINES}</div></div></div>` },
-  { key: '.sp-log', sel: '.sp-log', expect: 'keep',
-    html: `<pre class="sp-log">${'x\n'.repeat(200)}</pre>` },
+  /* ⚠ .sp-log 这条必须带 id: 第 10 条的规则是 #spLogText / #spAuditText 按 id 命中,
+     光有 .sp-log 类名匹配不到, 会量到 11px(踩过). 用 spLogText 这个 id 代表该类. */
+  { key: '.sp-log', sel: '#spLogText.sp-log', expect: 'overlay',
+    html: `<pre id="spLogText" class="sp-log" style="height:200px;overflow:auto">${'x\n'.repeat(200)}</pre>` },
 ];
 
 const RUN = `(function(fix){
@@ -160,9 +167,16 @@ try {
     if (r.err) { fail++; continue; }
     if (r.expect === 'skip') { console.log(`  [SKIP] 跳过 ${r.key.padEnd(24)} sbW=${r.sbW}  (无自身 max-height, 夹具给不出溢出)`); continue; }
     const isHidden = r.sbW === 0 && r.sbH === 0;
-    const pass = r.expect === 'hide' ? isHidden : !isHidden;
+    /* 三种期望:
+         hide    -> 0 占位 (scrollbar-width 应为 none, 完全不画)
+         overlay -> 0 占位 且 thin (保留可滚性, 滚动时闪一下)
+       overlay 必须额外看 sw: none 也是 0 占位, 但那样"滚动时也不画", 与用户要的不同. */
+    const pass = r.expect === 'hide' ? isHidden
+      : r.expect === 'overlay' ? (isHidden && r.sw === 'thin')
+      : !isHidden;
     if (pass) pass_n++; else fail++;
-    console.log(`  ${pass ? '[OK]  ' : '[FAIL]'} ${r.expect === 'hide' ? '应隐藏' : '应保留'} ${r.key.padEnd(24)} sbW=${r.sbW}`);
+    const lbl = r.expect === 'hide' ? '应隐藏' : (r.expect === 'overlay' ? '应 overlay' : '应保留');
+    console.log(`  ${pass ? '[OK]  ' : '[FAIL]'} ${lbl} ${r.key.padEnd(24)} sbW=${r.sbW} sw=${r.sw}`);
   }
   /* 桌面段只是**对照**, 不计失败. 有 WARN 的原因都是同一个夹具局限:
      .sp-adlg .bd / .sp-dlg .bd 是 flex:1 1 auto 的弹性子项, 要靠父层给定高度才会溢出;
@@ -175,23 +189,27 @@ try {
     console.log(`  ${pass ? '[OK]  ' : '[N/A] '} ${r.key.padEnd(24)} sbW=${r.sbW}`);
   }
 
-  /* ---- 第 10 条: 保留项的轨道必须加宽到 28px (2026-12-11 用户报"拖出范围就断") ----
-     为什么要断言"轨道宽度"而不是"能不能拖": 拖动要靠 Input.dispatchTouchEvent,
-     在 headless Chrome 里触摸事件到不了原生滚动条(实测全返回 scrollTop=0),
-     真机验证见 test/sbdragreal.mjs. 但命中区域实测就是**边框盒**(见 sbdragprobe.mjs),
-     所以"轨道 28px"等价于"可拖范围 28px", 这条在 headless 里钉得住.
-     28px 的来历: 真机阈值 6px -> 12px, 代价 17px 文本宽, 取舍见 app.css 第 10 条注释.
+  /* ---- 第 10 条: 保留项的滚动条必须是 overlay (2026-12-11 方案 A) ----
+     用户报"拖出范围就断"的根因是滚动条**种类**, 不是拖动本身:
+     移动端原生是 overlay(不占布局 / 不可拖), 而全局 ::-webkit-scrollbar{width:11px}
+     把它强制成 classic, 于是既占 11px 又可拖. 定案 A: 手机段退回 overlay.
+
+     断言 sbW === 0 且 scrollbar-width === 'thin':
+       sbW === 0       -> 不占布局(overlay)
+       thin            -> 用的是标准属性退回, 不是 none(那是完全不画)
+       headless 里触摸事件到不了原生滚动条(实测全返回 scrollTop=0), 所以不断言"能不能拖",
+       只断言布局宽度 -- 那才是 overlay 的判据.
 
      ⚠ #spLogText / #spAuditText 只在 log / admin 分区渲染, 基础页里没有.
        但第 10 条的选择器只按 **id** 命中, 所以注入合成元素即可 -- 验的是规则,
        不是业务渲染.
      ⚠ 合成元素必须**钉高度**: 真实 .sp-log 是 height:min(52vh,420px),
-       不钉的话 height:auto 会跟着内容长, 永远不溢出, 量到 11px(踩过).
+       不钉的话 height:auto 会跟着内容长, 永远不溢出, 量不准(踩过).
      ⚠ 必须把视口**切回手机段**再量: 上面 runAt 最后一次停在桌面 1313,
-       (max-width:720px) 不命中, 规则不生效, 也量到 11px(踩过). */
+       (max-width:720px) 不命中, 规则不生效, 也量不准(踩过). */
   await cmd('Emulation.setDeviceMetricsOverride', { width: 361, height: 614, deviceScaleFactor: 3.5, mobile: true });
   await sleep(400);
-  console.log('\n--- 第 10 条: 保留项轨道加宽 (手机段) ---');
+  console.log('\n--- 第 10 条: 保留项应为 overlay (手机段) ---');
   const wide = JSON.parse((await EV(`(function(){
     var host = document.createElement('div');
     host.style.cssText = 'position:fixed;left:-99999px;top:0;width:340px';
@@ -208,14 +226,16 @@ try {
       host.appendChild(p);
       var cs = getComputedStyle(p);
       var bl = parseFloat(cs.borderLeftWidth) || 0, br = parseFloat(cs.borderRightWidth) || 0;
-      out.push({ id: id, sbW: Math.round((p.offsetWidth - p.clientWidth - bl - br) * 10) / 10 });    });
+      out.push({ id: id, sbW: Math.round((p.offsetWidth - p.clientWidth - bl - br) * 10) / 10,
+                 sw: cs.scrollbarWidth });
+    });
     host.remove();
     return JSON.stringify(out);
   })()`)) || '[]');
   for (const w of wide) {
-    const pass = w.sbW >= 28;
+    const pass = w.sbW === 0 && w.sw === 'thin';
     if (pass) pass_n++; else fail++;
-    console.log(`  ${pass ? '[OK]  ' : '[FAIL]'} #${w.id} 轨道 ${w.sbW}px (应 >= 28)`);
+    console.log(`  ${pass ? '[OK]  ' : '[FAIL]'} #${w.id} sbW=${w.sbW} scrollbar-width=${w.sw} (应为 0 / thin)`);
   }
 
   console.log('\n' + (pass_n) + ' 通过 / ' + fail + ' 失败');
