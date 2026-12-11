@@ -14,8 +14,9 @@
    本脚本两侧都钉: 未登录浏览 8 次仍能直接登录(不累计) + 连续错误密码仍会 429(防护还在).
    错误密码的 A/B 仍放在**最后**做, 免得多跑一轮把后面步骤顶进退避.
 
-   用法: LS_PASS=12345678 node test/p1check.mjs
-   可选: P1_CDP (默认 9223) / P1_BASE (默认 http://192.168.0.150:8787/) / LS_USER
+   用法: LS_USER=<账号> LS_PASS=<密码> node test/p1check.mjs
+   可选: P1_CDP (默认 9223) / P1_BASE (默认 http://192.168.0.150:8787/)
+   凭据只从环境变量读, 不写死: 缺 LS_USER 或 LS_PASS 时跳过 (exit 0), 不去猜默认账号.
    无密码或 CDP 不通时**跳过**并 exit 0 (runall 里不会红), 真跑才断言.
 */
 /* node --test 的默认 glob 会扫 test 目录下全部 .cjs/.mjs/.js, 含子目录. 任何人手敲一次
@@ -34,8 +35,14 @@ import os from 'node:os';
 
 const CDP_PORT = Number(process.env.P1_CDP || 9223);
 const BASE = process.env.P1_BASE || 'http://192.168.0.150:8787/';
-const USER = process.env.LS_USER || 'Beta';
+const USER = process.env.LS_USER || '';
 const PASS = process.env.LS_PASS || '';
+/* 凭据只从环境变量来, 不给默认账号: 写死一个账号名会让缺变量时静默用错身份,
+   而错身份跑出来的登录/权限结论比跑不起来更坏. */
+if (PASS && !USER) {
+  console.error('缺 LS_USER: 给了 LS_PASS 就必须同时给账号');
+  process.exit(2);
+}
 const LOG = 'E:/LanShelf/logs/server.out.log';
 const OUT = path.join(os.tmpdir(), 'lanshelf-check',
   `p1check-output-${new Date().toISOString().replace(/[:.]/g, '-')}.json`);

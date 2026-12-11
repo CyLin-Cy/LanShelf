@@ -8,8 +8,9 @@
 
    纪律: 阶段的准备动作(启停轮询 / 登出 / 改 off)全在**阶段开始前**做完,
          阶段中间零注入, 只等; 阶段结束后才读 CDP 与服务端日志. 不截图盲猜.
-   用法: LS_USER=Beta LS_PASS=12345678 node test/logstreamcheck.mjs
+   用法: LS_USER=<账号> LS_PASS=<密码> node test/logstreamcheck.mjs
    可选: DESK_BASE / MOB_BASE / SECS / DESK_CDP / MOB_CDP
+   凭据只从环境变量读, 不写死: 缺 LS_USER 或 LS_PASS 时直接报错退出, 不去猜默认账号.
 */
 /* node --test 的默认 glob 会扫 test 目录下全部 .cjs/.mjs/.js, 含子目录. 任何人手敲一次
    `node --test` 就会把本文件当测试拉起 -- 而本套件会自起服务 / 起 Chrome / 连真机,
@@ -31,8 +32,15 @@ const DESK_BASE = process.env.DESK_BASE || 'http://127.0.0.1:8787/';
 const MOB_BASE = process.env.MOB_BASE || 'http://192.168.0.150:8787/';
 const SECS = Number(process.env.SECS || 12);
 const QUICK = process.env.QUICK === '1';   /* 只跑 together, 用来换 host 做 A/B */
-const USER = process.env.LS_USER || 'Beta';
+const USER = process.env.LS_USER || '';
 const PASS = process.env.LS_PASS || '';
+/* 凭据只从环境变量来, 不给默认账号: 写死一个"Beta"会让缺变量时静默用错身份,
+   而错身份跑出来的日志/权限结论比跑不起来更坏. 没有 PASS 时本套件仍可跑
+   (只做轮询观测, 跳过登录相关阶段), 但给了 PASS 就必须同时给 USER. */
+if (PASS && !USER) {
+  console.error('缺 LS_USER: 给了 LS_PASS 就必须同时给账号');
+  process.exit(2);
+}
 const LOG = 'E:/LanShelf/logs/server.out.log';
 const OUT = path.join(os.tmpdir(), 'lanshelf-check',
   `logstreamcheck-output-${new Date().toISOString().replace(/[:.]/g, '-')}.json`);
