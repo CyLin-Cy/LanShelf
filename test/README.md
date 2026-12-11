@@ -112,7 +112,8 @@ grep SUMMARY /tmp/check.out
 | `tmodel.mjs` | 卡片尺寸模型 T(2026-12-11 起). 钉住改造后的不变量: 桌面段(>=1000px)卡宽恒定 / 中间段(561~999)连续无阶跃 / 全程无 >10px 卡宽跳变 / 无横向溢出 / 卡片 1:1 / 余量居中(左右留白相等) / 手机段仍 1fr 铺满(offsetX=0) / 共享文件夹卡宽恒定. 自起实例 + 临时数据目录 | Chrome |
 | `tmodel-phone.mjs` | **取证工具, 不进 runall**: 真机(emulator-5554, 361 CSS 视口)截图取证, 验证手机段 4 列 / 无横向溢出. 需要 adb 与已 boot 的模拟器 | adb + 模拟器 |
 | `vresize.mjs` | 拖动跟手与节点复用. 拖窄后卡宽跟不跟 / 拖动中不横向溢出 / 节点复用(标记还在) / 停手后布局自洽 / 只拖高度还能继续重画 / 列表模式不重建 / 设置页竖滚动条不横跳 / 手机档仍正方形 | Chrome |
-| `sbprobe2.mjs` | 手机段滚动条隐藏(2026-12-11 起). 在真实页面注入合成 DOM, 直验 CSS 规则有没有命中: 九个应隐藏容器(六条读码列出 + 三条二次枚举补漏)的 sbW 必须为 0 / 四个保留项(#moreMenu 8px / #vChoose .vc-audio 3px / .sp-log 11px / .ov-submenu)必须仍占宽 / 桌面段作对照. 不造业务状态, 秒级 | Chrome |
+| `sbprobe2.mjs` | 手机段滚动条(2026-12-11 起). 在真实页面注入合成 DOM, 直验 CSS 规则: 九个应隐藏容器(六条读码列出 + 三条二次枚举补漏)的 sbW 必须为 0 / 四个保留项(#moreMenu 8px / #vChoose .vc-audio 3px / .sp-log 11px / .ov-submenu)必须仍占宽 / **#spLogText 与 #spAuditText 轨道必须 >= 28px**(触控可拖范围) / 桌面段作对照. 不造业务状态, 秒级 | Chrome |
+| `sbdragwho.mjs` / `sbdragprobe.mjs` / `sbdragreal.mjs` | **取证工具, 不进 runall**: 回答"按住滚动条拖动, 手指轻微左移就拖不动"这一类问题. sbdragwho 查那根滚动条到底属于哪个容器(进 auditbig / logbig 态量); sbdragprobe 验 Chrome 的滚动条命中区是**边框盒**还是着色区(决定"加宽轨道 + 透明边框"这个修法成不成立); sbdragreal 在真机 emulator-5554 上用触摸事件量横向移出多少 px 才断 | Chrome / adb + 模拟器 |
 | `sbprobe.mjs` / `sbprobe3.mjs` | **取证工具, 不进 runall**: sbprobe 运行时枚举所有 overflow 容器(走 /settings 独立文档, 按 spShowSec 逐分区); sbprobe3 专查六容器清单之外的三处(.vmenu.dp-panel / .ov-link / #vChoose .vc-card). 两者用来**发现**漏网, 不用于回归 | Chrome + 一个在跑的服务 |
 
 ### 双击守卫的已知边界

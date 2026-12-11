@@ -174,6 +174,50 @@ try {
     const pass = r.sbW > 0 || r.sbH > 0;
     console.log(`  ${pass ? '[OK]  ' : '[N/A] '} ${r.key.padEnd(24)} sbW=${r.sbW}`);
   }
+
+  /* ---- 第 10 条: 保留项的轨道必须加宽到 28px (2026-12-11 用户报"拖出范围就断") ----
+     为什么要断言"轨道宽度"而不是"能不能拖": 拖动要靠 Input.dispatchTouchEvent,
+     在 headless Chrome 里触摸事件到不了原生滚动条(实测全返回 scrollTop=0),
+     真机验证见 test/sbdragreal.mjs. 但命中区域实测就是**边框盒**(见 sbdragprobe.mjs),
+     所以"轨道 28px"等价于"可拖范围 28px", 这条在 headless 里钉得住.
+     28px 的来历: 真机阈值 6px -> 12px, 代价 17px 文本宽, 取舍见 app.css 第 10 条注释.
+
+     ⚠ #spLogText / #spAuditText 只在 log / admin 分区渲染, 基础页里没有.
+       但第 10 条的选择器只按 **id** 命中, 所以注入合成元素即可 -- 验的是规则,
+       不是业务渲染.
+     ⚠ 合成元素必须**钉高度**: 真实 .sp-log 是 height:min(52vh,420px),
+       不钉的话 height:auto 会跟着内容长, 永远不溢出, 量到 11px(踩过).
+     ⚠ 必须把视口**切回手机段**再量: 上面 runAt 最后一次停在桌面 1313,
+       (max-width:720px) 不命中, 规则不生效, 也量到 11px(踩过). */
+  await cmd('Emulation.setDeviceMetricsOverride', { width: 361, height: 614, deviceScaleFactor: 3.5, mobile: true });
+  await sleep(400);
+  console.log('\n--- 第 10 条: 保留项轨道加宽 (手机段) ---');
+  const wide = JSON.parse((await EV(`(function(){
+    var host = document.createElement('div');
+    host.style.cssText = 'position:fixed;left:-99999px;top:0;width:340px';
+    document.body.appendChild(host);
+    var out = [];
+    ['spLogText', 'spAuditText'].forEach(function(id){
+      var p = document.createElement('pre');
+      p.id = id;
+      p.className = 'sp-log';
+      /* 钉死高度: .sp-log 真实高度是 min(52vh,420px), 不钉的话 auto 跟着内容长, 不溢出 */
+      p.style.height = '200px';
+      p.style.overflow = 'auto';
+      p.textContent = new Array(200).join('x\\n');
+      host.appendChild(p);
+      var cs = getComputedStyle(p);
+      var bl = parseFloat(cs.borderLeftWidth) || 0, br = parseFloat(cs.borderRightWidth) || 0;
+      out.push({ id: id, sbW: Math.round((p.offsetWidth - p.clientWidth - bl - br) * 10) / 10 });    });
+    host.remove();
+    return JSON.stringify(out);
+  })()`)) || '[]');
+  for (const w of wide) {
+    const pass = w.sbW >= 28;
+    if (pass) pass_n++; else fail++;
+    console.log(`  ${pass ? '[OK]  ' : '[FAIL]'} #${w.id} 轨道 ${w.sbW}px (应 >= 28)`);
+  }
+
   console.log('\n' + (pass_n) + ' 通过 / ' + fail + ' 失败');
   process.exitCode = fail ? 1 : 0;
 } finally {

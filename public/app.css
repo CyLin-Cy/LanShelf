@@ -4543,5 +4543,47 @@
     .ov-link::-webkit-scrollbar{width:0;height:0}
     #vChoose .vc-card{scrollbar-width:none}
     #vChoose .vc-card::-webkit-scrollbar{width:0;height:0}
+
+    /* ===== 10. 保留滚动条的容器: 加宽"能拖到的范围", 视觉宽度不变 (2026-12-11) =====
+       背景: 用户报"按住滚动条拖动, 手指轻微左移脱离滚动条范围就拖不动".
+       报告第十章曾把结论写成"藏掉 .sp-main 滚动条 -> 自动消失", 那条是**错的**:
+       视频里录的是审计全屏态, 实测那根滚动条属于 #spAuditText, 而它在用户明确
+       要求**保留**的名单里(要看到日志还有多少). 所以这个问题一直没被解决.
+
+       真机实测 (emulator-5554, 361x645 @3.5, 触摸事件):
+         11px 轨道 -> 横向移出  6px 就断 (与视频取证的约 -8px 同量级)
+         20px 轨道 -> 横向移出  9px 断
+         28px 轨道 -> 横向移出 12px 断
+         44px 轨道 -> 横向移出 20px 断
+
+       修法: 轨道加宽, 但 thumb 用**透明边框 + background-clip:padding-box**
+       把着色区收回原来的视觉宽度. 实测 Chrome 的命中测试用的是滚动条的
+       **边框盒**(不是着色区) -- 见 test/sbdragprobe.mjs: 28px 轨道 + 11.5px
+       透明边框(着色区 5px)在 dx=14/24 处仍能拖动, 证明命中区跟着边框盒走.
+       所以外观一点不变, 可拖范围却宽了.
+
+       为什么选 28px 而不是更宽: 代价是内容宽度. 实测(同视口):
+         轨道 11px -> 文字可用宽 322px (基线)
+         轨道 20px -> 313px (代价  9px)
+         轨道 28px -> 305px (代价 17px)
+         轨道 36px -> 297px (代价 25px)
+       28px 把阈值从 6px 推到 12px(翻倍), 代价 17px. 再往上收益递减而代价线性增长,
+       且日志是等宽字体长行, 横向空间比触控容错更值钱. 取 28px.
+
+       ⚠ 只对**手机上真的会拖**的两个容器生效: #spAuditText / #spLogText (.sp-log).
+         桌面鼠标有 pointer capture, 横向移出 30px 仍能拖(实测), 不需要这条 --
+         而且桌面加宽会白白吃掉 17px 文本宽, 所以整条包在 max-width:720px 里.
+       ⚠ 别把这条写成全局 ::-webkit-scrollbar{width:28px}: 那会把首页 main 与
+         所有浮层的滚动条一起加宽, 那些在手机上已经藏掉了(上面 1-9 条). */
+    #spLogText::-webkit-scrollbar,
+    #spAuditText::-webkit-scrollbar{width:28px;height:28px}
+    #spLogText::-webkit-scrollbar-thumb,
+    #spAuditText::-webkit-scrollbar-thumb{
+      background:var(--scroll);border-radius:8px;
+      border:11.5px solid transparent;background-clip:padding-box}
+    #spLogText::-webkit-scrollbar-thumb:hover,
+    #spAuditText::-webkit-scrollbar-thumb:hover{background:var(--scroll-hover)}
+    #spLogText::-webkit-scrollbar-track,
+    #spAuditText::-webkit-scrollbar-track{background:transparent}
   }
 
