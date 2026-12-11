@@ -16377,12 +16377,150 @@ function spBindMenuKey(menu, k) {
   };
 }
 
-/* 2026-12-11 已回滚: 这里原本有两个辅助函数, 给文本区包一层 .sp-prewrap 外壳,
-   再叠一条 .sp-barhit 热区接管滚动条拖动.
-   整体删除的原因与取证记录见 app.css 里"已回滚: 文本区滚动条热区"那一段.
-   一句话: 热区与原生滚动条完全重合且 z-index 更高, 把原生条盖死 --
-   鼠标拖动位移 0, 滚轮位移 0 (删掉后分别是 -300 与正常滚动).
-   而它并没解决真机问题: 热区同样只有 11px, 手指照样按不准. */
+/* ===== 自绘滚动条 (2026-12-11) =====
+
+   为什么自绘: 手机上原生的 11px 滚动条拇指只画 5px(两侧各 3px 边框), 手指
+   横移 3px 就脱手; 物理上 11 CSS px 在 560dpi 只有 1.75mm, 成人指尖约 9mm.
+   加宽轨道治不了 -- 透明边框只加宽轨道不加大拇指, 实测容差仍跟着拇指半宽走.
+   而"视觉宽度"和"可拖热区"在原生条上是**同一个值**, 没法分开设, 所以只能自绘.
+
+   ⚠ 为什么不用现成的库: OverlayScrollbars / SimpleBar / Perfect Scrollbar 三个
+     都调研过(见 test/sbviawhy3.mjs 与 test-manual 的样板). 后两个在源码里
+     显式排除触摸拖条(SimpleBar: `"touch" !== t.pointerType`;
+     Perfect: `if (e.target === scrollbarY) return false`); 只有 OverlayScrollbars
+     支持, 但它 14KB gzip, 且解决的是 RTL / writing-mode / scroll-snap /
+     虚拟滚动这些本项目一个都没有的问题. 自绘不到 60 行, 更划算.
+
+   ⚠ 上一版失败的教训(2026-12-11 当天回滚过一版): 那一版在原生条上**叠**一层
+     11px 热区, 结果热区把原生条盖死 -- 鼠标拖动位移 0, 滚轮位移 0.
+     所以这一版的原则是: 要么全原生, 要么全自绘, **绝不共存**.
+     自绘时原生条必须 width:0 彻底关掉(见 app.css 的 .sp-bar 那段).
+
+   ⚠ 最容易漏的一处: 内容变长时 ResizeObserver **收不到**通知.
+     pre 是 overflow:auto, 日志从 9000px 涨到 9200px 时 scrollHeight 变了,
+     但 clientHeight 和 border box 都没变. 所以每次设完 textContent 必须
+     显式调一次 spBarSync -- 漏了就是"拇指不动", 而且不会有任何报错.
+
+   三个入口:
+     spBarAttach(pre)  建条 + 绑定 + 观察尺寸. 幂等, 重画后可直接再调.
+     spBarSync(pre)    内容或尺寸变化后重算拇指. 幂等.
+     spBarDetach(pre)  解绑. 重画前调, 防 ResizeObserver 泄漏.
+*/
+
+/** 热区宽度(px). 24 是用户在模拟器上实测选定的: DPR 3.5 下约 2.9mm. */
+const SP_BAR_HIT = 24;
+/** 拇指最小高度(px). 内容再长也要能按住, 不能缩成一条线. */
+const SP_BAR_MIN = 24;
+
+/** 造条. 只造一次, 已有就返回. */
+function spBarAttach(pre) {
+  if (!pre) return null;
+  const wrap = pre.parentNode;
+  if (!wrap) return null;
+  let bar = wrap.querySelector(':scope > .sp-bar');
+  if (bar) return bar;
+
+  bar = document.createElement('div');
+  bar.className = 'sp-bar';
+  bar.innerHTML = '<div class="sp-bar-t"></div>';
+  wrap.appendChild(bar);
+
+  /* scroll -> 拇指位置. passive: 不拦滚动 */
+  pre.addEventListener('scroll', () => spBarSync(pre), { passive: true });
+
+  let cap = 0;      /* 捕获中的 pointerId, 0 = 没在拖 */
+  let y0 = 0;       /* 起手时的 clientY */
+  let t0 = 0;       /* 起手时的 scrollTop */
+  let k = 1;        /* 手指移动 1px 对应内容移动多少 */
+
+  bar.addEventListener('pointerdown', (ev) => {
+    if (pre.scrollHeight <= pre.clientHeight + 1) return;
+    ev.preventDefault();
+    cap = ev.pointerId;
+    y0 = ev.clientY;
+    t0 = pre.scrollTop;
+    /* 按比例: 拇指走完全程 = 内容滚完全程. 审计区 54.8 屏, 1:1 要拖几十次. */
+    const trackH = bar.clientHeight;
+    const th = Math.max(SP_BAR_MIN, trackH * pre.clientHeight / pre.scrollHeight);
+    const maxScroll = pre.scrollHeight - pre.clientHeight;
+    k = maxScroll / Math.max(1, trackH - th);
+    try { bar.setPointerCapture(cap); } catch (_) {}
+    bar.classList.add('dragging');
+  });
+
+  bar.addEventListener('pointermove', (ev) => {
+    if (!cap || ev.pointerId !== cap) return;
+    const max = pre.scrollHeight - pre.clientHeight;
+    const next = t0 + (ev.clientY - y0) * k;
+    pre.scrollTop = next < 0 ? 0 : (next > max ? max : next);
+    /* ⚠ 这里**不动** [跟随] 开关. 早先想"拖动时把跟随关掉", 但那会把用户的
+       设置永久改掉, 要手动重开. 正确的做法是在 spStreamPull 里补 atEnd 判定:
+       跟随开着但用户不在底部时不跟 -- 这样拖动不会被抢, 开关也不会被篡改. */
+  });
+
+  const end = (ev) => {
+    if (!cap || ev.pointerId !== cap) return;
+    try { bar.releasePointerCapture(cap); } catch (_) {}
+    cap = 0;
+    bar.classList.remove('dragging');
+  };
+  bar.addEventListener('pointerup', end);
+  bar.addEventListener('pointercancel', end);
+
+  /* 滚轮落在热区上也要能滚. 上一版就是漏了这里, 导致滚轮失效.
+     pre 自己会处理落在正文上的滚轮, 这里只补热区那 24px. */
+  bar.addEventListener('wheel', (ev) => {
+    pre.scrollTop += ev.deltaY;
+    ev.preventDefault();
+  }, { passive: false });
+
+  /* 尺寸变化: 全屏切换 / 横竖屏 / 键盘弹出. 这些 clientHeight 会变, 必须重算.
+     ⚠ 观察的是 pre 的 border box, 所以"内容变长但容器不变"它收不到 --
+       那种情况靠调用方显式 spBarSync. 两条路都要有. */
+  if (window.ResizeObserver) {
+    try {
+      pre.__sbRO = new ResizeObserver(() => spBarSync(pre));
+      pre.__sbRO.observe(pre);
+    } catch (_) {}
+  }
+
+  spBarSync(pre);
+  return bar;
+}
+
+/** 重算拇指高度与位置. 幂等, 可反复调. */
+function spBarSync(pre) {
+  if (!pre) return;
+  const wrap = pre.parentNode;
+  if (!wrap) return;
+  const bar = wrap.querySelector(':scope > .sp-bar');
+  if (!bar) return;
+  const t = bar.querySelector('.sp-bar-t');
+  if (!t) return;
+
+  const sh = pre.scrollHeight;
+  const ch = pre.clientHeight;
+  /* 没得滚就整条淡出, 不留一个"满格"的拇指误导人 */
+  if (sh <= ch + 1) { bar.classList.add('off'); return; }
+  bar.classList.remove('off');
+
+  const trackH = bar.clientHeight;
+  if (trackH <= 0) return;             /* 还没布局完, 下一帧再说 */
+  const th = Math.max(SP_BAR_MIN, trackH * ch / sh);
+  const maxTop = trackH - th;
+  const maxScroll = sh - ch;
+  const top = maxScroll > 0 ? (pre.scrollTop / maxScroll) * maxTop : 0;
+  /* 不加 transition: 日志每 1.5s 重写一次 textContent, scrollHeight 会跳,
+     带过渡会看到拇指轻微"缩一下", 瞬时更新反而更稳. */
+  t.style.height = th + 'px';
+  t.style.top = top + 'px';
+}
+
+/** 解绑. 重画前调, 断开 ResizeObserver 防泄漏. */
+function spBarDetach(pre) {
+  if (!pre) return;
+  if (pre.__sbRO) { try { pre.__sbRO.disconnect(); } catch (_) {} pre.__sbRO = null; }
+}
 
 function spRenderLog() {
   const box = $('spLogBody');
@@ -16452,6 +16590,10 @@ function spRenderLog() {
     pre.textContent = SP.log.text || '(读取中)';
     if (SP.log.follow && atEnd) pre.scrollTop = pre.scrollHeight;
     else pre.scrollTop = oldTop;
+    /* 自绘条: 必须在 textContent 与 scrollTop 都定好之后再同步,
+       否则量到的是旧内容/旧位置 (见 spBarAttach 上面的注释). */
+    spBarAttach(pre);
+    spBarSync(pre);
   }
 }
 
@@ -16504,9 +16646,13 @@ async function spStreamPull(st, path, query, reset, onDenied, guard) {
         const atEndBefore = pre.scrollHeight - pre.scrollTop - pre.clientHeight < 4;
         pre.textContent = st.text;
         if (st.follow && atEndBefore) pre.scrollTop = pre.scrollHeight;
+        /* 自绘条必须跟着重算: 内容变长时 ResizeObserver 收不到通知
+           (pre 的 border box 没变), 漏了这句拇指就不动了. */
+        spBarSync(pre);
       }
     } else if (pre && !st.text) {
       pre.textContent = '(空的)';
+      spBarSync(pre);
     }
   } catch (e) {
     /* catch 入口先查 guard: 作废轮 (gen/seq 已变) 连 401/403 文案也不写, 直接 return
@@ -16625,6 +16771,8 @@ function spRenderAudit() {
     pre.textContent = SP.audit.text || '(读取中)';
     if (SP.audit.follow && atEnd) pre.scrollTop = pre.scrollHeight;
     else pre.scrollTop = oldTop;
+    spBarAttach(pre);
+    spBarSync(pre);
   }
 }
 

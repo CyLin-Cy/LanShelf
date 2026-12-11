@@ -3938,6 +3938,39 @@
        sbbanddrag.mjs  触摸拖动是否跟手
        sbmousedrag.mjs 鼠标拖动与滚轮是否被挡 (就是靠它发现上面第 1 条)
      ---- */
+  /* ---- 自绘滚动条 (2026-12-11 定案) ----
+     只给两个文本区用, 只作用于手机段. 参数是用户在模拟器上实测选定的:
+       热区 24px  /  拇指 6px  /  拖动按比例
+
+     原则: 要么全原生, 要么全自绘, **绝不共存**. 上一版失败就失败在
+     在原生条上叠了一层, 结果把原生条盖死(鼠标拖动与滚轮双双失效).
+     所以这里第一件事是把原生条彻底关掉 -- 两个属性都写, 因为
+     Via/WebView 124 不认 scrollbar-width (实测 CSS.supports 为 false),
+     只写标准属性在它上面一条都不生效.
+
+     ⚠ 全部包在 @media (max-width:720px) 里: 桌面段一个字节不动.
+       桌面鼠标有指针捕获, 11px 在 96dpi 下 2.9mm, 本来就能拖, 不需要自绘.
+
+     ⚠ 24px 热区会盖住文本区右侧 24px. 对日志/审计这两个纯文本区没影响
+       (那里只有 padding, 没有可点元素); 但**不要**把这套铺到按钮列表
+       (如 #moreMenu) 上 -- 那会把每行右侧 24px 变成点不到. */
+  @media (max-width:720px){
+    /* 原生条彻底关掉. 两个属性都写: webkit 两个引擎都认, 标准属性只有 Chrome 认. */
+    #spLogText,#spAuditText{scrollbar-width:none}
+    #spLogText::-webkit-scrollbar,
+    #spAuditText::-webkit-scrollbar{width:0;height:0}
+
+    /* 热区: 24px 宽, 全透明, 承接指针. 拇指画在它里面, 两者宽度独立. */
+    .sp-bar{position:absolute;right:0;top:0;bottom:0;width:24px;
+      touch-action:none;z-index:1;background:transparent}
+    /* 拇指: 6px, 右贴. pointer-events:none 让事件全落在热区上,
+       否则点在拇指上会走另一条路径. */
+    .sp-bar-t{position:absolute;right:3px;width:6px;border-radius:3px;
+      background:var(--scroll);pointer-events:none;min-height:24px}
+    .sp-bar.dragging .sp-bar-t{background:var(--scroll-hover)}
+    /* 没得滚时整条淡出, 不留一个"满格"的拇指误导人 */
+    .sp-bar.off{opacity:0}
+  }
   /* ---- 运行日志[全屏 文本区](2026-11-12 重做, 样板 样板-运行日志真全屏-2026-11-12.html 档 A) ----
      旧版(2026-10-30)"放大"只是把 .sp-main 转 flex 列, 让日志窗吃满**剩余空间**, 侧栏 252 与
      页头 50 都还在: 实测桌面 80%x71%; 手机横屏 760x360 更糟 -- 标题/来源/动作行把 360 高

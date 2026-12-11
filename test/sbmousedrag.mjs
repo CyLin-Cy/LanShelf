@@ -172,12 +172,20 @@ console.log('');
 const aMoves = typeof a1 === 'number' && Math.abs(a1 - a0) > 5;
 const bMoves = typeof b1 === 'number' && Math.abs(b1 - b0) > 5;
 const cMoves = typeof c1 === 'number' && Math.abs(c1 - c0) > 5;
+/* 方向: 往上拖(鼠标 y 减小)应该看到更早的内容, 即 scrollTop 变小 */
+const aDirOk = typeof a1 === 'number' && a1 < a0;
 console.log('  判读:');
-console.log('    A(热区在) ' + (aMoves ? '[OK] 能动' : '[BUG] 完全不动'));
-console.log('    B(热区藏) ' + (bMoves ? '[OK] 原生条能动' : '[WARN] 原生条也不动'));
+console.log('    A(热区在) ' + (aMoves ? '[OK] 能动' : '[BUG] 完全不动')
+  + (aMoves ? (aDirOk ? ' 方向正确' : ' [BUG] 方向反了') : ''));
+console.log('    B(热区藏) ' + (bMoves
+  ? '[WARN] 还能动 -- 说明原生条没被关掉, 自绘与原生共存了'
+  : '[OK] 不动 (预期: 原生条已 width:0, 藏掉自绘条就没条可拖了)'));
 console.log('    C(滚轮)   ' + (cMoves ? '[OK] 能动' : '[BUG] 滚轮失效'));
-if (!aMoves && bMoves) {
-  console.log('    => 热区把原生滚动条挡死了: 鼠标事件被热区接住后直接 return, 原生条收不到.');
+if (!aMoves) {
+  console.log('    => 自绘热区没接住鼠标, 检查 .sp-bar 是否渲染, z-index 是否被压');
+}
+if (bMoves) {
+  console.log('    => 上一版就是栽在"共存"上: 原生条必须 width:0, 不能留.');
 }
 
 p.close();

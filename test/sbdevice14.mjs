@@ -29,11 +29,19 @@ const sh = (args) => {
   catch (e) { return ''; }
 };
 
-const KEEP = [
-  { id: 'spLogText', cls: 'sp-log', label: '运行日志文本区' },
-  { id: 'spAuditText', cls: 'sp-log', label: '管理审计文本区' },
+/* 三档, 不再是"保留 4 项 / 隐藏 10 项"两档 (2026-12-11 二次定案):
+     NATIVE 2 项: 原生条, 应 > 0      -- .ov-submenu / #moreMenu, 用户明确排除在整改外
+     DRAWN  2 项: 自绘条, 原生应 ~0   -- 两个文本区, 由 .sp-bar 接管
+     HIDE  10 项: 无条, 应 ~0
+   ⚠ DRAWN 那两项以前在 KEEP 里断言"应 > 0", 现在反过来了: 自绘的前提就是
+     把原生条彻底关掉(width:0 + scrollbar-width:none). 断言不跟着改会假红. */
+const NATIVE = [
   { id: 'moreMenu', cls: '', label: '手机 ☰ 菜单' },
   { id: 'ovsub', cls: 'ov-submenu', label: '灯箱字幕菜单' },
+];
+const DRAWN = [
+  { id: 'spLogText', cls: 'sp-log', label: '运行日志文本区' },
+  { id: 'spAuditText', cls: 'sp-log', label: '管理审计文本区' },
 ];
 const HIDE = [
   { sel: '.sp-menu', attr: 'data-ov', label: '隐藏名单弹窗' },
@@ -67,11 +75,38 @@ const INJECT = `(function(){
     return e;
   }
 
-  /* ---- 保留 4 项 ---- */
-  host.appendChild(mk('pre', 'sp-log', 'spLogText'));
-  host.appendChild(mk('pre', 'sp-log', 'spAuditText'));
+  /* ---- 原生条 2 项 ---- */
   host.appendChild(mk('div', '', 'moreMenu'));
   host.appendChild(mk('div', 'ov-submenu', '', 'width:240px'));
+
+  /* ---- 自绘条 2 项 ----
+     ⚠ 必须包一层外壳再调 spBarAttach: spBarAttach 是把 .sp-bar 挂到
+        pre.parentNode 上的, 直接挂在 host 上的话两个 pre 会共用一个父节点,
+        第二个的条会盖掉第一个. 真实页面里 #spLogText 与 #spAuditText 各有
+        自己的父容器(#spLogBody / #spAuditBox), 这里照那个层级复刻.
+     ⚠ 条是 spBarAttach 建的, 不是 CSS 建的 -- 不调它就验不到"自绘条在不在".
+        早先只量原生 sbW 时漏了这一步, 结果报"自绘条=无"的假红.
+     ⚠⚠ 真实页面上 #spLogText / #spAuditText **已经存在**(打开过设置页就有).
+        直接再注入一个同 id 的元素会造成重复 id, 而 getElementById 只会返回
+        文档里**先出现的**那个 -- 也就是真实元素, 不是我们注入的. 实测踩过:
+        注入后量到"能滚=false", 因为量的是被隐藏的真实元素.
+        所以注入前先把真实元素临时摘下, 量完再放回去. */
+  const parked = [];
+  ['spLogText', 'spAuditText'].forEach(function(id){
+    var real = document.getElementById(id);
+    if (real && real.parentNode) {
+      parked.push({ el: real, parent: real.parentNode, next: real.nextSibling });
+      real.parentNode.removeChild(real);
+    }
+  });
+  window.__parked = parked;
+
+  ['spLogText', 'spAuditText'].forEach(function(id){
+    var wrap = document.createElement('div');
+    wrap.style.cssText = 'position:relative;display:block';
+    wrap.appendChild(mk('pre', 'sp-log', id));
+    host.appendChild(wrap);
+  });
 
   /* ---- 隐藏 10 项: 按真实层级包父节点(后代选择器必须保留祖先) ---- */
   var m = mk('div', 'sp-menu', '');
@@ -125,13 +160,31 @@ const INJECT = `(function(){
     /* 夹到 0: 负值是取整误差, 不是真的负滚动条 */
     return d < 0 ? 0 : d;
   }
-  var out = { keep: [], hide: [], ua: navigator.userAgent };
-  ['spLogText','spAuditText','moreMenu'].forEach(function(id){
+  var out = { native: [], drawn: [], hide: [], ua: navigator.userAgent };
+  /* 原生条那一档: .ov-submenu / #moreMenu, 应 > 0 */
+  ['moreMenu'].forEach(function(id){
     var e = document.getElementById(id);
-    out.keep.push({ id: id, sbW: sbW(e), canScroll: e.scrollHeight > e.clientHeight + 1 });
+    if (e) out.native.push({ id: id, sbW: sbW(e), canScroll: e.scrollHeight > e.clientHeight + 1 });
   });
   var ovs = document.querySelector('.ov-submenu');
-  out.keep.push({ id: 'ovsub', sbW: sbW(ovs), canScroll: ovs.scrollHeight > ovs.clientHeight + 1 });
+  if (ovs) out.native.push({ id: 'ovsub', sbW: sbW(ovs), canScroll: ovs.scrollHeight > ovs.clientHeight + 1 });
+
+  /* 自绘条那一档: 两个文本区, 原生应 ~0.
+     先调 spBarAttach 把条建出来, 否则 hasBar 恒为 false (假红). */
+  ['spLogText', 'spAuditText'].forEach(function(id){
+    var e = document.getElementById(id);
+    if (!e) return;
+    if (typeof spBarAttach === 'function') { try { spBarAttach(e); } catch (_) {} }
+    var wrap = e.parentNode;
+    var bar = wrap ? wrap.querySelector(':scope > .sp-bar') : null;
+    out.drawn.push({
+      id: id,
+      sbW: sbW(e),
+      canScroll: e.scrollHeight > e.clientHeight + 1,
+      hasBar: !!bar,
+      barW: bar ? Math.round(bar.getBoundingClientRect().width * 10) / 10 : null
+    });
+  });
 
   var sels = ['.sp-menu[data-ov]', '.sp-adlg .bd', '.cov-scroll', '.sp-dlg .bd',
               '.sp-ubox', '.sp-nav', '.vmenu.dp-panel', '.ov-link',
@@ -143,6 +196,12 @@ const INJECT = `(function(){
   });
 
   host.remove();
+  /* 把真实元素放回原位. 不放回去的话, 本脚本跑完后设置页上的日志/审计文本区
+     就永久消失了, 后续套件(以及用户)会看到一个缺了文本区的页面. */
+  (window.__parked || []).forEach(function(p){
+    try { p.parent.insertBefore(p.el, p.next); } catch (_) {}
+  });
+  window.__parked = null;
   return JSON.stringify(out);
 })()`;
 
@@ -201,13 +260,24 @@ const report = (r, label) => {
      有取整残差, 实测稳定出现 0.3. 0.3 不是"占了 0.3px 滚动条", 是 1/3.5=0.286
      的取整误差. 真实占位要么是 0(隐藏), 要么是 8/11(保留), 差得很开, 不会误判. */
   const TOL = 0.5;
-  console.log('  保留 4 项 (应 > 0):');
-  for (const k of KEEP) {
-    const x = r.keep.find((y) => y.id === k.id);
+  console.log('  原生条 2 项 (应 > 0):');
+  for (const k of NATIVE) {
+    const x = r.native.find((y) => y.id === k.id);
     if (!x) { console.log('    [XX] ' + k.label + ' 缺失'); bad++; continue; }
     const ok = x.sbW > TOL && x.canScroll;
     if (!ok) bad++;
     console.log(`    ${ok ? '[OK]' : '[XX]'} ${k.label.padEnd(16)} sbW=${x.sbW} 能滚=${x.canScroll}`);
+  }
+  console.log('  自绘条 2 项 (原生应 ~0, 且 .sp-bar 应在):');
+  for (const k of DRAWN) {
+    const x = r.drawn.find((y) => y.id === k.id);
+    if (!x) { console.log('    [XX] ' + k.label + ' 缺失'); bad++; continue; }
+    /* 两件事都要成立: 原生条关干净 + 自绘条建出来了.
+       只判前者会漏掉"spBarAttach 没被调用"这种哑失败. */
+    const ok = x.sbW <= TOL && x.canScroll && x.hasBar;
+    if (!ok) bad++;
+    console.log(`    ${ok ? '[OK]' : '[XX]'} ${k.label.padEnd(16)} 原生sbW=${x.sbW} `
+      + `能滚=${x.canScroll} 自绘条=${x.hasBar ? '有(' + x.barW + 'px)' : '无'}`);
   }
   console.log('  隐藏 10 项 (应 ~= 0):');
   for (let i = 0; i < HIDE.length; i++) {

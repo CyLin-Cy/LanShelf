@@ -78,9 +78,11 @@ const FIX = [
     html: `<div class="ov-submenu" style="display:block;width:240px;max-height:200px">${LINES}</div>` },
   { key: '#vChoose .vc-audio', sel: '#vChoose .vc-audio', expect: 'hide',
     html: `<div id="vChoose" class="show" style="display:block"><div class="vc-card" style="display:block"><div class="vc-audio">${LINES}</div></div></div>` },
-  /* ⚠ .sp-log 这条必须带 id: 第 10 条的规则是 #spLogText / #spAuditText 按 id 命中,
-     光有 .sp-log 类名匹配不到, 会量到 11px(踩过). 用 spLogText 这个 id 代表该类. */
-  { key: '.sp-log', sel: '#spLogText.sp-log', expect: 'keep',
+  /* ⚠ .sp-log 这条必须带 id: 规则是 #spLogText / #spAuditText 按 id 命中,
+     光有 .sp-log 类名匹配不到, 会量到 11px(踩过). 用 spLogText 这个 id 代表该类.
+     ⚠ 2026-12-11 二次定案后这里改成 hide: 两个文本区改用自绘条, 原生条必须
+       彻底关掉(width:0 + scrollbar-width:none). 理由见第 10 条那段的注释. */
+  { key: '.sp-log', sel: '#spLogText.sp-log', expect: 'hide',
     html: `<pre id="spLogText" class="sp-log" style="height:200px;overflow:auto">${'x\n'.repeat(200)}</pre>` },
 ];
 
@@ -189,18 +191,21 @@ try {
     console.log(`  ${pass ? '[OK]  ' : '[N/A] '} ${r.key.padEnd(24)} sbW=${r.sbW}`);
   }
 
-  /* ---- 第 10 条: 保留的 4 项在手机段必须**仍有滚动条** (2026-12-11 定案) ----
-     用户最终要求: 移动端只有 4 项显示滚动条, 其余全部隐藏.
-       保留: .ov-submenu / #moreMenu / #spLogText / #spAuditText
-       隐藏: 其余全部(含 #vChoose .vc-audio)
+  /* ---- 第 10 条: 两个文本区在手机段改成**自绘条** (2026-12-11 二次定案) ----
+     第一版定案是"移动端只有 4 项显示滚动条", 其中 #spLogText / #spAuditText
+     继承全局 11px 原生条. 后来实测发现原生条在手机上根本按不住:
+     11px 轨道里拇指只画 5px, 手指横移 3px 就脱手; 11 CSS px 在 560dpi
+     只有 1.75mm, 成人指尖约 9mm.
 
-     这一节验 #spLogText / #spAuditText 两个(另两个在 FIX 里已按 keep 验过).
-     断言 sbW > 0 且 scrollbar-width === 'auto':
-       sbW > 0  -> 占位, 看得见也能拖(用户要的"显示或使用滚动条")
-       auto     -> 没有写标准属性覆盖, 继承全局 11px
-       ⚠ 这里**不能**写 thin: Via/WebView 124 不认标准属性, Chrome 认;
-         若写 thin, Chrome 上会变 0 占位 overlay 而 Via 上仍是 11px --
-         两端表现不一致, 正是用户这次报的毛病.
+     所以这两项改成自绘: 原生条彻底关掉(width:0 + scrollbar-width:none),
+     改用 .sp-bar 那条 24px 热区 + 6px 拇指(见 app.css 的自绘滚动条那段).
+     .ov-submenu / #moreMenu 不变, 仍是原生 8px -- 它们有 ov-t/ov-b 渐隐,
+     而且用户明确把它们排除在整改范围外.
+
+     这一节的断言因此**反过来了**:
+       sbW ~= 0  且  scrollbar-width === 'none'  -> 原生条已关干净
+     自绘条本身在合成元素上验不出来(它要靠 spBarAttach 才建), 那条由
+     test/sbmousedrag.mjs 与 test/sbbandverify.mjs 在真机页面上验.
 
      ⚠ #spLogText / #spAuditText 只在 log / admin 分区渲染, 基础页里没有.
        所以注入合成元素 -- 验的是规则命中, 不是业务渲染.
@@ -210,7 +215,7 @@ try {
        (max-width:720px) 不命中, 也量不准(踩过). */
   await cmd('Emulation.setDeviceMetricsOverride', { width: 361, height: 614, deviceScaleFactor: 3.5, mobile: true });
   await sleep(400);
-  console.log('\n--- 第 10 条: 保留项应仍有滚动条 (手机段) ---');
+  console.log('\n--- 第 10 条: 两个文本区应已关掉原生条 (手机段, 自绘接管) ---');
   const wide = JSON.parse((await EV(`(function(){
     var host = document.createElement('div');
     host.style.cssText = 'position:fixed;left:-99999px;top:0;width:340px';
@@ -234,9 +239,11 @@ try {
     return JSON.stringify(out);
   })()`)) || '[]');
   for (const w of wide) {
-    const pass = w.sbW > 0 && w.sw === 'auto';
+    /* 容差 0.5: DPR 3.5 下 offsetWidth/clientWidth 取整有残差, 实测 0.1~0.3.
+       真实状态要么 0(关掉), 要么 11(没关), 差得很开, 不会误判. */
+    const pass = w.sbW <= 0.5 && w.sw === 'none';
     if (pass) pass_n++; else fail++;
-    console.log(`  ${pass ? '[OK]  ' : '[FAIL]'} #${w.id} sbW=${w.sbW} scrollbar-width=${w.sw} (应 > 0 / auto)`);
+    console.log(`  ${pass ? '[OK]  ' : '[FAIL]'} #${w.id} sbW=${w.sbW} scrollbar-width=${w.sw} (应 ~0 / none)`);
   }
 
   console.log('\n' + (pass_n) + ' 通过 / ' + fail + ' 失败');
