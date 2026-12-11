@@ -4486,14 +4486,16 @@
      背景: 用户报"移动端滚动条并非全面隐藏干净". 首页 main 与设置页 .sp-main
      各有一条独立的隐藏规则(见各自定义处), 但项目里还有 6 个局部滚动容器漏着.
      用户定案: **这六项全部隐藏**.
+     2026-12-11 二次枚举又补了 3 处(见下面 7-9 条), 现共 9 处.
 
      为什么可以无脑藏 -- 判据是"藏掉之后还能不能滚", 而不是"有没有提示":
        `scrollbar-width:none` / `::-webkit-scrollbar{width:0}` 都只影响**画不画**,
        不影响能不能滚. 手指滑动 / 滚轮 / scrollTop 赋值 / 键盘 PageUp 全都照常
        (同 main 那条注释里的实测结论).
 
-     ⚠ 这六处**都没有** mask 渐隐兜底(实测 grep 确认: sp-menu / sp-adlg /
-       cov-scroll / sp-dlg / sp-ubox / sp-nav 均无 ov-t / ov-b / mask-image).
+     ⚠ 这九处**都没有** mask 渐隐兜底(实测 grep 确认: sp-menu / sp-adlg /
+       cov-scroll / sp-dlg / sp-ubox / sp-nav / dp-panel / ov-link / vc-card
+       均无 ov-t / ov-b / mask-image).
        也就是说藏掉之后, "下面还有内容"这件事只能靠用户自己滑一下才知道.
        用户已知此代价并要求隐藏, 此处记录在案.
 
@@ -4523,5 +4525,23 @@
     /* 6. 窄档把侧栏收成的那个 3 列网格浮层 */
     .sp-nav{scrollbar-width:none}
     .sp-nav::-webkit-scrollbar{width:0;height:0}
+
+    /* 7-9. 补漏三处(2026-12-11 二次枚举找到, 上面六条是读码列的, 漏了它们)
+       来源: 对 app.css 剥注释后静态枚举 overflow auto/scroll, 得到 16 处声明,
+       与六条清单比对, 这三条不在名单里; 再用合成 DOM 在 361x614 下实测,
+       三条各占 sbW=11. 属同类(局部滚动 / 非内容主体), 一并藏掉.
+
+       ⚠ 7. .vmenu.dp-panel 是**详情面板浮层**, 里面 .dp-body 靠 flex:1 撑满
+         (见 L896 那条警告: 别把 overflow 提到 .vmenu 上). 这里只动滚动条绘制,
+         不碰 overflow / flex, 那条警告不受影响.
+       ⚠ 8. .ov-link 是灯箱的"复制链接"面板, 里面是可换行的长地址.
+       ⚠ 9. #vChoose .vc-card 是音轨选择的外层卡片; 内层 .vc-audio 仍保留 3px 细条
+         (用户 2026-12-11 定案), 藏外层不影响内层 -- 两条规则选择器不同, 互不覆盖. */
+    .vmenu.dp-panel{scrollbar-width:none}
+    .vmenu.dp-panel::-webkit-scrollbar{width:0;height:0}
+    .ov-link{scrollbar-width:none}
+    .ov-link::-webkit-scrollbar{width:0;height:0}
+    #vChoose .vc-card{scrollbar-width:none}
+    #vChoose .vc-card::-webkit-scrollbar{width:0;height:0}
   }
 

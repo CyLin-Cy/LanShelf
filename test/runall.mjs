@@ -63,7 +63,7 @@ const ONLY = String(opt('only', '')).split(',').map((s) => s.trim()).filter(Bool
    sec      -- 动了鉴权 / 会话 / 权限矩阵 / 管理通道密码学 (2026-12-10 新增) */
 const GROUPS = {
   doc: ['commentlint', 'fwlint', 'versionlint', 'themelint'],
-  ui: ['mobilecheck', 'widecheck', 'landscapecheck', 'p1check', 'tmodel', 'commentlint', 'fwlint'],
+  ui: ['mobilecheck', 'widecheck', 'landscapecheck', 'p1check', 'tmodel', 'sbprobe2', 'commentlint', 'fwlint'],
   phone: ['mobilecheck', 'mobmenu', 'landscapecheck', 'commentlint'],
   folders: ['setcheck', 'commentlint'],
   overlay: ['setovroot', 'commentlint'],
@@ -119,6 +119,14 @@ const SUITES = [
      ⚠ 判据与 vresize.mjs 互补: vresize 管"拖动跟不跟手/节点复不复用",
        这支管"尺寸模型对不对", 两者都要跑. */
   { id: 'tmodel', file: 'tmodel.mjs', base: false, note: '卡片尺寸模型 T: 零阶跃/居中留白/手机段铺满(自起实例)' },
+  /* 滚动条残留 (2026-12-11 纳入). 背景: 用户报"移动端滚动条并非全面隐藏干净".
+     修完六容器后做**二次枚举**发现还漏三处(.vmenu.dp-panel / .ov-link /
+     #vChoose .vc-card 各占 11px), 一并补掉.
+     sbprobe2 用合成 DOM 直验 CSS 规则(九个应隐藏 + 四个应保留), 不造业务状态,
+     秒级. 它钉的是"规则有没有命中", 不钉"浮层渲染对不对" -- 后者归 setcheck/mobmenu.
+     ⚠ 为什么单独一支而不是塞进 mobilecheck: mobilecheck 走的是状态卡那条业务路径,
+       把九容器全塞进去会让它既管排版又管滚动条, 红了分不清是谁的问题. */
+  { id: 'sbprobe2', file: 'sbprobe2.mjs', base: false, note: '手机段滚动条隐藏: 九容器零占宽 + 四保留项不变' },
   /* ---- 已知未绿, 只在 sec 分组里跑 (2026-12-10 登记) ----
      admsec 实测 210 通过 / 2 失败, 两条都是"远程权限迁移"的断言:
        XX 老配置无 cache 字段 -> 继承旧 look 的值
