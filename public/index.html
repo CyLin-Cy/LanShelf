@@ -16417,12 +16417,12 @@ function spBarAttach(pre) {
   if (!pre) return null;
   const wrap = pre.parentNode;
   if (!wrap) return null;
-  let bar = wrap.querySelector(':scope > .sp-bar');
+  let bar = wrap.querySelector(':scope > .sp-sb');
   if (bar) return bar;
 
   bar = document.createElement('div');
-  bar.className = 'sp-bar';
-  bar.innerHTML = '<div class="sp-bar-t"></div>';
+  bar.className = 'sp-sb';
+  bar.innerHTML = '<div class="sp-sb-t"></div>';
   wrap.appendChild(bar);
 
   /* scroll -> 拇指位置. passive: 不拦滚动 */
@@ -16493,9 +16493,9 @@ function spBarSync(pre) {
   if (!pre) return;
   const wrap = pre.parentNode;
   if (!wrap) return;
-  const bar = wrap.querySelector(':scope > .sp-bar');
+  const bar = wrap.querySelector(':scope > .sp-sb');
   if (!bar) return;
-  const t = bar.querySelector('.sp-bar-t');
+  const t = bar.querySelector('.sp-sb-t');
   if (!t) return;
 
   const sh = pre.scrollHeight;
@@ -16506,6 +16506,13 @@ function spBarSync(pre) {
 
   const trackH = bar.clientHeight;
   if (trackH <= 0) return;             /* 还没布局完, 下一帧再说 */
+  /* 自检: 轨道应该和 pre 差不多高(条是 top:0/bottom:0 贴满外壳的).
+     差太多说明外壳没有定位上下文 -- 那时 bar 会去找更上层的定位祖先,
+     量出来高度只有几像素, 拇指被 min-height 撑着溢出到框外.
+     实测踩过: #spLogBody 是 static 时 trackH=4 而 pre 高 365.
+     这里不抛错, 但把症状记在条上, 便于排查时一眼看到. */
+  if (trackH < ch * 0.5) bar.setAttribute('data-bar-bad', String(trackH) + '/' + String(ch));
+  else bar.removeAttribute('data-bar-bad');
   const th = Math.max(SP_BAR_MIN, trackH * ch / sh);
   const maxTop = trackH - th;
   const maxScroll = sh - ch;
@@ -16619,7 +16626,7 @@ async function spStreamPull(st, path, query, reset, onDenied, guard) {
     const pre = $(st.el);
     if (reset) st.text = '';
     if (d.missing) {
-      if (pre) pre.textContent = st.missing;
+      if (pre) { pre.textContent = st.missing; spBarSync(pre); }
       return;
     }
     if (d.rotated) {
@@ -16677,6 +16684,8 @@ async function spStreamPull(st, path, query, reset, onDenied, guard) {
       pre.textContent = expired ? st.fail + '已停止, 请重新登录后查看'
         : forbidden ? st.fail + (e.message || '权限不足')
         : st.fail + e.message;
+      /* 换成一句错误文案后内容可能比原来短很多, 拇指必须跟着重算 */
+      spBarSync(pre);
     }
   } finally {
     st.busy = false;

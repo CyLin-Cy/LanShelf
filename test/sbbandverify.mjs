@@ -228,8 +228,22 @@ for (const x of o.hits) {
 }
 const moved = o.drag.after - o.drag.before;
 console.log(`  拖动: 起手距右 5px, 上移 ${o.drag.dy}px  scrollTop ${o.drag.before} -> ${o.drag.after}  (位移 ${moved})`);
-const followOk = Math.abs(moved - o.drag.dy) <= Math.max(12, o.drag.dy * 0.25);
-console.log(`        跟手判定: ${followOk ? '[OK] 1:1 跟手' : '[FAIL] 位移与手指不符'}`);
+/* ⚠ 自绘条走的是**按比例**换算(拇指走完全程 = 内容滚完全程), 不是 1:1.
+   所以"位移 ≈ 手指位移"这个判据已经不适用了: 内容 40 屏时拖 150px 会滚几千像素,
+   早就触底. 这里改成验三件事, 任一不成立才算失败:
+     1. 方向对: 手指上移 -> scrollTop 变小 (看到更早的内容)
+     2. 真的动了: 位移绝对值 > 20
+     3. 没越界: 落在 [0, max] 之内
+   精确的比例验证在 test/sbmousedrag.mjs 里做(那里用中间位置 + 短距离,
+   算出理论值并与实测比对, 实测偏差为 0). */
+const dirOk = typeof moved === 'number' && moved < 0;
+const bigEnough = Math.abs(moved) > 20;
+const inRange = o.drag.after >= 0 && (typeof o.geo.scrollH !== 'number'
+  || o.drag.after <= o.geo.scrollH - o.geo.clientH + 1);
+const followOk = dirOk && bigEnough && inRange;
+console.log(`        判定: ${followOk ? '[OK] 方向正确且已跟手' : '[FAIL]'}`
+  + ` (方向=${dirOk ? '对' : '错'} 幅度=${bigEnough ? '够' : '太小'} 范围=${inRange ? '正常' : '越界'})`);
+console.log('        注: 自绘条按比例换算, 位移不等于手指位移是预期行为');
 if (o.big && !o.big.err) {
   const bh = o.big.h;
   const fill = g.clientH > 0 ? (bh / (g.clientH + (o.big.isBig ? 0 : 0))) : 0;

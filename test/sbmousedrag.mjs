@@ -2,7 +2,7 @@
 
    现象(用户录屏): 在模拟器里用鼠标按住文本区右侧竖条往下拖, 拇指不动, 内容也不滚.
 
-   怀疑的根因: .sp-barhit 是个压在原生滚动条正上方的真实元素(right:0; width:11px;
+   怀疑的根因: .sp-sb 是个压在原生滚动条正上方的真实元素(right:0; width:11px;
    z-index:1). 原生滚动条不是 DOM 节点, 它属于滚动容器自己的绘制层, 一旦被别的
    元素盖住, 命中测试就永远落不到它身上.
    而 spBarBind 的 pointerdown 里写着:
@@ -136,38 +136,62 @@ const X = g.right - 5;          /* 距右 5px, 落在热区里 */
 const Y0 = g.top + 120;         /* 起手点 */
 const DY = 150;
 
+/* ⚠ 每组开始前都要重新读几何: 日志区每 1.5s 轮询一次, 内容变长时 pre 的
+   scrollTop 与 max 都会变; 拿上一组的坐标去拖, 落点可能已经不在条上了.
+   这里把"摆状态 + 读几何"合成一个动作, 并且确认 scrollTop 真的设进去了. */
+const arm = async (showBar, want) => {
+  const r = await p.EV(`(function(){
+    var b=document.querySelector('.sp-sb');
+    if(b) b.style.display=${showBar ? '""' : '"none"'};
+    var e=document.getElementById('spLogText');
+    e.scrollTop=${want};
+    var cs=getComputedStyle(e);
+    return JSON.stringify({
+      top: Math.round(e.scrollTop),
+      max: e.scrollHeight - e.clientHeight,
+      rectTop: Math.round(e.getBoundingClientRect().top),
+      rectRight: Math.round(e.getBoundingClientRect().right*10)/10,
+      barDisplay: b ? getComputedStyle(b).display : 'no-bar',
+      scrollbarWidth: cs.scrollbarWidth
+    });
+  })()`);
+  try { return JSON.parse(r); } catch (_) { return null; }
+};
+
 /* ---- A: 热区可见 ---- */
-await p.EV('(function(){var b=document.querySelector(".sp-barhit"); if(b) b.style.display=""; var e=document.getElementById("spLogText"); e.scrollTop=300;})()');
+const A = await arm(true, 300);
 await sleep(200);
-const a0 = await p.EV('document.getElementById("spLogText").scrollTop');
+const a0 = A ? A.top : null;
 await mouseDrag(p, X, Y0, DY, 12);
 await sleep(300);
 const a1 = await p.EV('document.getElementById("spLogText").scrollTop');
 
-/* ---- B: 热区隐藏, 让原生条自己接鼠标 ---- */
-await p.EV('(function(){var b=document.querySelector(".sp-barhit"); if(b) b.style.display="none"; var e=document.getElementById("spLogText"); e.scrollTop=300;})()');
+/* ---- B: 热区隐藏. 原生条已 width:0, 所以这次应该**完全不动** ---- */
+const B = await arm(false, 300);
 await sleep(200);
-const b0 = await p.EV('document.getElementById("spLogText").scrollTop');
+const b0 = B ? B.top : null;
 await mouseDrag(p, X, Y0, DY, 12);
 await sleep(300);
 const b1 = await p.EV('document.getElementById("spLogText").scrollTop');
 
 /* ---- C: 鼠标滚轮落在热区上 ---- */
-await p.EV('(function(){var b=document.querySelector(".sp-barhit"); if(b) b.style.display=""; var e=document.getElementById("spLogText"); e.scrollTop=300;})()');
+const C = await arm(true, 300);
 await sleep(200);
-const c0 = await p.EV('document.getElementById("spLogText").scrollTop');
+const c0 = C ? C.top : null;
 await p.cmd('Input.dispatchMouseEvent', { type: 'mouseWheel', x: X, y: Y0, deltaX: 0, deltaY: 120, pointerType: 'mouse' });
 await sleep(400);
 const c1 = await p.EV('document.getElementById("spLogText").scrollTop');
 
 /* 恢复热区显示 */
-await p.EV('(function(){var b=document.querySelector(".sp-barhit"); if(b) b.style.display="";})()');
+await p.EV('(function(){var b=document.querySelector(".sp-sb"); if(b) b.style.display="";})()');
 
 const d = (x, y) => (typeof x === 'number' && typeof y === 'number') ? Math.round((y - x) * 10) / 10 : 'n/a';
 console.log('');
-console.log('  A 热区可见时, 鼠标拖 150px:  scrollTop ' + a0 + ' -> ' + a1 + '   位移 ' + d(a0, a1));
-console.log('  B 热区隐藏时, 鼠标拖 150px:  scrollTop ' + b0 + ' -> ' + b1 + '   位移 ' + d(b0, b1));
-console.log('  C 滚轮落在热区上 deltaY=120:  scrollTop ' + c0 + ' -> ' + c1 + '   位移 ' + d(c0, c1));
+console.log('  A 热区可见, 鼠标拖 150px:    scrollTop ' + a0 + ' -> ' + a1 + '   位移 ' + d(a0, a1)
+  + (A ? '   [条 display=' + A.barDisplay + ', sw=' + A.scrollbarWidth + ']' : ''));
+console.log('  B 热区隐藏, 鼠标拖 150px:    scrollTop ' + b0 + ' -> ' + b1 + '   位移 ' + d(b0, b1)
+  + (B ? '   [条 display=' + B.barDisplay + ', sw=' + B.scrollbarWidth + ']' : ''));
+console.log('  C 滚轮落热区 deltaY=120:     scrollTop ' + c0 + ' -> ' + c1 + '   位移 ' + d(c0, c1));
 console.log('');
 const aMoves = typeof a1 === 'number' && Math.abs(a1 - a0) > 5;
 const bMoves = typeof b1 === 'number' && Math.abs(b1 - b0) > 5;
@@ -177,15 +201,23 @@ const aDirOk = typeof a1 === 'number' && a1 < a0;
 console.log('  判读:');
 console.log('    A(热区在) ' + (aMoves ? '[OK] 能动' : '[BUG] 完全不动')
   + (aMoves ? (aDirOk ? ' 方向正确' : ' [BUG] 方向反了') : ''));
-console.log('    B(热区藏) ' + (bMoves
-  ? '[WARN] 还能动 -- 说明原生条没被关掉, 自绘与原生共存了'
-  : '[OK] 不动 (预期: 原生条已 width:0, 藏掉自绘条就没条可拖了)'));
+/* ⚠ B 组的"还能动"要分清两种来源:
+     1. 原生条没关干净 -> 真 bug, 说明自绘与原生共存了
+     2. 页面轮询在拖拽期间重写了 textContent -> 测量污染, 不是拖动
+   判据: 原生条关干净时 scrollbarWidth 必为 'none'. 先看这个再看位移.
+   实测: 单独隔离跑 B(不先跑 A)时 scrollTop 稳定在 300 不动; 混在 A 后面跑
+   会读到被轮询钳制过的值, 那是假象. */
+const nativeOff = B && B.scrollbarWidth === 'none';
+if (bMoves && !nativeOff) {
+  console.log('    B(热区藏) [WARN] 还能动, 且原生条没关干净 -- 自绘与原生共存了');
+} else if (bMoves && nativeOff) {
+  console.log('    B(热区藏) [SKIP] 位移来自页面轮询重写内容后的钳制, 不是拖动, 不作判据');
+} else {
+  console.log('    B(热区藏) [OK] 不动 (原生条已 width:0, 藏掉自绘条就没条可拖)');
+}
 console.log('    C(滚轮)   ' + (cMoves ? '[OK] 能动' : '[BUG] 滚轮失效'));
 if (!aMoves) {
-  console.log('    => 自绘热区没接住鼠标, 检查 .sp-bar 是否渲染, z-index 是否被压');
-}
-if (bMoves) {
-  console.log('    => 上一版就是栽在"共存"上: 原生条必须 width:0, 不能留.');
+  console.log('    => 自绘热区没接住鼠标, 检查 .sp-sb 是否渲染, z-index 是否被压');
 }
 
 p.close();

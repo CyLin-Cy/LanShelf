@@ -31,7 +31,7 @@ const sh = (args) => {
 
 /* 三档, 不再是"保留 4 项 / 隐藏 10 项"两档 (2026-12-11 二次定案):
      NATIVE 2 项: 原生条, 应 > 0      -- .ov-submenu / #moreMenu, 用户明确排除在整改外
-     DRAWN  2 项: 自绘条, 原生应 ~0   -- 两个文本区, 由 .sp-bar 接管
+     DRAWN  2 项: 自绘条, 原生应 ~0   -- 两个文本区, 由 .sp-sb 接管
      HIDE  10 项: 无条, 应 ~0
    ⚠ DRAWN 那两项以前在 KEEP 里断言"应 > 0", 现在反过来了: 自绘的前提就是
      把原生条彻底关掉(width:0 + scrollbar-width:none). 断言不跟着改会假红. */
@@ -80,7 +80,7 @@ const INJECT = `(function(){
   host.appendChild(mk('div', 'ov-submenu', '', 'width:240px'));
 
   /* ---- 自绘条 2 项 ----
-     ⚠ 必须包一层外壳再调 spBarAttach: spBarAttach 是把 .sp-bar 挂到
+     ⚠ 必须包一层外壳再调 spBarAttach: spBarAttach 是把 .sp-sb 挂到
         pre.parentNode 上的, 直接挂在 host 上的话两个 pre 会共用一个父节点,
         第二个的条会盖掉第一个. 真实页面里 #spLogText 与 #spAuditText 各有
         自己的父容器(#spLogBody / #spAuditBox), 这里照那个层级复刻.
@@ -170,19 +170,29 @@ const INJECT = `(function(){
   if (ovs) out.native.push({ id: 'ovsub', sbW: sbW(ovs), canScroll: ovs.scrollHeight > ovs.clientHeight + 1 });
 
   /* 自绘条那一档: 两个文本区, 原生应 ~0.
-     先调 spBarAttach 把条建出来, 否则 hasBar 恒为 false (假红). */
+     先调 spBarAttach 把条建出来, 否则 hasBar 恒为 false (假红).
+     ⚠ 把异常吞掉会让失败变成"自绘条=无"这种哑症状, 所以这里记下 err. */
   ['spLogText', 'spAuditText'].forEach(function(id){
     var e = document.getElementById(id);
     if (!e) return;
-    if (typeof spBarAttach === 'function') { try { spBarAttach(e); } catch (_) {} }
+    var attachErr = null;
+    if (typeof spBarAttach === 'function') {
+      try { spBarAttach(e); } catch (ex) { attachErr = String(ex && ex.message || ex); }
+    } else {
+      attachErr = 'spBarAttach 不是函数';
+    }
     var wrap = e.parentNode;
-    var bar = wrap ? wrap.querySelector(':scope > .sp-bar') : null;
+    var bar = wrap ? wrap.querySelector(':scope > .sp-sb') : null;
     out.drawn.push({
       id: id,
       sbW: sbW(e),
       canScroll: e.scrollHeight > e.clientHeight + 1,
       hasBar: !!bar,
-      barW: bar ? Math.round(bar.getBoundingClientRect().width * 10) / 10 : null
+      barW: bar ? Math.round(bar.getBoundingClientRect().width * 10) / 10 : null,
+      wrapTag: wrap ? wrap.tagName + '.' + (wrap.className || '') : null,
+      wrapKids: wrap ? wrap.children.length : -1,
+      anyBar: wrap ? wrap.querySelectorAll('.sp-sb').length : -1,
+      err: attachErr
     });
   });
 
@@ -268,7 +278,7 @@ const report = (r, label) => {
     if (!ok) bad++;
     console.log(`    ${ok ? '[OK]' : '[XX]'} ${k.label.padEnd(16)} sbW=${x.sbW} 能滚=${x.canScroll}`);
   }
-  console.log('  自绘条 2 项 (原生应 ~0, 且 .sp-bar 应在):');
+  console.log('  自绘条 2 项 (原生应 ~0, 且 .sp-sb 应在):');
   for (const k of DRAWN) {
     const x = r.drawn.find((y) => y.id === k.id);
     if (!x) { console.log('    [XX] ' + k.label + ' 缺失'); bad++; continue; }
@@ -277,7 +287,9 @@ const report = (r, label) => {
     const ok = x.sbW <= TOL && x.canScroll && x.hasBar;
     if (!ok) bad++;
     console.log(`    ${ok ? '[OK]' : '[XX]'} ${k.label.padEnd(16)} 原生sbW=${x.sbW} `
-      + `能滚=${x.canScroll} 自绘条=${x.hasBar ? '有(' + x.barW + 'px)' : '无'}`);
+      + `能滚=${x.canScroll} 自绘条=${x.hasBar ? '有(' + x.barW + 'px)' : '无'}`
+      + (x.err ? '  err=' + x.err : '')
+      + (x.wrapTag ? '  wrap=' + x.wrapTag : ''));
   }
   console.log('  隐藏 10 项 (应 ~= 0):');
   for (let i = 0; i < HIDE.length; i++) {
@@ -290,8 +302,16 @@ const report = (r, label) => {
   return bad;
 };
 
+/* ⚠ 两个引擎同一时刻只有一个能前台. 后台那个的 spShowSec / 轮询会超时,
+   量出来是"自绘条=无"这种哑失败 -- 那不是产品问题, 是设备限制.
+   所以支持只测一个: node test/sbdevice14.mjs chrome|via */
+const only = (process.argv[2] || '').toLowerCase();
 let total = 0;
-total += report(via, 'Via (WebView 124)');
-total += report(chr, 'Chrome 156');
+if (only !== 'chrome') total += report(via, 'Via (WebView 124)');
+if (only !== 'via') total += report(chr, 'Chrome 156');
 console.log('\n合计失败项: ' + total);
+if (!only) {
+  console.log('提示: 不指定引擎时两个都测, 但只有前台那个的数据可信.');
+  console.log('      后台引擎若报"自绘条=无 / TIMEOUT", 先 am start 把它拉到前台再跑.');
+}
 process.exitCode = total ? 1 : 0;

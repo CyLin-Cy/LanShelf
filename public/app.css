@@ -3960,16 +3960,26 @@
     #spLogText::-webkit-scrollbar,
     #spAuditText::-webkit-scrollbar{width:0;height:0}
 
-    /* 热区: 24px 宽, 全透明, 承接指针. 拇指画在它里面, 两者宽度独立. */
-    .sp-bar{position:absolute;right:0;top:0;bottom:0;width:24px;
+    /* ⚠ 外壳必须自己建定位上下文.
+       自绘条是 position:absolute, 而两个文本区的父容器(#spLogBody / #spAuditBox)
+       是 static -- 不补 relative 的话条会去找更上层的定位祖先, 量出来
+       top 与 height 全是错的(实测 top:56 / height:4, 应该是 top 对齐 pre / height 365).
+       加上之后条才贴着 pre 的右边缘, 与 pre 等高. */
+    #spLogBody,#spAuditBox{position:relative}
+
+    /* ⚠ 类名用 .sp-sb 而不是 .sp-bar: 后者在 L3635 已经是一个进度条的类
+       (height:4px; overflow:hidden), 撞名会把热区压成 4px 高, 拇指溢出框外.
+       实测踩过 -- 症状是 barH=4 而 pre 高 365, 排查很久才发现是命名冲突.
+       前缀 sp-sb = scrollbar, 全项目仅此一处. */
+    .sp-sb{position:absolute;right:0;top:0;bottom:0;width:24px;
       touch-action:none;z-index:1;background:transparent}
     /* 拇指: 6px, 右贴. pointer-events:none 让事件全落在热区上,
        否则点在拇指上会走另一条路径. */
-    .sp-bar-t{position:absolute;right:3px;width:6px;border-radius:3px;
+    .sp-sb-t{position:absolute;right:3px;width:6px;border-radius:3px;
       background:var(--scroll);pointer-events:none;min-height:24px}
-    .sp-bar.dragging .sp-bar-t{background:var(--scroll-hover)}
+    .sp-sb.dragging .sp-sb-t{background:var(--scroll-hover)}
     /* 没得滚时整条淡出, 不留一个"满格"的拇指误导人 */
-    .sp-bar.off{opacity:0}
+    .sp-sb.off{opacity:0}
   }
   /* ---- 运行日志[全屏 文本区](2026-11-12 重做, 样板 样板-运行日志真全屏-2026-11-12.html 档 A) ----
      旧版(2026-10-30)"放大"只是把 .sp-main 转 flex 列, 让日志窗吃满**剩余空间**, 侧栏 252 与
