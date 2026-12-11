@@ -1,4 +1,4 @@
-/* 真机全量核对: 4 项保留 + 10 项隐藏 (2026-12-11 定案)
+﻿/* 真机全量核对: 4 项保留 + 10 项隐藏 (2026-12-11 定案)
 
    用户最终要求: 移动端只有 4 项显示滚动条, 其余全部隐藏 / 不占位.
      保留(4): .ov-submenu / #moreMenu / #spLogText / #spAuditText
@@ -183,15 +183,23 @@ const INJECT = `(function(){
     }
     var wrap = e.parentNode;
     var bar = wrap ? wrap.querySelector(':scope > .sp-sb') : null;
+    var preR = e.getBoundingClientRect();
+    var barR = bar ? bar.getBoundingClientRect() : null;
     out.drawn.push({
       id: id,
       sbW: sbW(e),
       canScroll: e.scrollHeight > e.clientHeight + 1,
       hasBar: !!bar,
-      barW: bar ? Math.round(bar.getBoundingClientRect().width * 10) / 10 : null,
+      barW: barR ? Math.round(barR.width * 10) / 10 : null,
+      /* ⚠ 这两条是 2026-12-12 补的: 只验"条在不在"会漏掉"条的位置尺寸不对".
+         用户截图指认过 -- 条上下越出文本区伸进按钮行, 因为定位参考错选成了
+         #spLogBody(高 542) 而不是 pre(高 363). 那时 barH 非零, 条也在,
+         "条在不在"的断言全绿, 问题却实实在在.
+         所以必须把 barH 与 preCH 放在一起比: 差超过 2px 就是定位参考选错了. */
+      preH: Math.round(preR.height * 10) / 10,
+      barH: barR ? Math.round(barR.height * 10) / 10 : null,
+      barTopDelta: barR ? Math.round((barR.top - preR.top) * 10) / 10 : null,
       wrapTag: wrap ? wrap.tagName + '.' + (wrap.className || '') : null,
-      wrapKids: wrap ? wrap.children.length : -1,
-      anyBar: wrap ? wrap.querySelectorAll('.sp-sb').length : -1,
       err: attachErr
     });
   });
@@ -278,18 +286,27 @@ const report = (r, label) => {
     if (!ok) bad++;
     console.log(`    ${ok ? '[OK]' : '[XX]'} ${k.label.padEnd(16)} sbW=${x.sbW} 能滚=${x.canScroll}`);
   }
-  console.log('  自绘条 2 项 (原生应 ~0, 且 .sp-sb 应在):');
+  console.log('  自绘条 2 项 (原生应 ~0, 条在, 且条高与 pre 高对齐):');
   for (const k of DRAWN) {
     const x = r.drawn.find((y) => y.id === k.id);
     if (!x) { console.log('    [XX] ' + k.label + ' 缺失'); bad++; continue; }
-    /* 两件事都要成立: 原生条关干净 + 自绘条建出来了.
-       只判前者会漏掉"spBarAttach 没被调用"这种哑失败. */
-    const ok = x.sbW <= TOL && x.canScroll && x.hasBar;
+    /* 三件事都要成立:
+         1. 原生条关干净      sbW ~= 0
+         2. 自绘条建出来了     hasBar
+         3. 条高与 pre 高对齐  这是 2026-12-12 补的: 只验 1+2 会漏掉
+            "定位参考选错"那一类 -- 条在, 非零, 但上下越出文本区.
+            容差 2px: pre 有 border-top:1px, 加上 DPR 3.5 的取整残差,
+            实测稳定差 1.1~1.6. */
+    const hOk = typeof x.barH === 'number' && typeof x.preH === 'number'
+      && Math.abs(x.barH - x.preH) <= 2;
+    const topOk = typeof x.barTopDelta === 'number' && Math.abs(x.barTopDelta) <= 2;
+    const ok = x.sbW <= TOL && x.canScroll && x.hasBar && hOk && topOk;
     if (!ok) bad++;
     console.log(`    ${ok ? '[OK]' : '[XX]'} ${k.label.padEnd(16)} 原生sbW=${x.sbW} `
-      + `能滚=${x.canScroll} 自绘条=${x.hasBar ? '有(' + x.barW + 'px)' : '无'}`
-      + (x.err ? '  err=' + x.err : '')
-      + (x.wrapTag ? '  wrap=' + x.wrapTag : ''));
+      + `条宽=${x.barW} 条高=${x.barH} pre高=${x.preH} 顶差=${x.barTopDelta}`
+      + (hOk ? '' : '  [条高与pre高不符]')
+      + (topOk ? '' : '  [条顶与pre顶不齐]')
+      + (x.err ? '  err=' + x.err : ''));
   }
   console.log('  隐藏 10 项 (应 ~= 0):');
   for (let i = 0; i < HIDE.length; i++) {

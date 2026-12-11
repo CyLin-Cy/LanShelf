@@ -3960,12 +3960,18 @@
     #spLogText::-webkit-scrollbar,
     #spAuditText::-webkit-scrollbar{width:0;height:0}
 
-    /* ⚠ 外壳必须自己建定位上下文.
-       自绘条是 position:absolute, 而两个文本区的父容器(#spLogBody / #spAuditBox)
-       是 static -- 不补 relative 的话条会去找更上层的定位祖先, 量出来
-       top 与 height 全是错的(实测 top:56 / height:4, 应该是 top 对齐 pre / height 365).
-       加上之后条才贴着 pre 的右边缘, 与 pre 等高. */
-    #spLogBody,#spAuditBox{position:relative}
+    /* ⚠ 定位参考必须是"高度正好等于 pre"的元素, 所以给 pre 包了一层
+       .sp-prebox, 定位上下文加在外壳上, 不加在 #spLogBody 上.
+       早先加在 #spLogBody 上是错的: 那个容器除了 pre 还装着来源行与按钮行,
+       常规态高 542 而 pre 只有 363, 于是条上下都越出文本区, 伸进按钮行,
+       连带把拇指行程从 341 拉成 518, 拖动灵敏度低约 34%(用户截图指认过).
+       也不能放进 pre 内部: pre 自己是滚动容器, 绝对定位子元素会随内容滚走. */
+    .sp-prebox{position:relative;display:block;min-height:0}
+    /* 全屏态的 flex 高度链由外壳接手: pre 原来是 #spLogBody 的直接子元素,
+       带着 flex:1 1 auto + min-height:0; 包一层之后这些要挪到外壳上,
+       否则 pre 没有高度, 文本区塌成一条. 这个坑踩过两次. */
+    #setPage.logbig .sp-prebox,
+    #setPage.auditbig .sp-prebox{flex:1 1 auto;min-height:0;display:flex;flex-direction:column}
 
     /* ⚠ 类名用 .sp-sb 而不是 .sp-bar: 后者在 L3635 已经是一个进度条的类
        (height:4px; overflow:hidden), 撞名会把热区压成 4px 高, 拇指溢出框外.

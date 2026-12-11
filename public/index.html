@@ -1,4 +1,4 @@
-<!doctype html>
+﻿<!doctype html>
 <!-- <html> 标签上那个占位符由 server.js 发这一页时替换掉,换成 data-theme-pref / data-theme /
      data-theme-src(来源:fb-theme cookie -> theme.json 里的默认主题).
      这样**脚本还没跑**时,cookie 里记着的那一档就已经在 <html> 上了:localStorage 被禁
@@ -16529,6 +16529,27 @@ function spBarDetach(pre) {
   if (pre.__sbRO) { try { pre.__sbRO.disconnect(); } catch (_) {} pre.__sbRO = null; }
 }
 
+/** 文本区外壳: 给 <pre> 包一层定位容器, 自绘滚动条挂在它上面 (2026-12-12).
+ *
+ *  为什么必须包一层: 自绘条是 position:absolute + top:0/bottom:0, 它需要一个
+ *  **高度正好等于 pre** 的定位参考. 直接挂在 #spLogBody 上是错的 -- 那个容器
+ *  除了 pre 还装着"来源"行和整排按钮, 常规态高 542 而 pre 只有 363, 于是条
+ *  上下都越出文本区, 伸进按钮行(用户截图指认过). 连带把拇指行程从 341 拉成
+ *  518, 拖动灵敏度比设计值低约 34%.
+ *
+ *  也不能把条放进 pre 内部: pre 自己是滚动容器, 绝对定位子元素会随内容滚走
+ *  (实测 scrollTop=600 时 top 从 120 掉到 -480).
+ *
+ *  ⚠ 外壳只加 position:relative, 不加 padding / border / margin:
+ *    pre 的尺寸与位置仍由它自己的规则决定, 外壳纯粹是定位参考, 不参与视觉.
+ *  ⚠ 全屏态的 flex 高度链必须由外壳接手: pre 原来是 #spLogBody 的直接子元素,
+ *    带着 flex:1 1 auto + min-height:0; 包一层之后这些要挪到外壳上,
+ *    否则 pre 没有高度, 文本区会塌成一条. 这个坑踩过两次.
+ */
+function spPreWrap(id) {
+  return '<div class="sp-prebox"><pre class="sp-log" id="' + id + '"></pre></div>';
+}
+
 function spRenderLog() {
   const box = $('spLogBody');
   if (!box || !SP.cfg) return;
@@ -16575,7 +16596,7 @@ function spRenderLog() {
       menuId: 'lgMenu',
       k: 'lg',
       followBar: follow,
-    }) + '<pre class="sp-log" id="spLogText"></pre>';
+    }) + spPreWrap('spLogText');
   } else {
     box.innerHTML =
       '<div class="sp-linerow"><span class="lab">来源</span><div class="grow">'
@@ -16588,7 +16609,7 @@ function spRenderLog() {
       + '<button type="button" class="sp-btn" data-a="lg-dl">下载</button>'
       + follow
       + '</div>'
-      + '<pre class="sp-log" id="spLogText"></pre>';
+      + spPreWrap('spLogText');
   }
   /* 窄档菜单的键盘与失焦收起(2026-11-12): 只在全屏态存在, 常规档传 null 由守卫挡掉 */
   spBindMenuKey($('lgMenu'), 'lg');
@@ -16757,7 +16778,7 @@ function spRenderAudit() {
       k: 'au',
       clear: clearBtn,
       followBar: follow,
-    }) + '<pre class="sp-log" id="spAuditText"></pre>';
+    }) + spPreWrap('spAuditText');
   } else {
     box.innerHTML =
       '<h3 class="sp-audit-h">管理审计</h3>'
@@ -16769,7 +16790,7 @@ function spRenderAudit() {
       + clearBtn
       + follow
       + '</div>'
-      + '<pre class="sp-log" id="spAuditText"></pre>';
+      + spPreWrap('spAuditText');
   }
   /* 用 textContent 回填而不是拼进 innerHTML: 审计正文里可能带 < > & (target 是原样存的 JSON).
      spRenderAdmin 每次改配置都会整块重画, 这里回填等于"重画不丢内容/不跳滚动". */
