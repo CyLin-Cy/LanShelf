@@ -16377,92 +16377,12 @@ function spBindMenuKey(menu, k) {
   };
 }
 
-/** 文本区外壳: 给 <pre> 包一层定位容器 + 一条真实的热区元素 (2026-12-11, 滚动条拖动).
- *  为什么必须包一层: 手机上原生的 11px 滚动条拇指只画 5px, 手指横移 3px 就脱手
- *  (实测见 test/sbbandhit3.mjs / test/sbbanddrag.mjs). 修法是叠一个热区接管拖动,
- *  但热区**不能**做 pre 的伪元素 -- pre 自己是滚动容器, 绝对定位伪元素的包含块是
- *  它的 padding box, 内容一滚就跟着跑掉 (实测 scrollTop=600 时 top 从 120 掉到 -480,
- *  见 test/sbbandpos.mjs). 所以热区必须挂在**不滚**的外壳上.
- *  ⚠ 热区是**真实元素** <i class="sp-barhit">, 不是伪元素: touch-action 只在
- *    真实元素的命中上生效. 写在伪元素上时事件目标其实是宿主元素, 浏览器仍把
- *    纵向拖动判成滚动手势并发 pointercancel -- 实测位移只有 11.4px 而非 150px
- *    (见 test/sbbandverify.mjs 首轮).
- *  ⚠ 外壳只加 position:relative, 不加 padding / border / margin:
- *    pre 的尺寸与位置全由自己的 CSS 决定, 外壳是纯定位参考, 不参与视觉.
- *  ⚠ 全屏态 (#setPage.logbig #spLogText) 的 pre 是 flex:1 1 auto, 包一层之后
- *    它变成外壳的子元素, 高度链断掉 -- 那两条外壳规则必须补 flex:1 1 auto + min-height:0.
- *  拖动逻辑见 spBarBind(). */
-function spPreWrap(id) {
-  return '<div class="sp-prewrap"><pre class="sp-log" id="' + id + '"></pre>'
-    + '<i class="sp-barhit" aria-hidden="true"></i></div>';
-}
-
-/** 滚动条热区: 让手机上"按住右侧竖条拖动"真的能用 (2026-12-11).
- *
- *  为什么需要: 手机上原生滚动条拇指只画 5px (11px 轨道 - 两侧各 3px 边框),
- *  手指横移 3px 就脱手不再跟手 (真机 motionevent 实测, 见 test/sbbandhit3.mjs).
- *  物理上 11 CSS px 在 560dpi 上只有 1.75mm, 而成人指尖约 9mm -- 原生条本身
- *  就不可能被稳稳按住. 加宽轨道治不了这个: 透明边框只加宽轨道, 不加大拇指,
- *  实测容差仍跟着拇指半宽走.
- *
- *  做法: 在文本区右侧 11px (正好压住原生条) 叠一个透明热区, pointerdown 命中就
- *  setPointerCapture 接管, 之后按 1:1 换算写 scrollTop.
- *  关键收益不是"热区更宽", 而是 **pointer capture**: 一旦捕获, 手指移到屏幕任何
- *  位置都继续跟手. 桌面鼠标本来就是这个行为(横移 80px 仍跟手), 移动端补上之后
- *  两端一致. 所以热区宽度只要够"起手瞄准", 不需要够"拖动不脱手".
- *
- *  ⚠ 热区挂在 .sp-prewrap 外壳上, 不是 pre 的伪元素: pre 自己是滚动容器,
- *    绝对定位伪元素会随内容滚走 (实测 scrollTop=600 时 top 从 120 掉到 -480).
- *  ⚠ 幂等: pre 每次重画都是新节点, 但 spRenderLog 可能对同一节点重复调用,
- *    用 __sbbar 标记挡住重复绑定.
- *  ⚠ 只在移动端绑: 桌面鼠标本来就能拖原生条, 且桌面 11px 在 96dpi 下有 2.9mm,
- *    够用; 多一层热区反而会挡住桌面右侧文字的点选.
- */
-const SP_BAR_MQ = '(max-width:720px)';
-
-function spBarBind(pre) {
-  if (!pre || pre.__sbbar) return;
-  const wrap = pre.parentNode;
-  if (!wrap || !wrap.classList || !wrap.classList.contains('sp-prewrap')) return;
-  const band = wrap.querySelector('.sp-barhit');
-  if (!band) return;
-  if (!window.matchMedia || !window.matchMedia(SP_BAR_MQ).matches) return;
-  pre.__sbbar = 1;
-
-  let cap = 0;          /* 捕获中的 pointerId, 0 = 没在拖 */
-  let y0 = 0;           /* 起手时的 clientY */
-  let t0 = 0;           /* 起手时的 scrollTop */
-
-  band.addEventListener('pointerdown', (ev) => {
-    if (ev.pointerType === 'mouse') return;       /* 鼠标交给原生条 */
-    if (pre.scrollHeight <= pre.clientHeight + 1) return;   /* 没得滚, 不接管 */
-    ev.preventDefault();
-    cap = ev.pointerId;
-    y0 = ev.clientY;
-    t0 = pre.scrollTop;
-    try { band.setPointerCapture(cap); } catch (_) {}
-  });
-
-  band.addEventListener('pointermove', (ev) => {
-    if (!cap || ev.pointerId !== cap) return;
-    /* 1:1: 手指上移多少像素, 内容就往下滚多少. 不做"拇指/轨道"比例换算 --
-       那样在长日志里拖一格要滚几十屏, 反而不可控. */
-    const max = pre.scrollHeight - pre.clientHeight;
-    const next = t0 + (y0 - ev.clientY);
-    pre.scrollTop = next < 0 ? 0 : (next > max ? max : next);
-    /* 拖动期间把"自动滚动"关掉, 否则下一轮轮询会把视图拽回底部, 手感像被抢 */
-    if (SP.log && SP.log.follow && pre.id === 'spLogText') spFollowSet('lg', false);
-    if (SP.audit && SP.audit.follow && pre.id === 'spAuditText') spFollowSet('au', false);
-  });
-
-  const end = (ev) => {
-    if (!cap || ev.pointerId !== cap) return;
-    try { band.releasePointerCapture(cap); } catch (_) {}
-    cap = 0;
-  };
-  band.addEventListener('pointerup', end);
-  band.addEventListener('pointercancel', end);
-}
+/* 2026-12-11 已回滚: 这里原本有两个辅助函数, 给文本区包一层 .sp-prewrap 外壳,
+   再叠一条 .sp-barhit 热区接管滚动条拖动.
+   整体删除的原因与取证记录见 app.css 里"已回滚: 文本区滚动条热区"那一段.
+   一句话: 热区与原生滚动条完全重合且 z-index 更高, 把原生条盖死 --
+   鼠标拖动位移 0, 滚轮位移 0 (删掉后分别是 -300 与正常滚动).
+   而它并没解决真机问题: 热区同样只有 11px, 手指照样按不准. */
 
 function spRenderLog() {
   const box = $('spLogBody');
@@ -16510,7 +16430,7 @@ function spRenderLog() {
       menuId: 'lgMenu',
       k: 'lg',
       followBar: follow,
-    }) + spPreWrap('spLogText');
+    }) + '<pre class="sp-log" id="spLogText"></pre>';
   } else {
     box.innerHTML =
       '<div class="sp-linerow"><span class="lab">来源</span><div class="grow">'
@@ -16523,7 +16443,7 @@ function spRenderLog() {
       + '<button type="button" class="sp-btn" data-a="lg-dl">下载</button>'
       + follow
       + '</div>'
-      + spPreWrap('spLogText');
+      + '<pre class="sp-log" id="spLogText"></pre>';
   }
   /* 窄档菜单的键盘与失焦收起(2026-11-12): 只在全屏态存在, 常规档传 null 由守卫挡掉 */
   spBindMenuKey($('lgMenu'), 'lg');
@@ -16532,7 +16452,6 @@ function spRenderLog() {
     pre.textContent = SP.log.text || '(读取中)';
     if (SP.log.follow && atEnd) pre.scrollTop = pre.scrollHeight;
     else pre.scrollTop = oldTop;
-    spBarBind(pre);
   }
 }
 
@@ -16675,7 +16594,7 @@ function spRenderAudit() {
       k: 'au',
       clear: clearBtn,
       followBar: follow,
-    }) + spPreWrap('spAuditText');
+    }) + '<pre class="sp-log" id="spAuditText"></pre>';
   } else {
     box.innerHTML =
       '<h3 class="sp-audit-h">管理审计</h3>'
@@ -16687,7 +16606,7 @@ function spRenderAudit() {
       + clearBtn
       + follow
       + '</div>'
-      + spPreWrap('spAuditText');
+      + '<pre class="sp-log" id="spAuditText"></pre>';
   }
   /* 用 textContent 回填而不是拼进 innerHTML: 审计正文里可能带 < > & (target 是原样存的 JSON).
      spRenderAdmin 每次改配置都会整块重画, 这里回填等于"重画不丢内容/不跳滚动". */
@@ -16698,7 +16617,6 @@ function spRenderAudit() {
     pre.textContent = SP.audit.text || '(读取中)';
     if (SP.audit.follow && atEnd) pre.scrollTop = pre.scrollHeight;
     else pre.scrollTop = oldTop;
-    spBarBind(pre);
   }
 }
 

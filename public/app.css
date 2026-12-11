@@ -3909,29 +3909,35 @@
        布局无重叠(三种滚动位置间隙恒定 8px, CDP 实测). 提层后层边界吸附整数设备像素,
        框线恒清晰; 运行日志与管理审计共用此类, 一处修两边. */
     transform:translateZ(0)}
-  /* ---- 文本区外壳: 滚动条热区的定位参考 (2026-12-11) ----
-     #spLogText / #spAuditText 外面包了一层 .sp-prewrap. 它只做两件事:
-       1. 当热区的定位参考 -- 热区必须挂在**不滚**的元素上, 挂在 pre 自己的
-          伪元素上会随内容滚走 (实测 scrollTop=600 时 top 从 120 掉到 -480).
-       2. 全屏态把 flex 高度链接上 -- pre 原来是 #spLogBody 的直接子元素,
-          包一层之后它是外壳的子元素, 外壳不吃 flex:1 的话 pre 就没有高度了.
-     外壳不加 padding / border / margin: pre 的尺寸与位置仍由它自己的规则决定,
-     外壳纯粹是定位参考, 不参与视觉, 常规态与全屏态的观感都与改动前一致. */
-  .sp-prewrap{position:relative;display:block;min-height:0}
-  #setPage.logbig .sp-prewrap,
-  #setPage.auditbig .sp-prewrap{flex:1 1 auto;min-height:0;display:flex;flex-direction:column}
-  /* 热区: 压在原生 11px 滚动条上, 全透明, 视觉零变化.
-     宽度与原生条一致(11px), 所以遮挡的文字区域和现在一样多 -- 不多占一个像素.
-     ⚠ 必须是真实元素而不是伪元素: touch-action 只在真实元素的命中上生效.
-       写在伪元素上时事件目标其实是宿主元素, 浏览器仍把纵向拖动判成滚动手势并
-       发 pointercancel -- 实测位移只有 11.4px 而非 150px.
-     ⚠ 只在手机段出现: 桌面鼠标本来就能拖原生条, 桌面 11px 在 96dpi 下有 2.9mm,
-       够用; 多一层热区反而会挡住桌面右侧文字的点选. */
-  .sp-barhit{display:none}
-  @media (max-width:720px){
-    .sp-barhit{display:block;position:absolute;right:0;top:0;bottom:0;width:11px;
-      touch-action:none;z-index:1;background:transparent}
-  }
+  /* ---- 已回滚: 文本区滚动条热区 (2026-12-11 当日两次) ----
+     ⚠ 这里原本有一层 .sp-prewrap 外壳 + .sp-barhit 热区, 目的是让手机上
+       "按住右侧竖条拖动"能用. 已整体删除, 记录原因免得后人再踩一遍:
+
+     1. 它把原生滚动条盖死了. 热区是 right:0 / width:11px 的真实元素,
+        与原生条完全重合且 z-index 更高, 于是:
+          - 鼠标按下: 热区接住事件, 但 pointerdown 里有
+            `if (pointerType === 'mouse') return` 把鼠标放行, 而原生条
+            已经收不到事件了 -- 两头都不动 (实测拖 150px, scrollTop 位移 0)
+          - 滚轮: 落在热区上, 热区没挂 wheel 处理, 事件也不会横向传给 pre
+            (实测 deltaY=120, 位移 0)
+        删掉热区后同一操作位移 -300, 证明原生条本来是好的.
+
+     2. 它没解决真机问题. 热区只有 11px, 与原生条一样宽, 真人手指
+        (约 9mm) 照样按不准; 之前"能拖"的结论是在模拟器上用 adb input
+        精确坐标测出来的, 不代表手指.
+
+     3. 修法方向已定 (见 test/ 下的调研记录): 用能分离"视觉宽度"与
+        "可拖热区"的自绘方案, 而不是在原生条上叠一层. 在这之前保持
+        原生条不动, 是可用状态.
+
+     相关的已删除产物: spPreWrap() / spBarBind() / SP_BAR_MQ
+     (index.html), .sp-prewrap / .sp-barhit (本文件).
+     取证脚本保留在 test/ 下, 将来上新方案时可直接复用:
+       sbbandhit3.mjs  覆盖层能否收到真实触摸
+       sbbandpos.mjs   伪元素热区会不会随内容滚走
+       sbbanddrag.mjs  触摸拖动是否跟手
+       sbmousedrag.mjs 鼠标拖动与滚轮是否被挡 (就是靠它发现上面第 1 条)
+     ---- */
   /* ---- 运行日志[全屏 文本区](2026-11-12 重做, 样板 样板-运行日志真全屏-2026-11-12.html 档 A) ----
      旧版(2026-10-30)"放大"只是把 .sp-main 转 flex 列, 让日志窗吃满**剩余空间**, 侧栏 252 与
      页头 50 都还在: 实测桌面 80%x71%; 手机横屏 760x360 更糟 -- 标题/来源/动作行把 360 高
