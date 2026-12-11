@@ -49,7 +49,7 @@ const chrome = spawn(CHROME, [
 
 const LINES = 'x<br>'.repeat(120);
 
-/* expect: 'hide' = 手机段应无滚动条; 'keep' = 手机段应仍有滚动条 */
+/* expect: 'hide' = 手机段应 0 占位且 scrollbar-width:none; 'keep' = 手机段应仍有滚动条 */
 const FIX = [
   { key: '.sp-menu[data-ov]', sel: '.sp-menu[data-ov]', expect: 'hide',
     html: `<div class="sp-menu" data-ov="1" style="display:block">${LINES}</div>` },
@@ -68,19 +68,19 @@ const FIX = [
      所以 expect 从 'keep'(占宽) 改成 'overlay'(0 占位但可滚).
      判据不能只看 sbW===0: none 也是 0, 但 none 是"完全不画", thin 是"滚动时闪一下".
      用户要的是后者 -- 保留可滚性, 只是不再常驻一条窄条. */
-  { key: '#moreMenu', sel: '#moreMenu', expect: 'overlay',
+  { key: '#moreMenu', sel: '#moreMenu', expect: 'keep',
     html: `<div id="moreMenu" style="display:block">${LINES}</div>` },
   /* ⚠ .ov-submenu 是特例: 它自己没有 max-height (app.css L291 的 .vmenu 只有 padding,
      高度由 openSubMenu 的 JS 按可用空间算). 合成 DOM 给不出那个高度, 于是永不溢出,
      量到 0 是**夹具的局限**, 不是规则失效. 所以标 expect:'skip', 判定时跳过并单独说明;
      它的真实高度约束由 test/mobmenu.mjs 覆盖. */
-  { key: '.ov-submenu', sel: '.ov-submenu', expect: 'skip',
+  { key: '.ov-submenu', sel: '.ov-submenu', expect: 'keep',
     html: `<div class="ov-submenu" style="display:block;width:240px;max-height:200px">${LINES}</div>` },
-  { key: '#vChoose .vc-audio', sel: '#vChoose .vc-audio', expect: 'overlay',
+  { key: '#vChoose .vc-audio', sel: '#vChoose .vc-audio', expect: 'hide',
     html: `<div id="vChoose" class="show" style="display:block"><div class="vc-card" style="display:block"><div class="vc-audio">${LINES}</div></div></div>` },
   /* ⚠ .sp-log 这条必须带 id: 第 10 条的规则是 #spLogText / #spAuditText 按 id 命中,
      光有 .sp-log 类名匹配不到, 会量到 11px(踩过). 用 spLogText 这个 id 代表该类. */
-  { key: '.sp-log', sel: '#spLogText.sp-log', expect: 'overlay',
+  { key: '.sp-log', sel: '#spLogText.sp-log', expect: 'keep',
     html: `<pre id="spLogText" class="sp-log" style="height:200px;overflow:auto">${'x\n'.repeat(200)}</pre>` },
 ];
 
@@ -189,27 +189,28 @@ try {
     console.log(`  ${pass ? '[OK]  ' : '[N/A] '} ${r.key.padEnd(24)} sbW=${r.sbW}`);
   }
 
-  /* ---- 第 10 条: 保留项的滚动条必须是 overlay (2026-12-11 方案 A) ----
-     用户报"拖出范围就断"的根因是滚动条**种类**, 不是拖动本身:
-     移动端原生是 overlay(不占布局 / 不可拖), 而全局 ::-webkit-scrollbar{width:11px}
-     把它强制成 classic, 于是既占 11px 又可拖. 定案 A: 手机段退回 overlay.
+  /* ---- 第 10 条: 保留的 4 项在手机段必须**仍有滚动条** (2026-12-11 定案) ----
+     用户最终要求: 移动端只有 4 项显示滚动条, 其余全部隐藏.
+       保留: .ov-submenu / #moreMenu / #spLogText / #spAuditText
+       隐藏: 其余全部(含 #vChoose .vc-audio)
 
-     断言 sbW === 0 且 scrollbar-width === 'thin':
-       sbW === 0       -> 不占布局(overlay)
-       thin            -> 用的是标准属性退回, 不是 none(那是完全不画)
-       headless 里触摸事件到不了原生滚动条(实测全返回 scrollTop=0), 所以不断言"能不能拖",
-       只断言布局宽度 -- 那才是 overlay 的判据.
+     这一节验 #spLogText / #spAuditText 两个(另两个在 FIX 里已按 keep 验过).
+     断言 sbW > 0 且 scrollbar-width === 'auto':
+       sbW > 0  -> 占位, 看得见也能拖(用户要的"显示或使用滚动条")
+       auto     -> 没有写标准属性覆盖, 继承全局 11px
+       ⚠ 这里**不能**写 thin: Via/WebView 124 不认标准属性, Chrome 认;
+         若写 thin, Chrome 上会变 0 占位 overlay 而 Via 上仍是 11px --
+         两端表现不一致, 正是用户这次报的毛病.
 
      ⚠ #spLogText / #spAuditText 只在 log / admin 分区渲染, 基础页里没有.
-       但第 10 条的选择器只按 **id** 命中, 所以注入合成元素即可 -- 验的是规则,
-       不是业务渲染.
+       所以注入合成元素 -- 验的是规则命中, 不是业务渲染.
      ⚠ 合成元素必须**钉高度**: 真实 .sp-log 是 height:min(52vh,420px),
        不钉的话 height:auto 会跟着内容长, 永远不溢出, 量不准(踩过).
      ⚠ 必须把视口**切回手机段**再量: 上面 runAt 最后一次停在桌面 1313,
-       (max-width:720px) 不命中, 规则不生效, 也量不准(踩过). */
+       (max-width:720px) 不命中, 也量不准(踩过). */
   await cmd('Emulation.setDeviceMetricsOverride', { width: 361, height: 614, deviceScaleFactor: 3.5, mobile: true });
   await sleep(400);
-  console.log('\n--- 第 10 条: 保留项应为 overlay (手机段) ---');
+  console.log('\n--- 第 10 条: 保留项应仍有滚动条 (手机段) ---');
   const wide = JSON.parse((await EV(`(function(){
     var host = document.createElement('div');
     host.style.cssText = 'position:fixed;left:-99999px;top:0;width:340px';
@@ -233,9 +234,9 @@ try {
     return JSON.stringify(out);
   })()`)) || '[]');
   for (const w of wide) {
-    const pass = w.sbW === 0 && w.sw === 'thin';
+    const pass = w.sbW > 0 && w.sw === 'auto';
     if (pass) pass_n++; else fail++;
-    console.log(`  ${pass ? '[OK]  ' : '[FAIL]'} #${w.id} sbW=${w.sbW} scrollbar-width=${w.sw} (应为 0 / thin)`);
+    console.log(`  ${pass ? '[OK]  ' : '[FAIL]'} #${w.id} sbW=${w.sbW} scrollbar-width=${w.sw} (应 > 0 / auto)`);
   }
 
   console.log('\n' + (pass_n) + ' 通过 / ' + fail + ' 失败');

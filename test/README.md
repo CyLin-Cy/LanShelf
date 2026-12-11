@@ -112,8 +112,8 @@ grep SUMMARY /tmp/check.out
 | `tmodel.mjs` | 卡片尺寸模型 T(2026-12-11 起). 钉住改造后的不变量: 桌面段(>=1000px)卡宽恒定 / 中间段(561~999)连续无阶跃 / 全程无 >10px 卡宽跳变 / 无横向溢出 / 卡片 1:1 / 余量居中(左右留白相等) / 手机段仍 1fr 铺满(offsetX=0) / 共享文件夹卡宽恒定. 自起实例 + 临时数据目录 | Chrome |
 | `tmodel-phone.mjs` | **取证工具, 不进 runall**: 真机(emulator-5554, 361 CSS 视口)截图取证, 验证手机段 4 列 / 无横向溢出. 需要 adb 与已 boot 的模拟器 | adb + 模拟器 |
 | `vresize.mjs` | 拖动跟手与节点复用. 拖窄后卡宽跟不跟 / 拖动中不横向溢出 / 节点复用(标记还在) / 停手后布局自洽 / 只拖高度还能继续重画 / 列表模式不重建 / 设置页竖滚动条不横跳 / 手机档仍正方形 | Chrome |
-| `sbprobe2.mjs` | 手机段滚动条(2026-12-11 起). 在真实页面注入合成 DOM, 直验 CSS 规则: 九个应隐藏容器的 sbW 必须为 0 且 scrollbar-width 为 none / 四个保留项(#moreMenu / #vChoose .vc-audio / .sp-log / .ov-submenu)必须为 0 占位且 thin(退回原生 overlay) / #spLogText 与 #spAuditText 同样为 0 + thin / 桌面段作对照. 不造业务状态, 秒级 | Chrome |
-| `sbdragwho.mjs` / `sboverlay.mjs` / `sboverlayphone.mjs` | **取证工具, 不进 runall**: 回答"按住滚动条拖动, 手指轻微左移就拖不动"这一类问题. sbdragwho 查那根滚动条到底属于哪个容器(进 auditbig / logbig 态量); sboverlay 做移动端 vs 桌面端五组对照, 判定滚动条是 overlay(0 占位)还是 classic(占布局); sboverlayphone 验手机段五个保留容器是否已退回 overlay | Chrome + 一个在跑的服务 |
+| `sbprobe2.mjs` | 手机段滚动条总策略(2026-12-11 起). 用户定案: 移动端只有 4 项显示滚动条(.ov-submenu / #moreMenu / #spLogText / #spAuditText), 其余全部隐藏不占位. 断言: 十项隐藏容器 sbW 必须 ~0 且 scrollbar-width 为 none / 四项保留必须 sbW > 0 且 auto(继承全局 11px) / 桌面段作对照. 不造业务状态, 秒级 | Chrome |
+| `sbdevice14.mjs` | **真机全量核对, 不进 runall**: 在 emulator-5554 上同时连 Chrome 156 与 Via/WebView 124 两个 devtools socket, 注入全部 14 个容器, 逐项比对占宽. 钉的是"两个引擎表现一致" -- 这是 2026-12-11 那次 Via 与 Chrome 滚动条不一样的根因所在(WebView 124 不认 scrollbar-width). 容差 0.5px(DPR3.5 取整残差) | adb + 模拟器 + 已装 Via |
 | `sbprobe.mjs` / `sbprobe3.mjs` | **取证工具, 不进 runall**: sbprobe 运行时枚举所有 overflow 容器(走 /settings 独立文档, 按 spShowSec 逐分区); sbprobe3 专查六容器清单之外的三处(.vmenu.dp-panel / .ov-link / #vChoose .vc-card). 两者用来**发现**漏网, 不用于回归 | Chrome + 一个在跑的服务 |
 
 ### 双击守卫的已知边界
