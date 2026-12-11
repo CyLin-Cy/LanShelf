@@ -16494,8 +16494,16 @@ async function spStreamPull(st, path, query, reset, onDenied, guard) {
          位置放在 append 之后: maxKB 最大可到 2048, 放在 append 之前挡不住大块增量. */
       if (st.text.length > 900000) st.text = st.text.slice(-600000);
       if (pre) {
+        /* 2026-12-11 修: 追加新内容时"要不要跟到底"必须同时看两个条件 --
+           [跟随] 开着, 且**追加之前**用户就停在底部.
+           原来只判 st.follow: 用户开着跟随往上翻十几屏, 1.5 秒后被一行代码
+           直接拽回底部, 翻到哪都白翻. 浏览器没有"跟随开关"这个概念, 它的行为
+           就是"在底部才跟", 这里补上后半句.
+           ⚠ 判定必须在 textContent 赋值**之前**: 赋值后 scrollHeight 变长,
+             "在不在底部"就已经算错了. */
+        const atEndBefore = pre.scrollHeight - pre.scrollTop - pre.clientHeight < 4;
         pre.textContent = st.text;
-        if (st.follow) pre.scrollTop = pre.scrollHeight;
+        if (st.follow && atEndBefore) pre.scrollTop = pre.scrollHeight;
       }
     } else if (pre && !st.text) {
       pre.textContent = '(空的)';
