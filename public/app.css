@@ -4583,11 +4583,22 @@
          Via 7.3.3 / WebView 124 -> CSS.supports('scrollbar-width','thin') = false
 
        Via 走**系统 WebView**(124), 比 Chrome 自带内核(156)低 32 个大版本.
-       标准属性 scrollbar-width 它完全不认(getComputedStyle 也返回 undefined),
-       所以只写标准属性的规则在 Via 上一条都不生效 -- 滚动条维持全局 11px 造出的
-       classic, 占 11px 且可拖, 这就是用户看到的差异.
+       标准属性 scrollbar-width 它完全不认(getComputedStyle 也返回 undefined,
+       CSS.supports 的 none / color 同样全为 false), 所以只写标准属性的规则在 Via 上
+       一条都不生效 -- 滚动条维持全局 11px 造出的 classic, 占 11px 且可拖,
+       这就是用户看到的差异.
 
-       实测四种写法在两个引擎上的占宽(见 test/sbviafix.mjs):
+       ⚠ 2026-12-11 在**真实设置页**上重测过一遍 (test/sbviawhy3.mjs).
+         早先那版数据来自登录页(/app.css 被 401 挡住, 页面里没有本项目的样式),
+         Via 侧量到的 sbW=0 是"没有 app.css"而不是"支持标准属性".
+         过墙之后重测, 结论不变, 数字更准:
+
+         CSS.supports                  Via/WebView124   Chrome156
+           scrollbar-width:thin              false          true
+           scrollbar-width:none              false          true
+           scrollbar-color:auto              false          true
+
+         现场注入(项目页里, 全局 11px 生效)的实测占宽:
 
          写法                          Via/WebView124   Chrome156
          ::-webkit-scrollbar{width:0}        0            0
@@ -4595,6 +4606,7 @@
          ::-webkit-scrollbar{width:8px}      8            8
          继承全局 11px                      11           11
          scrollbar-width:thin               11 (无效)      0
+         scrollbar-width:none               11 (无效)      0
 
        结论: webkit 那套两个引擎都认, 标准属性只有 Chrome 认. 所以两个都要写.
 
@@ -4604,8 +4616,10 @@
        第二段(保留 4 项): 什么都不写, 让它们继承全局 11px.
          ⚠ 这里**故意不写** scrollbar-width:thin / none, 也不写 width:0.
            原因: 用户要的是"显示或使用滚动条", 也就是**看得见 / 能拖**.
-           若写 thin, Chrome 上会变 overlay(0 占位 / 不可拖), Via 上又变回 11px --
+           若写 thin, Chrome 上会变 overlay(占位 0), Via 上又变回 11px --
            两个引擎表现不一致, 正是这次要修的毛病. 统一继承 11px 才是两端一致.
+           ⚠ overlay 那条到底能不能拖, 没有测过, 别在注释里断言. 现在走的是
+             继承 11px 这条路, thin 不参与, 测它也没有决策价值.
 
        ⚠ 别把 main / .sp-main 从隐藏名单里漏掉: 它们在 L1571 / L1585 另有规则,
          这里不重复列, 但同样属于"隐藏"那一档. */
