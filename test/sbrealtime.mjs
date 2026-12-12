@@ -22,10 +22,14 @@
      off 前一个字节是 \n (或 off===0) => 在行首 => 这一行是完整的, 必须保留.
      否则才是半行, 才丢.
 
-   本套件的两条断言分别钉:
+   本套件的断言:
      RT-1  运行日志: 连续 N 轮, 每轮造的标记都必须在页面上出现 (不丢)
      RT-2  管理审计: 连续 N 轮, 每轮都必须观察到内容增长 (不丢)
      RT-3  两条流的延迟都在 interval x 1.6 + 500 以内
+     RT-4  广播触发的是**增量**拉取, 不是 off=null 的全量重拉
+     RT-5  off 参数单调递增 (没被 resetNext 重置)
+     RT-6  两条流的中位延迟都 <= 300ms (证明走的是推送而非轮询)
+     RT-7  **非日志分区不得发出任何 /api/log 请求** (2026-12-13 补)
 
    ⚠ 一条重要的测量纪律 (2026-12-12 踩了两小时):
      造事件之前必须先把 off 推到文件末尾, 否则首次拉取会把已有内容
@@ -33,6 +37,18 @@
    ⚠ 审计的标记不能放在 user 字段里: server.js 的 auditFmt 对 via==='local'
      把 who 固定渲染成"本机", 不输出 user. 标记会进 JSONL 但不进人读行.
      所以审计那侧用"内容长度增长"判定, 不去搜标记文本.
+
+   ⚠⚠ RT-7 的来历 (2026-12-13, 用户真机报):
+      方案 D 之后 log() 每写一行日志就广播 keys=log, 而前端 spSyncInvalidate
+      只挡 manual 域 -- stream 域的 manual 恒为 false, 于是**不在日志分区也照拉**.
+      log() 又是每条请求都写的, 所以"别的分区在轮询"本身就制造持续的日志拉取:
+          停在 [视频播放] 30s, log.active=false -> GET /api/log 20 次, 9690 字节
+      而本套件前几节全部在**日志域已激活**的前提下测量, 一次都没问过
+      "不在该分区时该不该发". 这一节补的就是那条结构性盲区.
+
+   ⚠ RT-7 必须有阳性对照. "0 次 /api/log" 在"守卫生效"和"页面根本没在工作"
+      两种情况下都成立. 所以同时断言 jobs > 0, 以及两个域 active 确实为 false.
+      没有阳性对照的"0"什么也证明不了 -- 这是本项目反复踩的假绿形状.
 
    用法: node test/sbrealtime.mjs
    前置: 服务在 127.0.0.1:8787 跑着, 且 stdout 重定向到了 logs/server.out.log
@@ -70,6 +86,8 @@ const chrome = spawn(CHROME, [
 let ws = null;
 let id = 0;
 const pend = new Map();
+/* RT-12 的观测量: 浏览器真实发出的请求. 只在 Network.enable 之后累积. */
+const netSeen = [];
 const cmd = (method, params) => new Promise((res) => {
   const i = ++id; pend.set(i, res);
   try { ws.send(JSON.stringify({ id: i, method, params: params || {} })); } catch (_) { res({}); }
@@ -203,12 +221,20 @@ try {
   });
   ws.addEventListener('message', (ev) => {
     let m; try { m = JSON.parse(String(ev.data)); } catch (_) { return; }
-    if (m.id && pend.has(m.id)) { const f = pend.get(m.id); pend.delete(m.id); f(m); }
+    if (m.id && pend.has(m.id)) { const f = pend.get(m.id); pend.delete(m.id); f(m); return; }
+    /* RT-12 需要数"前端到底发了多少次 /api/log". CDP 的 Network 域是唯一可靠来源:
+       页面内的 fetch 探针会被 spStreamPull 里 pre===null 的分支绕过,
+       服务端的访问日志又对 /api/log 自己跳过(server.js L12580 只跳过 2xx),
+       两侧都看不见, 只有浏览器网络栈说得准. */
+    if (m.method === 'Network.requestWillBeSent') {
+      netSeen.push({ url: m.params.request.url, t: Date.now() });
+    }
   });
 
   await cmd('Emulation.setDeviceMetricsOverride', {
     width: 1313, height: 900, deviceScaleFactor: 1, mobile: false,
   });
+  await cmd('Network.enable');
   await cmd('Page.navigate', { url: BASE + '/settings' });
   await sleep(3200);
 
@@ -411,8 +437,21 @@ try {
      实测修后: off 参数 4318 -> 4436 -> 4554 -> 4672 递增, textLen 118/118/118.
 
      判据: 除首帧那一次之外, 后续每一轮的 off 参数都必须是数字(不是 null).
-     首帧允许 null, 因为那是"从文件尾部取一段"的初始行为, 不是广播引起的. */
+     首帧允许 null, 因为那是"从文件尾部取一段"的初始行为, 不是广播引起的.
+
+     ⚠⚠ 2026-12-13 方案 D 补丁: 本节必须**先回到 [运行日志] 分区**.
+     上一节停在 admin 分区, 而广播现在带 "stream 域未激活就直接忽略" 的守卫 --
+     log.active=false 时广播根本不会调 spSyncRun, 探针记录会是空数组,
+     于是下面两条断言在空数组上**自动通过**(every([]) === true).
+     实测踩过这个形状: 改完守卫后本节从"验增量"退化成"验了个寂寞".
+     所以在造事件之前先 PREP('log') 把域激活, 并断言确实采到了样本. */
   console.log('\n=== 4. 广播触发增量而非全量重拉 ===');
+  const incPrep = await EV(PREP('log'));
+  let incState = null;
+  try { incState = JSON.parse(incPrep); } catch (_) {}
+  ok(!!(incState && incState.ok), '增量验证: 已回到日志分区 (log 域已激活)',
+    incState ? ('textLen=' + incState.textLen) : String(incPrep).slice(0, 80));
+
   const probeRaw = await EV(`(async function(){
     /* 装探针, 然后造 3 次日志, 观察 off 参数 */
     window.__inc = [];
@@ -447,6 +486,11 @@ try {
   if (!inc || !Array.isArray(inc)) {
     fails.push('增量验证: 读数失败 ' + String(probeRaw).slice(0, 100));
     console.log('  [FAIL] 读数失败');
+  } else if (!inc.length) {
+    /* 空样本是最危险的假绿: 下面两条断言在 [] 上恒真.
+       所以这里必须显式判"采到样本", 而不是让 every() 空转. */
+    fails.push('增量验证: 一条样本都没采到 (log 域可能未激活, 或广播被守卫挡掉)');
+    console.log('  [FAIL] 一条 /api/log 样本都没采到 -- 本轮无法判断增量行为');
   } else {
     const full = inc.filter((x) => x.off === null && x.textLen > 1000);
     const incs = inc.filter((x) => x.off !== null);
@@ -462,8 +506,76 @@ try {
     ok(monotonic, 'off 参数单调递增 (没被重置回 0)', offs.length ? offs.join(' -> ') : 'n/a');
   }
 
-  /* ================= 汇总 ================= */
-  console.log('\n=== 5. 汇总 ===');
+  /* ================= 5. RT-12: 非日志分区不得产生 /api/log 请求 =================
+     钉的是 2026-12-13 用户真机报的那个现象:
+
+         B机在 [视频播放] / [搜索与索引] 时, 服务端日志持续成对出现
+             GET 200 /api/play/jobs 0ms
+             sync broadcast keys=log clients=2
+         而在 [字幕样式] / [共享文件夹] 等分区不出现.
+
+     根因: log() 每写一行日志就广播 keys=log; 前端 spSyncInvalidate 只挡 manual 域,
+     stream 域(log/audit) 的 manual 恒为 false, 于是**不在日志分区也照样拉**.
+     而 log() 是每条请求都写的, 所以"别的分区在轮询"本身就制造持续的日志拉取.
+
+     为什么前面的小节全都看不见这个问题:
+     1/2/3/4 节全部在**日志域已激活**的前提下测量 -- 它们问的是"在该分区时快不快",
+     没有人问"不在该分区时该不该发". 这正是"回归全绿 != 没问题"的又一例.
+
+     ⚠⚠ 本节的判据必须有**阳性对照**, 否则会假绿:
+        "0 次 /api/log" 在两种情况下都成立 -- 守卫生效了, 或者页面根本死了/没轮询.
+        所以同时断言 jobs 请求 > 0 (证明页面活着, 广播确实在产生),
+        以及 log/audit 域的 active 确实是 false (证明进的是正确的前提).
+        没有阳性对照的"0"什么也证明不了. */
+  console.log('\n=== 5. RT-12: 非日志分区不得拉日志 ===');
+  const idlePrep = await EV(PREP('play'));
+  let ip = null;
+  try { ip = JSON.parse(idlePrep); } catch (_) {}
+  const idleStateRaw = await EV(`JSON.stringify({
+    sec: SP.sec,
+    logActive: !!SP.sync.specs.log.active,
+    auditActive: !!SP.sync.specs.audit.active,
+    admin: !!SP.admin
+  })`);
+  let idleState = null;
+  try { idleState = JSON.parse(idleStateRaw); } catch (_) {}
+  console.log(`  停在分区 ${idleState && idleState.sec}, log.active=${idleState && idleState.logActive},`
+    + ` audit.active=${idleState && idleState.auditActive}`);
+
+  ok(!!(idleState && idleState.sec === 'play' && idleState.logActive === false && idleState.auditActive === false),
+    'RT-12 前提: 停在 [视频播放], 且 log/audit 两域确实未激活',
+    idleStateRaw);
+
+  const IDLE_MS = 20000;
+  const netMark = netSeen.length;
+  await sleep(IDLE_MS);
+  const idleSlice = netSeen.slice(netMark);
+  const countIn = (frag) => idleSlice.filter((r) => r.url.indexOf(frag) >= 0).length;
+  const nLog = countIn('/api/log');
+  const nAudit = countIn('/api/admin/audit');
+  const nJobs = countIn('/api/play/jobs');
+
+  console.log(`  ${IDLE_MS / 1000}s 内浏览器实际发出: /api/log=${nLog}  /api/admin/audit=${nAudit}`
+    + `  /api/play/jobs=${nJobs}  (共 ${idleSlice.length} 个请求)`);
+
+  /* 阳性对照: 没有这一条, 下面的 0 可能只是"页面没在工作" */
+  ok(nJobs > 0, 'RT-12 阳性对照: [视频播放] 期间确实在轮询 (jobs > 0, 说明广播在产生)', nJobs);
+
+  ok(nLog === 0, 'RT-12: 停在非日志分区时, 不得发出任何 /api/log 请求', nLog);
+  ok(nAudit === 0, 'RT-12: 停在非日志分区时, 不得发出任何 /api/admin/audit 请求', nAudit);
+
+  /* 顺带钉住隐藏缓冲: 没打开日志分区, SP.log.text 不该增长.
+     成因同 RT-12 -- spStreamPull 里 st.text += d.text 是无条件执行的,
+     只有 DOM 写入被 if (pre) 挡掉. */
+  const bufNow = await EV(`(SP.log && SP.log.text || '').length`);
+  await sleep(3000);
+  const bufLater = await EV(`(SP.log && SP.log.text || '').length`);
+  ok(typeof bufNow === 'number' && typeof bufLater === 'number' && bufLater === bufNow,
+    'RT-12: 非日志分区下 SP.log.text 缓冲不增长 (隐藏节点不该被喂数据)',
+    bufNow + ' -> ' + bufLater);
+
+  /* ================= 6. 汇总 ================= */
+  console.log('\n=== 6. 汇总 ===');
   if (results.log) console.log(`  运行日志: 中位 ${results.log.p50} ms / 最坏 ${results.log.max} ms`);
   if (results.audit) console.log(`  管理审计: 中位 ${results.audit.p50} ms / 最坏 ${results.audit.max} ms`);
   if (results.log && results.audit) {

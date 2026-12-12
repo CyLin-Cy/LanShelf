@@ -9417,7 +9417,41 @@ function spSyncConnect() {
    spSyncRun(spec, { force: true }) 既强制越过 busy, 又**不碰** resetNext => 纯增量.
 
    ⚠ snapshot 域仍走 restart: 它们需要 seq++ 作废旧的在飞轮 (五段契约里的验号).
-     只有 stream 域是"追加型", 不作废也不会读到脏数据. */
+     只有 stream 域是"追加型", 不作废也不会读到脏数据.
+
+   ⚠⚠ 2026-12-13 方案 D 补丁: stream 域未激活时**直接忽略**广播.
+    原来只有 manual 域被 !active 挡掉, stream 域的 manual 恒为 false, 于是:
+
+        log() 每写一行日志 -> 广播 keys=log -> 所有客户端 spSyncRun(log, force)
+        -> 即使这个客户端根本没停在 [运行日志] 分区, 也照样 GET /api/log
+
+    而 log() 是**每条请求都写**的, 于是"别的分区在轮询"这件事本身
+    就会让每个客户端不停拉日志. 实测(真机 Chrome, CDP 数网络请求):
+
+        停在 [视频播放] 30s, log.active=false
+            GET /api/log 20 次, 9690 字节   <- 全是不该发生的
+        停在 [搜索与索引] 30s, log.active=false
+            GET /api/log 10 次
+        停在 [运行日志] 30s
+            GET /api/log  1 次, 新日志到达 110ms   <- 正常
+
+    还有更贵的: 新开页面停在任意非日志分区时 SP.log.off 还是 0,
+    第一次广播会带 off=0 把**整个文件**读一遍(实测 76419 字节, 文件本身 73369).
+    另一个后果是 SP.log.text 在隐藏状态下仍一直涨 -- 实测 40 秒涨 3522 字符,
+    而 #spLogText 根本不在 DOM 里.
+
+    spec.active 的语义就是"这个域所属分区是不是当前分区": spApplySec 切分区时
+    spSyncLeave() 把全部 spec 置 false, spLoadSec 进分区时再激活.
+    广播不该绕过它 -- 推送的初衷是"正在看的那个面板快更新", 不是"把所有域都叫醒".
+
+    ⚠ 为什么 snapshot 域不能照抄这一条: 它们的广播路径走 spSyncRestart, 那里的
+      spec.active = true 是**有意的**(远端变了, 哪怕不在该分区也要更新缓存值,
+      进分区时才不会看到旧数据). stream 域没有这层需要 -- 它没有"缓存值"可预热,
+      拉了也只是往一个没人看的 <pre> 里追加.
+
+    ⚠ 与 gate 的关系: gate (`!!SP.admin && !spSecDenied('log')`) 判的是"有没有权限",
+      不判"在不在这儿". 权限被收回后前端权限快照仍是旧的, gate 还是 true,
+      所以光靠 gate 挡不住. active 是另一维, 必须显式判. */
 function spSyncInvalidate(keys) {
   if (!Array.isArray(keys) || !keys.length) return;
   const list = [];
@@ -9426,6 +9460,7 @@ function spSyncInvalidate(keys) {
     const spec = SP.sync.specs[key];
     if (!spec) continue;
     if (spec.manual && !spec.active) continue;
+    if (spec.mode === 'stream' && !spec.active) continue;
     list.push(key);
   }
   if (!list.length) return;
