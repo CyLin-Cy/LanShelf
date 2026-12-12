@@ -244,6 +244,13 @@ try {
   console.log(`\n  在 <html> 上检查 ${allToCheck.length} 个变量`
     + ` (全局无兜底 ${globalNoFb.length} + 核心 ${CORE.length}, 去重后)`);
 
+  /* ⚠ 防假绿: 检查清单为空时, 下面那句 `empty.length === 0` 会**恒真** --
+     解析器一旦坏掉(比如正则写错, 一个变量都提不出来), 套件照样报绿.
+     所以先钉住清单本身的规模. 数字取自 2026-12-12 实测, 以后变量增减要同步改这里,
+     那正是我们想要的效果: 变量数量变了, 这条会提醒你去确认是不是预期内的. */
+  ok(allToCheck.length >= 30,
+    '待检查的变量清单不是空的 (防解析器坏掉导致恒绿)', allToCheck.length);
+
   for (const theme of ['light', 'dark']) {
     const rawOut = await EV(readVars(allToCheck, theme));
     let d = null;

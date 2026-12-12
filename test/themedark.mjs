@@ -207,6 +207,13 @@ try {
     '暗色: 正文对比度 >= 4.5 (WCAG AA)', d.bodyContrast);
 
   ok(d.hasSetPage && d.hasNav, '暗色: 设置页容器与侧栏都在', `setPage=${d.hasSetPage} nav=${d.hasNav}`);
+  /* ⚠ 这里原来写的是 `if (d.setPageContrast !== null) { ok(...) }` --
+     对比度算不出来时整条断言**静默消失**, 套件照样报绿. 实测踩过同类的假绿:
+     e2e 里一条 `if (d.n === 0) SKIP` 让五条断言全部消失, 输出仍是"26 通过 / 0 失败".
+     算不出对比度本身就是故障 (元素不可见 / 颜色解析失败 / 节点不存在),
+     必须判红而不是跳过. */
+  ok(d.setPageContrast !== null,
+    '暗色: 设置页容器内文字对比度算得出来', d.setPageContrast === null ? '算不出(元素不可见或颜色解析失败)' : d.setPageContrast);
   if (d.setPageContrast !== null) {
     ok(d.setPageContrast >= 4.5, '暗色: 设置页容器内文字对比度 >= 4.5', d.setPageContrast);
   }
