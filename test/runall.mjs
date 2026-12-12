@@ -1,4 +1,4 @@
-﻿/* ============================== 一键回归 (runall) ==============================
+/* ============================== 一键回归 (runall) ==============================
    跑法:  node test/runall.mjs
           node test/runall.mjs --only=doc
           node test/runall.mjs --only=setcheck,mobmenu
@@ -63,7 +63,7 @@ const ONLY = String(opt('only', '')).split(',').map((s) => s.trim()).filter(Bool
    sec      -- 动了鉴权 / 会话 / 权限矩阵 / 管理通道密码学 (2026-12-10 新增) */
 const GROUPS = {
   doc: ['commentlint', 'fwlint', 'versionlint', 'themelint'],
-  ui: ['mobilecheck', 'widecheck', 'landscapecheck', 'p1check', 'tmodel', 'sbprobe2', 'sbdeskfull', 'commentlint', 'fwlint'],
+  ui: ['mobilecheck', 'widecheck', 'landscapecheck', 'p1check', 'tmodel', 'sbprobe2', 'sbdeskfull', 'bomlint', 'commentlint', 'fwlint'],
   phone: ['mobilecheck', 'mobmenu', 'landscapecheck', 'commentlint'],
   folders: ['setcheck', 'commentlint'],
   overlay: ['setovroot', 'commentlint'],
@@ -136,6 +136,15 @@ const SUITES = [
      ⚠ 这类"只在某个断点生效"的错误, 手机段套件(sbprobe2)与真机套件都看不出来,
        因为它们要么在 361 宽, 要么根本不进全屏. 必须有支在桌面视口下量全屏态. */
   { id: 'sbdeskfull', file: 'sbdeskfull.mjs', base: true, note: '桌面全屏态高度链: 两个文本区 pre 占比 > 50% 且能滚' },
+  /* BOM 体检 (2026-12-12 纳入).
+     背景: 用户报"管理员与远程访问里那个'全部'标志坏了". 查下来根因是
+     public/app.css 开头带 UTF-8 BOM, 内联进 <style> 后选择器变成
+     "\uFEFF :root", 不匹配 <html>, 于是 :root 里 30 个变量全部失效.
+     白天主题靠 html[data-theme="light"] 兜住了大部分, 只有 --danger-solid
+     这类"只在 :root 定义过"的变空 -> 红底胶囊变白框; 暗色主题则全空,
+     body 背景直接透明(实测 --bg 返回 "") -- 那个更严重, 只是没人切暗色.
+     ⚠ 这类错误所有既有套件都看不出来: 它们不读 CSS 字节, 也不比对变量值. */
+  { id: 'bomlint', file: 'bomlint.mjs', base: false, note: 'BOM 体检: 文本文件不得以 UTF-8 BOM 开头 (tray.ps1 例外)' },
   /* ---- 已知未绿, 只在 sec 分组里跑 (2026-12-10 登记) ----
      admsec 实测 210 通过 / 2 失败, 两条都是"远程权限迁移"的断言:
        XX 老配置无 cache 字段 -> 继承旧 look 的值

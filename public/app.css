@@ -1,4 +1,4 @@
-﻿/* LanShelf 样式表 (2026-12-10 从 public/index.html 抽出).
+/* LanShelf 样式表 (2026-12-10 从 public/index.html 抽出).
 
    为什么抽: index.html 原本 25878 行 / 1.65 MB, 其中 4396 行是 CSS. 那个文件同时是
    主页, 设置页模板, CSS 库和 721 个函数的脚本宿主 -- 任何改动都要靠 grep 定位.
