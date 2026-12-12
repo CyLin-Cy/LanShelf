@@ -115,7 +115,10 @@ grep SUMMARY /tmp/check.out
 | `sbprobe2.mjs` | 手机段滚动条总策略(2026-12-11 起). 用户定案: 移动端只有 4 项显示滚动条(.ov-submenu / #moreMenu / #spLogText / #spAuditText), 其余全部隐藏不占位. 断言: 十项隐藏容器 sbW 必须 ~0 且 scrollbar-width 为 none / 四项保留必须 sbW > 0 且 auto(继承全局 11px) / 桌面段作对照. 不造业务状态, 秒级 | Chrome |
 | `sbdevice14.mjs` | **真机全量核对, 不进 runall**: 在 emulator-5554 上同时连 Chrome 156 与 Via/WebView 124 两个 devtools socket, 注入全部 14 个容器, 逐项比对占宽. 钉的是"两个引擎表现一致" -- 这是 2026-12-11 那次 Via 与 Chrome 滚动条不一样的根因所在(WebView 124 不认 scrollbar-width). 容差 0.5px(DPR3.5 取整残差) | adb + 模拟器 + 已装 Via |
 | `sbprobe.mjs` / `sbprobe3.mjs` | **取证工具, 不进 runall**: sbprobe 运行时枚举所有 overflow 容器(走 /settings 独立文档, 按 spShowSec 逐分区); sbprobe3 专查六容器清单之外的三处(.vmenu.dp-panel / .ov-link / #vChoose .vc-card). 两者用来**发现**漏网, 不用于回归 | Chrome + 一个在跑的服务 |
-
+| `sbdeskfull.mjs` | 桌面端(1313x900)全屏态的高度链. 2026-12-12 起: `spPreWrap()` 给 pre 包了层 `.sp-prebox`, 而外壳规则原本只写在 `@media (max-width:720px)` 里, 桌面端那层 div 无样式 -> 全屏态 flex 高度链断掉, pre 退化成内容高度, 既没条也滚不动. 断言两个文本区 pre 占容器 > 50% 且能滚. 手机段套件与真机套件都看不出这类"只在某个断点生效"的错误 | Chrome + 一个在跑的服务 |
+| `sbrepaint.mjs` | 重画后滚动位置不变(2026-12-12 起). 全项目只有 `spRenderLog` / `spRenderAudit` 两个渲染函数会读旧节点的滚动状态, 而它们的"先记 oldPre.scrollTop"只在**自己**换 DOM 时成立 -- 调用方若抢先 `innerHTML` 删掉旧 pre, 被调方查到 null, oldTop 退成 0 / atEnd 退成 true, 于是跟随关跳顶, 跟随开跳底. 四条审计组合 + 一条日志对照; 主动调 `spRenderAdmin()` 而非等 10 秒轮询(等轮询依赖"有活跃远程会话", 干净环境恒绿); 每次重画比对 `<pre>` 节点引用, 没换即判 FAIL 防假绿. 已注入故障验过会红 | Chrome + 一个在跑的服务 |
+| `sbauditjump.mjs` / `sbauditsrc.mjs` | **取证工具, 不进 runall**: 前者每 200ms 采样审计文本区的 scrollTop 并包装 `spRenderAudit`/`spRenderAdmin` 计数, 报每次跳变的时刻与幅度; 后者记 `adm`/`sess`/`log` 三条域的 `lastSig` 变化, 用来判定"是谁在触发整块重画". 两者是 2026-12-12 那条跳变报障的取证链, 结论已固化成 `sbrepaint` | Chrome + 一个在跑的服务 |
+| `sbbarleak.mjs` | **取证工具, 不进 runall**: 用 `WeakRef` 拿住第一个 `<pre>`, 强制重画 N 次后强制 GC, 看旧节点是否被 `ResizeObserver` 钉住. 2026-12-12 实测结论是**没有泄漏**(9 个引用存活 1), 留着防以后有人给 `spBarAttach` 加进强引用 | Chrome(带 `--expose-gc`) + 一个在跑的服务 |
 ### 双击守卫的已知边界
 
 - **刷新已修复**(2026-11-07): 刷新保留当前条目的 `history.state`, 页面重载时曾重复压一条守卫条目, 导致多按几次返回才退得出去. 现在 `spGuardPush` 直接复用栈顶已有的本界面守卫条目, 弹窗开着刷新留下的孤儿条目由 `replaceState` 原地改写成守卫条目, 且 `spFrameSeq` 从当前条目 id 接上避免重复 id. 全程不新增可见界面, 不动 popstate 路由. `guardback.mjs` 的 H 组钉住"刷新后历史长度不变 / 仍是两次退出", I 组钉住"第一击后刷新"与"弹窗开着刷新"(后者 3 击, 旧弹窗条目本身仍要被吃掉). 样本阶段的"点击继续遮罩"因此不再需要.
