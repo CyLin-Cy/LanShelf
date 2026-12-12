@@ -63,7 +63,7 @@ const ONLY = String(opt('only', '')).split(',').map((s) => s.trim()).filter(Bool
    sec      -- 动了鉴权 / 会话 / 权限矩阵 / 管理通道密码学 (2026-12-10 新增) */
 const GROUPS = {
   doc: ['commentlint', 'fwlint', 'versionlint', 'themelint'],
-  ui: ['mobilecheck', 'widecheck', 'landscapecheck', 'p1check', 'tmodel', 'sbprobe2', 'sbdeskfull', 'bomlint', 'commentlint', 'fwlint'],
+  ui: ['mobilecheck', 'widecheck', 'landscapecheck', 'p1check', 'tmodel', 'sbprobe2', 'sbdeskfull', 'sbrepaint', 'bomlint', 'commentlint', 'fwlint'],
   phone: ['mobilecheck', 'mobmenu', 'landscapecheck', 'commentlint'],
   folders: ['setcheck', 'commentlint'],
   overlay: ['setovroot', 'commentlint'],
@@ -136,6 +136,24 @@ const SUITES = [
      ⚠ 这类"只在某个断点生效"的错误, 手机段套件(sbprobe2)与真机套件都看不出来,
        因为它们要么在 361 宽, 要么根本不进全屏. 必须有支在桌面视口下量全屏态. */
   { id: 'sbdeskfull', file: 'sbdeskfull.mjs', base: true, note: '桌面全屏态高度链: 两个文本区 pre 占比 > 50% 且能滚' },
+  /* 重画后滚动位置不变 (2026-12-12 纳入).
+     背景: 用户报"管理审计文本区每 10 秒自己跳到顶/底, 跟随开就跳底, 跟随关就跳顶".
+     根因是 spRenderAdmin 先 box.innerHTML 整块换掉 #spAdminBody, 再调 spRenderAudit;
+     被调方那两句"先记 oldPre.scrollTop"此时查到 null, oldTop 退成 0 / atEnd 退成 true,
+     于是跟随关跳顶, 跟随开跳底 -- 与用户描述的反对称现象一致, 周期等于 sess 域 10 秒轮询.
+     运行日志同款代码却没事: log 分区只注册了 stream 域, 没有 snapshot 域会抢先换 DOM.
+     ⚠ 为什么必须单独一支: 全项目只有 spRenderLog / spRenderAudit 两个渲染函数会读旧节点
+       的滚动状态. spRenderLog 现在安全靠的是"分区结构碰巧没给它挖坑"这个巧合, 它自己没有
+       防线. 哪天有人给 log 分区加一条 snapshot 域(比如日志文件大小), 它会立刻变成一模一样的
+       缺陷, 而其余十支套件一支都不会红.
+     ⚠ 为什么主动调 spRenderAdmin 而不是等 10 秒轮询: 等轮询依赖"有一条活跃的远程管理员
+       会话"才会让 sess 的 sig 变化. 会话过期/被踢/换台没人登录的机器跑回归, sig 恒等,
+       spRenderAdmin 一次都不调用, 断言恒绿 -- 一支永远绿的套件等于没有.
+     ⚠ 防假绿: 每次重画后比对 <pre> 的节点引用, 没换说明没走到被测代码, 该用例直接判 FAIL.
+       少了这一步, 一支"什么都没做"的套件也会全绿.
+     实测: 修复后 5 通过 / 0 失败 (约 25s); 把修复回退后 A/C 两条立刻红 (跳 7425px),
+     两个方向都抓得住 -- 注入故障验过, 不是恒绿套件. */
+  { id: 'sbrepaint', file: 'sbrepaint.mjs', base: true, note: '重画后滚动位置不变: 审计四组合 + 日志对照(节点必须真换)' },
   /* BOM 体检 (2026-12-12 纳入).
      背景: 用户报"管理员与远程访问里那个'全部'标志坏了". 查下来根因是
      public/app.css 开头带 UTF-8 BOM, 内联进 <style> 后选择器变成
