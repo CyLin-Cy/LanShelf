@@ -1,4 +1,4 @@
-/* ============================== 一键回归 (runall) ==============================
+﻿/* ============================== 一键回归 (runall) ==============================
    跑法:  node test/runall.mjs
           node test/runall.mjs --only=doc
           node test/runall.mjs --only=setcheck,mobmenu
@@ -63,7 +63,7 @@ const ONLY = String(opt('only', '')).split(',').map((s) => s.trim()).filter(Bool
    sec      -- 动了鉴权 / 会话 / 权限矩阵 / 管理通道密码学 (2026-12-10 新增) */
 const GROUPS = {
   doc: ['commentlint', 'fwlint', 'versionlint', 'themelint'],
-  ui: ['mobilecheck', 'widecheck', 'landscapecheck', 'p1check', 'tmodel', 'sbprobe2', 'commentlint', 'fwlint'],
+  ui: ['mobilecheck', 'widecheck', 'landscapecheck', 'p1check', 'tmodel', 'sbprobe2', 'sbdeskfull', 'commentlint', 'fwlint'],
   phone: ['mobilecheck', 'mobmenu', 'landscapecheck', 'commentlint'],
   folders: ['setcheck', 'commentlint'],
   overlay: ['setovroot', 'commentlint'],
@@ -127,6 +127,15 @@ const SUITES = [
      ⚠ 为什么单独一支而不是塞进 mobilecheck: mobilecheck 走的是状态卡那条业务路径,
        把九容器全塞进去会让它既管排版又管滚动条, 红了分不清是谁的问题. */
   { id: 'sbprobe2', file: 'sbprobe2.mjs', base: false, note: '手机段滚动条隐藏: 九容器零占宽 + 四保留项不变' },
+  /* 桌面端全屏态的高度链 (2026-12-12 纳入).
+     背景: 用户报`"桌面端运行日志与管理审计的全屏态", 滚动条不见了, 滚轮也滚不动".
+     根因是 spPreWrap() 无条件给 pre 包了一层 .sp-prebox, 而外壳的全部规则
+     都写在 @media (max-width:720px) 里 -- 桌面端那层 div 没有任何样式,
+     全屏态的 flex 高度链断掉, pre 退化成内容高度(实测 2781px / 13769px,
+     容器只有 900px), clientHeight 等于 scrollHeight, 于是既没有条也滚不动.
+     ⚠ 这类"只在某个断点生效"的错误, 手机段套件(sbprobe2)与真机套件都看不出来,
+       因为它们要么在 361 宽, 要么根本不进全屏. 必须有支在桌面视口下量全屏态. */
+  { id: 'sbdeskfull', file: 'sbdeskfull.mjs', base: true, note: '桌面全屏态高度链: 两个文本区 pre 占比 > 50% 且能滚' },
   /* ---- 已知未绿, 只在 sec 分组里跑 (2026-12-10 登记) ----
      admsec 实测 210 通过 / 2 失败, 两条都是"远程权限迁移"的断言:
        XX 老配置无 cache 字段 -> 继承旧 look 的值
