@@ -52,10 +52,18 @@ const BOM = [0xEF, 0xBB, 0xBF];
 const rel = (p) => path.relative(ROOT, p).split(path.sep).join('/');
 const bad = [];
 let scanned = 0;
+/* 打不开的文件与读不进的目录. 它们**不参与判 BOM**, 但必须计数并报出来 --
+   否则 walk() 一旦因为权限/占用/路径问题什么都没扫到, 输出仍是
+   "[ok] bomlint 0 文件, 无 BOM", 看起来像"全项目干净".
+   2026-12-12 查假绿时发现的: 这两处原本都是裸 catch 后静默 continue. */
+const unreadable = [];
 
 function walk(dir) {
   let ents;
-  try { ents = fs.readdirSync(dir, { withFileTypes: true }); } catch { return; }
+  try { ents = fs.readdirSync(dir, { withFileTypes: true }); } catch (e) {
+    unreadable.push({ path: rel(dir), why: 'readdir: ' + (e && e.code || 'ERR') });
+    return;
+  }
   for (const ent of ents) {
     if (ent.isDirectory()) {
       if (!SKIP_DIRS.has(ent.name)) walk(path.join(dir, ent.name));
@@ -66,10 +74,15 @@ function walk(dir) {
     if (BOM_OK.has(ent.name)) continue;
     const p = path.join(dir, ent.name);
     let fd;
-    try { fd = fs.openSync(p, 'r'); } catch { continue; }
+    try { fd = fs.openSync(p, 'r'); } catch (e) {
+      unreadable.push({ path: rel(p), why: 'open: ' + (e && e.code || 'ERR') });
+      continue;
+    }
     const buf = Buffer.alloc(3);
     let n = 0;
-    try { n = fs.readSync(fd, buf, 0, 3, 0); } catch { /* ignore */ }
+    try { n = fs.readSync(fd, buf, 0, 3, 0); } catch (e) {
+      unreadable.push({ path: rel(p), why: 'read: ' + (e && e.code || 'ERR') });
+    }
     try { fs.closeSync(fd); } catch { /* ignore */ }
     scanned++;
     if (n >= 3 && buf[0] === BOM[0] && buf[1] === BOM[1] && buf[2] === BOM[2]) {
@@ -79,6 +92,23 @@ function walk(dir) {
 }
 
 walk(ROOT);
+
+/* 防假绿: 一个文件都没扫到 = 走错了根目录, 必须判红而不是报"无 BOM".
+   实测 2026-12-12 的规模是 226 个文件; 门槛取 50, 只用来挡住"完全没扫到". */
+if (scanned < 50) {
+  console.log('[XX] bomlint  只扫到 ' + scanned + ' 个文件, 明显不正常 (期望 >= 50)');
+  console.log('     根目录: ' + ROOT);
+  if (unreadable.length) {
+    console.log('     打不开的:');
+    unreadable.slice(0, 10).forEach((u) => console.log('       ' + u.path + '  (' + u.why + ')'));
+  }
+  process.exit(1);
+}
+
+if (unreadable.length) {
+  console.log('[WARN] bomlint  ' + unreadable.length + ' 个路径读不进去, 未参与体检:');
+  unreadable.slice(0, 10).forEach((u) => console.log('       ' + u.path + '  (' + u.why + ')'));
+}
 
 if (bad.length === 0) {
   console.log('[ok] bomlint  ' + scanned + ' 文件, 无 BOM');

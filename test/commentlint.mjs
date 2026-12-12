@@ -291,7 +291,12 @@ const CROSS_RULES = [
       const bad = [];
       // 只认这四类仓库目录 + 已知后缀. 不这么收窄的话, 注释里的接口路径(/api/play/cancel)
       // 和通配写法(test/*.mjs)都会被当成文件来查, 全是误报.
-      const re = /(?:test|tools|docs|public)\/[\w.-]+\.(?:mjs|js|ps1|md|html|css|json|vtt|mp4|svg|ico|cmd|bat)\b/g;
+      // 2026-12-11 两处放宽:
+      //   (a) 补 \u4e00-\u9fa5 让中文文件名也能匹配. 原来只有 [\w.-],
+      //       于是 test/定案-xxx.md 这类**全部漏检** -- 实测 6 处指向已丢失 docs/ 的引用
+      //       就是这样长期没被发现. 补上后存量浮出 7 处, 已全部修成"已归档丢失"的说明.
+      //   (b) 补 (?:...\/)* 支持子目录, 为 test/archive/ 分层做准备 (原来只能匹配一级).
+      const re = /(?:test|tools|docs|public)\/(?:[\u4e00-\u9fa5\w.-]+\/)*[\u4e00-\u9fa5\w.-]+\.(?:mjs|js|ps1|md|html|css|json|vtt|mp4|svg|ico|cmd|bat)\b/g;
       let m;
       while ((m = re.exec(t))) {
         if (!fs.existsSync(path.join(ROOT, m[0]))) bad.push(m[0]);
@@ -321,10 +326,16 @@ const CROSS_RULES = [
 /* --------------------------------- 主流程 -------------------------------- */
 
 let bad = 0, scanned = 0, chars = 0;
+/* CODE_FILES 里写了但磁盘上没有的文件. 原本是 `if (!fs.existsSync(abs)) continue`,
+   静默跳过 -- 清单里的文件名一旦写错或文件被改名, 那个文件就**永远不被检查**,
+   而套件照常报"违规 N 处 (基线 32)". 2026-12-12 查假绿时补上.
+   不直接判红: 删文件是正常操作, 清单可能暂时落后一步. 但要打印出来,
+   让"清单里有几个不存在"这件事是可见的, 而不是藏在一次 continue 后面. */
+const missing = [];
 
 for (const rel of CODE_FILES) {
   const abs = path.join(ROOT, rel);
-  if (!fs.existsSync(abs)) continue;
+  if (!fs.existsSync(abs)) { missing.push(rel); continue; }
   const src = fs.readFileSync(abs, 'utf8').replace(/^\uFEFF/, '');
   scanned++;
   for (const [s, e] of scanComments(rel, src)) {
@@ -359,4 +370,14 @@ for (const rel of DOCS) {
 
 console.log(`\n扫描 ${scanned} 个文件, 注释 ${chars.toLocaleString()} 字符; 违规 ${bad} 处` +
   (anchors ? ` (其中文档锚点 ${anchors} 个)` : ''));
+/* 清单里写了但磁盘上没有的: 打印出来, 让"清单落后"是可见的 */
+if (missing.length) {
+  console.log(`[WARN] CODE_FILES 里有 ${missing.length} 个文件不存在, 未参与扫描:`);
+  missing.forEach((m) => console.log('       ' + m));
+}
+/* 防假绿: 一个都没扫到 = ROOT 算错了, 必须判红而不是报"违规 0 处" */
+if (scanned === 0) {
+  console.log('[XX] commentlint  一个文件都没扫到, ROOT 可能算错了: ' + ROOT);
+  process.exit(1);
+}
 process.exit(bad ? 1 : 0);

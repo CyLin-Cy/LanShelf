@@ -37,10 +37,11 @@ const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const EXTS = new Set(['.js', '.mjs', '.html', '.css', '.ps1', '.vbs', '.md', '.json', '.txt',
   '.yml', '.yaml', '.ini', '.bat', '.cmd']);
 
-/* 目录级跳过. */
-const SKIP_DIRS = new Set(['node_modules', '.git', 'backup', 'logs', 'Temp', '.workbuddy', 'test-manual']);
+/* 目录级跳过. config/ 是运行时配置 (用户的真实数据), 与 SKIP_FILES 同一类理由. */
+const SKIP_DIRS = new Set(['node_modules', '.git', 'backup', 'logs', 'Temp', '.workbuddy', 'test-manual', 'config']);
 
-/* 文件级跳过: 运行时数据(用户的真实配置), 扫了也没法改. */
+/* 文件级跳过: 运行时数据(用户的真实配置), 扫了也没法改.
+   2026-12-11 起配置收在 config/ 子目录, 目录级一并跳过 (见 SKIP_DIRS). */
 const SKIP_FILES = new Set(['admin.json', 'folders.json', 'users.json', 'covers.json',
   'thumbs.json', 'search.json', 'browse.json', 'theme.json', 'package-lock.json']);
 
@@ -61,9 +62,18 @@ const rel = (p) => path.relative(ROOT, p).split(path.sep).join('/');
 
 const bad = [];
 let scanned = 0;
+/* 读不进的文件与目录. 不参与判全角, 但必须计数报出来 --
+   否则 walk() 一旦什么都没扫到, 输出仍是 "[ok] fwlint 0 文件, 零全角".
+   与 bomlint 同一处假绿 (2026-12-12 一起查出来并一起补). */
+const unreadable = [];
 
 function walk(dir) {
-  for (const ent of fs.readdirSync(dir, { withFileTypes: true })) {
+  let ents;
+  try { ents = fs.readdirSync(dir, { withFileTypes: true }); } catch (e) {
+    unreadable.push({ path: rel(dir), why: 'readdir: ' + (e && e.code || 'ERR') });
+    return;
+  }
+  for (const ent of ents) {
     if (ent.isDirectory()) {
       if (!SKIP_DIRS.has(ent.name)) walk(path.join(dir, ent.name));
       continue;
@@ -73,7 +83,10 @@ function walk(dir) {
     if (!EXTS.has(path.extname(ent.name).toLowerCase())) continue;
     const p = path.join(dir, ent.name);
     let text;
-    try { text = fs.readFileSync(p, 'utf8'); } catch { continue; }
+    try { text = fs.readFileSync(p, 'utf8'); } catch (e) {
+      unreadable.push({ path: rel(p), why: 'read: ' + (e && e.code || 'ERR') });
+      continue;
+    }
     scanned++;
     let line = 1, col = 1;
     for (const ch of text) {
@@ -84,6 +97,23 @@ function walk(dir) {
 }
 
 walk(ROOT);
+
+/* 防假绿: 一个文件都没扫到 = 走错了根目录, 必须判红.
+   实测 2026-12-12 的规模是 234 个文件; 门槛取 50, 只用来挡住"完全没扫到". */
+if (scanned < 50) {
+  console.log('[XX] fwlint  只扫到 ' + scanned + ' 个文件, 明显不正常 (期望 >= 50)');
+  console.log('     根目录: ' + ROOT);
+  if (unreadable.length) {
+    console.log('     读不进的:');
+    unreadable.slice(0, 10).forEach((u) => console.log('       ' + u.path + '  (' + u.why + ')'));
+  }
+  process.exit(1);
+}
+
+if (unreadable.length) {
+  console.log('[WARN] fwlint  ' + unreadable.length + ' 个路径读不进去, 未参与体检:');
+  unreadable.slice(0, 10).forEach((u) => console.log('       ' + u.path + '  (' + u.why + ')'));
+}
 
 /* 按文件聚合, 一行一个文件, 便于直接改. */
 const byFile = new Map();

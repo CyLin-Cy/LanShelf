@@ -217,6 +217,14 @@ try {
       String(m.cardW).padEnd(5) + ' | ' + String(m.gap).padEnd(3) + ' | ' + m.offsetX);
   }
   const spCardW = [...new Set(spRows.map((r) => r.cardW))];
+  /* ⚠ 防假绿 (2026-12-12 查): 上面循环里 `if (m.none) continue` 会把找不到容器的宽度
+     整个跳过. 如果**八个宽度全都找不到** .sp-fgrid, spRows 就是空数组,
+     而空数组的 length 是 0, `length <= 1` 恒真 -> 断言报绿, got 显示 'n/a',
+     完全看不出什么都没测到. 实测确认过: 空数组时 spCardW.length === 0 判为 true.
+     先钉住"至少量到了几条", 再判卡宽恒定. */
+  ok(spRows.length >= 6,
+    '共享文件夹: 至少 6 个宽度量到了容器 (防全被 continue 跳过导致恒绿)',
+    `${spRows.length} / 8`);
   ok(spCardW.length <= 1, '共享文件夹卡宽恒定', spCardW.join('/') || 'n/a');
 
   ok(errors.length === 0, '全程没有 JS 异常', errors.slice(0, 2).join(' | '));
