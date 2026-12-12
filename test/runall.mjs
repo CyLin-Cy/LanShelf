@@ -63,7 +63,7 @@ const ONLY = String(opt('only', '')).split(',').map((s) => s.trim()).filter(Bool
    sec      -- 动了鉴权 / 会话 / 权限矩阵 / 管理通道密码学 (2026-12-10 新增) */
 const GROUPS = {
   doc: ['commentlint', 'fwlint', 'versionlint', 'themelint'],
-  ui: ['mobilecheck', 'widecheck', 'landscapecheck', 'p1check', 'tmodel', 'sbprobe2', 'sbdeskfull', 'sbrepaint', 'bomlint', 'commentlint', 'fwlint'],
+  ui: ['mobilecheck', 'widecheck', 'landscapecheck', 'p1check', 'tmodel', 'sbprobe2', 'sbdeskfull', 'sbrepaint', 'cssvar', 'themedark', 'e2e', 'bomlint', 'commentlint', 'fwlint'],
   phone: ['mobilecheck', 'mobmenu', 'landscapecheck', 'commentlint'],
   folders: ['setcheck', 'commentlint'],
   overlay: ['setovroot', 'commentlint'],
@@ -154,6 +154,33 @@ const SUITES = [
      实测: 修复后 5 通过 / 0 失败 (约 25s); 把修复回退后 A/C 两条立刻红 (跳 7425px),
      两个方向都抓得住 -- 注入故障验过, 不是恒绿套件. */
   { id: 'sbrepaint', file: 'sbrepaint.mjs', base: true, note: '重画后滚动位置不变: 审计四组合 + 日志对照(节点必须真换)' },
+  /* 三支结构性盲区 (2026-12-12 晚纳入, 来源见桌面草案-三支结构性盲区套件-2026-12-12).
+     共同背景: 2026-12-12 修滚动条时四支套件全绿, 却漏掉一个会让整个 :root 变量块
+     失效的 BOM 故障. 三次故障有同一个形状 -- "我改 A -> B 坏了 -> 现有套件结构性看不见 B":
+       加 .sp-prebox    -> 桌面全屏塌   -> 套件不测桌面全屏   (sbdeskfull 已补)
+       改 app.css 注释  -> BOM          -> 套件不读文件字节   (bomlint 已补)
+       叠热区           -> 盖死原生条   -> 套件只测触摸不测鼠标
+     这三支补的是剩下的三个结构性盲区: 变量值 / 暗色主题 / 点按钮走流程.
+
+     cssvar   静态解析 app.css (剥注释) 交叉核对定义与使用, 再在两端主题下读 computed 值.
+              ⚠ 必须剥注释: 不剥会把注释里的 "--x:" 当成定义, 报出"定义了但未使用"的
+                假阳性 (实测 --sp-mh 就是这么来的). 一支自己造假阳性的套件比没有更坏.
+              ⚠ 必须区分全局与局部作用域: --cue-* 定义在 #viewer 上, --onoff-cell 在
+                #spAdminBody 上, --undo 在 .sp-ovrow 上, 它们在 <html> 上读到空值是正常的.
+                实测: 40 个无兜底变量里 6 个是局部定义, 当故障报会让套件一上线就红.
+     themedark 强制暗色后验核心变量非空 / body 背景不透明 / 正文对比度 >= 4.5, 并截图.
+              ⚠ 设置页与主页必须分开断言: 设置页把 app.css 内联成 <style>, 主页用 <link>.
+                而 BOM 在两种载入方式下表现完全不同 (实测): 内联时 --probe 解析为 "",
+                外部 link 时正常. 所以 2026-12-12 那次 BOM 只影响设置页, 主页当时是好的.
+     e2e       点 9 个分区 / 全收全展折叠面板 / 进出全屏 / 切主题 / 切 4 个视口 / 回主页,
+              全程要求 JS 异常与 console.error 为 0, 每步之后页面不能塌.
+              ⚠ 两处按直觉写会误报 (实测踩过): cue 分区是静态 HTML, 没有 div[id$="Body"];
+                主页卡片挂在 <main id="main"> 里, 按 .grid 找会得到 0 张.
+     三支都做过注入故障验证: 给 app.css 加 BOM 后 cssvar 5 红 / themedark 3 红 /
+     e2e 1 红 (抓到的正是"暗色下 body 透明"那条). 不是恒绿套件. */
+  { id: 'cssvar', file: 'cssvar.mjs', base: true, note: 'CSS 变量必须有值: 静态交叉核对 + 两端主题读 computed' },
+  { id: 'themedark', file: 'themedark.mjs', base: true, note: '暗色主题体检: 核心变量 / body 背景 / 对比度 + 截图' },
+  { id: 'e2e', file: 'e2e.mjs', base: true, note: '端到端走流程: 9 分区 / 折叠 / 全屏 / 主题 / 视口, 零 JS 异常' },
   /* BOM 体检 (2026-12-12 纳入).
      背景: 用户报"管理员与远程访问里那个'全部'标志坏了". 查下来根因是
      public/app.css 开头带 UTF-8 BOM, 内联进 <style> 后选择器变成
