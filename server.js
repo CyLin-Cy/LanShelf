@@ -2990,20 +2990,36 @@ async function handleAdminApi(req, res, p, u) {
     const len = Math.min(max, size - off);
     if (len <= 0) return sendJson(res, 200, { size, off, next: off, text: '', rotated });
 
-    const buf = Buffer.alloc(len);
+    /* 多读 off 前面那 1 个字节, 用来判断 off 是否正好落在行首 (见下面那段注释).
+       off === 0 时没有前一个字节, 当作行首. */
+    const back = off > 0 ? 1 : 0;
+    const buf = Buffer.alloc(len + back);
     let fh = null;
     try {
       fh = await fsp.open(ADMIN_AUDIT_FILE, 'r');
-      await fh.read(buf, 0, len, off);
+      await fh.read(buf, 0, len + back, off - back);
     } catch (e) {
       return sendError(res, 500, '读审计失败:' + e.message);
     } finally {
       if (fh) { try { await fh.close(); } catch { /* ignore */ } }
     }
+    const prevIsNl = back === 0 || buf[0] === 0x0a;
+    const body = back ? buf.subarray(back) : buf;
 
-    let raw = buf.toString('utf8');
-    // off 落在行中间: 丢掉开头那半行(可能还把汉字劈成 U+FFFD), next 从下一个换行之后算
-    if (off > 0) {
+    let raw = body.toString('utf8');
+    /* off 落在行中间时, 开头是半行; 更糟的是可能把一个汉字的三个字节劈开,
+       那片会变成 U+FFFD. 丢掉这半行, next 从下一个换行之后算起.
+
+       ⚠⚠ 2026-12-12 修: 这里原来**无条件**丢第一行, 于是 off 正好落在行首时
+       (增量场景几乎总是这样: 上一轮的 next 就是上一行的行尾) 会把一条**完整记录**
+       当半行丢掉, 而且 next 已经推进到文件末尾, 那条记录**永久读不回来**.
+       实测复现: 文件 109929 字节, off=109799 正好是最后一条记录的起始,
+       读到 130 字节 {"ts":...}\n, 第一个换行在 129 (= 记录结尾),
+       结果 text="" 而 next=109929, 整条审计记录消失.
+       用户报"管理审计的实时性"就是这个: 页面上有时多一条, 有时少一条.
+
+       正确判据: 只有 off **确实落在行中间**时才丢 -- 也就是 off 前一个字节不是换行. */
+    if (off > 0 && !prevIsNl) {
       const nl = raw.indexOf('\n');
       if (nl >= 0) { off += Buffer.byteLength(raw.slice(0, nl + 1), 'utf8'); raw = raw.slice(nl + 1); }
     }
