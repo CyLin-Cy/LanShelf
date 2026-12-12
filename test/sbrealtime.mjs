@@ -296,17 +296,198 @@ try {
     else { fails.push('管理审计: 一轮都没测到'); console.log('  [FAIL] 一轮都没测到'); }
   }
 
+  /* ================= 边界: off 正好落在行首, 且只差一条记录 =================
+     这是 2026-12-12 那个缺陷的**最小复现**, 也是唯一能同时抓两处的断言.
+
+     为什么必须有这一节, 而不是靠上面两节的"轮次不丢":
+       上面两节造事件时都会先 SEEK_END, 然后打多条(日志 3 条 / 审计 1 条).
+       日志那边一次推进几十行, 丢掉第一行只占总量的很小一部分 --
+       轮次断言仍然是绿的, 缺陷被"概率"掩盖.
+       实测: 修 /api/log 之前, 上面那一节 4/4 全过, 但这个缺陷真实存在.
+
+       唯一可靠的抓法是把它逼到极端: 让 off **正好落在行首**, 且从 off 到文件尾
+       **只有一条记录**. 这时"丢第一行"就等于"丢掉全部", 任何残留都会暴露.
+     两处代码形状相同, 所以这一节能同时钉住 /api/log 与 /api/admin/audit. */
+  console.log('\n=== 3. 边界: off 落在行首且只剩一条记录 ===');
+  for (const key of ['log', 'audit']) {
+    const el = key === 'log' ? 'spLogText' : 'spAuditText';
+    const label = key === 'log' ? '运行日志' : '管理审计';
+    /* 1) 先把 off 推到末尾; 2) 造**恰好一条**新记录; 3) 从旧的 off 拉一次.
+       服务端若把这条完整记录当半行丢掉, 返回的 text 会是空而 next 已到末尾. */
+    /* ⚠ 关键: 光"推到末尾再拉一次"不够.
+       实测踩过: 运行日志那条边界断言在**缺陷存在时仍然是绿的** --
+       因为从 offAtLineStart 拉回来的是 2 条记录(造的那条 + 别的请求写的),
+       丢掉第一条还剩一条, textLen > 0, 断言看不出来.
+       要让"丢第一行 == 丢全部"成立, 必须保证从 offAtLineStart 到文件尾
+       **只有一条**记录. 做法是两步:
+         a) 推到末尾, 记 offAtLineStart
+         b) 造**恰好一条**, 然后**立刻**用一个不写日志的端点确认文件尾
+            只比 offAtLineStart 多一条记录的量
+       日志侧还有一个坑: 探针用的 spFetch 自己会产生访问日志(除了 /api/log 本身),
+       所以造完事件后不能再调任何会写日志的接口. 这里改成直接用页面里的
+       fetch 调 /api/log(服务端对 /api/log 自身请求不写日志, 见 server.js L12493). */
+    const r = await EV(`(async function(){
+      var el = ${JSON.stringify(el)};
+      var key = ${JSON.stringify(key)};
+      var url = key === 'log' ? '/api/log?src=out&maxKB=256&off=' : '/api/admin/audit?maxKB=256&off=';
+      var st = SP[key];
+      st.off = 0;
+      for (var i = 0; i < 40; i++) {
+        var d = await spFetch(url + st.off);
+        st.off = d.next;
+        if (!d.more) break;
+      }
+      var offAtLineStart = st.off;
+      /* 造**恰好一条**新记录 */
+      if (key === 'log') {
+        /* 用一个绝不会被服务端记日志的路径? 没有. 404 会记一行, 正好, 就要一行.
+           关键是紧接着的确认读不要再产生新行 -- 用 fetch 而不是 spFetch,
+           且目标就是 /api/log 自身(服务端明确不记它的访问日志). */
+        await fetch('/__edge_' + Date.now(), { cache: 'no-store' }).catch(function(){});
+      } else {
+        await fetch('/api/admin/challenge', {
+          method: 'POST', headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ user: 'edge_' + Date.now() }), cache: 'no-store'
+        }).catch(function(){});
+      }
+      /* 等落盘. 这期间不能再调会写日志的接口, 所以只 sleep, 不 fetch. */
+      await new Promise(function(x){ setTimeout(x, 900); });
+      /* 用裸 fetch 精确拉一次(不经过 spFetch, 避免它带出别的请求) */
+      var d2 = await fetch(url + offAtLineStart, {
+        headers: SP.auth && SP.auth.sid ? { 'X-Admin-Sid': SP.auth.sid } : {}
+      }).then(function(x){ return x.json(); });
+      return JSON.stringify({
+        offAtLineStart: offAtLineStart,
+        next: d2.next, size: d2.size,
+        textLen: (d2.text || '').length,
+        lineCount: (d2.text || '').split('\\n').filter(function(s){return s.trim()}).length,
+        advanced: d2.next > offAtLineStart,
+        text: (d2.text || '').slice(0, 60)
+      });
+    })()`);
+    let d = null;
+    try { d = JSON.parse(r); } catch (_) {}
+    if (!d) {
+      fails.push(`${label} 边界: 读数失败 ${String(r).slice(0, 100)}`);
+      console.log(`  [FAIL] ${label} 边界: 读数失败`);
+      continue;
+    }
+    /* 判据: next 前进了, 就必须带回内容. 两个条件不能同时"推进了但没内容".
+       ⚠ 只有 lineCount===1 时"丢第一行 == 丢全部"才成立, 这条断言才有判别力.
+         多于一条时丢掉第一条还剩别的, textLen 仍然 > 0, 断言会假绿 --
+         实测踩过, 所以这里把 lineCount 也报出来, 并在 >1 时提示本轮判别力不足. */
+    const lostHere = d.advanced && d.textLen === 0;
+    if (lostHere) {
+      fails.push(`${label} 边界: off 前进 ${d.next - d.offAtLineStart} 字节但 text 为空(整条被丢)`);
+      console.log(`  [FAIL] ${label} 边界: 前进 ${d.next - d.offAtLineStart} 字节, text 为空 -- 整条被丢`);
+    } else if (!d.advanced) {
+      fails.push(`${label} 边界: 没造出增量, 本轮无效 (服务端没写新记录?)`);
+      console.log(`  [FAIL] ${label} 边界: 没有增量, 本轮无效`);
+    } else {
+      pass++;
+      console.log(`  [OK] ${label} 边界: 前进 ${d.next - d.offAtLineStart} 字节, 带回 ${d.textLen} 字符`
+        + ` (${d.lineCount} 行)`);
+      if (d.lineCount > 1) {
+        console.log(`  [WARN] ${label} 边界: 本轮读到 ${d.lineCount} 行, 不是单条场景 --`
+          + ' 判别力不足, 缺陷在时也可能绿. 这不算失败(增量确实到达了), 但别把它当证据.');
+      }
+      console.log(`         ${JSON.stringify(d.text)}`);
+    }
+  }
+
+  /* ================= 4. 广播必须触发"增量", 不能是"全量重拉" =================
+     这是 2026-12-13 方案 D 执行过程中实测发现的坑, 必须钉住.
+
+     背景: 前端 spSyncInvalidate 原来对**所有** key 都调 spSyncRestart, 而它对
+     stream 域会置 spec.resetNext = true => spLogPull(reset=true) => SP.log.off = 0
+     => 从文件尾部全量重拉.
+     实测(探针抓 /api/log 的 off 参数): 走 restart 时每次广播都触发
+         off参数=null   返回 22000+ 字节全文
+     而广播的初衷是"有新内容, 去拿那几条增量". 全量重拉把代价从"几字节"
+     变成"整个文件", 而且日志越积越大, 代价随时间线性增长 -- 比原来的轮询更糟.
+
+     修法: stream 域改走 spSyncRun(spec, { force: true }) -- 强制越过 busy,
+     但不碰 resetNext.
+     实测修后: off 参数 4318 -> 4436 -> 4554 -> 4672 递增, textLen 118/118/118.
+
+     判据: 除首帧那一次之外, 后续每一轮的 off 参数都必须是数字(不是 null).
+     首帧允许 null, 因为那是"从文件尾部取一段"的初始行为, 不是广播引起的. */
+  console.log('\n=== 4. 广播触发增量而非全量重拉 ===');
+  const probeRaw = await EV(`(async function(){
+    /* 装探针, 然后造 3 次日志, 观察 off 参数 */
+    window.__inc = [];
+    var _f = window.spFetch;
+    if (!window.__incHooked) {
+      window.__incHooked = true;
+      window.spFetch = function(p){
+        var isLog = String(p).indexOf('/api/log') === 0;
+        if (!isLog) return _f.apply(this, arguments);
+        var m = /[?&]off=(\\d+)/.exec(String(p));
+        var rec = { off: m ? Number(m[1]) : null, textLen: null };
+        window.__inc.push(rec);
+        if (window.__inc.length > 30) window.__inc.shift();
+        return _f.apply(this, arguments).then(function(d){
+          rec.textLen = (d.text || '').length;
+          return d;
+        });
+      };
+    }
+    /* 先等一轮, 让首帧的全量走完 */
+    await new Promise(function(x){ setTimeout(x, 1200); });
+    window.__inc = [];
+    /* 造 3 次增量, 每次隔 1.5 秒 */
+    for (var i = 0; i < 3; i++) {
+      await fetch('/__inc_' + Date.now() + '_' + i, { cache: 'no-store' }).catch(function(){});
+      await new Promise(function(x){ setTimeout(x, 1500); });
+    }
+    return JSON.stringify(window.__inc);
+  })()`);
+  let inc = null;
+  try { inc = JSON.parse(probeRaw); } catch (_) {}
+  if (!inc || !Array.isArray(inc)) {
+    fails.push('增量验证: 读数失败 ' + String(probeRaw).slice(0, 100));
+    console.log('  [FAIL] 读数失败');
+  } else {
+    const full = inc.filter((x) => x.off === null && x.textLen > 1000);
+    const incs = inc.filter((x) => x.off !== null);
+    console.log(`  共 ${inc.length} 次 /api/log 请求: 增量 ${incs.length} 次, 全量 ${full.length} 次`);
+    inc.slice(-6).forEach((x) => {
+      console.log(`    off=${x.off === null ? 'null(全量)' : x.off}  textLen=${x.textLen}`);
+    });
+    ok(full.length === 0,
+      '广播触发的都是增量拉取 (没有 off=null 的全量重拉)', full.length ? `${full.length} 次全量` : '0 次');
+    /* 增量请求的 off 必须是递增的. 若反复回到小值, 说明 resetNext 还在生效. */
+    const offs = incs.map((x) => x.off);
+    const monotonic = offs.every((v, i) => i === 0 || v >= offs[i - 1]);
+    ok(monotonic, 'off 参数单调递增 (没被重置回 0)', offs.length ? offs.join(' -> ') : 'n/a');
+  }
+
   /* ================= 汇总 ================= */
-  console.log('\n=== 3. 汇总 ===');
+  console.log('\n=== 5. 汇总 ===');
   if (results.log) console.log(`  运行日志: 中位 ${results.log.p50} ms / 最坏 ${results.log.max} ms`);
   if (results.audit) console.log(`  管理审计: 中位 ${results.audit.p50} ms / 最坏 ${results.audit.max} ms`);
   if (results.log && results.audit) {
     const ratio = (results.audit.p50 / results.log.p50).toFixed(1);
-    console.log(`  延迟比 ${ratio}x (调度 interval 比 3.3x)`);
-    /* 延迟比明显小于 interval 比, 说明审计侧的相位运气好; 明显大于说明有额外开销.
-       给一个宽区间, 只拦"离谱"的情况. */
-    ok(Number(ratio) >= 1.5 && Number(ratio) <= 8,
-      '两流延迟比落在合理区间 (1.5x - 8x)', ratio + 'x');
+    console.log(`  延迟比 ${ratio}x`);
+
+    /* ⚠⚠ 2026-12-13 方案 D 之后这条断言的语义变了, 必须重写.
+       旧判据: "延迟比落在 1.5x - 8x". 前提是"延迟由 interval 决定", 所以
+       interval 是 5000 / 1500 = 3.3 倍时, 延迟比也该在 3.3 附近.
+       现在两条流都走 SSE 推送, interval 拉长到 15000 只当断线兜底,
+       实际延迟由 SYNC_MERGE_MS(50ms) + 往返 决定, 与 interval 无关.
+       实测两流都是 97-100ms, 比值 1.0x -- 这恰恰是方案 D 成功的证据.
+
+       新判据只钉一件事: **两条流都接近推送的理论下限**, 不能有一个还挂在旧路径上.
+       下限的估计: 50ms 合并窗口 + 本地回环往返, 给到 300ms 都是宽松的.
+       若某一流仍在轮询, 它的延迟会是 interval 级(15000ms), 这条必然红. */
+    const PUSH_CEIL = 300;
+    ok(results.log.p50 <= PUSH_CEIL,
+      `运行日志走推送 (中位 <= ${PUSH_CEIL} ms, 远低于 interval)`, results.log.p50 + ' ms');
+    ok(results.audit.p50 <= PUSH_CEIL,
+      `管理审计走推送 (中位 <= ${PUSH_CEIL} ms, 远低于 interval)`, results.audit.p50 + ' ms');
+    /* 两条流都接近下限时, 比值应该接近 1. 给宽区间只为拦住"一个快一个慢"的局面. */
+    ok(Number(ratio) >= 0.3 && Number(ratio) <= 3,
+      '两流延迟同量级 (比值 0.3x - 3x): 没有哪一条还挂在轮询上', ratio + 'x');
   }
 
   console.log(`\n  合计: ${pass} 通过 / ${fails.length} 失败`);

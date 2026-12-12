@@ -426,6 +426,23 @@ const MIME = {
 // pushing raw UTF-8 bytes at a legacy code page.
 const SYNC_STDOUT = !process.stdout.isTTY;
 
+/* 只静默广播, **不**静默写日志. > 0 时 log() 照常写 out.log, 只是不发广播.
+   用途: 给"广播诊断行"加豁免, 切断 log -> 广播 -> log 的自激环.
+
+   ⚠⚠ 2026-12-13: 这个变量**不能**做成"既不写也不广播".
+      诊断行 `sync broadcast keys=... clients=N` 是排障的主要线索
+      (查"谁在刷广播""推送有没有发出去"全靠它). 完全静默之后它从 out.log
+      里彻底消失, 以后出问题反而更难查.
+      所以这里只抑制广播: 自激同样被切断(广播不触发广播), 排障线索保留. */
+let logNoBroadcast = 0;
+
+/* 广播就绪闸: log() 定义在下面几行, 而它广播要用的 syncClients 等 const
+   在两千多行之后才初始化. 早期 log() 调用 (warnOnce / logDenied) 一旦走到
+   广播就会 ReferenceError (TDZ).
+   ⚠ 项目已踩过同一形状的坑: DATA_DIR 那段注释写明"不能直接调 log(), 此刻还在
+     TDZ". 这里方向相反, 但机制相同 -- 所以必须显式加这道闸. */
+let syncReady = false;
+
 function log(...a) {
   // 以前这里只有 HH:MM:SS:跨天之后"最早那条日志是今天还是昨天"只能靠文件时间猜,
   // 而"某个文件夹列目录慢"这种事往往要隔天对比才看得出来.带上日期,零成本.
@@ -434,10 +451,21 @@ function log(...a) {
   const t = `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())} `
     + `${pad2(d.getHours())}:${pad2(d.getMinutes())}:${pad2(d.getSeconds())}`;
   const line = `[${t}] ${a.map((x) => (typeof x === 'string' ? x : String(x))).join(' ')}`;
+  /* ⚠ 这里原来在 SYNC_STDOUT 分支里写 `return`, 会跳过函数末尾的一切后续逻辑.
+     要让 log() 在写完之后顺手广播, 就必须去掉那个 return 改成 if/else.
+     两种分支的语义不变: 管道场景写 fd 1, 真控制台走 console.log. */
   if (SYNC_STDOUT) {
-    try { fs.writeSync(1, line + os.EOL); return; } catch { /* fd closed */ }
+    try { fs.writeSync(1, line + os.EOL); } catch { /* fd closed */ }
+  } else {
+    try { console.log(line); } catch { /* ignore */ }
   }
-  try { console.log(line); } catch { /* ignore */ }
+  /* 写完再广播 (2026-12-13 方案 D): 让 stream 域不再靠到点轮询去发现新内容.
+     ⚠ 两个守卫都缺一不可:
+        syncReady      -- 早期 log() 调用时 syncClients 还在 TDZ, 一碰就崩;
+        logNoBroadcast -- 广播诊断行自己也在写日志, 不拦就是
+                          log -> 广播 -> 诊断行 log -> 广播 -> 无限.
+                          50ms 合并窗口会把它压成每秒 20 轮. */
+  if (syncReady && !logNoBroadcast) broadcastInvalidate(['log']);
 }
 
 function which(cmd) {
@@ -2163,6 +2191,12 @@ function adminAudit(rec) {
     } catch { /* 文件还不存在 */ }
     const line = JSON.stringify(Object.assign({ ts: new Date().toISOString() }, rec));
     fs.appendFileSync(ADMIN_AUDIT_FILE, line + '\n');
+    /* 写完才广播 (2026-12-13 方案 D): 让审计页不再靠 5 秒轮询去发现新记录.
+       ⚠ 必须放在 appendFileSync **之后**且仍在 try 内部:
+          写盘失败时广播"有新内容"会误导前端去拉一份没变的东西.
+       ⚠ syncReady 闸不能说省: adminAudit 可能在启动早期被调用
+          (例如 session.ip-mismatch), 那时 syncClients 还在 TDZ. */
+    if (syncReady) broadcastInvalidate(['audit']);
   } catch (e) {
     // 审计写不进去也**不能**让管理操作失败(否则一块只读磁盘就能把设置页锁死),
     // 但必须在服务日志里留痕.
@@ -2561,6 +2595,14 @@ const syncClients = new Set();
 let syncPendingKeys = new Set();
 let syncMergeTimer = 0;
 
+/* 广播就绪闸放下闸 (2026-12-13 方案 D).
+   从这里起 log() 与 adminAudit() 可以安全广播 -- 上面的 syncClients 等
+   const 已经初始化完成, 不会再撞 TDZ.
+   ⚠ 位置不能上移: 必须在那几个 const 之后, 否则闸门本身失去意义.
+   ⚠ broadcastInvalidate 是函数声明会提升, 但它读的 syncClients / syncPendingKeys
+     是 const/let, 这里之前一律是死区. */
+syncReady = true;
+
 /** 心跳复核, 只读, 不写 s.last. 建连时 requireAdmin 续期一次, 心跳不续期. */
 function syncAdminStillValid(client) {
   const req = client.req;
@@ -2628,7 +2670,17 @@ function broadcastInvalidate(keys) {
           log(`sync events write fail: ${e && e.message ? e.message : e}`);
         }
       }
-      log(`sync broadcast keys=${next.join(',')} clients=${syncClients.size}`);
+      /* ⚠ 这一行必须**不广播**, 否则自激: 它一写日志就会再触发一次广播,
+         50ms 合并窗口下每秒 20 轮, out.log 每秒涨数 KB.
+         但**照常写日志** -- 这行是排障的主要线索 (查谁在刷广播 / 推送发没发出去).
+         只抑制广播, 不抑制落盘, 见 logNoBroadcast 的声明处那段注释.
+
+         ⚠ 这条 log() 位于 setTimeout 回调内部, 是异步执行的; 但 logNoBroadcast++
+            与 log(...) 之间没有 await, 属同一段同步代码, 所以计数确实生效.
+            若以后有人把它挪进 Promise.then, 这个 try/finally 会失效 -- 挪动时重新想一遍. */
+      logNoBroadcast++;
+      try { log(`sync broadcast keys=${next.join(',')} clients=${syncClients.size}`); }
+      finally { logNoBroadcast--; }
     }, SYNC_MERGE_MS);
     if (syncMergeTimer && syncMergeTimer.unref) syncMergeTimer.unref();
   } catch (e) {

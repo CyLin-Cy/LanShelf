@@ -9405,7 +9405,19 @@ function spSyncConnect() {
 
 /* 批量失效: 一张 dedup 表供本批全部 restart 共用, 避免 3 个 key 打 3 次同 URL.
    cleancfg 是轻量接口, 不在缓存页也 restart; thumb 是重接口, 不在缓存页等首帧.
-   未注册 key 与测试用 __ping__ 都忽略, 不产生额外请求. */
+   未注册 key 与测试用 __ping__ 都忽略, 不产生额外请求.
+
+   ⚠⚠ 2026-12-13 方案 D: stream 域 (log / audit) 必须走 spSyncRun 而不是 spSyncRestart.
+   原因: spSyncRestart 对 stream 域会置 spec.resetNext = true, 而 resetNext 被消费时
+   给 spLogPull 传 reset=true => SP.log.off = 0 => **从文件尾部全量重拉**.
+   实测(探针抓 /api/log 的 off 参数): 走 restart 时每次广播都触发一次
+       off参数=null  返回 22000+ 字节全文
+   而广播的初衷是"有新内容了, 快去拿那几条增量". 全量重拉把代价从"几字节"
+   变成"整个文件", 日志越积越大, 这个代价随时间线性增长.
+   spSyncRun(spec, { force: true }) 既强制越过 busy, 又**不碰** resetNext => 纯增量.
+
+   ⚠ snapshot 域仍走 restart: 它们需要 seq++ 作废旧的在飞轮 (五段契约里的验号).
+     只有 stream 域是"追加型", 不作废也不会读到脏数据. */
 function spSyncInvalidate(keys) {
   if (!Array.isArray(keys) || !keys.length) return;
   const list = [];
@@ -9418,7 +9430,11 @@ function spSyncInvalidate(keys) {
   }
   if (!list.length) return;
   SP.sync.dedup = {};
-  for (const key of list) spSyncRestart(key, { keepDedup: true });
+  for (const key of list) {
+    const spec = SP.sync.specs[key];
+    if (spec && spec.mode === 'stream') spSyncRun(spec, { force: true });
+    else spSyncRestart(key, { keepDedup: true });
+  }
 }
 
 /* ---------------------------------------------------------------- 数据域 spec 注册表
@@ -9806,9 +9822,16 @@ function spSyncRegisterSpecs() {
       state: () => SP.usersSig || {},
     });
 
-    /* stream 域: 只保留 key / sec / mode / interval / gate / fetch. */
+    /* stream 域: 只保留 key / sec / mode / interval / gate / fetch.
+       ⚠⚠ 2026-12-13 方案 D: interval 从 1500 / 5000 拉长到 15000.
+          推送(SSE 广播)成了主路径, 这个定时器只作**断线兜底**.
+          实测延迟: 两条流都从 1255/4599 ms 降到 95 ms 左右 -- 那个 95ms 是
+          SYNC_MERGE_MS(50ms) + 往返, 与 interval 已经无关了.
+          拉长的收益: 空轮询从日志每分钟 40 次降到 4 次.
+          代价: SSE 断线后最坏 15 秒才补上 (用户明确接受这个取舍).
+       ⚠ 不能删掉定时器: 推送断线(网络抖动 / 服务重启)后它会彻底不更新. */
     spSyncReg('log', 'log', {
-      mode: 'stream', interval: 1500,
+      mode: 'stream', interval: 15000,
       gate: () => !!SP.admin && !spSecDenied('log'),
       fetch: () => {
         const g = SP.sync.gen, s = SP.sync.specs.log.seq;
@@ -9819,7 +9842,7 @@ function spSyncRegisterSpecs() {
       },
     });
     spSyncReg('audit', 'admin', {
-      mode: 'stream', interval: 5000,
+      mode: 'stream', interval: 15000,
       gate: () => !!SP.admin && !spSecDenied('audit'),
       fetch: () => {
         const g = SP.sync.gen, s = SP.sync.specs.audit.seq;
