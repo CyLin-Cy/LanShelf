@@ -16730,7 +16730,27 @@ function spLogStop() { spSyncPause('log'); }
    取消原来那颗 [查看最近 500 条]: 手动按钮是"点了才有内容"的死结, 现在进分区就自动拉, 之后 5 秒问一次增量.
    ⚠ 它长在"管理员与远程访问"这一页的末尾, 不是独占分区 -- 放大态的做法见 CSS 里 auditbig 那段注释. */
 
-function spRenderAudit() {
+/** 记下审计文本区当前的滚动状态, 供"即将换掉 DOM"的调用方先存后用 (2026-12-12).
+ *
+ *  为什么要有这个函数: spRenderAudit 里"先记旧 pre 的滚动位置"那两句, 只在
+ *  **本函数自己**换 DOM 时有效. spRenderAdmin 走的是另一条路 -- 它先
+ *  box.innerHTML = ... 把 #spAuditText 整块删掉, 再调 spRenderAudit, 于是那里
+ *  查到的 oldPre 是 null, oldTop 退成 0 / atEnd 退成 true, 结果:
+ *      跟随开 -> 跳到最底;  跟随关 -> 跳到最顶.
+ *  用户 2026-12-12 真机报的就是这个, 周期正好等于 sess 域的 10 秒轮询.
+ *
+ *  返回 null 表示"没有旧 pre", 此时 spRenderAudit 按老办法自己查.
+ *  这里只读不写, 可以随便调. */
+function spAuditSnap() {
+  const pre = $('spAuditText');
+  if (!pre) return null;
+  return {
+    top: pre.scrollTop,
+    atEnd: pre.scrollHeight - pre.scrollTop - pre.clientHeight < 4,
+  };
+}
+
+function spRenderAudit(snap) {
   const box = $('spAuditBox');
   if (!box) return;
   box.classList.remove('sp-lockhost');   /* 换回正常内容: 正文恢复普通块布局 */
@@ -16759,12 +16779,23 @@ function spRenderAudit() {
      不会发出那个注定 403 的 DELETE. */
   const clearLock = spSecDenied('auditDel') ? spSecLockWhy('[管理审计]删除权限', '改') : '';
   /* 重画会整块换 DOM(pre 也是新节点), 与 spRenderLog 同一条处理: 先记滚动位置, 新 pre
-     建好后恢复, 并立刻从缓冲回填(否则要等下一轮 5s 轮询才回来). */
+     建好后恢复, 并立刻从缓冲回填(否则要等下一轮 5s 轮询才回来).
+
+     ⚠⚠ 但"先记"这件事在本函数里做, 只有"本函数自己换 DOM"那条路径成立.
+     2026-12-12 真机报的"审计文本区每 10 秒自己跳到顶/底"就是另一半:
+       spRenderAdmin() 先 box.innerHTML = ... 把 #spAuditText 整个删掉, 再调本函数.
+       等本函数跑到这里, oldPre 已经是 null, 于是 oldTop 退成 0 / atEnd 退成 true,
+       后面那句"跟随开就到底, 否则回 oldTop"正好变成:
+         跟随开 -> 跳到最底;  跟随关 -> 跳到最顶.
+       与用户描述的反对称现象一字不差.
+     所以调用方如果**先**换过 DOM, 必须把自己记下的位置当第一参传进来.
+     spRenderAdmin 就是这么做的; 直接调本函数(spAuditFullscreen 那条)不传, 走原地记.
+     运行日志没有这个问题, 因为 log 分区只注册了 stream 域, 没有 snapshot 域会在
+     重画之前先把 DOM 换掉 -- 这是"两个文本区同款代码, 只有一个出问题"的全部原因. */
   const oldPre = $('spAuditText');
-  const oldTop = oldPre ? oldPre.scrollTop : 0;
-  const atEnd = oldPre
-    ? (oldPre.scrollHeight - oldPre.scrollTop - oldPre.clientHeight < 4)
-    : true;
+  const oldTop = snap ? snap.top : (oldPre ? oldPre.scrollTop : 0);
+  const atEnd = snap ? snap.atEnd
+    : (oldPre ? (oldPre.scrollHeight - oldPre.scrollTop - oldPre.clientHeight < 4) : true);
   /* 与运行日志同款: 常规档动作行与工具条共用同一颗 spFollowBtn, ⋮ 菜单里不再重复放 */
   const follow = spFollowBtn('au', SP.audit.follow);
   const clearBtn = '<button type="button" class="sp-btn lv2" data-a="au-clear"'
@@ -17951,6 +17982,12 @@ function spRenderAdmin() {
      权限之后; 单列档代价是看审计要先滚过 1044 像素的开关堆, 这是用户认下的取舍.
      两栏档(>=1440)完全不受 DOM 顺序影响: 视觉位置全由 CSS 的 data-acc 网格区决定,
      审计仍在左列第三, 权限仍是右栏整条 -- 两栏的位置这次一个字都没动. */
+  /* 审计文本区的滚动位置必须在这里先记下来 (2026-12-12).
+     下面这句 innerHTML 会把旧的 #spAuditText 一起删掉, 等 spRenderAudit 跑到
+     "先记旧 pre 的位置"那两句时, 它已经查不到节点了 -- 位置退成 0 / atEnd 退成 true,
+     于是跟随关就跳顶, 跟随开就跳底, 每 10 秒一次. 这是用户真机报的那个跳动.
+     先记再换, 把结果当第一参传进去. */
+  const snap = spAuditSnap();
   box.innerHTML =
     spAcc('chan', '远程管理', panelChan())
     + spAcc('sess', '当前会话', panelSess())
@@ -17960,7 +17997,7 @@ function spRenderAdmin() {
        2026-10-31 起包进 acc(样板 B 方案): 面板头就是标题, 块内不再重复画 h3 与说明行.
        ⚠ 必须留在 spRenderAudit() 之前拼进 DOM: 它按 id 找 #spAuditBox, 顺序倒了就是空壳. */
     + spAcc('audit', '管理审计', '<div id="spAuditBox"></div>');
-  spRenderAudit();
+  spRenderAudit(snap);
   spAccSyncReset();   // 重画后标题行那颗按钮的文案要跟上当前开合情况
 }
 
