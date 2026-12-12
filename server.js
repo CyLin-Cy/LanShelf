@@ -11520,20 +11520,41 @@ async function handle(req, res) {
     if (len <= 0) {
       return sendJson(res, 200, { src, file, size, off, next: off, text: '', rotated, mtime });
     }
-    const buf = Buffer.alloc(len);
+    /* 多读 off 前面那 1 个字节, 用来判断 off 是否正好落在行首 (见下面那段注释).
+       off === 0 时没有前一个字节, 当作行首. */
+    const back = off > 0 ? 1 : 0;
+    const buf = Buffer.alloc(len + back);
     let fh = null;
     try {
       fh = await fsp.open(file, 'r');
-      await fh.read(buf, 0, len, off);
+      await fh.read(buf, 0, len + back, off - back);
     } catch (e) {
       return sendError(res, 500, `读日志失败:${e.message}`);
     } finally {
       if (fh) { try { await fh.close(); } catch { /* ignore */ } }
     }
-    let text = buf.toString('utf8');
-    // off 落在某一行中间时,开头是半行;更糟的是可能把一个汉字的三个字节劈开,
-    // 那片会变成 U+FFFD.丢掉这半行,让 next 从下一个换行之后算起.
-    if (off > 0) {
+    const prevIsNl = back === 0 || buf[0] === 0x0a;
+    const body = back ? buf.subarray(back) : buf;
+
+    let text = body.toString('utf8');
+    /* off 落在某一行中间时, 开头是半行; 更糟的是可能把一个汉字的三个字节劈开,
+       那片会变成 U+FFFD. 丢掉这半行, 让 next 从下一个换行之后算起.
+
+       ⚠⚠ 2026-12-12 修: 与 /api/admin/audit 同一处缺陷, 一起修.
+       原来这里**无条件**丢第一行, 而增量场景 off 几乎总是正好落在行首
+       (上一轮的 next 就是上一行的行尾), 于是第一条**完整记录**被当半行丢掉,
+       而 next 已推进 => 永久读不回来.
+       实测构造: 文件 14539 字节, off=14480 正好是最后一条记录的起始,
+       读到 59 字节完整一行, 第一个换行在 58 (= 记录结尾),
+       结果 text="" 而 next=14539, 整条记录消失.
+
+       为什么运行日志一直没人报: 它一次通常拉几十几百行, 丢掉第一行只占总量的
+       很小一部分, 肉眼看不出来. 审计一次往往只拉一条, 丢一条就是 100% --
+       所以同一个缺陷在审计那边立刻显形, 在这边被"概率"掩盖了.
+       这正是"两个地方同一形状, 只有一个报障"的典型.
+
+       正确判据: 只有 off **确实落在行中间**时才丢 -- 也就是 off 前一个字节不是换行. */
+    if (off > 0 && !prevIsNl) {
       const nl = text.indexOf('\n');
       if (nl >= 0) {
         off += Buffer.byteLength(text.slice(0, nl + 1), 'utf8');
