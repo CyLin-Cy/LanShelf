@@ -63,7 +63,7 @@ const ONLY = String(opt('only', '')).split(',').map((s) => s.trim()).filter(Bool
    sec      -- 动了鉴权 / 会话 / 权限矩阵 / 管理通道密码学 (2026-12-10 新增) */
 const GROUPS = {
   doc: ['commentlint', 'fwlint', 'versionlint', 'themelint'],
-  ui: ['mobilecheck', 'widecheck', 'landscapecheck', 'p1check', 'tmodel', 'sbprobe2', 'sbdeskfull', 'sbrepaint', 'cssvar', 'themedark', 'e2e', 'bomlint', 'commentlint', 'fwlint'],
+  ui: ['mobilecheck', 'widecheck', 'landscapecheck', 'p1check', 'tmodel', 'sbprobe2', 'sbdeskfull', 'sbrepaint', 'cssvar', 'themedark', 'e2e', 'sbrealtime', 'bomlint', 'commentlint', 'fwlint'],
   phone: ['mobilecheck', 'mobmenu', 'landscapecheck', 'commentlint'],
   folders: ['setcheck', 'commentlint'],
   overlay: ['setovroot', 'commentlint'],
@@ -181,6 +181,16 @@ const SUITES = [
   { id: 'cssvar', file: 'cssvar.mjs', base: true, note: 'CSS 变量必须有值: 静态交叉核对 + 两端主题读 computed' },
   { id: 'themedark', file: 'themedark.mjs', base: true, note: '暗色主题体检: 核心变量 / body 背景 / 对比度 + 截图' },
   { id: 'e2e', file: 'e2e.mjs', base: true, note: '端到端走流程: 9 分区 / 折叠 / 全屏 / 主题 / 视口, 零 JS 异常' },
+  /* 两条流的实时性 + 增量不丢 (2026-12-12 晚纳入).
+     背景: 用户报"关于[管理审计]和[运行日志]的实时性". 实测发现审计会**静默丢记录**
+     -- 不是延迟问题. 根因在 /api/admin/audit 的增量读取: `if (off > 0)` 无条件丢掉
+     第一个换行之前的内容, 而增量场景里 off 几乎总是正好落在行首, 于是整条记录被
+     当成"半行"丢掉, next 却已推进 => 永久读不回来.
+     ⚠ 这支要 60 秒左右(审计 5 秒一轮 x 5 轮). 它钉的是"每条增量都到达页面",
+       比"延迟够不够快"重要得多: 延迟慢只是体验差, 丢记录是数据损失.
+     ⚠ 前置要求: 服务的 stdout 必须重定向到 logs/server.out.log, 否则运行日志
+       不增长, 这支会报"运行日志不丢"假绿(实际是没东西可读). 见 sbrealtime.mjs 头部. */
+  { id: 'sbrealtime', file: 'sbrealtime.mjs', base: true, note: '两条流实时性: 每轮增量都必须到达页面(不丢) + 延迟上界' },
   /* BOM 体检 (2026-12-12 纳入).
      背景: 用户报"管理员与远程访问里那个'全部'标志坏了". 查下来根因是
      public/app.css 开头带 UTF-8 BOM, 内联进 <style> 后选择器变成
