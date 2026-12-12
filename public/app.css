@@ -518,7 +518,10 @@
        grid-template-columns: repeat(auto-fill, var(--card-w))
      这样列宽与列数彻底解耦 -> 零阶跃 (实测最大变化 0.5px, 就是 vw 的连续量).
      行业对照(实测/读码): Windows 资源管理器单元 105x118 恒定, 只变列数;
-     Nextcloud 用 repeat(auto-fill, var(--row-width)) 固定宽 + space-around.
+     Nextcloud 也是固定宽 + space-around, 只是它的宽由它自己的 row-width 常量给.
+     (2026-12-12: 这里原来照抄成 var(--row-width) 的写法, 看起来像本项目有一个
+      叫 --row-width 的变量. 实际全项目只有这一行注释提到它, 没有任何定义或使用 --
+      那是 Nextcloud 的变量名, 不是我们的. 改成文字描述, 免得下次有人去找它.)
      ⚠ 三档变量分成了两个:
        --card-w   桌面的**列宽本身**(T 模型用, 带 clamp 以保留 561~1000 的过渡)
        --card-min 手机段的**列宽下限**(1fr 模式仍要它当 minmax 下限)
@@ -3665,8 +3668,14 @@
   .prev-grid .g-sz{display:block;font-size:13px;font-weight:600;color:var(--fg)}
   .prev-grid .g-n{display:block;font-size:11px;color:var(--fg3)}
   .prev-state{margin:6px 0 0;font-size:11.5px;color:var(--fg3)}
-  /* 空间不够(v2k): 空闲行从橙(sp-warn)升红 -- 红留给"走不通", 橙留给"提醒" */
-  .occ-lack{color:var(--err, #e05252)}
+  /* 空间不够(v2k): 空闲行从橙(sp-warn)升红 -- 红留给"走不通", 橙留给"提醒".
+     2026-12-12: 原来写 var(--err, #e05252), 而 --err 从来没有被任何代码写入过
+     (全项目搜 --err 只有这一处引用, 无定义无 setProperty), 兜底值一直在生效.
+     既然它永远等于兜底值, 变量这层就是纯粹的误导 -- 下一个读到这里的人会去找
+     "--err 在哪定义", 然后发现找不到. 改成写死.
+     ⚠ 以后真要让这一档跟着主题变, 应该定义一个新变量并**同时**写进 :root 与
+       html[data-theme="light"], 而不是把它留成一个只有兜底的空变量. */
+  .occ-lack{color:#e05252}
   /* 手机档: 说明不再缩进(lab 改成了独占一行); chip 走两列等宽 --
      纯 wrap 会排成 3+1, 最后一行只占三分之一, 看着像少了一项.
      chip 上下 padding 提到 8(桌面 5): 桌面 26px 高够用, 手机上那是要手指点的,

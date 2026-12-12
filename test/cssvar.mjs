@@ -53,8 +53,12 @@ const CHROME = process.env.CHROME_PATH || [
 /* JS 运行时注入的变量: CSS 里没有静态定义, 但由 index.html 写入, 且都带兜底值.
    --chipH    renderBgChip 写, 用法 var(--chipH, 0px)
    --pctH     measureViewerTexts 写, 用法 var(--pctH, 20px)
-   --err      用法 var(--err, #e05252), 从未被写入 -- 见文件末尾的待确认项 */
-const JS_INJECTED = new Set(['--chipH', '--pctH', '--err']);
+   2026-12-12 清理: --err 与 --row-width 已从这份名单里去掉 --
+     --err      原本是 var(--err, #e05252) 但从未被写入, 已改成写死 #e05252
+     --row-width 原本只出现在一句注释里(且是 Nextcloud 的变量名), 已改写成文字描述
+   两条都不再是"用了但没定义", 所以不该继续占着白名单 -- 白名单里躺着已经不需要
+   豁免的名字, 会让下一个人以为它们还在用. */
+const JS_INJECTED = new Set(['--chipH', '--pctH']);
 
 /* 运行期必须非空的 12 个核心变量. 挑法是"缺了它整页就不可读"那一类. */
 const CORE = ['--bg', '--bg2', '--bg3', '--line', '--fg', '--fg2', '--fg3',
@@ -281,13 +285,14 @@ try {
   if (fails.length) { fails.forEach((f) => console.log('    [FAIL] ' + f)); }
   if (warns.length) { warns.forEach((w) => console.log('    [WARN] ' + w)); }
 
-  /* ---- 待确认项 (不判红, 只提示) ---- */
-  console.log('\n=== 3. 待确认的废弃残留 (不判红) ===');
-  console.log('  --err       CSS 用法 var(--err, #e05252), 但从未被任何代码写入');
-  console.log('              出现在 .occ-lack 一处; 兜底值生效中, 当前不影响显示');
-  console.log('              倾向: 删掉变量引用改成写死 #e05252, 属顺手清理, 需单独确认');
-  console.log('  --row-width 只出现在注释里 (app.css 讲 Nextcloud 写法的那段), 无实际使用');
-  console.log('              倾向: 随注释一起删或改写, 属顺手清理, 需单独确认');
+  /* ---- 已清理项 (2026-12-12) ---- */
+  console.log('\n=== 3. 2026-12-12 清理的两个废弃变量 ===');
+  console.log('  --err       已改成写死 #e05252. 它原本写 var(--err, #e05252) 但从未被写入,');
+  console.log('              兜底值一直在生效 -- 变量这层是纯误导.');
+  console.log('  --row-width 已改写成文字描述. 它只出现在一句注释里, 而且是 Nextcloud 的');
+  console.log('              变量名, 不是本项目的 -- 照抄写法容易让人以为有个同名变量.');
+  console.log('  两者都已从 JS_INJECTED 白名单移除: 白名单里躺着不需要豁免的名字,');
+  console.log('  会让下一个人以为它们还在用.');
 
   process.exitCode = fails.length ? 1 : 0;
 } catch (e) {
