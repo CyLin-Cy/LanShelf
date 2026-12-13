@@ -302,9 +302,12 @@ try {
   ok(!/无法播放这个 \.ts\(/.test(IDX_SRC) && /无法播放这个 TS 视频/.test(IDX_SRC),
     'TS 失败提示不写死 .ts(三种 TS 扩展共用)', '');
 
-  /* 计划 B 顺位 1: server.js 顶部黄条 5 条按定案改写, 且与前端兜底逐字一致. */
+  /* 计划 B 顺位 1: server.js 顶部黄条 5 条按定案改写, 且与前端兜底逐字一致.
+     2026-12-11: 第 1 条随配置目录改布局而改口径 -- 配置已固定收在 config/ 子目录,
+     不再是"程序目录不可写才搬走"; 触发条件也从 !APP_DIR_WRITABLE 改为 DATA_DIR_RELOCATED.
+     缓存本来就不在这一层(见 CACHE_ROOT), 旧文案"配置和缩略图缓存已改放在"是错的. */
   const warnNew = [
-    '程序目录不可写, 配置和缩略图缓存已改放在 ${DATA_DIR}. ',
+    '程序目录不可写, 配置已改放在 ${DATA_DIR}. ',
     '如需固定位置, 请设置环境变量 LANSHELF_DATA',
     'folders.json 损坏, 文件夹列表已停用. 请在设置页的"共享文件夹"中保存一次以修复',
     'users.json 损坏, 已拒绝所有访问. 请在设置页的"用户与账号"中重新保存',
@@ -312,7 +315,8 @@ try {
     'SHARP_DISABLE 已设置, 图片缩略图强制使用 Windows 自带引擎',
   ];
   const warnOld = ['没装 sharp,图片缩略图正用', '想要更快:装上 sharp 就行 -- ',
-    '程序目录不可写,配置和缩略图缓存', '点一次保存即可修好', '强制走 Windows 自带引擎(排查用)'];
+    '程序目录不可写,配置和缩略图缓存', '配置和缩略图缓存已改放在', '点一次保存即可修好',
+    '强制走 Windows 自带引擎(排查用)'];
   ok(warnNew.every((x) => SRV_SRC.indexOf(x) >= 0) && warnOld.every((x) => SRV_SRC.indexOf(x) < 0),
     '计划B 顺位1: server.js 顶部黄条 5 条已按定案改写',
     JSON.stringify({ missing: warnNew.filter((x) => !SRV_SRC.includes(x)),

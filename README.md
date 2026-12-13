@@ -43,19 +43,26 @@
 
 ### 运行时生成 (首次运行或改过设置后出现, 不要打进发布包)
 
+全部收在 **`config/`** 子目录里 (2026-12-11 起; 以前平铺在程序目录根, 与 `server.js` /
+`public/` / `tools/` 混在一层, 分不清哪些是代码哪些是用户数据).
+
 | 路径 | 作用 | 出现时机 |
 | --- | --- | --- |
-| `folders.json` | 共享文件夹清单与子文件夹覆盖规则 | 首次运行 |
-| `users.json` | 账号 (只存 PBKDF2 派生值, 不存明文) | 首次添加账号 |
-| `admin.json` | 远程管理开关与会话时长 (默认关) | 首次在设置页开远程管理 |
-| `admin-secret.key` | 给"不存在的账号"造诱饵盐用的服务端密钥, 换掉只让在途登录失效 | 首次有人尝试远程登录 |
-| `theme.json` / `covers.json` / `thumbs.json` / `search.json` | 主题 / 封面 / 缩略图 / 搜索索引配置 | 首次运行或改对应设置 |
-| `file-token.key` | 直链签名密钥 (自动生成, 删了会让已发出的直链全部失效) | 首次签发直链 |
+| `config/folders.json` | 共享文件夹清单与子文件夹覆盖规则 | 首次运行 |
+| `config/users.json` | 账号 (只存 PBKDF2 派生值, 不存明文) | 首次添加账号 |
+| `config/admin.json` | 远程管理开关与会话时长 (默认关) | 首次在设置页开远程管理 |
+| `config/admin-secret.key` | 给"不存在的账号"造诱饵盐用的服务端密钥, 换掉只让在途登录失效 | 首次有人尝试远程登录 |
+| `config/theme.json` / `config/covers.json` / `config/thumbs.json` / `config/search.json` | 主题 / 封面 / 缩略图 / 搜索索引配置 | 首次运行或改对应设置 |
+| `config/file-token.key` | 直链签名密钥 (自动生成, 删了会让已发出的直链全部失效) | 首次签发直链 |
 | `logs/` | `server.out.log` / `server.err.log` / `tray.log` / `admin-audit.log` | 首次启动 |
 | `desktop.ini` | 资源管理器的文件夹视图缓存, 与程序无关 | 系统写入 |
 
-这些配置默认就写在程序目录里 -- 这是绿色软件的习惯 (换机器拷一个文件夹就够).
+这些配置默认就写在程序目录下的 `config/` -- 这是绿色软件的习惯 (换机器拷一个文件夹就够).
 程序目录不可写时自动退到 `%LOCALAPPDATA%\LanShelf\data`; 想固定位置用环境变量 `LANSHELF_DATA`.
+
+> **从老布局升级**: 首次启动会自动把平铺在程序目录根的 10 个配置 (含两个 `.key`) 搬进
+> `config/`, 只搬缺的, 不覆盖已存在的; 搬不动的跳过并记一行日志, 不影响启动.
+> 升级日志里会出现 `配置已从程序目录根迁移到 config/: ...`.
 
 缓存 (缩略图 / 搜索索引 / 转封装) **不在这一层**: 它和配置的生命周期正好相反, 默认落
 `%LOCALAPPDATA%\LanShelf\cache`; 只有显式便携 (`portable.flag`, 或存在 `Data/` 目录) 才跟程序走.
