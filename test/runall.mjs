@@ -55,7 +55,8 @@ const ONLY = String(opt('only', '')).split(',').map((s) => s.trim()).filter(Bool
 
 /* 常用组合: 按"这次动了什么"选, 不必记住十几个 id.
    doc      -- 只动注释 / 文档 / 界面文案的说明部分, 行为零变化, 跑一次体检就够 (约 4 秒)
-   ui       -- 动了排版但没碰手机手势: 手机卡片几何 + 宽屏断点
+   ui       -- 动了 public/app.css 或任何排版: 凡是**读那个文件**的套件都在这一组
+               (约 8 分钟, 含 setcheck 153.6 秒 -- 它那 42 处 CSS 字面钉子是主力)
    phone    -- 动了手机那一档 (媒体查询 / 触屏闸 / 手势)
    folders  -- 只动共享文件夹的分区 (列表 / 网格 / 目录层 / 角标), 不碰添加浮层
    overlay  -- 只动添加浮层与目录独立名单
@@ -63,7 +64,27 @@ const ONLY = String(opt('only', '')).split(',').map((s) => s.trim()).filter(Bool
    sec      -- 动了鉴权 / 会话 / 权限矩阵 / 管理通道密码学 (2026-12-10 新增) */
 const GROUPS = {
   doc: ['commentlint', 'fwlint', 'versionlint', 'themelint'],
-  ui: ['mobilecheck', 'widecheck', 'landscapecheck', 'p1check', 'tmodel', 'sbprobe2', 'sbdeskfull', 'sbrepaint', 'cssvar', 'themedark', 'e2e', 'sbrealtime', 'bomlint', 'commentlint', 'fwlint'],
+  /* ui 分组的分组依据是"**读了哪个文件**", 不是"动了哪块界面" (2026-12-13 改).
+     原来按界面区块划, 于是改 app.css 跑 ui 会漏掉真正读 CSS 的套件 --
+     2026-12-13 查出的两条红都是这个形状:
+       b7df7fc 改 app.css 的网格规则 -> 按表跑 --only=ui 7/7 绿, 而 setcheck 在
+               folders/settings 组, 它那 42 处 CSS_SRC 钉子一次都没跑 -> 红了一个月
+       e81a1b4 改 index.html 的轮询节拍 -> 跑 --only=ui 15/15 绿, 而 logpoll 在
+               settings 组 -> 同样红着没人知道
+     两次都不是执行者疏忽: test/README.md 那张表写着"改排版 -> check:ui", 他们照做了.
+     错在分组维度 -- 界面区块与文件读取是两个正交的划分.
+     所以把"读 app.css / 读 index.html 的字面钉子"这几支一并纳入 ui.
+
+     ⚠ setcheck 是这一组最贵的一支(实测 153.6s, 657 条), 纳入后 ui 从约 5 分 18 秒
+       涨到约 8 分. 这是有意的: 它那 42 处 CSS_SRC 断言正是"改了 CSS 却没人验"的那批.
+     ⚠ admui / tierlint / dpcheck 也读 app.css, 但它们测的是权限矩阵与档位一致性,
+       不是"某条样式规则还在不在". 纳入 ui 会让"改一行 CSS 去跑权限矩阵"白花 49 秒,
+       所以不并进来; 它们仍在默认全量里. 判据是"这条套件里有没有 CSS 字面钉子":
+         setcheck 42 处 CSS_SRC  -> 纳入
+         admui     7 处 CSS_SRC  -> 只查置灰那三条规则, 归 settings 的权限语境
+         tierlint  拼 HTML+CSS 做档位对拍 -> 归 legacy
+         dpcheck   拼 HTML+CSS 查"定义恰好一套" -> 归 legacy */
+  ui: ['mobilecheck', 'widecheck', 'landscapecheck', 'p1check', 'tmodel', 'sbprobe2', 'sbdeskfull', 'sbrepaint', 'cssvar', 'themedark', 'e2e', 'sbrealtime', 'bomlint', 'setcheck', 'logpoll', 'commentlint', 'fwlint'],
   phone: ['mobilecheck', 'mobmenu', 'landscapecheck', 'commentlint'],
   folders: ['setcheck', 'commentlint'],
   overlay: ['setovroot', 'commentlint'],

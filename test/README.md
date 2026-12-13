@@ -64,12 +64,26 @@ node test/transcodecheck.mjs
 | 这次动了什么 | 命令 | 耗时 |
 | --- | --- | --- |
 | 只动注释 / 文档 / 说明性文案 | `npm run check:doc` | ~4 秒 |
-| 排版 (手机卡片几何, 宽屏断点) | `npm run check:ui` | ~1.5 分钟 |
+| 动了 `public/app.css` (任何排版 / 样式规则) | `npm run check:ui` | ~8 分钟 |
 | 手机那一档 (媒体查询 / 触屏闸 / 手势) | `npm run check:phone` | ~1 分钟 |
-| 只动共享文件夹分区 (列表 / 网格 / 目录层 / 角标) | `npm run check:folders` | ~1 分半 |
+| 只动共享文件夹分区 (列表 / 网格 / 目录层 / 角标) | `npm run check:folders` | ~2 分半 |
 | 只动添加浮层与目录独立名单 | `npm run check:overlay` | ~1 分钟 |
-| 上面两处都动了 | `npm run check:settings` | ~2 分半 |
+| 上面两处都动了 | `npm run check:settings` | ~6 分钟 |
 | 视频缓存上限 (模式 / 三个数值框 / 环境变量接管) | `node test/capcheck.mjs` | ~15 秒 |
+
+⚠ **`ui` 是按"读了哪个文件"划的, 不是按"动了哪块界面"** (2026-12-13 改).
+`setcheck` 里有 42 处 `CSS_SRC` 字面钉子, 它原来只挂在 `folders` / `settings` 下,
+于是"改 CSS 就跑 ui"会漏掉它. 这个漏法在 2026-12-13 查出过两次:
+
+```
+b7df7fc  改 app.css 的网格规则  -> 跑 --only=ui 7/7 绿, setcheck 没跑 -> 红一个月
+e81a1b4  改 index.html 的节拍   -> 跑 --only=ui 15/15 绿, logpoll 没跑 -> 同样红着
+```
+
+两次执行者都照这张表做了, 错在分组维度: 界面区块与文件读取是两个正交的划分.
+现在 `ui` 把读 `app.css` / 钉 `index.html` 字面的那几支都收进来, 代价是 8 分钟.
+
+**分组不是"越小越快越好"**: 上面两次都是"跑得快 / 跑得绿 / 漏了真的".
 | 共享选择器 / 公共函数 / 一次攒了很多改动 | `npm run check` | ~5 分钟 |
 
 判据是"这段代码被几个套件同时看着". 改了 `.sp-frow .mini` 这种三个宿主共用的选择器,
