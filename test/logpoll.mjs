@@ -4,8 +4,16 @@
         但非 2xx 仍写 (保留越权/会话失效探测的可见性).
      2. !SP.admin 时运行日志与管理审计都不启轮询, 只读重画顺手停表.
      3. spStreamPull 的 401/403 分支把 off/text 归零并停轮询; 成功路径 rotated 不回归.
-     4. 断言本身有效: 轮询确实发生 (CDP Network 计数), 统计口径能数到人为注入的自引用行.
+     4. 断言本身有效: 拉取确实发生 (CDP Network 计数), 统计口径能数到人为注入的自引用行.
         没有这两条, "0 行自引用" 可能只是页面根本没在拉 -> 假绿.
+
+   ⚠ 2026-12-13 第 4 条的口径跟着方案 D 改了 (e81a1b4):
+     方案 D 把推送(SSE 广播)变成主路径, stream 域的 interval 从 1500 / 5000 拉长到
+     15000, 定时器只作断线兜底. 于是"6.5 秒内至少 3 次轮询"这条前提整个失效 --
+     实测只有 1 次(进分区那一次首拉), 而页面**并没有坏**.
+     那条断言从 e81a1b4 起一直红, 因为那次提交只改了 sbrealtime, 没带本文件.
+     现在改成"至少 1 次" -- 它要防的是"一次都不拉"(页面根本没在工作), 不是"拉得够不够勤".
+     频率与延迟归 sbrealtime 管(RT-3 上界 / RT-6 中位 <= 300ms), 两支分工不重叠.
 
    自起临时实例 (不对着正在用的实例跑), stdout 按托盘方式重定向到
    LANSHELF_LOG_DIR/server.out.log, 这样 /api/log 读到的正是被写进去的那份文件.
@@ -150,14 +158,19 @@ try {
   fs.appendFileSync(outFile, '[2026-11-12 00:00:00] GET 200 /api/log?src=out&off=1 1ms' + os.EOL);
   ok(countSelf(newText(s0)) === 1, '人为注入一行 /api/log 自引用能被数到', countSelf(newText(s0)));
 
-  console.log('\n[2] 运行日志分区: 轮询真的发生, 但服务端不再写自引用行');
+  console.log('\n[2] 运行日志分区: 拉取真的发生, 但服务端不再写自引用行');
   const s1 = sizeNow(); const n1 = net.length;
   await EV("spShowSec('log')");
   await sleep(6500);
   const live = polls(net.slice(n1), /\/api\/log/);
   const self2 = countSelf(newText(s1));
   const off2 = await EV('SP.log.off');
-  ok(live >= 3, '6.5s 内 /api/log 轮询确实发生 (防假绿)', live);
+  /* 下限是 1 而不是 3(2026-12-13 方案 D): 推送成主路径后 interval 是 15000, 6.5 秒内
+     只会有进分区那一次首拉. 这条要防的是"页面根本没在拉"(那样 self2 也会是 0, 两个
+     断言一起失去意义), 不是"拉得够不够勤" -- 频率与延迟归 sbrealtime 的 RT-3 / RT-6.
+     ⚠ 不要为了让数字变大而调大这里的 sleep: interval 15000 意味着要等到 3 次轮询得
+       睡 45 秒, 而那段时间测的仍是"兜底定时器", 与用户感知的延迟已经无关. */
+  ok(live >= 1, '6.5s 内 /api/log 拉取确实发生 (防假绿)', live);
   ok(self2 === 0, '同期服务端新增行里 /api/log 自引用 = 0', self2);
   ok(off2 > 0, '增量偏移正常推进 (面板没被改坏)', off2);
   await EV('spLogStop()');
