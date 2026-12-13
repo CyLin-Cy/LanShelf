@@ -151,8 +151,15 @@ const SEED_SRC = `window.__lsSeedRoot = async function(){
   var f = (SP.cfg && SP.cfg.folders) || [];
   if (f.length) return JSON.stringify({ seeded: false, n: f.length });
   var cfg = await (await fetch('/api/config')).json();
+  /* 补种根必须**有子目录**, 因为下面要验"进目录层铺 8 块骨架"与"格子自己算一条规则".
+     2026-12-13: dataDir 从程序目录根变成程序目录下的 config/ 子目录, 而 config/ 里
+     只有十份 json/key, 一个子目录都没有 -- 于是补种出来的根进不去, 骨架铺不出来,
+     三条断言报"页面异常"而真因是数据形状变了. 所以取 dataDir 的父目录: 那是程序目录,
+     里面必有 public/ tools/ 等子目录. 仍然只改界面内存, 服务端一个字节不写. */
   var p = String(cfg.dataDir || '').replace(/[\\\\/]+$/, '');
   if (!p) return JSON.stringify({ seeded: false, n: 0, why: 'no-dataDir' });
+  p = p.replace(/[\\\\/][^\\\\/]+$/, '');
+  if (!p) return JSON.stringify({ seeded: false, n: 0, why: 'no-parent' });
   SP.cfg.folders.push({ name: '(测试补种) LanShelf', path: p });
   spRenderFolders();
   return JSON.stringify({ seeded: true, path: p, n: SP.cfg.folders.length });

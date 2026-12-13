@@ -110,6 +110,14 @@ const SUITES = [
        比例分支根本测不到, 而说明行还在按自己的算法报数. 第一版就是这么跑的,
        报出来的"比例 3 服务端算出 20 GB"是假红. 见文件里那段注释. */
   { id: 'capcheck', file: 'capcheck.mjs', base: false, note: '视频缓存上限: 环境变量锁定 / 公式三分支 / 两值独立(双实例)' },
+  /* 配置目录迁移 (2026-12-13 纳入). 背景: 2026-12-11 把十份配置从程序目录根搬进 config/,
+     迁移函数 20 行, 而全部既有套件都用 LANSHELF_DATA 指向临时目录 -- 迁移第一行就是
+     `if (DATA_DIR !== CONFIG_DIR) return`, 于是**一次都没被执行过**. 迁移是用户升级时
+     唯一会跑到的路径, 跑坏的后果是配置丢一半.
+     ⚠ 复制最小程序目录到临时位置再起实例, 不碰 E:/LanShelf/config.
+     ⚠ 复制件里必须删掉继承来的 LANSHELF_DATA / LANSHELF_LOG_DIR, 否则迁移早退,
+       四条用例会全部"通过"而实际什么都没验. */
+  { id: 'cfgmigrate', file: 'cfgmigrate.mjs', base: false, note: '配置目录迁移: 十份全搬 / 不覆盖已有 / 失败不阻断 / 显式指定时不迁移' },
   { id: 'setovroot', file: 'setovroot.mjs', base: true, note: '添加浮层, 目录独立名单' },
   { id: 'dlgback', file: 'dlgback.mjs', base: true, note: '提示弹窗的返回键消费(真 Chrome 历史 traverse)' },
   { id: 'guardback', file: 'guardback.mjs', base: true, note: '三处双击返回守卫(真 Chrome 历史 traverse)' },

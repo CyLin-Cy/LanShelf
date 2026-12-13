@@ -103,10 +103,26 @@ try {
     { sec: 'admin', id: 'spAuditText', box: 'spAuditBox', big: 'au-big', label: '管理审计' },
   ];
 
-  const measure = (preId, boxId) => `(function(){
+  /* pad=true 时先补足内容再量.
+     为什么需要: 判据里的 canScroll 要求 pre 的内容**高于**它自己的 clientHeight. 而
+     "管理审计"的内容量取决于 logs/admin-audit.log 有多少条记录 -- 2026-12-13 清空配置
+     重建之后只剩 1450 字符, 撑不满 855px, 于是 canScroll=false, 判成"高度链断了".
+     那次真因是数据量不足, 不是高度链: 同一轮里 fill 是 95%, 高度链明明是通的.
+     补内容只改 DOM 文本, 不碰服务端, 也不改 clientHeight(它由 flex 链决定) --
+     正好把"高度够不够"与"内容够不够"两件事分开.
+     恢复原文本由调用方负责. */
+  const measure = (preId, boxId, pad) => `(function(){
     var p = document.getElementById(${JSON.stringify(preId)});
     var box = document.getElementById(${JSON.stringify(boxId)});
     if (!p) return JSON.stringify({err:'no-pre'});
+    var saved = null;
+    if (${pad ? 'true' : 'false'} && p.scrollHeight <= p.clientHeight + 1) {
+      saved = p.textContent;
+      var need = Math.ceil((p.clientHeight + 200) / 20) + 10;
+      var lines = [];
+      for (var i = 0; i < need; i++) lines.push('[pad] ' + (i + 1) + ' 行, 用于把内容补到可滚');
+      p.textContent = lines.join('\\n');
+    }
     var w = p.parentNode;
     var c = getComputedStyle(w), pc = getComputedStyle(p);
     var pr = p.getBoundingClientRect();
@@ -119,6 +135,7 @@ try {
       preFlex: pc.flex, preOverflowY: pc.overflowY,
       preScrollbarWidth: pc.scrollbarWidth,
       boxH: box ? Math.round(box.getBoundingClientRect().height*10)/10 : null,
+      padded: saved !== null,
       canScroll: p.scrollHeight > p.clientHeight + 1
     });
   })()`;
@@ -134,7 +151,7 @@ try {
       return 'ok';
     })()`);
     let n = null;
-    try { n = JSON.parse(await EV(measure(cs.id, cs.box))); } catch (_) {}
+    try { n = JSON.parse(await EV(measure(cs.id, cs.box, false))); } catch (_) {}
     if (!n || n.err) { console.log('    常规态: ' + JSON.stringify(n)); bad++; continue; }
     console.log(`    常规态: pre ${n.preH}px(clientH=${n.preCH}) 外壳 ${n.wrapH}px `
       + `[外壳 display=${n.wrapDisplay} flex=${n.wrapFlex}]`);
@@ -149,13 +166,14 @@ try {
       return 'ok';
     })()`);
     let b2 = null;
-    try { b2 = JSON.parse(await EV(measure(cs.id, cs.box))); } catch (_) {}
+    try { b2 = JSON.parse(await EV(measure(cs.id, cs.box, true))); } catch (_) {}
     if (!b2 || b2.err) { console.log('    全屏态: ' + JSON.stringify(b2)); bad++; continue; }
     const fill = b2.boxH ? (b2.preH / b2.boxH) : 0;
     console.log(`    全屏态: pre ${b2.preH}px(clientH=${b2.preCH}) 外壳 ${b2.wrapH}px `
       + `[外壳 display=${b2.wrapDisplay} flex=${b2.wrapFlex}]`);
     console.log(`            容器 ${b2.boxH}px, pre 占比 ${Math.round(fill*100)}% `
-      + `scrollbarWidth=${b2.preScrollbarWidth} 能滚=${b2.canScroll}`);
+      + `scrollbarWidth=${b2.preScrollbarWidth} 能滚=${b2.canScroll}`
+      + (b2.padded ? ' (内容已补足)' : ''));
     /* 判据: 全屏态 pre 应该吃掉容器减去工具条(44)的绝大部分.
        占比 < 50% 说明高度链断了 -- 那正是用户报的现象. */
     const ok = fill > 0.5 && b2.canScroll;
