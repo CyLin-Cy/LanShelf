@@ -137,6 +137,16 @@ const SUITES = [
        切不到就报错, 不让测试静默变成空跑.
      ⚠ 变异验过两条: 去掉"够了就停"红 6 条, 去掉 5 分钟保护红 2 条. */
   { id: 'trimplan', file: 'trimplan.mjs', base: false, note: '缓存清理拆分: 新旧实现逐桶对拍 / planTrim 只算不删 / applyTrim 够了就停' },
+  /* 作用 B 准入拒绝 (2026-12-13 纳入). 三层: 层 1 单元(admitPlay 的四种结论) /
+     层 2 集成(装不下时提交被拒, 且**盘上文件一个不少**) / 层 3 真机(已实测).
+     层 2 那条为什么是核心: 拒绝路径最容易出的 bug 是"先删了才判断装不下" --
+     删完发现还是不够, 任务没起,缓存没了. planTrim/applyTrim 拆开就是为了让这个
+     bug 结构上不可能发生, 本套件把它钉住.
+     ⚠ 夹具路径必须是 <cache>/.thumbcache/play/<两位分片>/<40位键>.mp4:
+       cacheDir() 返回 .thumbcache 那一层. 第一版放在 <cache>/play, 差一层 ->
+       planTrim 收到 0 个候选 -> 断言看着绿但测不到那个 bug.
+     ⚠ 变异验过: 在 admitPlay 里插"先删后判", 3 条断言红(表现 4 -> 0). */
+  { id: 'admit', file: 'admit.mjs', base: false, note: '作用 B 准入拒绝: 四种结论 / 拒绝时盘上文件一个不少(自起实例)' },
   { id: 'setovroot', file: 'setovroot.mjs', base: true, note: '添加浮层, 目录独立名单' },
   { id: 'dlgback', file: 'dlgback.mjs', base: true, note: '提示弹窗的返回键消费(真 Chrome 历史 traverse)' },
   { id: 'guardback', file: 'guardback.mjs', base: true, note: '三处双击返回守卫(真 Chrome 历史 traverse)' },

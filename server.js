@@ -7203,6 +7203,65 @@ async function applyTrim(plan) {
   return { removed, freed, skipped: skipped + plan.blocked };
 }
 
+/** 准入判据: 这个任务现在能起吗(作用 B, 2026-12-13).
+ *
+ *  与作用 A 的分工(两条机制, 不要混):
+ *    作用 A 超限提示   playBytes > capLimit -> 面板挂橙三角 + 一行 .sp-warn.
+ *                      不删任何文件, 不拦任何任务. 是**事后陈述**.
+ *    作用 B 准入拒绝   needBytes 装不下 -> 拒绝起任务. 是**事前算术**.
+ *  所以本函数**只算不删**: 调 planTrim, 一个文件都不碰.
+ *
+ *  两个约束, 性质不同, 不能合成一个 min:
+ *    策略约束   playBytes + needBytes <= capLimit      (capLimit 由 effectiveCapLimit 给)
+ *    物理约束   needBytes <= freeBytes - margin        (freeBytes 是 statfs 现读的)
+ *  取严.
+ *
+ *  为什么策略约束单独不够: capLimit 有个 8 GB 地板(CAP_FLOOR_GB). 盘只剩 5 GB 时
+ *  max(8 GB, 3 GB) = 8 GB, 按策略判会放行 6 GB 的任务, 写到一半 ENOSPC.
+ *  那时的结果比干净拒绝差得多: 任务起了, 缓存已被 trimPlayCache 删过一部分,
+ *  产物是半截文件, 用户看到的是"转码失败"而不是"装不下".
+ *
+ *  为什么物理约束单独不够: 只看剩余空间, capLimit 就形同虚设. 任务成功, 缓存涨到
+ *  超过上限, 作用 A 的橙三角立刻亮起来 -- 系统先说"可以"再说"你超限了", 用户没法
+ *  理解这两个信号为什么矛盾.
+ *
+ *  返回 { ok, needBytes, capLimit, freeBytes, margin, reason }:
+ *    ok        true = 放行
+ *    reason    拒绝原因, 三值之一:
+ *                'cap'     策略约束不够(即使清空缓存也不够, 或清了才够但没清)
+ *                'disk'    物理约束不够
+ *                'trim'    策略上清了缓存就够 -- 调用方决定要不要清
+ *              放行时为空串.
+ *
+ *  ⚠ capLimit 为 null(不限模式)时策略约束整条跳过, 只剩物理约束.
+ *  ⚠ freeBytes 取不到(statfs 不可用)时物理约束整条跳过: 不能当 0 算,
+ *    那会让每次提交都被拒(比"不设上限"危险得多, 与 effectiveCapLimit 里
+ *    那段"statfs 取不到退回最大值"是同一条理由). */
+async function admitPlay(root, needBytes, plan) {
+  const need = Math.max(0, Number(needBytes) || 0);
+  const capLimit = effectiveCapLimit();
+  const freeBytes = cacheFreeBytes();
+  /* 边距: 转封装要写临时文件, 同盘还有别的进程. 不能留 0 --
+     留 0 时"刚好装下"会在写到最后一个字节时 ENOSPC. */
+  const margin = Math.max(512 * 1024 * 1024, Math.round(need * 0.1));
+  const out = { ok: true, needBytes: need, capLimit, freeBytes, margin, reason: '' };
+
+  // 物理约束先判: 它不需要读缓存桶, 拒得最快
+  if (freeBytes !== null && need + margin > freeBytes) {
+    return { ...out, ok: false, reason: 'disk' };
+  }
+  if (capLimit === null) return out;              // 不限模式: 策略约束不存在
+
+  const p = plan || await planTrim(root, need);
+  // 策略约束: 当前占用 + 这次要写的, 是否超过上限
+  if (p.total + need <= capLimit) return out;     // 直接放行, 不用清
+  /* 超了. 分两种情况:
+       清得出来 -> 'trim', 调用方可以清了再起(这是 convertPlayable 现在做的事)
+       清不出来 -> 'cap',  拒绝, 而且要说清"删光缓存也不够" */
+  if (p.need <= p.freeable) return { ...out, ok: false, reason: 'trim' };
+  return { ...out, ok: false, reason: 'cap' };
+}
+
 /** 转封装缓存超过上限就把最久没用过的删掉(都是可再生文件,删了下次播放再转).
  *  PLAY_CACHE_MAX 为 0 时直接返回 -- 不限制就什么都不删.
  *  这个组合形态留给"转封装起跑前腾地方"那一处调用点(convertPlayable);
@@ -12428,6 +12487,49 @@ async function handle(req, res) {
     const reason = force
       ? { ...playReason(abs, st, audios, audioIdx), plan: 'video', lossy: true, lossKind: 'video', forced: true }
       : playReason(abs, st, audios, audioIdx);
+    /* 作用 B 准入拒绝(2026-12-13). 放在这里而不是 playStatus 里面, 有三个原因:
+         1) playStatus 是**同步**函数, 而准入要读缓存桶(异步). 把它改成 async 会
+            破坏另外两处 `...playStatus(...)` 的 spread 展开.
+         2) playStatus 同时承担"只读快照"(start:false)与"起任务"两种用法.
+            准入只对后者有意义 -- 只读快照被拒是没道理的, 用户还没决定要转.
+         3) ⚠ 最关键: playStatus 在 mayStart 为真时**会真的起任务**. 所以不能
+            "先调它,再判准入" -- 那时任务已经起来了. 必须先用 start:false 读一次,
+            判完再决定要不要真起.
+       ⚠ 只算不删: admitPlay 内部调 planTrim, 一个文件都不碰.
+         先删了才发现还是不够, 用户既没看成片又丢了缓存.
+       ⚠ reason === 'trim' 表示"清了缓存就够", 这条**放行**:
+         腾地方由 convertPlayable 里那一处 trimPlayCache 负责(它本来就做这件事).
+         只有 'cap' / 'disk' 才是真拒绝. */
+    const ro = playStatus(abs, st, audioIdx, { start: false, retry: u.searchParams.get('retry') === '1', force });
+    /* 已有结论(转好了 / 正在转 / 已取消 / 上次失败)就照原样回, 不做准入:
+       这四种情况下这次请求都不会起新任务, 判准入没有意义. */
+    const settled = ro.ready || ro.converting || ro.cancelled || ro.error;
+    if (!settled) {
+      const adm = await admitPlay(path.join(cacheDir(), PLAY_CACHE_SUB), st.size);
+      if (!adm.ok && adm.reason !== 'trim') {
+        const capTxt = adm.capLimit === null ? '不限' : fmtBytes(adm.capLimit);
+        const why = adm.reason === 'disk'
+          ? `磁盘可用 ${fmtBytes(adm.freeBytes || 0)}`
+          : `上限 ${capTxt}`;
+        log(`拒绝转封装:${path.basename(abs)} 需要 ${fmtBytes(adm.needBytes)}, `
+          + `${why}, 另需边距 ${fmtBytes(adm.margin)} (${adm.reason})`);
+        /* 回包形状与 playStatus 的"没在转"一致, 外加四个数字.
+           前端据 refused 画失败卡; 那四个数字就是卡片上要写的两行:
+             "需要 X"     -> needBytes
+             "最多可用 Y" -> capLimit(策略) 或 freeBytes - margin(物理), 取小的那个.
+           ⚠ 不下发 trim 这个中间态: 那是服务端自己的决定, 不是用户要看的信息.
+           ⚠ 不写 playJobs: 拒绝不是失败, 不该进负缓存表 -- 进去了前端那条
+             "重新转封装"会点不动(负缓存 20 秒). */
+        return sendJson(res, 200, {
+          rel, audioIdx, audios,
+          ...reason,
+          ready: false, converting: false,
+          refused: true, refuseReason: adm.reason,
+          needBytes: adm.needBytes, capLimit: adm.capLimit,
+          freeBytes: adm.freeBytes, margin: adm.margin,
+        });
+      }
+    }
     return sendJson(res, 200, {
       rel, audioIdx, audios,
       ...reason,
