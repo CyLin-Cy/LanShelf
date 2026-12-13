@@ -207,14 +207,31 @@ try {
   await openCache(plain.base);
   const p10 = await panel();
   /* 精确匹配那个数, 不用 indexOf('0 GB') 这类子串判据 -- '0 GB' 会命中 '20 GB',
-     第一版就是这么把"可用空间读到 0"的故障判成通过的. */
-  const hasFree = (txt, gb) => new RegExp('(^|[^0-9.])' + String(gb).replace('.', '\\.') + ' GB').test(txt || '');
+     第一版就是这么把"可用空间读到 0"的故障判成通过的.
 
-  /* (2.1) 默认档: 269.7 GB 的 10% 是 26.97 GB, 大于最大值 20, 走"最大值生效".
+     ⚠ 但"精确匹配某一个值"也不能钉死: freeGB 取自 /api/thumbcache 那一发,
+       而说明行里的数是页面渲染时**另一次** cacheFreeBytes() 调出来的.
+       两次之间磁盘可用空间会变(这台机器上别的进程在写), 于是 269.7 与 269.6
+       会同时出现. 2026-12-13 全量回归就红在这一条上, 是测试设计缺陷不是产品缺陷.
+     判据改成"说明行里的可用空间落在实测值的 +-0.3 GB 内":
+       容差比两次读数的实际抖动大一个量级, 又远小于"读到 0"或"用了硬编码
+       263.9"这两类真故障的偏差(那两类差 5.8 GB 以上), 所以判别力没丢. */
+  const freeNums = (txt) => {
+    const out = [];
+    const re = /([0-9]+(?:\.[0-9]+)?) GB/g;
+    let m;
+    while ((m = re.exec(txt || '')) !== null) out.push(Number(m[1]));
+    return out;
+  };
+  const nearFree = freeNums(p10.q).some((v) => Math.abs(v - freeGB) <= 0.3);
+  const hasFree = (txt, gb) => new RegExp('(^|[^0-9.])' + String(gb).replace('.', '\\.') + ' GB').test(txt || '');
+  void hasFree;    // 保留给下面几处"必须精确命中某个常量"的断言用
+
+  /* (2.1) 默认档: 可用空间的 10% 大于最大值 20, 走"最大值生效".
      说明行报的可用空间必须是服务端实测值 -- 这一条能直接抓出硬编码的读数. */
-  ok(hasFree(p10.q, freeGB),
-    '说明行报的可用空间是服务端实测值 (' + freeGB + ' GB)',
-    '实际: ' + p10.q);
+  ok(nearFree,
+    '说明行报的可用空间是服务端实测值 (' + freeGB + ' GB, 容差 0.3)',
+    '实际: ' + p10.q + ' / 抽出的数: ' + JSON.stringify(freeNums(p10.q)));
   ok(p10.q.indexOf('受最大值 20 GB 限制') >= 0 && /结果为 20 GB/.test(p10.q),
     '默认档走"最大值生效"分支且算术自洽', p10.q);
   ok(p10.ins.spCapLimit && p10.ins.spCapLimit.v === '20',
