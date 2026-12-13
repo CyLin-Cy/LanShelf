@@ -7244,22 +7244,29 @@ async function admitPlay(root, needBytes, plan) {
   /* 边距: 转封装要写临时文件, 同盘还有别的进程. 不能留 0 --
      留 0 时"刚好装下"会在写到最后一个字节时 ENOSPC. */
   const margin = Math.max(512 * 1024 * 1024, Math.round(need * 0.1));
-  const out = { ok: true, needBytes: need, capLimit, freeBytes, margin, reason: '' };
+  const out = { ok: true, needBytes: need, capLimit, freeBytes, margin, reason: '', total: 0 };
 
   // 物理约束先判: 它不需要读缓存桶, 拒得最快
   if (freeBytes !== null && need + margin > freeBytes) {
-    return { ...out, ok: false, reason: 'disk' };
+    /* ★ disk 这一条也要给 total(2026-12-14): 拒绝卡第三行是"当前占用",
+       两个 reason 都要有数. 这里本来为了快不读桶, 但拒绝路径本来就慢一次
+       (它要读缓存目录才能算 need), 多这一次读与 cap 那条同价.
+       ⚠ 读失败就当 0, 不让它把拒绝变成错误: 用户要知道的是"装不下",
+         不是"统计缓存时出了点问题". */
+    let total = 0;
+    try { total = (await planTrim(root, 0)).total; } catch { /* 读不到就当 0 */ }
+    return { ...out, ok: false, reason: 'disk', total };
   }
   if (capLimit === null) return out;              // 不限模式: 策略约束不存在
 
   const p = plan || await planTrim(root, need);
   // 策略约束: 当前占用 + 这次要写的, 是否超过上限
-  if (p.total + need <= capLimit) return out;     // 直接放行, 不用清
+  if (p.total + need <= capLimit) return { ...out, total: p.total };     // 直接放行, 不用清
   /* 超了. 分两种情况:
        清得出来 -> 'trim', 调用方可以清了再起(这是 convertPlayable 现在做的事)
        清不出来 -> 'cap',  拒绝, 而且要说清"删光缓存也不够" */
-  if (p.need <= p.freeable) return { ...out, ok: false, reason: 'trim' };
-  return { ...out, ok: false, reason: 'cap' };
+  if (p.need <= p.freeable) return { ...out, ok: false, reason: 'trim', total: p.total };
+  return { ...out, ok: false, reason: 'cap', total: p.total };
 }
 
 /** 转封装缓存超过上限就把最久没用过的删掉(都是可再生文件,删了下次播放再转).
@@ -12519,14 +12526,27 @@ async function handle(req, res) {
              "最多可用 Y" -> capLimit(策略) 或 freeBytes - margin(物理), 取小的那个.
            ⚠ 不下发 trim 这个中间态: 那是服务端自己的决定, 不是用户要看的信息.
            ⚠ 不写 playJobs: 拒绝不是失败, 不该进负缓存表 -- 进去了前端那条
-             "重新转封装"会点不动(负缓存 20 秒). */
+             "重新转封装"会点不动(负缓存 20 秒).
+           ★ kind(2026-12-14): 拒绝卡的副标题是"无法提交<转封装|转码>任务",
+             那两个字必须跟着这次实际要做的动作走. 判据与 /api/play/plan 里那句
+             **同一个**(videoBad || force -> transcode), 不另写一套:
+             前端拿到 kind 后直接 convertWord(kind), 不自己推断.
+             ⚠ 前端推不出来: 它手上只有 plan 那一次回包的 kind, 而用户可能在那之后
+               换过音轨(选了浏览器不认的那条 -> 从 remux 变 transcode). 服务端此刻
+               手里的 reason 才是对的. */
+        const kind = (reason.videoBad || force) ? 'transcode' : 'remux';
         return sendJson(res, 200, {
-          rel, audioIdx, audios,
+          rel, audioIdx, audios, kind,
           ...reason,
           ready: false, converting: false,
           refused: true, refuseReason: adm.reason,
           needBytes: adm.needBytes, capLimit: adm.capLimit,
           freeBytes: adm.freeBytes, margin: adm.margin,
+          /* playBytes(2026-12-14): 拒绝卡第三行"当前占用"的数.
+             admitPlay 内部算过(plan.total), 就是 play 桶的当前总字节.
+             与 /api/thumbcache 下发的那个 playBytes 同义, 但那份要另发一次请求,
+             灯箱里不该为这一个数去调设置页的接口. */
+          playBytes: adm.total,
         });
       }
     }

@@ -1161,6 +1161,32 @@
   /* 失败卡(2026-10-17): 和取消卡共用结构, 只把图标转成警示色 -- 以前 tone:'fail' 是个假开关 */
   #vCancelled.is-fail .can-dot{background:rgba(255,176,32,.12);border-color:rgba(255,176,32,.45)}
   #vCancelled.is-fail .can-dot::after{background:var(--warn)}
+  /* 单颗按钮的情况(2026-12-14 拒绝卡): 不需要额外规则.
+     ⚠ 这里一度加过 `.can-sub:only-child{flex:1 1 100%}`, 实测**从来没生效过**,
+       而且删掉它测试也照样绿 -- 原因是 :only-child 匹配 DOM 结构(是不是唯一子元素),
+       而 showViewerCard 里两颗次级按钮**始终都在 DOM 里**, 只是空的那颗 display:none.
+       真正让它撑满的是上面 .can-sub 的 flex:1 1 0: flex 容器里只剩一颗可见项时,
+       flex-grow 会把剩下的空间全给它. 所以那条规则是多余的, 已删(2026-12-14).
+     ⚠ 也不能改成把单颗放 btn 槽: 那会得到一颗实底 accent 的"返回列表", 而 accent
+       在本项目里专指"你来做这件事"(见 tierlint 的 PRI_ACT), 返回列表是退出不是操作. */
+  /* 数字区(2026-12-14, 拒绝卡用): 需要 / 上限可用 / 当前占用 三行.
+     位置在副标题之下,分界线之上. 分界线仍留在数字之后,按钮之前 --
+     2026-12-14 试过把分界线移到副标题下面(与失败卡/取消卡同位置), 效果不好已撤回:
+     那样分界线夹在"无法提交转封装任务"和三行数字之间, 把一句完整的话和一个数字表切开,
+     读者会以为数字是另一段的内容. 现在读起来是"标题 -> 后果 -> 量 -> 分隔 -> 动作".
+     ⚠ 第三行(当前占用)是**参考值**不是判据, 用更淡的色; 三行一样亮读者会以为有三个约束.
+     ⚠ 数字右对齐 + 等宽 + tabular-nums: 上下两行的小数点要对齐, 否则"2.85"和"1.20"
+       读起来要停顿. */
+  #vCancelled .can-nums{margin:12px 0 0;padding:10px 12px;border-radius:9px;
+    background:rgba(255,255,255,.035);border:1px solid rgba(255,255,255,.07)}
+  #vCancelled .can-nums .row{display:flex;align-items:baseline;justify-content:space-between;
+    gap:10px;font-size:12px;line-height:1.7}
+  #vCancelled .can-nums .row+.row{margin-top:2px}
+  #vCancelled .can-nums .k{color:#8b97a6;flex:0 0 auto}
+  #vCancelled .can-nums .v{color:#e6ebf2;font-weight:650;font-variant-numeric:tabular-nums;
+    font-family:ui-monospace,Consolas,"SF Mono",monospace;font-size:12.5px}
+  #vCancelled .can-nums .row.soft .k,
+  #vCancelled .can-nums .row.soft .v{color:#6b7889;font-weight:500}
   /* 状态卡底板(2026-10-17): **不搬动**那三块(它们互相咬合定位, 搬了就要重写 refreshConvertPos),
      只在它们背后画一张卡 -- 位置/尺寸由 JS 按三块的真实包围盒算(见 paintStatusCard).
      z-index: 卡 0 / 三块 1, 保证字永远在卡上面. */

@@ -147,6 +147,18 @@ const SUITES = [
        planTrim 收到 0 个候选 -> 断言看着绿但测不到那个 bug.
      ⚠ 变异验过: 在 admitPlay 里插"先删后判", 3 条断言红(表现 4 -> 0). */
   { id: 'admit', file: 'admit.mjs', base: false, note: '作用 B 准入拒绝: 四种结论 / 拒绝时盘上文件一个不少(自起实例)' },
+  /* 拒绝卡的前端部分 (2026-12-14 纳入). 作用 B 的服务端 2026-12-13 就落了(7e7c316),
+     前端一直没读 refused -- 服务端说"装不下", 界面却掉进失败卡, 还带一颗"再试一次",
+     而按算术重试必然同样结果, 用户白点. 本套件补的就是这一段.
+     三层: 服务端回包字段 / 前端四种组合的渲染 / 拒绝不写 playJobs 也不动盘.
+     ⚠ 夹具必须先把 #viewer 弄成可见: 它默认 display:none, 灯箱没打开时里面
+       **所有**元素 rect 都是 0x0. 第一版没管这个, 量出来按钮宽 0, 报"撑满 0%",
+       看着像 CSS 坏了 -- 是夹具没把容器摆出来, 不是产品缺陷.
+     ⚠ 断言不写死两位小数: 3059793920 字节 = 2.8496... GB, 一位小数舍入是 2.8,
+       而样板图上写 2.85. 期望值按同一个换算函数算, 顺带把舍入规则钉住.
+     ⚠ 变异验过三条: 去掉 rows 清空(行数累积到 6/9/12, 5 条红) /
+       副标题写死转封装(2 条红) / 去掉 flex-grow(按钮 24.2%, 4 条红). */
+  { id: 'refusecard', file: 'refusecard.mjs', base: false, note: '拒绝卡: 回包字段 / 四种组合渲染 / 拒绝不写任务表(自起实例 + Chrome)' },
   { id: 'setovroot', file: 'setovroot.mjs', base: true, note: '添加浮层, 目录独立名单' },
   { id: 'dlgback', file: 'dlgback.mjs', base: true, note: '提示弹窗的返回键消费(真 Chrome 历史 traverse)' },
   { id: 'guardback', file: 'guardback.mjs', base: true, note: '三处双击返回守卫(真 Chrome 历史 traverse)' },

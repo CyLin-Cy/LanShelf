@@ -3737,6 +3737,10 @@ function showViewerCard(o) {
     el.innerHTML = '<div class="can-card">'
       + '<div class="can-t"><span class="can-dot"></span><div class="can-what" id="vCanWhat"></div></div>'
       + '<div class="can-why" id="vCanWhy"></div>'
+      // 数字区插在副标题之后,分界线之前(2026-12-14). 默认 display:none,
+      // 只有传了 rows 的调用方才显示(见下面那段渲染). 位置不能挪到分界线之后:
+      // 那样会把"无法提交转封装任务"这句和三行数字切开, 读者会以为数字属于另一段.
+      + '<div class="can-nums" id="vCanNums" style="display:none"></div>'
       + '<div class="can-div"></div>'
       + '<div class="can-gone" id="vCanNote"></div>'
       + '<button type="button" id="vRetryRemux"></button>'
@@ -3754,6 +3758,32 @@ function showViewerCard(o) {
   const why = el.querySelector('#vCanWhy');
   why.textContent = opt.why ? String(opt.why) : '';
   why.style.display = opt.why ? '' : 'none';
+  /* 数字区(2026-12-14, 拒绝卡专用): rows = [{ k, v, soft }].
+     位置固定在副标题之后,分界线之前(见 app.css 的 .can-nums 那段).
+     ★ 必须**每次清空重建**: 行数会变, 而且这个元素是建一次反复用的 -- 只改文本
+       不清 DOM 的话, 从三行切到两行会留一行脏数据(实测: 不清空时行数累积到 6/9/12).
+     ★ 空数组/不传 = 整块不画(取消卡与失败卡都走这条路, 它们没有数字区).
+     ★ 只负责渲染, 不负责换算: 字节 -> GB 的换算在调用方(waitRemux / showViewerRefused)
+       做一次. 这样它仍是纯展示组件, 不背业务判断. */
+  const nums = el.querySelector('#vCanNums');
+  if (nums) {
+    nums.innerHTML = '';
+    const rows = Array.isArray(opt.rows) ? opt.rows : [];
+    rows.forEach((r) => {
+      const d = document.createElement('div');
+      d.className = 'row' + (r && r.soft ? ' soft' : '');
+      const k = document.createElement('span');
+      k.className = 'k';
+      k.textContent = (r && r.k) || '';
+      const v = document.createElement('span');
+      v.className = 'v';
+      v.textContent = (r && r.v) || '';
+      d.appendChild(k);
+      d.appendChild(v);
+      nums.appendChild(d);
+    });
+    nums.style.display = rows.length ? '' : 'none';
+  }
   const note = el.querySelector('#vCanNote');
   if (note) { note.textContent = opt.note || ''; note.style.display = opt.note ? '' : 'none'; }
   const btn = el.querySelector('#vRetryRemux');
@@ -3802,6 +3832,68 @@ function showViewerCancelled(kind, reason) {
 function hideViewerCancelled() {
   const o = document.getElementById('vCancelled');
   if (o) o.classList.remove('show');
+}
+
+/** 拒绝卡: 作用 B 准入拒绝(2026-12-14).
+ *
+ *  与取消卡/失败卡的区别(三样都不同, 不能复用同一套文案):
+ *    什么时候知道   提交前, 算术算出来的         vs 跑到一半才知道
+ *    盘上有没有变   一个字节都没变                vs 可能留了半截产物
+ *    有没有主按钮   没有(没有能做的事)           vs [再试一次] / [重新转封装]
+ *
+ *  三段各管一件事:
+ *    标题 what    只写判据 -- 是哪一条约束被触发了(超出缓存上限 / 磁盘空间不足)
+ *    副标题 why   只写后果 -- 这次操作被怎么处理了(无法提交<转封装|转码>任务)
+ *    数字 rows    只写量   -- 需要多少 / 允许多少 / 现在多少
+ *  读者按"出了什么问题 -> 结果是什么 -> 差多少"的顺序读, 不用在任一段里做二次推断.
+ *
+ *  ★ 副标题里的动作词跟着这次实际要做的事走(转封装 / 转码), 用现成的 convertWord(kind).
+ *    判据由**服务端**下发(拒绝回包里的 kind), 前端不自己推: 用户可能在那之后换过音轨,
+ *    选了浏览器不认的那条就从 remux 变成 transcode, 而前端手上只有 plan 那一次的 kind.
+ *  ★ 图标复用 tone:'fail' 的橙色(2026-12-14 用户定): 拒绝与失败是同一类, 都是"没转成".
+ *    而且这张卡上没有重试按钮, 按钮的缺失本身就说明"重试无用", 不需要靠颜色再说一遍.
+ *    这样 showViewerCard 里的 is-fail toggle 一行都不用改.
+ *  ★ 只有一颗按钮, 走 done 槽(半宽中性). 它靠 .can-sub 的 flex:1 1 0 撑满 --
+ *    空的那颗被 display:none 收起后, flex 容器里只剩一颗可见项, flex-grow 吃掉全部空间.
+ *    (2026-12-14 一度加过 :only-child 规则, 实测从来没生效: 两颗按钮始终在 DOM 里.)
+ *    不放 btn 槽: 那会得到一颗实底 accent 的"返回列表", 而 accent 在本项目里专指
+ *    "你来做这件事", 返回列表是退出不是操作.
+ *
+ *  opt 字段: kind('remux'|'transcode') / reason('cap'|'disk') /
+ *            needBytes / capLimit / freeBytes / playBytes (都是字节)
+ */
+function showViewerRefused(opt) {
+  const o = opt || {};
+  const w = convertWord(o.kind || 'remux');
+  const isDisk = o.reason === 'disk';
+  /* 数字换算只在这里做一次: 服务端给的是字节, 卡片统一用 GB 一位小数.
+     ⚠ 不混用 MB 与 GB -- 混着写读者要在脑子里换算才知道差多少.
+     ⚠ 小于 0.1 GB 时用两位: 一位小数会把 50 MB 显示成 0.0 GB, 那是假数.
+       这种情况实际会发生(上限设成 1 GB,当前占用 60 MB). */
+  const gb = (n) => {
+    const v = Number(n);
+    if (!Number.isFinite(v) || v <= 0) return '';
+    const g = v / 1073741824;
+    return (g < 0.1 ? g.toFixed(2) : g.toFixed(1)) + ' GB';
+  };
+  /* 三行, 顺序固定: 需要 -> 上限可用/磁盘可用 -> 当前占用.
+     第三行 soft = 参考值不是判据(见 app.css 那段注释). */
+  const rows = [
+    { k: '需要', v: gb(o.needBytes) },
+    isDisk ? { k: '磁盘可用', v: gb(o.freeBytes) } : { k: '上限可用', v: gb(o.capLimit) },
+    { k: '当前占用', v: gb(o.playBytes), soft: true },
+  ];
+  showViewerCard({
+    tone: 'fail',
+    what: isDisk ? '磁盘空间不足' : '超出缓存上限',
+    why: '无法提交' + w + '任务',
+    rows,
+    // 刻意不写 note: 标题已写明"无法提交任务", 任务没提交就不存在产物, 再声明一遍是重复.
+    // 刻意不给主按钮: 这张卡是算术结果, 重试必然同样结果.
+    btn: '',
+    done: '返回列表',
+    onDone: () => { closeViewer(); },
+  });
 }
 
 /* 回到前台时补一次轮询(见 setupVideo 里 resumeThisRemux 的注释):后台标签页的定时器会被浏览器
@@ -4769,11 +4861,12 @@ function showCurrent(opts) {
         paintStatusCard();                     // 卡显形(adoptStatusCard 只管搬家, 不碰显隐)
         return;
       }
-      convertBarOff();                       // 'cancelled' / 'off': 四件套先全收
+      convertBarOff();                       // 'cancelled' / 'off' / 'refused': 四件套先全收
       hideViewerPct();
       hideViewerHint();
       vSpin.classList.remove('show');
       if (phase === 'cancelled') showViewerCancelled(opt.kind, opt.reason);   // 取消屏(带档位与原因)
+      else if (phase === 'refused') showViewerRefused(opt);                   // 拒绝卡(作用 B)
       else hideViewerCancelled();                                            // 'off': 交给别人写(失败页 / 开始播放)
     };
 
@@ -5155,6 +5248,32 @@ function showCurrent(opts) {
             return;
           }
           if (!d || d.ready) { startRemux(); return; }        // 旧服务端 / 已经转好
+          /* 作用 B 准入拒绝(2026-12-14). 必须排在 d.cancelled / d.error 之前:
+             拒绝**不是失败**, 也不是取消. 走错分支的后果不只是文案不对 --
+               走 d.error 那条 -> finalFail 画成失败卡, 还带一颗"再试一次",
+                                  而按算术重试必然同样结果, 用户白点
+               走负缓存那条    -> 服务端会把 refused 当 error 记 20 秒, 用户点
+                                  "返回列表"再进来仍看到旧结果, 像这部片废了
+             服务端那边已经保证了拒绝不写 playJobs(见 server.js 那段), 前端这边
+             同样不写任何状态: 这张卡只是把一次算术结果说清楚, 不产生副作用.
+             ⚠ 只读 d.refused, 不看 refuseReason 是否认识 -- 将来服务端加新的拒绝原因,
+               前端要能照原样画出来(标题会退成"超出缓存上限", 数字照给), 而不是掉进失败卡. */
+          if (d.refused) {
+            showPhase('refused', {
+              kind: d.kind,
+              reason: d.refuseReason,
+              needBytes: d.needBytes,
+              capLimit: d.capLimit,
+              freeBytes: d.freeBytes,
+              playBytes: d.playBytes,
+            });
+            /* 停止轮询: 拒绝是算术结果, 再问几次也还是拒绝.
+               ⚠ 复用 remuxCancelled 而不是新造变量: 它在这张卡片里的语义就是
+                 "别再刷请求了"(23 处引用全是 if (remuxCancelled) return).
+                 名字里那个 cancel 是历史, 不影响这里的判断. */
+            remuxCancelled = true;
+            return;
+          }
           // "乙"兜底:服务端已经说了哪一路解不了(或真转完了说 lossy),这时才把按钮亮出来 --
           // 编码读不出来的文件(少见容器/异常文件)只有这一条判据.
           if (d.lossy || d.audioBad || d.videoBad) revealOpenBtn(e.rel, d);
