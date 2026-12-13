@@ -3866,22 +3866,36 @@ function showViewerRefused(opt) {
   const o = opt || {};
   const w = convertWord(o.kind || 'remux');
   const isDisk = o.reason === 'disk';
-  /* 数字换算只在这里做一次: 服务端给的是字节, 卡片统一用 GB 一位小数.
+  /* 数字换算只在这里做一次: 服务端给的是字节, 卡片统一用 GB.
      ⚠ 不混用 MB 与 GB -- 混着写读者要在脑子里换算才知道差多少.
-     ⚠ 小于 0.1 GB 时用两位: 一位小数会把 50 MB 显示成 0.0 GB, 那是假数.
-       这种情况实际会发生(上限设成 1 GB,当前占用 60 MB). */
-  const gb = (n) => {
+     ★ 判据行两位小数, 参考行一位(2026-12-14 改):
+       "需要"与"上限可用"这两行的作用就是让人看出**差多少**, 一位小数会把两个
+       不同的数压成同一个, 于是卡片回答不了它存在要回答的那个问题. 实测:
+         上限 8.00 GB / 片 8.04 GB   ->  一位小数两行都是 "8.0 GB"
+         上限 2.40 GB / 片 2.44 GB   ->  两行都是 "2.4 GB"
+         上限 3.49 GB / 片 3.51 GB   ->  两行都是 "3.5 GB"
+       用户看到"需要 8.0 / 上限 8.0"会问"明明一样, 凭什么不让转".
+       两位小数下这三种都分得开, 而更细的差(4 MB 级)远小于边距(512 MB),
+       准入判据里 need + margin > freeBytes 早就拦掉了, 不会走到这张卡.
+     第三行"当前占用"是参考值不是判据, 一位小数够用(它本来就用灰字). */
+  const gb2 = (n) => {
+    const v = Number(n);
+    if (!Number.isFinite(v) || v <= 0) return '';
+    return (v / 1073741824).toFixed(2) + ' GB';
+  };
+  const gb1 = (n) => {
     const v = Number(n);
     if (!Number.isFinite(v) || v <= 0) return '';
     const g = v / 1073741824;
+    // 小于 0.1 GB 时一位小数会显示成 0.0, 那是假数(上限 1 GB / 占用 60 MB 会走到)
     return (g < 0.1 ? g.toFixed(2) : g.toFixed(1)) + ' GB';
   };
   /* 三行, 顺序固定: 需要 -> 上限可用/磁盘可用 -> 当前占用.
      第三行 soft = 参考值不是判据(见 app.css 那段注释). */
   const rows = [
-    { k: '需要', v: gb(o.needBytes) },
-    isDisk ? { k: '磁盘可用', v: gb(o.freeBytes) } : { k: '上限可用', v: gb(o.capLimit) },
-    { k: '当前占用', v: gb(o.playBytes), soft: true },
+    { k: '需要', v: gb2(o.needBytes) },
+    isDisk ? { k: '磁盘可用', v: gb2(o.freeBytes) } : { k: '上限可用', v: gb2(o.capLimit) },
+    { k: '当前占用', v: gb1(o.playBytes), soft: true },
   ];
   showViewerCard({
     tone: 'fail',

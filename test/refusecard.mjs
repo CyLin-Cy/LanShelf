@@ -277,22 +277,25 @@ try {
       ok(d.rows[1] && d.rows[1].k === want2, `第二行标签 "${d.rows[1] && d.rows[1].k}" == "${want2}"`);
       ok(d.rows[2] && d.rows[2].k === '当前占用', `第三行标签 "${d.rows[2] && d.rows[2].k}"`);
       ok(d.rows[2] && d.rows[2].soft === true, '第三行是 soft(参考值, 灰字)');
-      /* ⚠ 断言不写死两位小数(2026-12-14 改):
-         第一版断言 rows[0].v === '2.85 GB', 而 3059793920 字节 = 2.8496551... GB,
-         一位小数舍入是 **2.8**, 于是四条断言全红. 红的是断言不是产品 --
-         但那次红暴露了一个真问题: 样板图上写的是 "2.85", 产品显示 "2.8".
-         所以这里改成"按同一个换算规则算期望值", 顺带把规则本身钉住:
-           一位小数, 小于 0.1 GB 时两位(否则 50 MB 会显示成 0.0 GB, 那是假数). */
-      const gb = (n) => {
+      /* ⚠ 断言不写死具体小数, 而是按**同一个换算规则**算期望值(2026-12-14 改):
+         第一版断言 rows[0].v === '2.85 GB', 而 3059793920 字节 = 2.8496... GB,
+         当时产品是一位小数(2.8), 四条断言全红. 红的是断言不是产品,
+         但那次红暴露了一个真问题: 一位小数会把两个不同的数压成同一个.
+           上限 8.00 GB / 片 8.04 GB  ->  两行都是 "8.0 GB"
+         用户看到"需要 8.0 / 上限 8.0"会问"明明一样, 凭什么不让转".
+         所以产品改成: 判据行两位, 参考行一位. 这里按同一规则算期望值,
+         顺带把规则本身钉住 -- 将来谁改换算, 这条会立刻红. */
+      const gb2 = (n) => (n / 1073741824).toFixed(2) + ' GB';
+      const gb1 = (n) => {
         const g = n / 1073741824;
         return (g < 0.1 ? g.toFixed(2) : g.toFixed(1)) + ' GB';
       };
-      ok(d.rows[0] && d.rows[0].v === gb(base2.needBytes),
-        `需要 ${d.rows[0] && d.rows[0].v} == ${gb(base2.needBytes)}`);
-      const want2v = gb(c.reason === 'disk' ? base2.freeBytes : base2.capLimit);
-      ok(d.rows[1] && d.rows[1].v === want2v, `第二行 ${d.rows[1] && d.rows[1].v} == ${want2v}`);
-      ok(d.rows[2] && d.rows[2].v === gb(base2.playBytes),
-        `当前占用 ${d.rows[2] && d.rows[2].v} == ${gb(base2.playBytes)}`);
+      ok(d.rows[0] && d.rows[0].v === gb2(base2.needBytes),
+        `需要 ${d.rows[0] && d.rows[0].v} == ${gb2(base2.needBytes)} (两位, 判据行)`);
+      const want2v = gb2(c.reason === 'disk' ? base2.freeBytes : base2.capLimit);
+      ok(d.rows[1] && d.rows[1].v === want2v, `第二行 ${d.rows[1] && d.rows[1].v} == ${want2v} (两位)`);
+      ok(d.rows[2] && d.rows[2].v === gb1(base2.playBytes),
+        `当前占用 ${d.rows[2] && d.rows[2].v} == ${gb1(base2.playBytes)} (一位, 参考行)`);
       ok(d.btns.length === 1 && d.btns[0].t === '返回列表',
         `只有一颗 [返回列表] (${d.btns.map((b) => b.t).join(',')})`);
       const fill = d.inner > 0 && d.btns[0] ? d.btns[0].w / d.inner : 0;
@@ -306,6 +309,32 @@ try {
     const hmax = Math.max(...heights);
     ok(hmax - hmin < 0.5, `高度 ${hmin} ~ ${hmax}, 差 ${(hmax - hmin).toFixed(1)} px`,
       JSON.stringify(heights));
+
+    /* 判据行必须能区分两个接近的数(2026-12-14 新增).
+       这是"两位小数"那条改动的验收断言: 造三组真实会发生的"差一点点",
+       每一组的"需要"与"上限"在一位小数下会显示成同一个数, 两位才分得开.
+       如果将来有人把 gb2 改回一位, 这三条会立刻红. */
+    console.log('\n  == 判据行能区分接近的数(两位小数) ==');
+    const NEAR = [
+      { need: 8.04, cap: 8.00, label: '上限 8 GB / 片 8.04 GB' },
+      { need: 2.44, cap: 2.40, label: '上限 2.4 GB / 片 2.44 GB' },
+      { need: 3.51, cap: 3.49, label: '上限 3.49 GB / 片 3.51 GB' },
+    ];
+    for (const n of NEAR) {
+      const d = await render({
+        reason: 'cap', kind: 'remux',
+        needBytes: Math.round(n.need * 1073741824),
+        capLimit: Math.round(n.cap * 1073741824),
+        playBytes: Math.round(0.5 * 1073741824),
+      });
+      const needV = d.rows[0] && d.rows[0].v;
+      const capV = d.rows[1] && d.rows[1].v;
+      ok(needV && capV && needV !== capV,
+        `${n.label}: 需要 ${needV} != 上限 ${capV}`,
+        '一位小数下这两行会显示成同一个数, 用户会问"明明一样凭什么不让转"');
+      ok(/\.\d{2} GB$/.test(needV || '') && /\.\d{2} GB$/.test(capV || ''),
+        `${n.label}: 两行都是两位小数 (${needV} / ${capV})`);
+    }
 
     /* rows 反复用: 三行 -> 两行 -> 三行, 不能留脏数据 */
     console.log('\n  == rows 建一次反复用, 行数变化不留脏 ==');
