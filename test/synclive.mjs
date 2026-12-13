@@ -403,7 +403,13 @@ try {
     await pump;
     const dataEvents = events.filter((e) => Array.isArray(e.keys));
     ok(dataEvents.length >= 1, '收到至少一条 data 事件', dataEvents.length);
-    const allowed = new Set(['cleancfg', 'thumb', 'searchcfg', 'sridx', 'everything', 'adm', 'sess', 'roots', 'playcfg', 'users']);
+    /* 允许的域 key. 2026-12-13 补 log / audit:
+       方案 D(e81a1b4) 把运行日志与审计改成 SSE 推送, 广播里开始出现这两个域,
+       而这份白名单自 3a7b781 之后没跟上 -> 这条断言一直红着没人知道
+       (它只在 synclive 里, 而 synclive 不在任何分组里, 只有跑全量才会碰到).
+       两个域都是"内容变了, 前端该重拉"的语义, 与 thumb / playcfg 同类,
+       不是配置值泄漏 -- 真正的泄漏判据在下面那条正则(keepUnit / password 等). */
+    const allowed = new Set(['cleancfg', 'thumb', 'searchcfg', 'sridx', 'everything', 'adm', 'sess', 'roots', 'playcfg', 'users', 'log', 'audit']);
     ok(dataEvents.every((e) => Object.keys(e).length === 1 && Array.isArray(e.keys)),
       'payload 只有 keys 一个字段', JSON.stringify(dataEvents));
     ok(dataEvents.every((e) => e.keys.every((k) => allowed.has(k))),

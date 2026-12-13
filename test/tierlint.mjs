@@ -58,6 +58,15 @@ const EXPECT = {
   'au-clear': 2, 'job-cancel': 2, 'role': 2,
   'prev-clear': 3, 'sr-del': 3, 'clear-all': 3, 'del': 3,
 };
+
+/* 前缀分支 `a.startsWith('X-')` 的档位表(2026-12-13 新增).
+   与 EXPECT 分开, 理由: A 段拿 EXPECT 的每个键去 index.html 找 `data-a="键"`,
+   而前缀分支的键(`clear-`)不是真实按钮名, 放进去会报"找不到按钮标记".
+   目前只有一处:
+     clear-   缓存那组五档(img / cover / sub / play / all)共用一处 spPermAsk(lv3),
+              按钮各自的 data-a 是 clear-all / clear-img 这类完整名,
+              类档位由 A 段按 EXPECT['clear-all'] 验. */
+const PREFIX_BRANCH = { 'clear-': 3 };
 /* 弹窗藏在帮助函数里的: 名字 -> 档位(与函数体里的 spPermAsk 实参对账). */
 const HELPER = { 'askBackToDefault': 2, 'spSharpReset': 2, 'spFfAuto': 2 };
 /* 不归 .sp-btn 体系管的分支(触发物是 seg 开关或 .sp-menu 菜单项, 菜单有自己的 dgr 词汇):
@@ -143,7 +152,17 @@ for (const m of src.matchAll(askRe)) {
     if (Object.keys(HELPER).some((h) => new RegExp('function ' + h + '\\b|const ' + h + ' =').test(lines[j]))) {
       inHelper = true; break;
     }
-    const b = lines[j].match(/a === '([a-zA-Z-]+)'/);
+    /* 认两种分支写法:
+         a === 'X'            精确分支
+         a.startsWith('X-')   前缀分支(2026-12-13 补)
+       为什么必须认第二种: 缓存那组按钮用的是 `a.startsWith('clear-')`, 里面按
+       kind 分五档(img / cover / sub / play / all), 共用一处 spPermAsk(lv3).
+       不认的话会一路向上撞到 36 行外的 `if (a === 'capq')`(那颗 ? 说明按钮),
+       报成"spPermAsk 挂在 capq 但 EXPECT 没登记" -- 一条看着像漏登记,
+       实际是检测器认不出的假红. 2026-12-13 实测就是这个现象.
+       前缀分支的档位查 PREFIX_BRANCH, 不查 EXPECT(理由见那张表的注释). */
+    const b = lines[j].match(/a === '([a-zA-Z-]+)'/)
+      || lines[j].match(/a\.startsWith\('([a-zA-Z-]+)'\)/);
     if (b) { branch = b[1]; break; }
   }
   if (inHelper) continue;
@@ -152,6 +171,11 @@ for (const m of src.matchAll(askRe)) {
   /* 'del' 重名: 菜单的[移除文件夹](lv2, .sp-menu 部件)与账号卡的[删除账号](lv3).
      账号卡那颗由 A 按类名钉死, 这里只放走菜单那条 -- 认弹窗正文开头的标题词. */
   if (branch === 'del' && seg.includes("'移除文件夹'")) continue;
+  if (branch in PREFIX_BRANCH) {
+    ok(PREFIX_BRANCH[branch] === lv, "前缀分支 '" + branch + "*' 的弹窗档 == 契约",
+      '弹窗 lv=' + lv + ', 契约=' + PREFIX_BRANCH[branch] + ' @' + line);
+    continue;
+  }
   if (!(branch in EXPECT)) {
     ok(false, "spPermAsk 挂在分支 '" + branch + "' 但 EXPECT 没登记", 'lv=' + lv + ' @' + line);
     continue;
