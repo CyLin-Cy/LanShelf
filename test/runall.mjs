@@ -127,6 +127,16 @@ const SUITES = [
      ⚠ 夹具现场用 ffmpeg 生成(AAC 1/2/6 声道 + AC-3 6 声道), 没有 ffmpeg 时自 skip.
      ⚠ 5.1 用 6 条不同频率 amerge, 不用 pan 滤镜(部分构建解析不了增益写法). */
   { id: 'channels', file: 'channels.mjs', base: false, note: 'MP4 声道数: esds 与 channelcount 两条路径与 ffprobe 对拍(自起实例, 生成夹具)' },
+  /* 转封装缓存清理的"算/删"拆分 (2026-12-13 纳入). 作用 B(准入拒绝)要在提交任务
+     之前回答"装得下吗", 那时绝不能删东西 -- 先删了才发现还是不够, 用户既没看成片
+     又丢了缓存. 拆分本身不改任何数字, 但重写一遍容易把边界条件改掉, 所以本套件把
+     **旧实现原样抄一份当参考**, 在同一批构造的桶上逐个比输出(9 个用例 × 删掉个数 +
+     剩余集合). 另钉三条拆分后才有的性质: planTrim 调完文件一个不少 / over 与
+     need>freeable 等价 / applyTrim 够了就停不多删.
+     ⚠ 不 import server.js(一执行就起服务), 用正则切出三个函数体在沙箱里 eval.
+       切不到就报错, 不让测试静默变成空跑.
+     ⚠ 变异验过两条: 去掉"够了就停"红 6 条, 去掉 5 分钟保护红 2 条. */
+  { id: 'trimplan', file: 'trimplan.mjs', base: false, note: '缓存清理拆分: 新旧实现逐桶对拍 / planTrim 只算不删 / applyTrim 够了就停' },
   { id: 'setovroot', file: 'setovroot.mjs', base: true, note: '添加浮层, 目录独立名单' },
   { id: 'dlgback', file: 'dlgback.mjs', base: true, note: '提示弹窗的返回键消费(真 Chrome 历史 traverse)' },
   { id: 'guardback', file: 'guardback.mjs', base: true, note: '三处双击返回守卫(真 Chrome 历史 traverse)' },

@@ -7144,39 +7144,85 @@ const PLAY_CACHE_SUB = 'play';
 /* 转封装缓存上限的环境变量已在文件上方声明(见 CAP_MODES 那段, 那里写了为什么提前).
    这里只留 trimPlayCache 的实现. */
 
-/** 转封装缓存超过上限就把最久没用过的删掉(都是可再生文件,删了下次播放再转).
- *  PLAY_CACHE_MAX 为 0 时直接返回 -- 不限制就什么都不删. */
-/* ==== 播放用转封装 ==== */
-async function trimPlayCache(root, needBytes) {
-  if (!PLAY_CACHE_MAX || PLAY_CACHE_MAX <= 0) return 0;   // 不限制
+/** 转封装缓存的清理**计划**: 只算, 不删一个文件 (2026-12-13).
+ *
+ *  为什么要拆成"算"与"删"两段: 准入拒绝(作用 B)要在**提交任务之前**回答
+ *  "这部片装得下吗". 那时绝不能删任何东西 -- 先删了才发现还是不够, 用户既没看成
+ *  片又丢了缓存. 原来 trimPlayCache 把两件事写在一个函数里, 只有"先删后判"一种用法.
+ *
+ *  返回:
+ *    need      还差多少字节(0 = 已经放得下)
+ *    freeable  候选里**能删出来**的字节数(去掉 5 分钟保护内的)
+ *    victims   按 mtime 从旧到新排好的删除顺序, 每项 { p, size, mtime }
+ *    over      need > freeable 时为 true: 删光候选也腾不出这么多
+ *    blocked   因为"刚被碰过 5 分钟以内"被排除的文件数(调用方据此解释为什么腾不出来)
+ *
+ *  ⚠ 上限只有一个来源: PLAY_CACHE_MAX. effectiveCapLimit() 在它 > 0 时直接返回它,
+ *    所以两者不冲突 -- 不要在这里再算一遍 capCeil/capRatio, 那会造出第二个上限.
+ *  ⚠ PLAY_CACHE_MAX 为 0 = 不限制: need 恒 0, victims 恒空, 调用方什么都不做. */
+async function planTrim(root, needBytes) {
+  const empty = { need: 0, freeable: 0, victims: [], over: false, blocked: 0, total: 0, limit: null };
+  if (!PLAY_CACHE_MAX || PLAY_CACHE_MAX <= 0) return empty;      // 不限制
   const files = [];
   await eachCacheFile(root, (n) => CACHE_PLAY_RE.test(n), async (p) => {
     try { const st = await fsp.stat(p); files.push({ p, size: st.size, mtime: st.mtimeMs }); } catch { /* ignore */ }
   });
-  let total = files.reduce((s, f) => s + f.size, 0) + (needBytes || 0);
-  if (total <= PLAY_CACHE_MAX) return 0;
-  files.sort((a, b) => a.mtime - b.mtime);            // 最旧的先删
-  let removed = 0, skipped = 0;
+  const total = files.reduce((s, f) => s + f.size, 0);
+  const need = Math.max(0, total + (needBytes || 0) - PLAY_CACHE_MAX);
+  if (!need) return { ...empty, total, limit: PLAY_CACHE_MAX };
+  files.sort((a, b) => a.mtime - b.mtime);                       // 最旧的先删
   const now = Date.now();
+  const victims = [];
+  let freeable = 0, blocked = 0;
   for (const f of files) {
-    if (total <= PLAY_CACHE_MAX) break;
-    // 刚被碰过 5 分钟以内的不当候选:大概率是"正在播/刚播过"的那一份
-    // (播放路径每次取地址都会刷 mtime,见 touchPlayCache 那段)
-    if (now - f.mtime < 5 * 60 * 1000) { skipped++; continue; }
-    try { await fsp.rm(f.p, { force: true }); total -= f.size; removed++; }
-    catch (_) { skipped++; }                          // 删不掉(被占着/权限):说清楚, 别静默
+    /* 刚被碰过 5 分钟以内的不当候选: 大概率是"正在播/刚播过"的那一份
+       (播放路径每次取地址都会刷 mtime, 见 touchPlayCache 那段). */
+    if (now - f.mtime < 5 * 60 * 1000) { blocked++; continue; }
+    victims.push(f);
+    freeable += f.size;
   }
-  if (removed || skipped) {
-    log(`转封装缓存超上限(${fmtBytes(PLAY_CACHE_MAX)}):删了 ${removed} 个`
-      + `${skipped ? `, ${skipped} 个删不掉(正被占用或刚播过)` : ''}`);
+  return { need, freeable, victims, over: need > freeable, blocked, total, limit: PLAY_CACHE_MAX };
+}
+
+/** 执行一份清理计划. 返回真正删掉的个数与字节数.
+ *  与 planTrim 分开的原因见它上面那段: 准入拒绝要"只算不删".
+ *  ⚠ 删不掉的文件(被占着/权限)跳过并计数, 不当作失败 -- 一个删不掉不该让整趟停住. */
+async function applyTrim(plan) {
+  if (!plan || !plan.victims || !plan.victims.length) {
+    return { removed: 0, freed: 0, skipped: plan ? plan.blocked : 0 };
+  }
+  let removed = 0, freed = 0, skipped = 0;
+  let left = plan.need;
+  for (const f of plan.victims) {
+    if (left <= 0) break;                                        // 够了就停, 不多删
+    try {
+      await fsp.rm(f.p, { force: true });
+      left -= f.size; removed++; freed += f.size;
+    } catch (_) { skipped++; }                                   // 删不掉(被占着/权限):说清楚, 别静默
+  }
+  return { removed, freed, skipped: skipped + plan.blocked };
+}
+
+/** 转封装缓存超过上限就把最久没用过的删掉(都是可再生文件,删了下次播放再转).
+ *  PLAY_CACHE_MAX 为 0 时直接返回 -- 不限制就什么都不删.
+ *  这个组合形态留给"转封装起跑前腾地方"那一处调用点(convertPlayable);
+ *  需要"只算不删"的地方(准入拒绝)用 planTrim. */
+/* ==== 播放用转封装 ==== */
+async function trimPlayCache(root, needBytes) {
+  const plan = await planTrim(root, needBytes);
+  if (!plan.need) return 0;
+  const r = await applyTrim(plan);
+  if (r.removed || r.skipped) {
+    log(`转封装缓存超上限(${fmtBytes(plan.limit)}):删了 ${r.removed} 个`
+      + `${r.skipped ? `, ${r.skipped} 个删不掉(正被占用或刚播过)` : ''}`);
     invalidateCacheStat();
   }
-  // 说不出来就会变成"我明明设了上限, 磁盘却一直涨":单部片比上限还大时这是必然的
-  if (total > PLAY_CACHE_MAX) {
-    log(`⚠ 转封装缓存仍有 ${fmtBytes(total)}(上限 ${fmtBytes(PLAY_CACHE_MAX)}):`
+  // 说不出来就会变成"我明明设了上限, 磁盘却一直涨":单片比上限还大时这是必然的
+  if (plan.over) {
+    log(`⚠ 转封装缓存仍有 ${fmtBytes(plan.total + needBytes - r.freed)}(上限 ${fmtBytes(plan.limit)}):`
       + '多半是单片体积就超过上限(这种片删光别的也腾不出来),可以调大 PLAY_CACHE_MAX');
   }
-  return removed;
+  return r.removed;
 }
 
 /** 转封装的缓存目标.
