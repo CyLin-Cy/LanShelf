@@ -15025,21 +15025,96 @@ async function spLoadThumb() {
   ]);
 }
 
+/** 旧形状 patch -> 新形状 (Q3 第 1 步过渡垫片, 第 4 步删).
+ *  旧: { auto: true } / { scope: { thumb: false } } / { keepUnit, keepValue }
+ *  新: { auto: { <类>: { on, unit, value } } }
+ *  服务端四细分之后只认新形状, 旧字段会被静默忽略 -- 所以必须在这里转,
+ *  否则"点了没反应, 刷新又回去".
+ *  ⚠ 旧形状没有"每类一份保留期"这个概念: 单位与数值只能铺给全部四类,
+ *    与旧语义(一套保留期 + 四个范围勾)等价. */
+function spAutoPatchNew(patch) {
+  const p = patch || {};
+  const cur = (SP.thumb && SP.thumb.auto && typeof SP.thumb.auto === 'object')
+    ? SP.thumb.auto : {};
+  const out = { auto: {} };
+  const KEYS = ['thumb', 'cover', 'sub', 'play'];
+  const base = (k) => Object.assign({ on: false, unit: 'month', value: 1 }, cur[k] || {});
+  /* 1) 总开关: 铺给四类 */
+  if (p.auto !== undefined && typeof p.auto !== 'object') {
+    const on = p.auto === true;
+    for (const k of KEYS) out.auto[k] = Object.assign(base(k), { on });
+    return out;
+  }
+  /* 2) 新形状原样透传 */
+  if (p.auto && typeof p.auto === 'object') return { auto: p.auto };
+  /* 3) 范围勾: 只改那一类 */
+  if (p.scope && typeof p.scope === 'object') {
+    for (const k of Object.keys(p.scope)) {
+      if (KEYS.indexOf(k) < 0) continue;
+      out.auto[k] = Object.assign(base(k), { on: p.scope[k] === true });
+    }
+    return out;
+  }
+  /* 4) 单位/数值: 铺给四类 (旧语义是全局一套) */
+  if (p.keepUnit !== undefined || p.keepValue !== undefined) {
+    for (const k of KEYS) {
+      const b = base(k);
+      const unit = p.keepUnit !== undefined ? p.keepUnit : b.unit;
+      out.auto[k] = Object.assign(b, {
+        unit,
+        value: p.keepValue !== undefined ? p.keepValue : b.value,
+      });
+    }
+    return out;
+  }
+  return p;
+}
+
 /* 自动清理四行: 只提交被改的那一项(单项 patch), 成功只回写,不整体重画. */
 async function spAutoFlush(patch) {
   if (!patch) return;
-  const body = Object.assign({ action: 'auto' }, patch);
+  const body = Object.assign({ action: 'auto' }, spAutoPatchNew(patch));
   const r = await spAct(null, () => spFetch('/api/thumbcache', { method: 'POST', json: body }));
   if (r.ok) {
     const d = (r.ok && r.data) ? r.data : null;
     /* 只并本次 patch 携带的字段: 两笔不同字段并发,响应乱序到达时, 整份合并会让后到的
-       旧快照把前端缓存冲回旧值, 逐项写则各写各字段,互不覆盖 (修正 AL). */
-    if (d) for (const k of Object.keys(patch)) if (d[k] !== undefined) SP.thumb[k] = d[k];
+       旧快照把前端缓存冲回旧值, 逐项写则各写各字段,互不覆盖 (修正 AL).
+       ⚠ auto 是对象, 逐字段写会把整份 auto 换掉 -- 那一层要深并, 否则 AL 那个 bug
+         在 auto 里原样复现 (两笔并发改不同类, 后到的旧快照冲掉先到的新值).
+         第 4 步重写 UI 时这段一起收口. */
+    if (d) {
+      for (const k of Object.keys(d)) {
+        if (k === 'auto' && d.auto && typeof d.auto === 'object' && SP.thumb.auto
+          && typeof SP.thumb.auto === 'object') {
+          for (const kk of Object.keys(d.auto)) {
+            SP.thumb.auto[kk] = Object.assign({}, SP.thumb.auto[kk] || {}, d.auto[kk] || {});
+          }
+        } else if (d[k] !== undefined) {
+          SP.thumb[k] = d[k];
+        }
+      }
+      /* 过渡期: 服务端返回体已经收窄成 { auto, lastClean }, 不再下发 keepUnit / keepValue /
+         scope. 而缓存页的其余代码仍按旧形状读 SP.thumb -- 不在这里补派生的话,
+         表现是"改了保留期, 输入框被旧值盖回去"(2026-12-14 实测: setcheck 第 (2) 条红).
+         ⚠ 与 server.js 的 AUTO_DERIVED_KEYS 同一套, 第 4 步重写 UI 时一起删. */
+      const a = SP.thumb.auto || {};
+      const th = a.thumb || {};
+      if (th.unit !== undefined) SP.thumb.keepUnit = th.unit;
+      if (th.value !== undefined) SP.thumb.keepValue = th.value;
+      SP.thumb.scope = {
+        thumb: !!(a.thumb && a.thumb.on), cover: !!(a.cover && a.cover.on),
+        sub: !!(a.sub && a.sub.on), play: !!(a.play && a.play.on),
+      };
+    }
     /* 写入侧写的是 cleancfg 拥有的配置字段, 成功后 restart 作废在飞读轮,
        防旧快照返回后把画面冲回旧值 (跨侧写回协调, 第 4/8 节). */
     spSyncRestart('cleancfg');
+    /* 回填输入框. 服务端返回体已经收窄成 { auto, lastClean }, 没有顶层 keepValue --
+       所以读上面刚派生出来的 SP.thumb.keepValue, 不读 d.keepValue.
+       (读 d.keepValue 的旧写法在四细分之后恒为 undefined, 回填整段失效.) */
     const inp = $('spKeep');
-    if (inp && d && d.keepValue !== undefined && inp.value !== String(d.keepValue)) inp.value = String(d.keepValue);
+    const backVal = (SP.thumb || {}).keepValue;
+    if (inp && backVal !== undefined && inp.value !== String(backVal)) inp.value = String(backVal);
     spRenderCacheAutoOut();          // "上次清理"只读区随开关/范围局部更新, 不换 chip 节点 (修正 AI)
     toast('已保存', 1800);
   } else {
@@ -15490,6 +15565,19 @@ function spRenderThumb() {
   spAccSyncReset();   // 标题行那颗[全部展开/收起]跟着这次重画走(2026-11-12)
 }
 
+/** 四类里有没有开着的 (Q3 第 1 步的过渡垫片, 第 4 步重写 UI 时删).
+ *  四细分之后 SP.thumb.auto 是对象, `!!t.auto` 恒为真 --
+ *  不归一化的话: 开关永远显示"开启", 结果行永远走"四项都关着"那一档, 与真实状态相反.
+ *  兼容两种形状: 对象 -> 看四类有没有 on; 布尔(旧服务端) -> 原样.
+ *  ⚠ 判据与 server.js 的 anyAutoOn 必须同口径, 否则"界面说开着, 实际不跑". */
+function spAutoOn(t) {
+  const a = (t || {}).auto;
+  if (a && typeof a === 'object') {
+    return ['thumb', 'cover', 'sub', 'play'].some((k) => a[k] && a[k].on === true);
+  }
+  return !!a;
+}
+
 /** "上次清理"只读区 (.auto-out) 三档文案, 从 SP.thumb 现读.
  *  spRenderCache 渲染与局部回写 (spRenderCacheAutoOut) 共用这一个口径, 避免漂移.
  *  spEsc / spSize / spCacheAgo 都是全局函数, sc 从 SP.thumb 现读 (2026-11-18 修正 AI). */
@@ -15500,11 +15588,12 @@ function spCacheAutoOutHtml() {
   if (!t.lastClean) last = '<span class="src">尚未清理</span>';
   else if (!t.lastCleanRemoved) last = spEsc(spCacheAgo(t.lastClean)) + ' · 检查过, 没有过期的';
   else last = spEsc(spCacheAgo(t.lastClean)) + ' · 删 ' + t.lastCleanRemoved + ' 个 · ' + spSize(t.lastCleanFreed);
-  const willRun = !!t.auto && (sc.thumb || sc.cover || sc.sub || sc.play);
+  const autoOn = spAutoOn(t);
+  const willRun = autoOn && (sc.thumb || sc.cover || sc.sub || sc.play);
   const nextAgo = (willRun && t.nextCleanAt) ? spCacheAgo(t.nextCleanAt) : '';
   const next = nextAgo
     ? '下次检查 ' + (/^刚刚$/.test(nextAgo) ? '即将开始' : '约 ' + spEsc(nextAgo)) : '';
-  return '<div>' + (willRun ? last : '<span class="src">' + (t.auto
+  return '<div>' + (willRun ? last : '<span class="src">' + (autoOn
     ? '四项都关着, 不会清理任何东西' : '关闭中, 不会自动清理') + '</span>')
     + '</div>' + (next ? '<p class="sp-note">' + next + '</p>' : '');
 }
@@ -15880,7 +15969,7 @@ function spRenderCache() {
 
   const auto =
     '<div class="sp-linerow"><span class="lab">启用</span><div class="grow">'
-    + seg('cache-auto', [['off', '关闭'], ['on', '开启']], t.auto ? 'on' : 'off', 'cache') + '</div></div>'
+    + seg('cache-auto', [['off', '关闭'], ['on', '开启']], spAutoOn(t) ? 'on' : 'off', 'cache') + '</div></div>'
     + '<div class="sp-linerow"><span class="lab">保留期'
     /* ? 圆点与[输出格式]那颗同款, 但这里补了 tabindex 与 aria-expanded: 产品原来那颗
        i 不可聚焦, 键盘用户到不了. 展开时圆点自己变亮, 那是"这段话从哪点出来"的唯一锚点. */
@@ -20238,7 +20327,11 @@ async function spOnCache(b) {
   }
 
   /* 自动清理这三组控件(开关 / 单位 / 范围 chip). 一律只翻 DOM 的当前值, 然后立即提交:
-     按被改字段发单项 patch. */
+     按被改字段发单项 patch.
+     ⚠ Q3 第 1 步过渡: 服务端已改成"按类 patch"({ auto: { <类>: {...} } }),
+       下面三支仍发旧形状. 不转形状的话请求会被服务端静默忽略 --
+       表现是"点了开关, 界面变了, 刷新又回去", 比报错更难查.
+       第 4 步重写 UI 时这三支一起换成新形状, 那时删掉 spAutoFlushLegacy. */
   if (a === 'scope') {
     const on = b.getAttribute('aria-pressed') !== 'true';
     b.setAttribute('aria-pressed', on ? 'true' : 'false');

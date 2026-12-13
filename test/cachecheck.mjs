@@ -194,16 +194,32 @@ try {
   const c2 = await jget('/api/thumbcache');
   ok(Object.keys(WANT).every((k) => c1[k] === c2[k]), '连着两次调用数字完全一致(旧实现会乱变)');
 
-  /* 新装默认值(2026-10-27 加): 这是"用户第一次打开设置页看到什么", 也是"点开开关会立刻
-     清掉多少"的前提. keepValue 改 1 之后尤其要钉住 -- 它同时是"老配置沿用旧月数"那条迁移
-     规则的对照组(见 normalizeThumbCfg 的注释). */
-  const DEFAULTS = { keepUnit: 'month', keepValue: 1, auto: false, prevDir: '', nextCleanAt: 0 };
+  /* 新装默认值 (Q3 四细分之后, 2026-12-14 改).
+     形状变了: auto 从布尔变成四类各一份 { on, unit, value }, keepUnit / keepValue / scope 三个
+     顶层字段消失 (服务端还留着只读派生, 但那不进这个接口的返回体).
+     默认值定案:
+       四类全关 -- 默认值不替用户做删除决定 (用户 2026-12-14 裁定)
+       单位 month / 保留期 1 -- 与 DEFAULT_KEEP_VALUE 一致
+     ⚠ 四类全关这条**不是**Q3 文档 §2.4 那张表的结论 (那张表主张只开视频缓存).
+       用户否决了那条推理, 理由是同一条尺子: 不替用户做决定. 见 server.js 的
+       DEFAULT_AUTO_ON 注释. 这条断言就是那个裁定的钉子, 改它之前先看那段注释. */
+  const DEFAULTS = { prevDir: '', nextCleanAt: 0 };
   for (const k of Object.keys(DEFAULTS)) {
     ok(c1[k] === DEFAULTS[k], `默认 ${k} = ${JSON.stringify(DEFAULTS[k])}`, '实测 ' + JSON.stringify(c1[k]));
   }
-  const sc0 = c1.scope || {};
-  ok(sc0.thumb === true && sc0.cover === true && sc0.sub === true && sc0.play === true,
-    '默认四项清理范围全开(升级后行为与升级前一致)', JSON.stringify(sc0));
+  const AUTO_KEYS = ['thumb', 'cover', 'sub', 'play'];
+  ok(!!c1.auto && typeof c1.auto === 'object' && !Array.isArray(c1.auto),
+    '默认 auto 是对象(四类各一份)', JSON.stringify(c1.auto));
+  for (const k of AUTO_KEYS) {
+    const it = (c1.auto || {})[k] || {};
+    ok(it.on === false, `默认 auto.${k}.on = false (四类全关)`, JSON.stringify(it));
+    ok(it.unit === 'month', `默认 auto.${k}.unit = "month"`, JSON.stringify(it));
+    ok(it.value === 1, `默认 auto.${k}.value = 1`, JSON.stringify(it));
+  }
+  /* 旧字段消失: 这三个键是四细分之前的形状, 留着就是两个真相 */
+  ok(c1.keepUnit === undefined && c1.keepValue === undefined && c1.scope === undefined,
+    '旧形状三字段已从接口消失(keepUnit / keepValue / scope)',
+    JSON.stringify({ keepUnit: c1.keepUnit, keepValue: c1.keepValue, scope: c1.scope }));
   ok(!!c1.defaultDir && c1.effectiveDir === c1.defaultDir, '新装生效目录就是默认目录', c1.effectiveDir);
 
   /* 旧位置记账(2026-10-27 加; 2026-10-28 v2: prevForget 已删, [知道了]移除,
@@ -347,11 +363,13 @@ try {
   ok(live(stray), '被拒之后那个文件一个字节都没动');
 
   /* 天档上界 = 120 * 30 = 3600(2026-10-27): 原来写 3650, 切到月是 ceil(3650/30) = 122,
-     被夹回 120, 再切回天只剩 3600 -- 切一下单位悄悄少 50 天, 而且换不回来. */
+     被夹回 120, 再切回天只剩 3600 -- 切一下单位悄悄少 50 天, 而且换不回来.
+     Q3 四细分之后请求形状变了: 单位与数值挂在某一类下面, 不再有顶层 keepUnit / keepValue. */
   const kd = await postJson('/api/thumbcache',
-    { action: 'auto', auto: false, keepUnit: 'day', keepValue: 3650 });
-  ok(kd.j && kd.j.keepValue === 3600, 'day 3650 被夹到 3600(与 120 月严格等价)',
-    kd.j && kd.j.keepValue);
+    { action: 'auto', auto: { thumb: { on: true, unit: 'day', value: 3650 } } });
+  ok(kd.j && kd.j.auto && kd.j.auto.thumb.value === 3600,
+    'day 3650 被夹到 3600(与 120 月严格等价)',
+    kd.j && kd.j.auto && JSON.stringify(kd.j.auto.thumb));
 
   /* prevMove 端到端(2026-10-28): 造一个有货的旧位置 -> 搬 -> 桶结构原样落到新位置,
      同名同大跳过并删源, 源删不掉 -> partial 且登记保留. 搬运范围与 prevClear 同口径

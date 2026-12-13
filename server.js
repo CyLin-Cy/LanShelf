@@ -294,6 +294,28 @@ const KEEP_MONTH_MAX = 120;      // 月档上界(10 年)
    来回切把值压小"), 结果正好相反 -- 3650 天切月 = ceil(3650/30) = 122, 被夹回 120,
    再切回天只剩 3600. 切一下单位没了 50 天, 而且换不回来. 120 * 30 = 3600 才是无损的. */
 const KEEP_DAY_MAX = 3600;
+/* 自动清理的四个可清理单元 (Q3, 2026-12-14).
+   顺序与设置页四张卡 / 占用面板四行 / 清理范围四颗 chip 逐字一致(代价从低到高).
+   四细分之前是"一个总开关 x 一套保留期 x 四个范围勾"; 现在每类一份 { on, unit, value }.
+   ⚠ 这四个键名同时是配置键, 前端 data 属性, 日志里的类名, 改一个要改四处. */
+const AUTO_KEYS = ['thumb', 'cover', 'sub', 'play'];
+const AUTO_LABELS = { thumb: '图片封面', cover: '视频封面', sub: '字幕缓存', play: '视频缓存' };
+/* 新装默认: 四类全关 (2026-12-14 用户定).
+   理由: 默认值不替用户做删除决定 -- 自动清理是"删文件", 开不开该由用户自己勾.
+   注: 这里覆盖了 Q3 文档 §2.4 那张表(它主张"只开视频缓存", 依据是误删代价不对称).
+       用户裁定不采用那条推理, 理由是同一把尺子: 不替用户做决定.
+   迁移语义也不存在: 项目未上线, 没有"老配置", 见桌面《排查-死代码清理清单》. */
+const DEFAULT_AUTO_ON = { thumb: false, cover: false, sub: false, play: false };
+/** 四类里有没有开着的 (Q3 2026-12-14).
+ *  四细分之前这件事写成 `!!cfg.auto` 一个布尔; 现在 auto 是对象, 恒为真值,
+ *  所以**所有"总开关开没开"的判断都要走这里**, 别再直接写 cfg.auto.
+ *  受影响的调用点 (第 1 步已全部改过, 列在这里供核对):
+ *    cleanOldThumbs 早退 / nextCleanAt 两处 / POST 返回体 / 启动日志 / 两处 GET 下发. */
+function anyAutoOn(auto) {
+  const a = auto || {};
+  for (const k of AUTO_KEYS) if (a[k] && a[k].on === true) return true;
+  return false;
+}
 // 自动清理的两拍(2026-10-27 从下面的 setTimeout/setInterval 提上来, 因为 /api/thumbcache
 // 要拿它们算"下次检查大概什么时候"). 改这里就等于改调度, 别在别处再写一遍字面量.
 const CLEAN_BOOT_DELAY_MS = 15 * 1000;
@@ -5067,12 +5089,29 @@ function clampInt(v, min, max, dflt) {
 
 function normalizeThumbCfg(raw) {
   const o = (raw && typeof raw === 'object') ? raw : {};
-  /* 保留期: 权威字段是 keepUnit + keepValue, 按单位各自的上界夹. */
-  const keepUnit = KEEP_UNITS.has(o.keepUnit) ? o.keepUnit : 'month';
-  const keepMax = keepUnit === 'day' ? KEEP_DAY_MAX : KEEP_MONTH_MAX;
-  const keepValue = o.keepValue !== undefined
-    ? clampInt(o.keepValue, 1, keepMax, DEFAULT_KEEP_VALUE)
-    : DEFAULT_KEEP_VALUE;
+  /* 保留期(2026-12-14 四细分): 每类一份 { on, unit, value }, 不再是全局一套.
+     形状见本文件 AUTO_KEYS / DEFAULT_AUTO_ON 那两段的注释.
+     单位按各自的上界夹: 月 1~120 / 天 1~3600, 两个上界严格等价(120 x 30 = 3600),
+     所以"切单位"是无损的 -- 见 KEEP_DAY_MAX 那段.
+     ⚠ 认不出来的值一律回默认, 与 imageEngine / transcoder 同一口径:
+       写错了不能让整个自动清理功能消失. */
+  const autoIn = (o.auto && typeof o.auto === 'object' && !Array.isArray(o.auto)) ? o.auto : {};
+  const auto = {};
+  for (const k of AUTO_KEYS) {
+    const it = (autoIn[k] && typeof autoIn[k] === 'object') ? autoIn[k] : {};
+    const unit = KEEP_UNITS.has(it.unit) ? it.unit : 'month';
+    const max = unit === 'day' ? KEEP_DAY_MAX : KEEP_MONTH_MAX;
+    auto[k] = {
+      /* 判据写成 `=== true`: 手写配置里出现 null / 0 / "false" 时都算"没开".
+         缓存清理的安全默认是"不删", 与以前 scope 的 `=== false` 正好相反 --
+         那时是"没写就按老行为全清", 现在是"没写就不清". */
+      on: it.on === true,
+      unit,
+      value: it.value !== undefined
+        ? clampInt(it.value, 1, max, DEFAULT_KEEP_VALUE)
+        : DEFAULT_KEEP_VALUE,
+    };
+  }
   let dir = typeof o.dir === 'string' ? o.dir.trim() : '';
   if (dir) { try { dir = path.resolve(dir); } catch { dir = ''; } }
   /* 上一个缓存位置(2026-10-27): 改目录只改配置, 一个文件都不搬, 于是旧目录里的缓存
@@ -5095,21 +5134,25 @@ function normalizeThumbCfg(raw) {
     prevDir,
     ffmpeg,
     sharpPath,
-    auto: o.auto === true,        // 手改成 "false"/"0" 不能再当 true(那会意外开始删缓存)
-    keepUnit,
-    keepValue,
-    /* 清理范围(2026-10-27): 四项各自一个开关, 顺序与设置页那四个 chip 一致(代价从低到高).
-       老配置没有这个键 -> 全 true, 于是**升级后的行为与升级前完全一样**
-       (以前 cleanOldThumbs 一次就把这四类全清了). 反过来默认 false 会让老用户升级后
-       悄悄少清 GB 级缓存 -- 那是比"多删一点"更糟的意外.
-       判据写成 `=== false` 而不是真值判断: 手写配置里出现 null / 0 / "false" 时
-       都算"没关"(缓存清理的安全默认是"按老行为来"). */
+    auto,
+    /* 过渡期派生字段 (2026-12-14, Q3 落码第 1 步).
+       auto 变成对象之后, 下面三处仍在读旧形状:
+         server.js:6075/6078/6126/6127   cleanOldThumbs (第 2 步改)
+         server.js:10847                  POST action:'auto' 的 scope 深合并 (第 3 步改)
+         server.js:11571-11573 / 11663-11665  GET 下发 (第 3 步改)
+         server.js:13171-13172            启动日志 (第 2 步改)
+       不挂这三个字段的话, cfg.scope 是 undefined, cleanOldThumbs 里 `if (sc.thumb)`
+       直接抛 TypeError, 而它由 setTimeout 调, 异常被 .catch(() => {}) 吞掉 --
+       表现是"自动清理静默不工作", 不报错, 比崩溃更难查.
+       ⚠ 第 2 步落完必须删掉这三行, 否则会变成第二个真相:
+         keepUnit/keepValue 取的是 thumb 那一类的值, 四类不同时它就是错的.
+       只读派生, 不回写文件 (writeThumbCfgFile 写的是整份 cfg, 但读回来时
+       normalizeThumbCfg 只看 o.auto, 这三个键进不去 -- 所以文件里不会多出脏字段). */
     scope: {
-      thumb: !(o.scope && o.scope.thumb === false),
-      cover: !(o.scope && o.scope.cover === false),
-      sub: !(o.scope && o.scope.sub === false),
-      play: !(o.scope && o.scope.play === false),
+      thumb: auto.thumb.on, cover: auto.cover.on, sub: auto.sub.on, play: auto.play.on,
     },
+    keepUnit: auto.thumb.unit,
+    keepValue: auto.thumb.value,
     videoSecond: clampInt(o.videoSecond, 0, 3600, DEFAULT_VIDEO_SECOND),
     // 认不出来的值一律当 auto:写错了也不能把缩略图整个关掉
     imageEngine: IMAGE_ENGINES.has(o.imageEngine) ? o.imageEngine : 'auto',
@@ -5143,8 +5186,17 @@ function normalizeThumbCfg(raw) {
   };
 }
 
+/** 过渡期派生字段 (Q3 落码第 1 步临时存在, 第 2 步删).
+ *  这三个不是配置, 是从 auto 算出来的镜像, 只为了让还没改完的旧代码不崩.
+ *  **不能落盘**: 落盘之后文件里就有两个真相 (auto 与 keepUnit 各说一套),
+ *  用户手改文件时会以为改 keepUnit 有用, 而 normalizeThumbCfg 只读 auto.
+ *  (2026-12-14 实测踩过: 不剔除的话第一次 setThumbCfg 就把它们写进去了.) */
+const AUTO_DERIVED_KEYS = ['scope', 'keepUnit', 'keepValue'];
+
 function writeThumbCfgFile(cfg) {
-  writeFileAtomic(THUMB_CFG_FILE, JSON.stringify(cfg, null, 2));
+  const out = { ...cfg };
+  for (const k of AUTO_DERIVED_KEYS) delete out[k];
+  writeFileAtomic(THUMB_CFG_FILE, JSON.stringify(out, null, 2));
 }
 
 function readThumbCfgFile() {
@@ -6066,7 +6118,7 @@ function expiredCache(mtimeMs, cutoffMs) { return mtimeMs < cutoffMs; }
 
 async function cleanOldThumbs(reason) {
   const cfg = getThumbCfg();
-  if (!cfg.auto) return null;
+  if (!anyAutoOn(cfg.auto)) return null;      // 四类全关: 一趟都不跑 (Q3)
   const root = cacheDir();
   /* 保留期 -> 截止时间(2026-10-27): 统一按 30 天/月, **不要用 setMonth**.
      setMonth 有月份溢出: 3 月 31 日减 1 个月得到的是 3 月 3 日(2 月没有 31 日),
@@ -10837,28 +10889,33 @@ async function handle(req, res) {
     }
 
     if (action === 'auto') {
-      /* 字段可选, 未携带字段从当前 cfg 继承, scope 深合并.
-         字段夹取全交给 normalizeThumbCfg (含单位上界与迁移规则). */
-      const patch = { ...cfg };
-      if (body && body.auto !== undefined) patch.auto = Boolean(body.auto);
-      if (body && body.keepUnit !== undefined) patch.keepUnit = body.keepUnit;
-      if (body && body.keepValue !== undefined) patch.keepValue = body.keepValue;
-      if (body && body.scope && typeof body.scope === 'object') {
-        patch.scope = { ...cfg.scope, ...body.scope };
+      /* 按类单项 patch (Q3 2026-12-14). 请求形状:
+           { action:'auto', auto: { play: { on:true, unit:'month', value:1 } } }
+         只并本次携带的类与字段, 未携带的从当前 cfg 继承 --
+         与 spAutoFlush 的"逐字段并"同一口径 (两笔并发改不同类时不能互相冲掉).
+         ⚠ 必须**逐类逐字段**并, 不能整份替换 patch.auto:
+           前端只发改动的那一类, 整份替换会把其余三类冲回默认.
+         字段夹取全交给 normalizeThumbCfg (含单位上界). */
+      const patch = { ...cfg, auto: {} };
+      for (const k of AUTO_KEYS) {
+        patch.auto[k] = { ...cfg.auto[k] };
+        const it = (body && body.auto && typeof body.auto === 'object') ? body.auto[k] : null;
+        if (it && typeof it === 'object') {
+          if (it.on !== undefined) patch.auto[k].on = it.on === true;
+          if (it.unit !== undefined) patch.auto[k].unit = it.unit;
+          if (it.value !== undefined) patch.auto[k].value = it.value;
+        }
       }
       const next = normalizeThumbCfg(patch);
       setThumbCfg(next);
-      const unitTxt = next.keepUnit === 'day' ? '天' : '个月';
-      const scopeTxt = ['thumb', 'cover', 'sub', 'play']
-        .filter((k) => next.scope[k]).length + '/4 项';
-      log(`自动清理缓存:${next.auto
-        ? `开(${next.keepValue} ${unitTxt}没访问就删, 范围 ${scopeTxt})` : '关'}`);
-      if (next.auto) cleanOldThumbs('刚开启').catch(() => {});
+      /* 日志与"刚开启就跑一趟"都要看**四类有没有开着的**, 不能再写 next.auto (对象恒真). */
+      const onTxt = AUTO_KEYS.filter((k) => next.auto[k].on)
+        .map((k) => `${AUTO_LABELS[k]} ${next.auto[k].value} `
+          + (next.auto[k].unit === 'day' ? '天' : '个月')).join(', ');
+      log(`自动清理缓存:${anyAutoOn(next.auto) ? `开(${onTxt})` : '关(四类全关)'}`);
+      if (anyAutoOn(next.auto)) cleanOldThumbs('刚开启').catch(() => {});
       // 返回整份配置: 前端提交后要按服务端的实际值回填(用户可能填了超上界的数).
-      return sendJson(res, 200, {
-        auto: next.auto, keepUnit: next.keepUnit, keepValue: next.keepValue,
-        scope: next.scope, lastClean: next.lastClean,
-      });
+      return sendJson(res, 200, { auto: next.auto, lastClean: next.lastClean });
     }
 
     /* 视频缓存上限(Q1 第 15 版): 四个字段可选, 未携带的从当前 cfg 继承.
@@ -11568,6 +11625,9 @@ async function handle(req, res) {
     if (u.searchParams.get('cfg') === '1') {
       return sendJson(res, 200, {
         auto: cfg.auto,
+        /* 过渡期: 旧形状三字段 (Q3 第 1 步临时, 第 3 步删).
+           前端 spCacheAutoOutHtml / spCacheAutoOutHtml 仍按布尔 auto + scope 判断,
+           不给这三个字段就画错 (实测 synclive 5 条红). 见 normalizeThumbCfg 那段注释. */
         scope: cfg.scope,
         keepUnit: cfg.keepUnit,
         keepValue: cfg.keepValue,
@@ -11576,9 +11636,11 @@ async function handle(req, res) {
         lastCleanRemoved: cfg.lastCleanRemoved || 0,
         lastCleanFreed: cfg.lastCleanFreed || 0,
         lastCleanKept: cfg.lastCleanKept || 0,
-        /* nextCleanAt 不在 cfg 对象里, 照整份 GET 10955 同式现算 (auto 关给 0).
-           不现算会让 B 机轮询后 "下次检查" 那一行消失. */
-        nextCleanAt: cfg.auto
+        /* nextCleanAt 不在 cfg 对象里, 照整份 GET 同式现算 (四类全关给 0).
+           ⚠ 判据必须走 anyAutoOn, 不能写 cfg.auto -- 四细分之后它是对象, 恒为真值,
+             那样四类全关时仍会下发一个时间点, 前端就画"下次检查 约 6 小时后",
+             与结果行"四类全部关闭, 未执行自动清理"直接打架. */
+        nextCleanAt: anyAutoOn(cfg.auto)
           ? Math.max(STARTED_AT + CLEAN_BOOT_DELAY_MS, (cfg.lastClean || 0) + CLEAN_INTERVAL_MS)
           : 0,
       });
@@ -11660,9 +11722,6 @@ async function handle(req, res) {
          null = statfs 取不到(老 Node), 前端对 null 整行不画. */
       freeBytes: cacheFreeBytes(),
       auto: cfg.auto,
-      keepUnit: cfg.keepUnit,
-      keepValue: cfg.keepValue,
-      scope: cfg.scope,
       videoSecond: cfg.videoSecond,
       lastClean: cfg.lastClean,
       lastCleanRemoved: cfg.lastCleanRemoved || 0,
@@ -11671,8 +11730,9 @@ async function handle(req, res) {
       /* 下一次自动清理大概什么时候(2026-10-27). 由服务端算, 不让前端算:
          浏览器不知道进程什么时候启动, 也就分不出"启动 15 秒那一趟"和"上次清理 +6 小时".
          两个时钟只在一个地方读, 才不会出现"页面说 6 小时, 实际 15 秒后就跑"这种对不上.
-         auto 关着时给 0 = 不会跑(前端据此隐藏"下次检查"那一行). */
-      nextCleanAt: cfg.auto
+         四类全关时给 0 = 不会跑(前端据此隐藏"下次检查"那一行).
+         ⚠ 判据走 anyAutoOn, 不写 cfg.auto -- 见 ?cfg=1 那处的说明. */
+      nextCleanAt: anyAutoOn(cfg.auto)
         ? Math.max(STARTED_AT + CLEAN_BOOT_DELAY_MS, (cfg.lastClean || 0) + CLEAN_INTERVAL_MS)
         : 0,
       files: st.files,
@@ -13167,10 +13227,18 @@ async function main() {
       + L(`  [标记文件 ${path.basename(PORTABLE_FLAG)} / 数据目录 ${path.basename(PORTABLE_DATA_DIR)}]`,
           `  [flag ${path.basename(PORTABLE_FLAG)} / data dir ${path.basename(PORTABLE_DATA_DIR)}]`));
     log(L('缩略图缓存', 'thumbcache') + ': ' + cacheDir());
-    log(L('自动清理  ', 'autoclean ') + ': ' + (tcfg.auto
-      ? L(`开(${tcfg.keepValue} ${tcfg.keepUnit === 'day' ? '天' : '个月'}没访问就删)`,
-        `on (idle > ${tcfg.keepValue} ${tcfg.keepUnit === 'day' ? 'days' : 'months'})`)
-      : L('关', 'off')));
+    /* 启动日志按类列 (Q3 2026-12-14). 四细分之后四类各自一份保留期,
+       一句"开(1 个月没访问就删)"已经说不清了.
+       只列开着的类; 四类全关时写"关(四类全关)". */
+    {
+      const onList = AUTO_KEYS.filter((k) => tcfg.auto[k].on);
+      const onTxt = onList.map((k) => L(
+        `${AUTO_LABELS[k]} ${tcfg.auto[k].value} ${tcfg.auto[k].unit === 'day' ? '天' : '个月'}`,
+        `${k} ${tcfg.auto[k].value} ${tcfg.auto[k].unit === 'day' ? 'days' : 'months'}`)).join(', ');
+      log(L('自动清理  ', 'autoclean ') + ': ' + (onList.length
+        ? L(`开(${onTxt})`, `on (${onTxt})`)
+        : L('关(四类全关)', 'off (all four)')));
+    }
     const uCount = getUsers().length;
     log(L('登录密码  ', 'auth      ') + ': ' + (uCount
       ? L(`已启用(${uCount} 个用户:${getUsers().map((x) => x.name).join(',')});本机免密`,

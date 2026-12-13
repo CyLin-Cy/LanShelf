@@ -2832,7 +2832,10 @@ try {
         return realFetch.apply(this, arguments);
       };
 
-      /* (1) 保留期框: 节点未替换 + toast + 无 ReferenceError (修正 Z-a) */
+      /* (1) 保留期框: 节点未替换 + toast + 无 ReferenceError (修正 Z-a)
+         Q3 第 1 步之后请求形状变了: 顶层 keepValue 换成 auto.<类>.value,
+         而 spAutoFlush 的旧形状转换层会把 { keepValue } 铺给四类.
+         所以这里断"新形状里四类的 value 都到了", 不再断顶层键名. */
       SP.thumb.keepUnit = 'month'; SP.thumb.keepValue = 6;
       spRenderCache(); await wait(60);
       keep = document.getElementById('spKeep');
@@ -2841,7 +2844,10 @@ try {
       keep.value = '9'; keep.dispatchEvent(new Event('change', { bubbles: true }));
       await wait(380);
       out.keepNodeSame = (keepNode === document.getElementById('spKeep'));
-      out.keepPatchOnly = posts.length === 1 && Object.keys(posts[0]).filter(function(k){return k!=='action';}).join() === 'keepValue';
+      out.keepPatchOnly = posts.length === 1
+        && ['thumb','cover','sub','play'].every(function(k){
+             return posts[0].auto && posts[0].auto[k] && posts[0].auto[k].value === 9;
+           });
       out.keepToast = /已保存/.test((document.getElementById('toast')||{}).textContent || '');
       out.keepNoRefErr = !errs.some(function(s){ return /ReferenceError/.test(s); });
 
@@ -2855,7 +2861,11 @@ try {
       keep.value = '200'; keep.dispatchEvent(new Event('change', { bubbles: true }));
       await wait(380);
       out.unitThenKeep = keep.value;              // 期望 '200'
-      out.unitPatchSent = posts.some(function(x){ return x.keepValue === 200; });
+      out.unitPatchSent = posts.some(function(x){
+        return x.auto && ['thumb','cover','sub','play'].every(function(k){
+          return x.auto[k] && x.auto[k].value === 200;
+        });
+      });
 
       /* (3) 只读区三档动态更新 (修正 AI/AJ): 关->开, 节点保留 grow col */
       SP.thumb.auto = true; SP.thumb.scope = { thumb:true,cover:true,sub:true,play:true };
@@ -2872,31 +2882,39 @@ try {
       await wait(380);
       out.readon = (document.querySelector('#spCacheBody .auto-out .grow')||{}).textContent || '';
 
-      /* (4) 前端缓存逐字段合并 (修正 AL): 两笔不同字段响应乱序, 后到旧快照不覆盖新值 */
+      /* (4) 前端缓存逐字段合并 (修正 AL): 两笔不同字段响应乱序, 后到旧快照不覆盖新值
+         Q3 第 1 步之后 auto 是对象, 逐字段写会把整份 auto 换掉 --
+         那一层必须深并, 否则 AL 那个 bug 在 auto 里原样复现.
+         所以这条改成在 auto 内部验: 两笔各改一类, 乱序回来后两类的新值都要留住. */
       var def = function(){ return Promise.resolve(); };
       SP.thumb.keepUnit = 'month'; SP.thumb.keepValue = 6;
       var pending = [];
       /* 模拟服务端: 每笔 POST 在"处理时刻"抓一份完整快照入队, 响应乱序由我们控制 resolve 顺序.
-         整份合并实现会把后到的旧快照整份覆盖 (scope 被冲回旧值), 逐字段写则不受影响. */
-      var srvState = { auto: true, keepUnit:'month', keepValue:6,
-        scope:{ thumb:true,cover:true,sub:true,play:true }, lastClean:0 };
+         整份合并实现会把后到的旧快照整份覆盖, 逐字段/深并则不受影响. */
+      var mkAuto = function(on){ return {
+        thumb:{on:on,unit:'month',value:6}, cover:{on:on,unit:'month',value:6},
+        sub:{on:on,unit:'month',value:6}, play:{on:on,unit:'month',value:6} }; };
+      var srvState = { auto: mkAuto(true), lastClean:0 };
       window.fetch = function(u, o){
         var url = String(u), m = o && o.method;
         if (url.indexOf('/api/thumbcache') >= 0 && m === 'POST') {
           var bd = JSON.parse(o.body);
-          Object.keys(bd).forEach(function(k){ if (k !== 'action') {
-            if (k === 'scope') srvState.scope = Object.assign({}, srvState.scope, bd.scope);
-            else srvState[k] = bd[k];
-          }});
+          if (bd.auto && typeof bd.auto === 'object') {
+            Object.keys(bd.auto).forEach(function(k){
+              srvState.auto[k] = Object.assign({}, srvState.auto[k], bd.auto[k]);
+            });
+          }
           var snap = JSON.parse(JSON.stringify(srvState));   // 处理时刻快照, 后续 resolve 不再变
           return new Promise(function(res){ pending.push({ snap: snap, res: res }); });
         }
         return realFetch.apply(this, arguments);
       };
       /* chip scope 关 thumb (先) + 开关 auto 关 (后): 两笔快照不同.
-         resolve 顺序反过来: 后笔(auto, 仍含旧 scope)先回, 先笔(scope 关)后回.
-         整份合并 -> auto 快照覆盖 scope 成 true (测红); 逐字段 -> 只写各自 key (测绿). */
-      SP.thumb.auto = true; SP.thumb.scope = { thumb:true,cover:true,sub:true,play:true };
+         resolve 顺序反过来: 后笔(auto, 四类全关)先回, 先笔(只有 thumb 关)后回.
+         整份合并 -> auto 快照把 thumb 冲回 false 之外还冲掉 cover/sub/play (测红);
+         深并 -> 各写各的类 (测绿). */
+      SP.thumb.auto = mkAuto(true);
+      SP.thumb.scope = { thumb:true,cover:true,sub:true,play:true };
       spRenderCache(); await wait(60);
       var chip = document.querySelector('#spCacheBody [data-a="scope"][data-scope="thumb"]');
       var autoOff2 = document.querySelector('#spCacheBody [data-a="cache-auto"][data-v="off"]');
@@ -2906,14 +2924,18 @@ try {
       await wait(40);
       if (pending.length >= 2) {
         pending[1].res(new Response(JSON.stringify(pending[1].snap),
-          { status:200, headers:{'Content-Type':'application/json'} }));   // auto 快照(旧 scope)先回
+          { status:200, headers:{'Content-Type':'application/json'} }));   // auto 全关快照先回
         await wait(30);
         pending[0].res(new Response(JSON.stringify(pending[0].snap),
-          { status:200, headers:{'Content-Type':'application/json'} }));   // scope 快照后回
+          { status:200, headers:{'Content-Type':'application/json'} }));   // 只有 thumb 关的快照后回
         await wait(120);
       }
-      out.alScope = !!(SP.thumb.scope && SP.thumb.scope.thumb === false);
-      out.alAuto = SP.thumb.auto === false;
+      /* alScope: thumb 那一类必须是"关"(两笔里后到的先笔说关, 深并应留住)
+         alAuto: 其余三类必须仍是"开"(auto 全关那一笔不该把它们冲掉) */
+      out.alScope = !!(SP.thumb.auto && SP.thumb.auto.thumb && SP.thumb.auto.thumb.on === false);
+      out.alAuto = !!(SP.thumb.auto && ['cover','sub','play'].every(function(k){
+        return SP.thumb.auto[k] && SP.thumb.auto[k].on === true;
+      }));
       pending.length = 0;
 
       /* (5) 失败文案 (修正 AE): 桩抛错带 error, 断言原文 + 界面未保存 */

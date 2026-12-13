@@ -435,19 +435,36 @@ try {
 
   console.log('\n== 3. A 改自动清理, B 即时重画 ==');
   let t0 = Date.now();
-  await clickA(pageA, { action: 'auto', auto: true, keepUnit: 'day', keepValue: 3650 });
+  /* Q3 四细分之后请求形状变了: 开关 / 单位 / 数值挂在某一类下面.
+     clickA 直接调 spFetch, 绕过 spAutoFlush 的旧形状转换层, 所以这里必须写新形状.
+     四类全开 + 天档, 与旧用例的语义等价(旧: 总开关开 + 一套保留期铺四类). */
+  const ALL_ON_DAY = (v) => ({
+    action: 'auto',
+    auto: {
+      thumb: { on: true, unit: 'day', value: v }, cover: { on: true, unit: 'day', value: v },
+      sub: { on: true, unit: 'day', value: v }, play: { on: true, unit: 'day', value: v },
+    },
+  });
+  await clickA(pageA, ALL_ON_DAY(3650));
   let ms = await waitFor(async () => {
     const t = await textOf(pageB, '#spCacheAutoOut');
     return t.includes('下次检查') && !t.includes('关闭中');
   }, 'B 看到自动清理开启', 2500);
   ok(ms >= 0, 'A 开启后 B 在 2.5s 内看到开启态', ms);
   /* 数据新鲜 (审查第 10/13 轮): B 的状态槽必须已是新值, 不是"信号到了数据还是旧的".
-     setter 清戳 + GET 走磁盘重读 + 50ms 合并延迟共同保证. */
-  const bFresh = await pageB.EV('JSON.stringify({auto:!!(SP.thumb&&SP.thumb.auto)})');
+     setter 清戳 + GET 走磁盘重读 + 50ms 合并延迟共同保证.
+     ⚠ auto 现在是对象, `!!SP.thumb.auto` 恒为真, 判据换成"四类里有开着的". */
+  const bFresh = await pageB.EV(`JSON.stringify({auto:['thumb','cover','sub','play']
+    .some(function(k){return SP.thumb&&SP.thumb.auto&&SP.thumb.auto[k]&&SP.thumb.auto[k].on===true;})})`);
   ok(JSON.parse(bFresh || '{}').auto === true, 'A 写返回后 B 的 GET 拿到新值 (数据新鲜)', bFresh);
 
   t0 = Date.now();
-  await clickA(pageA, { action: 'auto', auto: false });
+  await clickA(pageA, {
+    action: 'auto',
+    auto: {
+      thumb: { on: false }, cover: { on: false }, sub: { on: false }, play: { on: false },
+    },
+  });
   ms = await waitFor(async () => (await textOf(pageB, '#spCacheAutoOut')).includes('关闭中, 不会自动清理'),
     'B 看到自动清理关闭', 2500);
   ok(ms >= 0, 'A 关闭后 B 在 2.5s 内看到关闭态', ms);
@@ -460,7 +477,7 @@ try {
   ok(ms >= 0, 'A 关闭后 B 的 [关|开] 按钮同步翻到 [关] (无需刷新)', ms);
 
   console.log('\n== 4. A 自动清理, B 统计与占用同时更新 ==');
-  await clickA(pageA, { action: 'auto', auto: true, keepUnit: 'day', keepValue: 1 });
+  await clickA(pageA, ALL_ON_DAY(1));
   ms = await waitFor(async () => (await textOf(pageB, '#spCacheAutoOut')).includes('删 1 个'),
     'B 看到清理统计', 3000);
   ok(ms >= 0, '自动清理后 B 在 3s 内看到"删 1 个"', ms);
@@ -668,8 +685,18 @@ try {
     return String(el.value);
   })()`);
   ok(focusValue !== 'no-input', 'B 聚焦保存周期输入框', focusValue);
-  r = await postAs(pageA, '/api/thumbcache', { action: 'auto', keepValue: 1234 });
-  ok(r && r.keepValue === 1234, 'A 写保存周期为 1234', JSON.stringify(r).slice(0, 160));
+  r = await postAs(pageA, '/api/thumbcache', {
+    action: 'auto',
+    auto: {
+      thumb: { on: true, unit: 'month', value: 99 }, cover: { on: true, unit: 'month', value: 99 },
+      sub: { on: true, unit: 'month', value: 99 }, play: { on: true, unit: 'month', value: 99 },
+    },
+  });
+  /* Q3 四细分之后返回值里没有顶层 keepValue 了, 读数在 auto.<类>.value.
+     ⚠ 原来写 1234, 超过 KEEP_MONTH_MAX(120) 会被夹到 120 -- 而这条用例只想造一个
+       "值变了"的信号, 夹取会让信号消失(值没变). 改用 99, 合法且与初始值不同. */
+  const keepBack = r && r.auto && r.auto.thumb && r.auto.thumb.value;
+  ok(keepBack === 99, 'A 写保存周期为 99', JSON.stringify(r).slice(0, 160));
   await sleep(200);
   await pageB.EV(`(function(){
     var el = document.getElementById('spKeep');
@@ -679,7 +706,7 @@ try {
   })()`);
   ms = await waitFor(async () => pageB.EV(`(function(){
     var el = document.getElementById('spKeep');
-    return !!el && el.value === '1234';
+    return !!el && el.value === '99';
   })()`), 'B 焦点离开后补画保存周期', 3000);
   const focusAfter = await pageB.EV(`(function(){
     var el = document.getElementById('spKeep');
