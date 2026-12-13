@@ -118,6 +118,15 @@ const SUITES = [
      ⚠ 复制件里必须删掉继承来的 LANSHELF_DATA / LANSHELF_LOG_DIR, 否则迁移早退,
        四条用例会全部"通过"而实际什么都没验. */
   { id: 'cfgmigrate', file: 'cfgmigrate.mjs', base: false, note: '配置目录迁移: 十份全搬 / 不覆盖已有 / 失败不阻断 / 显式指定时不迁移' },
+  /* MP4 音轨声道数 (2026-12-13 纳入). 背景: mp4Tracks 读 stsd.abs + 16 当 channelcount,
+     那是 sample entry 负载 + 0 即 6 字节 reserved, 恒为 0. 后果不是少一个数字 --
+     channels=0 -> convertPlayable 的 srcCh=0 -> 走 -ac 2 分支, 5.1/7.1 源被静默下混,
+     而紧邻注释明写不许这样. 修法要分两条路: AAC 读 esds 的 AudioSpecificConfig,
+     其余编码(TrueHD/AC-3/DTS)读 AudioSampleEntry.channelcount -- 实测 AAC 的
+     channelcount 常被写成 2(7 部单声道 AAC 全是 2), 单一来源都会错.
+     ⚠ 夹具现场用 ffmpeg 生成(AAC 1/2/6 声道 + AC-3 6 声道), 没有 ffmpeg 时自 skip.
+     ⚠ 5.1 用 6 条不同频率 amerge, 不用 pan 滤镜(部分构建解析不了增益写法). */
+  { id: 'channels', file: 'channels.mjs', base: false, note: 'MP4 声道数: esds 与 channelcount 两条路径与 ffprobe 对拍(自起实例, 生成夹具)' },
   { id: 'setovroot', file: 'setovroot.mjs', base: true, note: '添加浮层, 目录独立名单' },
   { id: 'dlgback', file: 'dlgback.mjs', base: true, note: '提示弹窗的返回键消费(真 Chrome 历史 traverse)' },
   { id: 'guardback', file: 'guardback.mjs', base: true, note: '三处双击返回守卫(真 Chrome 历史 traverse)' },

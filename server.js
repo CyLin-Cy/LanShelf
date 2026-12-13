@@ -8977,6 +8977,116 @@ function mp4AvcProfile(abs, stsd, entrySize) {
   return 0;
 }
 
+/** MP4 音轨的真实声道数(2026-12-13).
+ *
+ *  两条来源, 按编码分路:
+ *    AAC 系(mp4a)  esds -> DecoderSpecificInfo -> AudioSpecificConfig 的
+ *                   channelConfiguration. 这是**权威**值.
+ *   其余编码       AudioSampleEntry 的 channelcount(entry 负载 + 16).
+ *                   TrueHD / DTS / AC-3 / ALAC 没有 esds, 只有这一个来源.
+ *
+ *  为什么不能一律用 channelcount: 2026-12-13 实测 7 部单声道 AAC, channelcount
+ *  全是 2(编码器按"声道对"写), 而 ffprobe 说 1. 一律用会把 498 部单声道片标成 2.0,
+ *  转封装时上混成 192k 立体声 -- 白占码率, 部分播放器下混还会变响度.
+ *
+ *  esds 解析失败一律退回 channelcount: 给个近似值也比给 0 好, 0 会让上层走
+ *  "声道数读不出来"的降级分支(convertPlayable 里 srcCh = 0 -> -ac 2).
+ *
+ *  读不出来返回 0, 上层按"读不出"处理. */
+function mp4AudioChannels(abs, stsd, entrySize, codec) {
+  // AudioSampleEntry 固定头 28 字节(v0), QuickTime v1 多 16, v2 多 36.
+  // 这段头在 entry 负载偏移 8 之后(前面是 6 字节 reserved + 2 字节 data_reference_index).
+  const entryPayload = stsd.abs + 16;
+  const readField = () => {
+    const a = readChunkSync(abs, entryPayload + 16, 2);
+    return (a && a.length >= 2) ? a.readUInt16BE(0) : 0;
+  };
+  const cc = String(codec || '').toLowerCase();
+  const isAac = cc === 'mp4a';
+  if (!isAac) return readField();
+  const fromEsds = mp4AacChannels(abs, stsd, entrySize);
+  return fromEsds > 0 ? fromEsds : readField();
+}
+
+/** 在 sample entry 里找 esds, 解出 AudioSpecificConfig 的 channelConfiguration.
+ *  channelConfiguration 的取值 -> 声道数: 0 = 由 PCE 决定(读不出), 1..6 = 1..6,
+ *  7 = 8 声道(7.1). 读不出来返回 0. */
+function mp4AacChannels(abs, stsd, entrySize) {
+  if (!(entrySize > 36)) return 0;
+  const entryPayload = stsd.abs + 16;
+  const end = stsd.abs + 8 + entrySize;
+  // 固定头的长度按 AudioSampleEntry 的 version 决定(在负载 + 8 处, 2 字节)
+  const vb = readChunkSync(abs, entryPayload + 8, 2);
+  const ver = (vb && vb.length >= 2) ? vb.readUInt16BE(0) : 0;
+  const fixed = ver === 1 ? 44 : (ver === 2 ? 64 : 28);
+  let off = entryPayload + fixed;
+  let guard = 0;
+  while (off + 8 <= end && guard++ < 16) {
+    const b = boxAt(abs, off, end);
+    if (!b) break;
+    if (b.type === 'esds' && b.size > 4) {
+      const buf = readChunkSync(abs, b.abs, Math.min(b.size, 1024));
+      return buf ? parseAscChannels(buf) : 0;
+    }
+    off = b.next;
+  }
+  return 0;
+}
+
+/** esds 负载 -> channelConfiguration. buf 从 esds 负载起点开始(含 version/flags 4 字节). */
+function parseAscChannels(buf) {
+  /* MPEG-4 描述符: tag(1 字节) + 变长长度(每字节 7 位, 最高位 1 表示还有后续) */
+  const readDesc = (off, end) => {
+    if (off + 2 > end) return null;
+    const tag = buf[off];
+    let p = off + 1, len = 0, n = 0;
+    while (p < end && n < 4) {
+      const b = buf[p++]; n++;
+      len = (len << 7) | (b & 0x7f);
+      if (!(b & 0x80)) break;
+    }
+    if (p + len > end) return null;
+    return { tag, start: p, end: p + len };
+  };
+  let p = 4;                                     // 跳过 FullBox 的 version/flags
+  const es = readDesc(p, buf.length);            // ES_Descriptor
+  if (!es || es.tag !== 0x03) return 0;
+  let q = es.start + 2;                          // ES_ID(2)
+  if (q >= es.end) return 0;
+  const flags = buf[q]; q++;
+  if (flags & 0x80) q += 2;                      // dependsOn_ES_ID
+  if (flags & 0x40) { if (q >= es.end) return 0; q += 1 + buf[q]; }   // URL 串
+  if (flags & 0x20) q += 2;                      // OCR_ES_Id
+  const dcd = readDesc(q, es.end);               // DecoderConfigDescriptor
+  if (!dcd || dcd.tag !== 0x04) return 0;
+  // objectTypeIndication(1) + streamType/upStream/reserved(1) + bufferSizeDB(3)
+  //   + maxBitrate(4) + avgBitrate(4) = 13
+  const dsi = readDesc(dcd.start + 13, dcd.end); // DecoderSpecificInfo
+  if (!dsi || dsi.tag !== 0x05) return 0;
+  /* AudioSpecificConfig 的位流: audioObjectType(5) [+6 if 31]
+     + samplingFrequencyIndex(4) [+24 if 15] + channelConfiguration(4) */
+  let bitPos = 0;
+  const readBits = (n) => {
+    let v = 0;
+    for (let i = 0; i < n; i++) {
+      const idx = dsi.start + (bitPos >> 3);
+      if (idx >= dsi.end) return -1;
+      v = (v << 1) | ((buf[idx] >> (7 - (bitPos & 7))) & 1);
+      bitPos++;
+    }
+    return v;
+  };
+  const aot = readBits(5);
+  if (aot < 0) return 0;
+  if (aot === 31) readBits(6);
+  const sfi = readBits(4);
+  if (sfi < 0) return 0;
+  if (sfi === 15) readBits(24);
+  const cfg = readBits(4);
+  if (cfg <= 0) return 0;
+  return cfg === 7 ? 8 : cfg;                    // 7 = 8 声道; 其余取值等于声道数
+}
+
 function mp4Tracks(abs, st) {
   const key = `${abs}|${st.size}|${Math.round(st.mtimeMs)}`;
   const hitCache = trackCache.get(key);
@@ -9039,13 +9149,26 @@ function mp4Tracks(abs, st) {
         const prof = mp4AvcProfile(abs, stsd, entrySize);
         if (prof) out.vprofile = prof;
       }
-      // 音轨顺手读一次声道数:AudioSampleEntry 的 channelcount(2 字节)在 entry 内固定偏移 16,
-      // v0 是 8+8 reserved,v1 是 8+8+8(后 8 个是 samplesPerPacket 那一组) -- 两种布局下
-      // channelcount 都落在 16.读的是同一个缓冲区,不用再开一次文件句柄.
-      // 多音轨时只认第一条(和上面 out[slot] 一样),这正是转封装 -map 0:a:0? 会取的那条.
+      // 音轨顺手读一次声道数(2026-12-13 修:原来读的是 stsd.abs + 16, 恒为 0).
+      //
+      // ⚠ 坐标系要说清, 这一段历史上就错在这里:
+      //   stsd.abs        = stsd **负载**起点(seekBox 返回的 abs 已经是负载, 不是 box 头)
+      //   stsd.abs + 8    = 第一条 sample entry 的 size 字段
+      //   stsd.abs + 16   = sample entry **负载**起点  <- 原代码把它当成了 channelcount 的位置
+      //   stsd.abs + 32   = AudioSampleEntry 的 channelcount(负载 + 16)
+      //   原代码读的 +16 是 entry 负载 + 0, 那是 6 字节 reserved, 恒为 0.
+      //   后果: 单音轨 MP4 的 channels 恒 0 -> convertPlayable 的 srcCh = 0 ->
+      //   走 -ac 2 分支, 5.1/7.1 源被静音下混成立体声, 而那段注释明确说不许这样做.
+      //
+      // ⚠ 但 +32 也不是权威: AAC 的 AudioSampleEntry.channelcount 常被写成 2
+      //   (2026-12-13 实测 7 部单声道 AAC, channelcount 全是 2, ffprobe 说 1).
+      //   真实声道数在 esds -> DecoderSpecificInfo -> AudioSpecificConfig.
+      //   所以分两条路: AAC 系读 esds, 其余编码(TrueHD/DTS/AC-3/ALAC)读 channelcount.
+      //   esds 读不出来时退回 channelcount(宁可给个近似值, 也不要给 0 --
+      //   0 会让上层走"声道数读不出来"的降级分支).
       if (slot === 'audio' && !out.channels) {
-        const a = readChunkSync(abs, stsd.abs + 16, 2);
-        if (a && a.length >= 2) out.channels = a.readUInt16BE(0);
+        const entrySize = (e && e.length >= 8) ? e.readUInt32BE(0) : 0;
+        out.channels = mp4AudioChannels(abs, stsd, entrySize, codec);
       }
       // ⚠ 这里**不能**提前收工.曾经写的是"video+audio 都齐了(且还没见过字幕轨)就 break",
       // 理由看着很顺(别再看后面的轨),实测却是错的:字幕轨在文件里几乎总是排在最后
