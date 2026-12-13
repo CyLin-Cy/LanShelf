@@ -15093,28 +15093,15 @@ async function spAutoFlush(patch) {
           SP.thumb[k] = d[k];
         }
       }
-      /* 过渡期: 服务端返回体已经收窄成 { auto, lastClean }, 不再下发 keepUnit / keepValue /
-         scope. 而缓存页的其余代码仍按旧形状读 SP.thumb -- 不在这里补派生的话,
-         表现是"改了保留期, 输入框被旧值盖回去"(2026-12-14 实测: setcheck 第 (2) 条红).
-         ⚠ 与 server.js 的 AUTO_DERIVED_KEYS 同一套, 第 4 步重写 UI 时一起删. */
-      const a = SP.thumb.auto || {};
-      const th = a.thumb || {};
-      if (th.unit !== undefined) SP.thumb.keepUnit = th.unit;
-      if (th.value !== undefined) SP.thumb.keepValue = th.value;
-      SP.thumb.scope = {
-        thumb: !!(a.thumb && a.thumb.on), cover: !!(a.cover && a.cover.on),
-        sub: !!(a.sub && a.sub.on), play: !!(a.play && a.play.on),
-      };
     }
     /* 写入侧写的是 cleancfg 拥有的配置字段, 成功后 restart 作废在飞读轮,
        防旧快照返回后把画面冲回旧值 (跨侧写回协调, 第 4/8 节). */
     spSyncRestart('cleancfg');
-    /* 回填输入框. 服务端返回体已经收窄成 { auto, lastClean }, 没有顶层 keepValue --
-       所以读上面刚派生出来的 SP.thumb.keepValue, 不读 d.keepValue.
-       (读 d.keepValue 的旧写法在四细分之后恒为 undefined, 回填整段失效.) */
+    /* 回填输入框. 服务端返回体只有 { auto, lastClean } --
+       保留期从 spAutoOf 现算, 不读 d.keepValue (那个字段四细分之后不存在了). */
     const inp = $('spKeep');
-    const backVal = (SP.thumb || {}).keepValue;
-    if (inp && backVal !== undefined && inp.value !== String(backVal)) inp.value = String(backVal);
+    const backVal = spAutoOf(SP.thumb).value;
+    if (inp && inp.value !== String(backVal)) inp.value = String(backVal);
     spRenderCacheAutoOut();          // "上次清理"只读区随开关/范围局部更新, 不换 chip 节点 (修正 AI)
     toast('已保存', 1800);
   } else {
@@ -15578,12 +15565,35 @@ function spAutoOn(t) {
   return !!a;
 }
 
+/** 从 SP.thumb.auto 派生旧形状三字段 (Q3 第 2 步, UI 重写前的中转).
+ *  服务端已经不下发 keepUnit / keepValue / scope -- 缓存页的渲染与事件代码仍按
+ *  旧形状读, 所以在这里统一派生一次, 各处读 spAutoOf(t) 而不是 t.keepUnit.
+ *  ⚠ 四类各自的保留期现在不同, 旧形状只有一个值 -- 取 thumb 那一类 (与占用面板
+ *    第一行同名同序), 只为了让未改完的代码不崩. 第 4 步重写 UI 时整段删掉.
+ *  ⚠ 别在调用处各写一遍, 那样第 4 步要改十几处. */
+function spAutoOf(t) {
+  const a = (t || {}).auto;
+  if (!a || typeof a !== 'object') {
+    return { unit: 'month', value: 1, scope: { thumb: true, cover: true, sub: true, play: true } };
+  }
+  const th = a.thumb || {};
+  return {
+    unit: th.unit === 'day' ? 'day' : 'month',
+    value: Math.max(1, Math.round(Number(th.value) || 1)),
+    scope: {
+      thumb: !!(a.thumb && a.thumb.on), cover: !!(a.cover && a.cover.on),
+      sub: !!(a.sub && a.sub.on), play: !!(a.play && a.play.on),
+    },
+  };
+}
+
 /** "上次清理"只读区 (.auto-out) 三档文案, 从 SP.thumb 现读.
  *  spRenderCache 渲染与局部回写 (spRenderCacheAutoOut) 共用这一个口径, 避免漂移.
  *  spEsc / spSize / spCacheAgo 都是全局函数, sc 从 SP.thumb 现读 (2026-11-18 修正 AI). */
 function spCacheAutoOutHtml() {
   const t = SP.thumb || {};
-  const sc = t.scope || { thumb: true, cover: true, sub: true, play: true };
+  const d = spAutoOf(t);
+  const sc = d.scope;
   let last;
   if (!t.lastClean) last = '<span class="src">尚未清理</span>';
   else if (!t.lastCleanRemoved) last = spEsc(spCacheAgo(t.lastClean)) + ' · 检查过, 没有过期的';
@@ -15764,12 +15774,16 @@ function spRenderCache() {
      不画的前一版会让人以为"这页本来就没有保存/恢复默认", 而点了必然 403 又不解释. */
   const cacheDeny = spSecDenied('cache');
   const cacheLock = cacheDeny ? spPermLock(LK_CACHE) : '';
-  const sc = t.scope || { thumb: true, cover: true, sub: true, play: true };
+  /* 旧形状三字段改从 auto 派生 (Q3 第 2 步). 服务端已不下发 t.scope / t.keepUnit /
+     t.keepValue, 直接读会拿到 undefined, 四类会被当成"全关", 保留期变 1.
+     第 4 步重写 UI 时这一段整块换掉. */
+  const autoOf = spAutoOf(t);
+  const sc = autoOf.scope;
   const ni = t.imgFiles || 0, nc = t.vidFiles || 0, ns = t.subFiles || 0, np = t.playFiles || 0;
   const bi = t.imgBytes || 0, bc = t.vidBytes || 0, bs = t.subBytes || 0, bp = t.playBytes || 0;
   const totalN = ni + nc + ns + np, totalB = bi + bc + bs + bp;
-  const unit = t.keepUnit === 'day' ? 'day' : 'month';
-  const keepValue = Math.max(1, Math.round(Number(t.keepValue) || 1));
+  const unit = autoOf.unit;
+  const keepValue = autoOf.value;
   /* 天档上界 = 120 * 30 = 3600, 不是 3650(2026-10-27 修): 3650 天切到月是 ceil(3650/30)
      = 122, 被夹回 120, 再切回天就只剩 3600 -- 切一下单位悄悄少 50 天, 而且回不去.
      两个上界必须严格等价(30 天/月), 来回切才是无损的. */
@@ -16045,9 +16059,11 @@ function spRenderCache() {
   if (keepInp) {
     keepInp.addEventListener('change', () => {
       /* 不重画后, 渲染闭包的 unit / keepValue / keepMax 永远停在首次渲染值 (修正 K):
-         现读 SP.thumb 重算, 否则切到天档后输入 200 会被旧上界 120 判非法,回退成旧值. */
-      const curUnit = (SP.thumb && SP.thumb.keepUnit === 'day') ? 'day' : 'month';
-      const curKeepValue = Math.max(1, Math.round(Number(SP.thumb && SP.thumb.keepValue) || 1));
+         现读 SP.thumb 重算, 否则切到天档后输入 200 会被旧上界 120 判非法,回退成旧值.
+         Q3 第 2 步: 现读的入口换成 spAutoOf (服务端不再下发顶层 keepUnit / keepValue). */
+      const cur = spAutoOf(SP.thumb);
+      const curUnit = cur.unit;
+      const curKeepValue = cur.value;
       const curKeepMax = curUnit === 'day' ? 3600 : 120;
       const v = Math.round(Number(keepInp.value));
       if (!Number.isFinite(v) || v < 1 || v > curKeepMax) {
@@ -20143,9 +20159,11 @@ async function spOnCache(b) {
     return;
   }
   const t = SP.thumb || {};
-  const sc = t.scope || { thumb: true, cover: true, sub: true, play: true };
-  const unit = t.keepUnit === 'day' ? 'day' : 'month';
-  const keepValue = Math.max(1, Math.round(Number(t.keepValue) || 1));
+  /* 旧形状三字段从 auto 派生 (Q3 第 2 步). 见 spAutoOf 的注释. */
+  const autoOf2 = spAutoOf(t);
+  const sc = autoOf2.scope;
+  const unit = autoOf2.unit;
+  const keepValue = autoOf2.value;
   const post = (json) => spFetch('/api/thumbcache', { method: 'POST', json });
   /* 自动清理四行的提交走 spAutoFlush: 按被改字段发单项 patch.
      清除(clear-)仍用上面的 post. */

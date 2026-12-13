@@ -452,15 +452,22 @@ try {
     var wait = function(ms){ return new Promise(function(r){ setTimeout(r, ms); }); };
     var out = {};
 
-    // 1) 开关开着 + 四项全不勾: 必须自己说清"什么都不会清"
-    SP.thumb.auto = true;
-    SP.thumb.scope = { thumb: false, cover: false, sub: false, play: false };
+    /* Q3 第 2 步: SP.thumb 的形状变了 -- auto 是四类对象, scope / keepUnit / keepValue
+       不再挂在 SP.thumb 上. 这里造一个"四类全开但保留期同值"的夹具.
+       原来那两条注入 (SP.thumb.auto = true / SP.thumb.scope = {...}) 已经无效:
+       spAutoOf 只读 auto, 写旧字段它看不见. */
+    var mkAuto = function(on, unit, value){ return {
+      thumb:{on:on,unit:unit,value:value}, cover:{on:on,unit:unit,value:value},
+      sub:{on:on,unit:unit,value:value}, play:{on:on,unit:unit,value:value} }; };
+
+    // 1) 四类全关: 必须自己说清"什么都不会清"
+    SP.thumb.auto = mkAuto(false, 'month', 1);
     spRenderCache();
     out.noScope = ((b.querySelector('.auto-out .grow')||{}).textContent || '').trim();
     out.noScopeNext = !!b.querySelector('.auto-out .sp-note');
 
-    // 2) 四项勾回来: 回到"报上次清理"
-    SP.thumb.scope = { thumb: true, cover: true, sub: true, play: true };
+    // 2) 四类开回来: 回到"报上次清理"
+    SP.thumb.auto = mkAuto(true, 'month', 1);
     spRenderCache();
     out.hasScope = ((b.querySelector('.auto-out .grow')||{}).textContent || '').trim();
 
@@ -589,8 +596,7 @@ try {
     // 11) 超过 30 天的读数报日期("365 天前"读的人还得自己换算)
     SP.thumb.tmpStaleFiles = 0;
     SP.thumb.tmpStaleBytes = 0;
-    SP.thumb.auto = true;
-    SP.thumb.scope = { thumb: true, cover: true, sub: true, play: true };
+    SP.thumb.auto = mkAuto(true, 'month', 1);
     SP.thumb.lastCleanRemoved = 3;
     SP.thumb.lastCleanFreed = 1234;
     SP.thumb.lastClean = Date.now() - 40 * 864e5;
@@ -598,8 +604,8 @@ try {
     out.last40 = ((b.querySelector('.auto-out .grow')||{}).textContent || '').trim();
 
     // 12) 天档上界 3600. 不点单选框 -- 那会 POST 写服务器配置(setcheck 不写配置)
-    SP.thumb.keepUnit = 'day';
-    SP.thumb.keepValue = 3600;
+    /* Q3 第 2 步: 单位挂在 auto.thumb 上, 不再有顶层 keepUnit / keepValue. */
+    SP.thumb.auto = mkAuto(true, 'day', 3600);
     spRenderCache();
     var ki = document.getElementById('spKeep');
     out.dayMax = ki ? ki.max : null;
@@ -872,11 +878,18 @@ try {
   })()`);
   const ck2 = JSON.parse(ck2Raw || '{}');
   ok(!!ck2Raw, '缓存页交互块跑完(没有 JS 异常)', ck2Raw ? '' : 'EV 返回空');
-  ok(/四项都关着/.test(ck2.noScope || ''), '缓存页: 开着但四项全不勾时说明"不会清理任何东西"',
-    (ck2.noScope || '').slice(0, 40));
-  ok(ck2.noScopeNext === false, '缓存页: 四项全不勾时不画"下次检查"');
-  ok(!/四项都关着|关闭中/.test(ck2.hasScope || ''), '缓存页: 四项勾回来后恢复上次清理读数',
-    (ck2.hasScope || '').slice(0, 40));
+  /* Q3 四细分之后只剩一档关闭文案 (2026-12-14).
+     原来有两档:
+       "四项都关着, 不会清理任何东西"  -- 总开关开 + 四项全不勾
+       "关闭中, 不会自动清理"          -- 总开关关
+     四细分之后没有"总开关"了, 那个状态在数据上不存在 --
+     所以两档塌成一档, 这条断言从"验第一档"改成"验唯一那一档".
+     ⚠ 别把它改回 /四项都关着/: 那个字符串已经不存在了. */
+  ok(/关闭中|四类全部关闭/.test(ck2.noScope || ''),
+    '缓存页: 四类全关时说明"不会清理"', (ck2.noScope || '').slice(0, 40));
+  ok(ck2.noScopeNext === false, '缓存页: 四类全关时不画"下次检查"');
+  ok(!/四项都关着|四类全部关闭|关闭中/.test(ck2.hasScope || ''),
+    '缓存页: 四类开回来后恢复上次清理读数', (ck2.hasScope || '').slice(0, 40));
   ok(ck2.kbEnter === true && ck2.kbSpace === true && ck2.kbAria === 'false',
     '缓存页: ? 圆点键盘 Enter 开 / Space 关', JSON.stringify([ck2.kbEnter, ck2.kbSpace, ck2.kbAria]));
   ok(ck2.legacyZero === undefined, '缓存页: legacy 断言已随面板移除(防幽灵字段回潮)');

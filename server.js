@@ -5135,24 +5135,6 @@ function normalizeThumbCfg(raw) {
     ffmpeg,
     sharpPath,
     auto,
-    /* 过渡期派生字段 (2026-12-14, Q3 落码第 1 步).
-       auto 变成对象之后, 下面三处仍在读旧形状:
-         server.js:6075/6078/6126/6127   cleanOldThumbs (第 2 步改)
-         server.js:10847                  POST action:'auto' 的 scope 深合并 (第 3 步改)
-         server.js:11571-11573 / 11663-11665  GET 下发 (第 3 步改)
-         server.js:13171-13172            启动日志 (第 2 步改)
-       不挂这三个字段的话, cfg.scope 是 undefined, cleanOldThumbs 里 `if (sc.thumb)`
-       直接抛 TypeError, 而它由 setTimeout 调, 异常被 .catch(() => {}) 吞掉 --
-       表现是"自动清理静默不工作", 不报错, 比崩溃更难查.
-       ⚠ 第 2 步落完必须删掉这三行, 否则会变成第二个真相:
-         keepUnit/keepValue 取的是 thumb 那一类的值, 四类不同时它就是错的.
-       只读派生, 不回写文件 (writeThumbCfgFile 写的是整份 cfg, 但读回来时
-       normalizeThumbCfg 只看 o.auto, 这三个键进不去 -- 所以文件里不会多出脏字段). */
-    scope: {
-      thumb: auto.thumb.on, cover: auto.cover.on, sub: auto.sub.on, play: auto.play.on,
-    },
-    keepUnit: auto.thumb.unit,
-    keepValue: auto.thumb.value,
     videoSecond: clampInt(o.videoSecond, 0, 3600, DEFAULT_VIDEO_SECOND),
     // 认不出来的值一律当 auto:写错了也不能把缩略图整个关掉
     imageEngine: IMAGE_ENGINES.has(o.imageEngine) ? o.imageEngine : 'auto',
@@ -5186,17 +5168,8 @@ function normalizeThumbCfg(raw) {
   };
 }
 
-/** 过渡期派生字段 (Q3 落码第 1 步临时存在, 第 2 步删).
- *  这三个不是配置, 是从 auto 算出来的镜像, 只为了让还没改完的旧代码不崩.
- *  **不能落盘**: 落盘之后文件里就有两个真相 (auto 与 keepUnit 各说一套),
- *  用户手改文件时会以为改 keepUnit 有用, 而 normalizeThumbCfg 只读 auto.
- *  (2026-12-14 实测踩过: 不剔除的话第一次 setThumbCfg 就把它们写进去了.) */
-const AUTO_DERIVED_KEYS = ['scope', 'keepUnit', 'keepValue'];
-
 function writeThumbCfgFile(cfg) {
-  const out = { ...cfg };
-  for (const k of AUTO_DERIVED_KEYS) delete out[k];
-  writeFileAtomic(THUMB_CFG_FILE, JSON.stringify(out, null, 2));
+  writeFileAtomic(THUMB_CFG_FILE, JSON.stringify(cfg, null, 2));
 }
 
 function readThumbCfgFile() {
@@ -6110,73 +6083,100 @@ function deleteSearchIdx() {
   return { ok: true, running: false, had, freed };
 }
 
-/** 自动清理:删掉超过保留期(keepValue + keepUnit, 单位是月或天)没被读取过的缩略图
- *  (按 mtime,见 ensureThumb). 保留期权威字段是 keepValue + keepUnit.
- *  .meta 跟着对应的缓存一起删(它自己 mtime 不更新,留着就成了孤儿文件) */
+/** 自动清理: 按四类各自的保留期, 删掉太久没被读取过的缓存 (Q3 2026-12-14).
+ *
+ *  四细分之前是"一个 cutoff 四段共用"; 现在每类自己算自己的截止时间.
+ *  每类三件事: 开没开 / 单位(day|month) / 数值. 见 normalizeThumbCfg 的 auto.
+ *
+ *  三条必须保留的语义:
+ *    ① expiredCache 是纯函数, 签名不能变 (test/dpcheck.mjs 直接断言它).
+ *       cutoff 的算法移到这里, 那个函数保持两参数.
+ *    ② thumb 那趟要跳过 video / play / subs 三个桶 -- CACHE_NAME_RE 同时匹配
+ *       图片和视频封面, 不跳过的话"只开图片封面"会把视频封面一起删掉.
+ *    ③ dropEmptyShards 只在 play 那一趟调: 其他桶没有两级分片.
+ *
+ *  .meta 跟着对应的缓存一起删 (它自己 mtime 不更新, 留着就成了孤儿文件).
+ */
 /** "这个缓存文件过期了吗"(纯函数:test/dpcheck.mjs 直接断言它) */
 function expiredCache(mtimeMs, cutoffMs) { return mtimeMs < cutoffMs; }
+
+/** 一类的保留期 -> 截止时间(毫秒). 统一按 30 天/月, **不要用 setMonth**.
+ *  setMonth 有月份溢出: 3 月 31 日减 1 个月得到的是 3 月 3 日(2 月没有 31 日),
+ *  保留期凭空少 28 天. 前端切单位时就是按 x30 算的, 两边必须同口径,
+ *  否则"设 1 月"在界面上和磁盘上是两个日子. */
+function autoCutoffMs(item, now) {
+  const it = item || {};
+  const unit = it.unit === 'day' ? 'day' : 'month';
+  const value = Number(it.value) || DEFAULT_KEEP_VALUE;
+  const keepDays = unit === 'day' ? value : value * 30;
+  return (now || Date.now()) - keepDays * 86400000;
+}
 
 async function cleanOldThumbs(reason) {
   const cfg = getThumbCfg();
   if (!anyAutoOn(cfg.auto)) return null;      // 四类全关: 一趟都不跑 (Q3)
   const root = cacheDir();
-  /* 保留期 -> 截止时间(2026-10-27): 统一按 30 天/月, **不要用 setMonth**.
-     setMonth 有月份溢出: 3 月 31 日减 1 个月得到的是 3 月 3 日(2 月没有 31 日),
-     保留期凭空少 28 天 -- 默认改成 1 个月之后这条路每天都会走到.
-     前端切单位时就是按 x30 算的, 两边必须同口径, 否则"设 1 月"在界面上和磁盘上是两个日子. */
-  const keepDays = cfg.keepUnit === 'day' ? cfg.keepValue : cfg.keepValue * 30;
-  const cutoffMs = Date.now() - keepDays * 86400000;
+  const now = Date.now();
   let removed = 0, freed = 0, kept = 0;
-  const sc = cfg.scope;
+  /* 每类的明细, 只用于日志 (lastClean* 仍是汇总, Q3 §5.3 定的 A 方案).
+     关着的类不进这个表 -- 日志只说"实际跑了什么". */
+  const per = {};
   // metaOf(p) = 这个缓存文件的**配对文件**怎么算;null = 没有配对.
   // skip 与 clearCache/cacheStat 的第 4 个参数同义: 这个桶不归这一趟管, 整个不进
-  // (缩略图那趟要跳过 video 桶, 否则"只清图片封面"会把视频封面一起算进 removed).
+  // (缩略图那趟要跳过 video 桶, 否则"只开图片封面"会把视频封面一起算进 removed).
   // ⚠ 以前这里是 dropMeta 布尔(固定 p + '.meta'):字幕那对的配对文件叫 <stem>.json,
   //   不是 <stem>.vtt.meta, 加字幕时配不上对(留下半对孤儿).
-  const sweep = async (base, match, metaOf, skip) => {
+  const sweep = async (key, base, match, metaOf, skip) => {
+    const item = cfg.auto[key];
+    if (!item || !item.on) return;            // 这一类关着
+    const cutoffMs = autoCutoffMs(item, now); // 每类自己算 (四细分的核心)
+    let r = 0, f = 0, k = 0;
     await eachCacheFile(base, match, async (p) => {
       let st;
       try { st = await fsp.stat(p); } catch { return; }
       if (expiredCache(st.mtimeMs, cutoffMs)) {
-        try { await fsp.rm(p, { force: true }); removed++; freed += st.size; } catch { /* ignore */ }
+        try { await fsp.rm(p, { force: true }); r++; f += st.size; } catch { /* ignore */ }
         if (metaOf) {
           try { await fsp.rm(metaOf(p), { force: true }); } catch { /* ignore */ }
           metaCache.delete(p);
         }
-      } else kept++;
+      } else k++;
     }, skip);
+    per[key] = { removed: r, freed: f, kept: k, value: item.value, unit: item.unit };
+    removed += r; freed += f; kept += k;
   };
-  /* 四段各自看自己的开关(2026-10-27). 顺序与设置页那四个 chip / 占用面板那四行一致.
+  /* 四段各自看自己的开关. 顺序与设置页四张卡 / 占用面板四行一致.
      thumb 那趟要跳过 video 桶: CACHE_NAME_RE 同时匹配图片和视频封面, 不跳过的话
-     "只勾图片封面"会把视频封面也一起按保留期删掉, 而用户明明没勾. */
-  if (sc.thumb) {
-    await sweep(root, (n) => CACHE_NAME_RE.test(n), (p) => `${p}.meta`,
-      new Set([THUMB_MEDIA.video, PLAY_CACHE_SUB, 'subs']));
-  }
-  if (sc.cover) {
-    await sweep(path.join(root, THUMB_MEDIA.video), (n) => CACHE_NAME_RE.test(n), (p) => `${p}.meta`);
-  }
-  // 转封装出来的 MP4 同样是可再生缓存,一起按"多久没看过"清理,免得白占磁盘
+     "只开图片封面"会把视频封面也一起按保留期删掉, 而用户明明没开. */
+  await sweep('thumb', root, (n) => CACHE_NAME_RE.test(n), (p) => `${p}.meta`,
+    new Set([THUMB_MEDIA.video, PLAY_CACHE_SUB, 'subs']));
+  await sweep('cover', path.join(root, THUMB_MEDIA.video),
+    (n) => CACHE_NAME_RE.test(n), (p) => `${p}.meta`);
+  // 转封装出来的 MP4 同样是可再生缓存, 一起按"多久没看过"清理, 免得白占磁盘.
+  // dropEmptyShards 只在这一趟调: 其他桶没有两级分片.
   const playRoot = path.join(root, PLAY_CACHE_SUB);
-  if (sc.play) {
-    await sweep(playRoot, (n) => CACHE_PLAY_RE.test(n) || CACHE_PLAY_TMP_RE.test(n), null);
-    await dropEmptyShards(playRoot);
-  }
-  // 字幕缓存(<缓存根>\subs):同样是可再生缓存, 跟着同一个保留期一起清.
-  // ⚠ 只扫 .vtt:配对的 .json 跟着删但**不计入** removed/kept/freed(否则数字翻倍).
+  await sweep('play', playRoot, (n) => CACHE_PLAY_RE.test(n) || CACHE_PLAY_TMP_RE.test(n), null);
+  if (cfg.auto.play && cfg.auto.play.on) await dropEmptyShards(playRoot);
+  // 字幕缓存(<缓存根>\subs): 同样是可再生缓存.
+  // ⚠ 只扫 .vtt: 配对的 .json 跟着删但**不计入** removed/kept/freed(否则数字翻倍).
   // ⚠ readSubCache 命中时会 touch 一次 mtime(见它上面那段), 所以"正在用"的字幕不会被误删.
-  if (sc.sub) {
-    await sweep(path.join(root, 'subs'), (n) => /\.vtt$/i.test(n),
-      (p) => p.replace(/\.vtt$/i, '.json'));
-  }
+  await sweep('sub', path.join(root, 'subs'), (n) => /\.vtt$/i.test(n),
+    (p) => p.replace(/\.vtt$/i, '.json'));
   /* 孤儿 .json / 写坏的 .part 不受开关影响(2026-10-27): 它们不是"过期缓存", 是半成品垃圾,
-     归 sweepCacheTmps 那条路管; 关掉"字幕缓存"不该让它们永远躺着. 所以这一段无条件跑. */
+     归 sweepCacheTmps 那条路管; 关掉"字幕缓存"不该让它们永远躺着. 所以这一段无条件跑.
+     ⚠ 四细分时最容易在这里改错: 别把它挂到 cfg.auto.sub.on 上. */
   await sweepSubOrphans();
   invalidateCacheStat();                               // 自动清理动过磁盘:数字作废
   setThumbCfg({ ...cfg, lastClean: Date.now(), lastCleanRemoved: removed,
     lastCleanFreed: freed, lastCleanKept: kept });
-  const unitTxt = cfg.keepUnit === 'day' ? '天' : '个月';
-  log(`自动清理缓存(${reason},${cfg.keepValue} ${unitTxt}没访问):删除 ${removed} 个 / ${fmtBytes(freed)},保留 ${kept} 个`);
+  /* 日志按类拆 (Q3 2026-12-14). lastClean* 是汇总, 日志是唯一能归因的地方.
+     只写实际跑了的类; 四类全关在上面就早退了, 这里不会出现空表.
+     不带保留期: 它占字数, 而且设置页看得见. 日志要回答的是"删了什么". */
+  const parts = AUTO_KEYS.filter((k) => per[k]).map((k) => {
+    const p = per[k];
+    return `${AUTO_LABELS[k]} 删 ${p.removed} 个 / ${fmtBytes(p.freed)}`;
+  });
+  log(`自动清理缓存(${reason}): ${parts.join(', ')}, 保留 ${kept} 个`);
   return { removed, freed, kept };
 }
 
@@ -11625,12 +11625,6 @@ async function handle(req, res) {
     if (u.searchParams.get('cfg') === '1') {
       return sendJson(res, 200, {
         auto: cfg.auto,
-        /* 过渡期: 旧形状三字段 (Q3 第 1 步临时, 第 3 步删).
-           前端 spCacheAutoOutHtml / spCacheAutoOutHtml 仍按布尔 auto + scope 判断,
-           不给这三个字段就画错 (实测 synclive 5 条红). 见 normalizeThumbCfg 那段注释. */
-        scope: cfg.scope,
-        keepUnit: cfg.keepUnit,
-        keepValue: cfg.keepValue,
         videoSecond: cfg.videoSecond,
         lastClean: cfg.lastClean,
         lastCleanRemoved: cfg.lastCleanRemoved || 0,
