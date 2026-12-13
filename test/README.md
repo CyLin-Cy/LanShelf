@@ -69,6 +69,7 @@ node test/transcodecheck.mjs
 | 只动共享文件夹分区 (列表 / 网格 / 目录层 / 角标) | `npm run check:folders` | ~1 分半 |
 | 只动添加浮层与目录独立名单 | `npm run check:overlay` | ~1 分钟 |
 | 上面两处都动了 | `npm run check:settings` | ~2 分半 |
+| 视频缓存上限 (模式 / 三个数值框 / 环境变量接管) | `node test/capcheck.mjs` | ~15 秒 |
 | 共享选择器 / 公共函数 / 一次攒了很多改动 | `npm run check` | ~5 分钟 |
 
 判据是"这段代码被几个套件同时看着". 改了 `.sp-frow .mini` 这种三个宿主共用的选择器,

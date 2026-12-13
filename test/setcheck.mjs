@@ -330,7 +330,13 @@ try {
   const ckRaw = await EV(`(async function(){
     var b = document.getElementById('spCacheBody');
     var R = function(el){ var r = el.getBoundingClientRect(); return [Math.round(r.left), Math.round(r.width), Math.round(r.height)]; };
-    var seg = b.querySelector('.sp-seg');
+    /* seg 必须限定在"自动清理"那块面板里取(2026-12-13): 缓存页现在不止一个 .sp-seg --
+       新增的"视频缓存上限"面板也有一颗三档 seg(它是 width:auto, 按内容撑到 155px).
+       原来写 b.querySelector('.sp-seg') 取 DOM 里第一个, 面板顺序一改就取错对象,
+       报出来的却是"保留期与开关不同宽", 指向完全无关的地方.
+       这条断言的本意是"同一块面板里两颗控件成列", 所以两边都按 auto 面板限定. */
+    var autoPanel = b.querySelector('.acc[data-acc="auto"]');
+    var seg = autoPanel ? autoPanel.querySelector('.sp-seg') : null;
     var keep = document.getElementById('spKeep');
     var q = b.querySelector('[data-a="keepq"]');
     var out = {
@@ -365,11 +371,15 @@ try {
   /* prev 面板是条件渲染的(登记了遗留缓存才画; 2026-10-30 实测: 真实例把缓存切到别的盘后
      prev 面板出现), 所以这里只锚"必有"与"顺序", prev 出现与否都算对.
      2026-11-13: 告警图标改成恒在 DOM, 原来用"第一个 span 是空串"识别 warn 面板的写法作废,
-     标题改由 span:not(.wico):not(.tri) 取, 因此第 4 块出现时它的标题是真文字, 不再断言空串. */
+     标题改由 span:not(.wico):not(.tri) 取, 因此第 4 块出现时它的标题是真文字, 不再断言空串.
+     2026-12-13: 加了一块"视频缓存上限"(Q1 第 15 版), 排在"占用与清理"之后 --
+     它要挂自己的告警三角, 必须有独立的 .hd, 所以独立成面板而不是嵌进占用与清理.
+     断言改成"首块缓存 / 尾两块 占用与清理 + 视频缓存上限 + 自动清理", 中间那块 prev
+     仍是可选的, 这样两个方向都钉得住(少一块 / 多一块无关面板都会红). */
   ok(!!ck.titles && ck.titles[0] === '缓存'
-    && ck.titles.slice(-2).join('|') === '占用与清理|自动清理'
-    && (ck.titles.length === 3 || ck.titles.length === 4),
-    '缓存页: 面板依次是 缓存 / [失效的缓存位置] / 占用与清理 / 自动清理(prev 条件渲染)',
+    && ck.titles.slice(-3).join('|') === '占用与清理|视频缓存上限|自动清理'
+    && (ck.titles.length === 4 || ck.titles.length === 5),
+    '缓存页: 面板依次是 缓存 / [失效的缓存位置] / 占用与清理 / 视频缓存上限 / 自动清理(prev 条件渲染)',
     JSON.stringify(ck.titles));
   ok(JSON.stringify(ck.rows) === JSON.stringify(['图片封面', '视频封面', '字幕缓存', '视频缓存']),
     '缓存页: 占用卡四行(顺序与自动清理那四项一致)', JSON.stringify(ck.rows));

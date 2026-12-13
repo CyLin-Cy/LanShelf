@@ -14922,6 +14922,30 @@ function spSegPress(host, act, v) {
   });
 }
 
+/** 视频缓存上限的单项提交(Q1 第 15 版). 与 spAutoFlush 同一套写法:
+ *  只发被改的字段, 成功后逐项写回 SP.thumb, 不整份覆盖(两笔并发时后到的旧快照
+ *  会把前端缓存冲回旧值).
+ *  rerender: 改模式时要重画面板(三档画的不是同一批行), 改数值时只回填不重画(否则丢焦点). */
+async function spCapFlush(patch, rerender) {
+  if (!patch) return;
+  const body = Object.assign({ action: 'cap' }, patch);
+  const r = await spAct(null, () => spFetch('/api/thumbcache', { method: 'POST', json: body }));
+  if (!r.ok) {
+    toast((r.error || '操作失败') + ', 界面未保存, 请核对服务端值', 9000);
+    return;
+  }
+  const d = r.data || {};
+  /* 逐项写回. capLimit 是服务端算出来的(可能因环境变量或夹取而与提交值不同),
+     必须用服务端返回的那个, 不能用前端自己算的. */
+  for (const k of ['capMode', 'capCeil', 'capRatio', 'capFixed', 'capLimit', 'capEnvLocked']) {
+    if (d[k] !== undefined) SP.thumb[k] = d[k];
+  }
+  if (d.capModeEffective !== undefined) SP.thumb.capMode = d.capModeEffective;
+  spSyncRestart('cleancfg');
+  if (rerender) spRenderCache();
+  toast('已保存', 1800);
+}
+
 /** 折叠面板外壳: 标题在左, 三角(旋转箭头)在行尾, button 语义(Tab+Enter 可开合).
  *  opt.warn: 标题左侧挂一枚告警三角(FFmpeg 未装那一类). 除此之外标题行不放任何东西 --
  *  2026-11-12 晚定案, 详见函数内那条注. */
@@ -15359,6 +15383,154 @@ function spRenderCacheAutoOut() {
   if (box) box.innerHTML = spCacheAutoOutHtml();
 }
 
+/* 视频缓存上限面板(Q1 第 15 版). 返回 { body, warn }:
+     body  面板正文 HTML
+     warn  true = 超限, 由 spAcc 的 opt.warn 在标题左侧挂橙三角
+
+   两个作用在这里分工(Q1 §3):
+     作用 A 提示   本面板. playBytes > capLimit 时挂告警 + 一行 .sp-warn, 不删不拦.
+     作用 B 准入   灯箱里的失败卡, 不在本面板. 提交任务时由服务端判断.
+
+   告警形态照抄产品的 Sharp 面板(index.html:15285): 正文顶部一行 .sp-warn +
+   标题左侧告警三角. 告警**不影响控件可用性** -- 与 Sharp 那句"Sharp 位置恒显示
+   可编辑, 与引擎解耦"同一条原则. */
+function spCapPanel(t, cacheDeny) {
+  const GB1 = 1073741824;
+  const lock = cacheDeny ? spPermLock(LK_CACHE) : '';
+  const mode = t.capMode || 'auto';
+  const limit = (typeof t.capLimit === 'number') ? t.capLimit : null;
+  const playBytes = t.playBytes || 0;
+  /* 超限判据: 有上限(不限模式 limit 为 null)且当前占用超过它.
+     [WARN] limit 为 null 时不能比较 -- null > 0 是 false, 但语义上"不限"根本没有
+       "超出上限"这回事, 必须显式跳过, 否则将来有人改成 >= 就会误报. */
+  const over = limit !== null && playBytes > limit;
+  const warn = over;
+
+  const warnHtml = over
+    /* 两个数用**同一个单位**表达: 2.8 GB 与 839.4 MB 混着读, 读者要在脑子里换算
+       才知道差多少. 上限是多少 GB 就用 GB 说超出量, 保留一位小数.
+       (spSize 按数值自动选单位, 那是给"占用面板各格"用的, 这里要的是同口径对比.) */
+    ? '<p class="sp-warn" id="spCapWarn">当前视频缓存 ' + spSize(playBytes)
+      + ', 已超出上限 ' + (Math.round((playBytes - limit) / GB1 * 10) / 10) + ' GB.</p>'
+    : '';
+
+  /* 环境变量接管. 必须在 segMode 与 num 之前声明: 那两个都用它(const 有 TDZ,
+     声明前引用会抛 ReferenceError, 整块面板画不出来 -- 2026-12-13 第一版就是这个错). */
+  const envLocked = t.capEnvLocked === true;
+
+  /* 模式三档: 与自动清理那个开关同一套 seg, 但三格要脱钩产品的 79px 像素契约
+     (那契约是给 [关|开] 两档单字控件钉的, 79/3 = 26px 一格会把三个两字词挤成竖排).
+     cls:'capseg' 由样式表放宽. */
+  const segMode = spSeg([['unlimited', '不限'], ['auto', '自动'], ['manual', '手动']], mode,
+    { cls: 'capseg', act: 'cap-mode', need: 'cache', lock: LK_CACHE,
+      /* 环境变量接管: 三档一起禁. 用 dis 列出全部三格而不是另写一条规则 --
+         spSeg 的 dis 本来就是"这几档点了没意义"的口子, 语义对得上.
+         disWhy 让理由落在 data-lock 上(触屏没有 title, 灰控件不自己说一句就等于坏了). */
+      dis: envLocked ? ['unlimited', 'auto', 'manual'] : null,
+      disWhy: '由环境变量指定, 无法在此处修改' });
+
+  /* 三个数值框. 自动模式显示比例与最大值; 手动模式只显示一个可编辑的实际上限.
+     不限模式两个都藏起来 -- 没有上限就没有可调的东西(与 Q1 §6.4.6 一致).
+     envLocked: 环境变量接管时三个框一律真 disabled. 这不是权限锁, 所以走自己的
+     disabled + title, 不经 spNeedNumDisabled -- 那一支的理由是"权限不足", 混进去会让
+     admui 的 data-lock 白名单多出第四种字面(见 admui.mjs 第 1807 行的三条白名单). */
+  const num = (id, val, unit, dis) => '<input class="sp-in num capnum' + (unit ? ' unit' : '')
+    + '" id="' + id + '" type="number" value="' + val + '"'
+    + ((dis || envLocked) ? ' disabled' : '')
+    + (envLocked ? ' title="由环境变量指定, 无法在此处修改"' : '')
+    + spNeedNumDisabled('cache', LK_CACHE) + '>';
+
+  const ratioRow = (mode === 'auto')
+    ? '<div class="sp-linerow"><span class="lab">可用空间比例'
+      + '<i class="sp-q" data-a="capq" role="button" tabindex="0" aria-expanded="false"'
+      + ' aria-controls="spCapRatioQ" aria-label="可用空间比例说明">?</i></span>'
+      + '<div class="grow">' + num('spCapRatio', t.capRatio || 10, false) + '<span class="capunit">%</span></div></div>'
+      + '<p class="sp-qnote" id="spCapRatioQ" hidden>按缓存所在磁盘的可用空间计算.</p>'
+    : '';
+
+  const ceilRow = (mode === 'auto')
+    ? '<div class="sp-linerow"><span class="lab">最大值</span>'
+      + '<div class="grow">' + num('spCapCeil', t.capCeil || 20, false) + '<span class="capunit">GB</span></div></div>'
+    : '';
+
+  /* 实际上限: 自动模式只读(公式算出), 手动模式可编辑(存的是 capFixed), 不限模式不画.
+     envLocked 时手动模式显示的必须是**环境变量那个值**, 不是存下来的 capFixed --
+     两者可以不同(存 20, 环境变量给 10), 显示存下来的那个等于把生效值报错. */
+  const limitRow = (mode === 'unlimited') ? ''
+    : '<div class="sp-linerow"><span class="lab">实际上限'
+      + (mode === 'auto'
+        ? '<i class="sp-q" data-a="capq" role="button" tabindex="0" aria-expanded="false"'
+          + ' aria-controls="spCapLimitQ" aria-label="实际上限说明">?</i>'
+        : '')
+      + '</span><div class="grow">'
+      + num(mode === 'manual' ? 'spCapFixed' : 'spCapLimit',
+        mode === 'manual'
+          ? (envLocked ? Math.round((limit || 0) / GB1) : (t.capFixed || 20))
+          : Math.round((limit || 0) / GB1),
+        true, mode !== 'manual')
+      + '<span class="capunit">GB</span></div></div>'
+      + (mode === 'auto'
+        /* 传 GB, 不传字节: 函数签名是 limitGB(见它自己的注释), 第一版传了 limit(字节),
+           于是说明行把 21474836480 当 GB 念了出来. */
+        ? '<p class="sp-qnote" id="spCapLimitQ" hidden>' + spCapLimitFormula(Math.round((limit || 0) / GB1)) + '</p>'
+        : '');
+
+  /* 环境变量接管: 三档与数值框都锁住. 按 Q1 6.5.1 的做法 --
+     数值框真 disabled + title, 分段 aria-disabled + data-lock(见 spSeg 的 need/lock). */
+  const envNote = t.capEnvLocked
+    ? '<p class="sp-note">上限由 PLAY_CACHE_MAX 设定 (当前 ' + spSize(limit || 0)
+      + '), 页面内不可修改. 改动 PLAY_CACHE_MAX 后, 重启 LanShelf 生效.</p>'
+    : '';
+
+  return {
+    warn,
+    body: warnHtml + '<div class="capsec">'
+      + '<div class="sp-linerow"><span class="lab">模式'
+      + '<i class="sp-q" data-a="capq" role="button" tabindex="0" aria-expanded="false"'
+      + ' aria-controls="spCapModeQ" aria-label="模式说明">?</i></span>'
+      + '<div class="grow">' + segMode + '</div></div>'
+      + '<p class="sp-qnote" id="spCapModeQ" hidden>'
+      + '不限: 不设上限. 缓存只按保留期清理.<br>'
+      + '自动: 上限按可用空间的比例计算, 且不超过最大值.<br>'
+      + '手动: 上限取填写的数值, 不随磁盘变化.</p>'
+      + ratioRow + ceilRow + limitRow
+      + envNote
+      + '</div>',
+  };
+}
+
+/** 实际上限的说明文字: 三个分支各一句, 都算术自洽 (Q1 6.6.3.1).
+ *  真机 269.7 GB 可用时走"最大值生效"那一支; 小磁盘上才会走到另外两支.
+ *  [WARN] 三个输入**全部**取服务端下发的读数, 一个都不许在本函数里写兜底常量.
+ *    2026-12-13 实测的故障就是这么来的: 本函数用硬编码的 263.9 GB 与 10% 自己算一遍,
+ *    而框里的数由服务端用真实可用空间算, 于是同一行里"结果为 10 GB"与框里的 11 并存 --
+ *    单看每一处都不算错, 合起来是自相矛盾. 缺读数时**整句不画**, 不拿假数顶上.
+ *  [WARN] 不要写 min()/max()/以 x 作乘号 -- 那是程序写法, 界面串里读者不认识. */
+function spCapLimitFormula(limitGB) {
+  const t = SP.thumb || {};
+  const freeGB = (typeof t.capFreeGB === 'number') ? t.capFreeGB : null;
+  const ratio = (typeof t.capRatio === 'number') ? t.capRatio : null;
+  const ceil = (typeof t.capCeil === 'number') ? t.capCeil : null;
+  /* 读数缺一个就说不完整(取不到 statfs / 非管理员视角). 此时只报结果, 不装作算得出来. */
+  if (freeGB === null || ratio === null || ceil === null) {
+    return '按缓存所在磁盘的可用空间计算, 结果为 ' + (limitGB || 0) + ' GB.';
+  }
+  /* 保留两位: 比例分支算出来的常常不是整数(8.09), 只留一位会把 8.09 说成 8.1,
+     而框里显示的是四舍五入后的 8 -- 两个数又对不上了. */
+  const byRatio = Math.round(freeGB * ratio) / 100;
+  const floor = 8;
+  const tail = '; 结果为 ' + (limitGB || 0) + ' GB.';
+  if (byRatio > ceil) {
+    return '可用空间 ' + freeGB + ' GB 的 ' + ratio + '% 为 ' + byRatio + ' GB; 受最大值 '
+      + ceil + ' GB 限制' + tail;
+  }
+  if (byRatio < floor) {
+    return '可用空间 ' + freeGB + ' GB 的 ' + ratio + '% 为 ' + byRatio + ' GB; 受下限 '
+      + floor + ' GB 限制' + tail;
+  }
+  return '可用空间 ' + freeGB + ' GB 的 ' + ratio + '% 为 ' + byRatio + ' GB' + tail;
+}
+
 /* 缓存页(2026-10-25 从缩略图与缓存拆出): 缓存位置 + 清理, 不折叠, 纵向一屏内. */
 function spRenderCache() {
   const box = $('spCacheBody');
@@ -15600,9 +15772,14 @@ function spRenderCache() {
 
   /* 面板顺序(2026-10-28 用户定案, 样板 mockup-prevdir-redesign.html): 两块"旧缓存位置"
      并排紧跟缓存位置 -- 三块都说"缓存在哪", 连着读; 占用说"有多少", 是另一个话题. */
+  /* 视频缓存上限(Q1 第 15 版): 独立面板, 排在"占用与清理"之后.
+     为什么独立成面板而不是嵌进占用与清理: 超限时要在标题左侧挂橙三角, 那需要面板
+     自己的 .hd(见 spAcc 的 opt.warn), 而"占用与清理"的标题不是"视频缓存上限". */
+  const capPanel = spCapPanel(t, cacheDeny);
   box.innerHTML = spAcc('place', '缓存', place)
     + prev
     + spAcc('occupy', '占用与清理', occupy)
+    + spAcc('cap', '视频缓存上限', capPanel.body, { warn: capPanel.warn })
     + spAcc('auto', '自动清理', auto);
 
   /* 四个清理范围 chip 走 spOnCache 的 'scope' 分支, 与开关/单位/保留期同一套提交. */
@@ -15659,6 +15836,33 @@ function spRenderCache() {
       if (v === curKeepValue) return;
       keepInp.value = String(v);      // 半截值(12.7 这类)先规范化
       spAutoFlush({ keepValue: v });
+    });
+  }
+
+  /* 视频缓存上限的三个数值框: 失焦即存. 非法值回读旧值并提示, 不把半截值发出去.
+     与保留期那套同一写法(上面那段), 但上界各自不同:
+       比例 1~50   (CAP_RATIO_MIN / CAP_RATIO_MAX)
+       最大值 / 手动值 1~5000 GB (CAP_CEIL_MIN_GB / CAP_CEIL_MAX_GB)
+     [WARN] 不重画后渲染闭包的 t 停在首次渲染值, 所以一律现读 SP.thumb 重算. */
+  const capNums = [
+    ['spCapRatio', 'capRatio', 1, 50, '%'],
+    ['spCapCeil', 'capCeil', 1, 5000, 'GB'],
+    ['spCapFixed', 'capFixed', 1, 5000, 'GB'],
+  ];
+  for (const [id, field, min, max, unitTxt] of capNums) {
+    const inp = $(id);
+    if (!inp) continue;
+    inp.addEventListener('change', () => {
+      const cur = Math.round(Number(SP.thumb && SP.thumb[field]) || min);
+      const v = Math.round(Number(inp.value));
+      if (!Number.isFinite(v) || v < min || v > max) {
+        inp.value = String(cur);
+        toast('请填 ' + min + '~' + max + ' 的整数(' + unitTxt + '), 已恢复原值');
+        return;
+      }
+      if (v === cur) return;
+      inp.value = String(v);          // 半截值(12.7 这类)先规范化
+      spCapFlush({ [field]: v });
     });
   }
   spAccSyncReset();   // 标题行那颗[全部展开/收起]跟着这次重画走(2026-11-12)
@@ -19366,12 +19570,12 @@ async function spOnUsers(b) {
      在存储里长得不一样. */
 const SP_ACC_GROUPS = {
   thumb:  ['covers', 'img', 'sharp', 'src', 'vid'],
-  cache:  ['prev', 'place', 'occupy', 'auto'],
+  cache:  ['prev', 'place', 'occupy', 'cap', 'auto'],
   play:   ['ff', 'tr', 'job'],
   search: ['sreng', 'everything', 'sridx', 'srlim'],
   admin:  ['chan', 'sess', 'perms', 'audit'],
 };
-/* 20 个 key 逐个核对过, **全局不重名** -- 所以一个扁平对象存得下. 分组只干两件事:
+/* 21 个 key 逐个核对过, **全局不重名** -- 所以一个扁平对象存得下. 分组只干两件事:
    回答"这个分区此刻有几块收起着", 以及让一次保存只覆盖本分区的键(别把别区的记录带跑). */
 const SP_ACC_KEYS = Object.values(SP_ACC_GROUPS).flat();
 const SP_ACC_HOST = {
@@ -19928,6 +20132,30 @@ async function spOnCache(b) {
       spSegPress(b.parentNode, 'keep-unit', nextUnit);
       spAutoFlush({ keepUnit: nextUnit, keepValue: nextValue });
     }
+    return;
+  }
+
+  if (a === 'cap-mode') {
+    /* 环境变量接管时三档置灰(见 spCapPanel 的 dis). 置灰的档位点了必须不发请求 --
+       spSeg 的 dis 只画 aria-disabled, 全局 capture 那层只拦带 data-lock 的元素,
+       而这里 disWhy 走的是 noTitle 分支, data-lock 是挂上的; 但 envLocked 时
+       aria-pressed 仍停在旧值上, 万一哪天 disWhy 被摘掉, 这一层是最后一道闸.
+       判据现读 SP.thumb.capEnvLocked, 比依赖渲染时画出来的属性更准. */
+    if ((SP.thumb || {}).capEnvLocked === true) {
+      toast('由环境变量指定, 无法在此处修改');
+      return;
+    }
+    const v = b.dataset.v;
+    if (!['unlimited', 'auto', 'manual'].includes(v)) return;
+    spSegPress(b.parentNode, 'cap-mode', v);
+    /* 只发 capMode, 另外三个值不动 -- 服务端按 patch 合并.
+       切模式后要重画面板: 自动模式画三行, 手动模式只画一行, 不限模式一行都不画. */
+    spCapFlush({ capMode: v }, true);
+    return;
+  }
+  if (a === 'capq') {
+    const q = document.getElementById(b.getAttribute('aria-controls'));
+    if (q) { q.hidden = !q.hidden; b.setAttribute('aria-expanded', q.hidden ? 'false' : 'true'); }
     return;
   }
 

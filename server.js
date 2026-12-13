@@ -4996,6 +4996,35 @@ let thumbCfgCheckedAt = 0;
 /** 转码器档位(存在 thumbs.json 里,设置页写,转封装时读) */
 const TRANSCODERS = new Set(['auto', 'software', 'hardware']);
 
+/* 视频缓存上限的三种模式(Q1 第 15 版定轨). 存在 thumbs.json 里, 与 auto / keepValue 同层.
+   三个可调值分开存, **capCeil 与 capFixed 不能合并**: 用户手动填 2 GB 试一下再切回自动,
+   如果共用一个字段, 自动模式的最大值会被悄悄改成 2 GB, 而他以为回到了 20 GB.
+     不限   capLimit 为 null, trimPlayCache 第一行就返回, 不挂告警也不做准入
+     自动   min(capCeil, max(CAP_FLOOR_GB, 可用空间 x capRatio%))
+     手动   就是 capFixed */
+const CAP_MODES = new Set(['unlimited', 'auto', 'manual']);
+const DEFAULT_CAP_MODE = 'auto';
+const DEFAULT_CAP_CEIL_GB = 20;      // 最大值, 自动模式的公式上界
+const DEFAULT_CAP_RATIO = 10;        // 可用空间比例, %
+const DEFAULT_CAP_FIXED_GB = 20;     // 手动值
+/* 公式下限(硬编码, 不给用户调): 可用空间极小时别让上限收缩到一部片都留不住.
+   8 GB 的来由见 Q1 2.5.1 -- 12 GB 在 20 GB 磁盘上等于 60%, 是过度占用;
+   8 GB 能装下真机最大的单部产物(2.85 GB). */
+const CAP_FLOOR_GB = 8;
+const CAP_CEIL_MIN_GB = 1;
+const CAP_CEIL_MAX_GB = 5000;
+const CAP_RATIO_MIN = 1;
+const CAP_RATIO_MAX = 50;
+const GB = 1024 * 1024 * 1024;
+
+/* 转封装缓存上限的环境变量覆盖: **0 = 不限制**(默认). 想让缓存封顶就给
+   PLAY_CACHE_MAX(字节), 例如 40GB -> 42949672960.
+   [WARN] 这一行**必须**排在 effectiveCapMode / effectiveCapLimit 之前.
+     那两个函数在 5100 行附近定义, 会读这个 const; const 有 TDZ, 声明前调用会抛
+     ReferenceError. 原来它写在 trimPlayCache 上面(7100+ 行), 挪到这里是为了让
+     "读配置"那几个函数(5100 附近)能安全引用它. */
+const PLAY_CACHE_MAX = Number(process.env.PLAY_CACHE_MAX || 0);
+
 function clampInt(v, min, max, dflt) {
   const n = Number(v);
   if (!Number.isFinite(n)) return dflt;
@@ -5070,6 +5099,13 @@ function normalizeThumbCfg(raw) {
     lastCleanRemoved: clampInt(o.lastCleanRemoved, 0, 1e9, 0),
     lastCleanFreed: clampInt(o.lastCleanFreed, 0, Number.MAX_SAFE_INTEGER, 0),
     lastCleanKept: clampInt(o.lastCleanKept, 0, 1e9, 0),
+    /* 视频缓存上限(Q1 第 15 版): 四个键, 全部是用户可调的配置值.
+       环境变量 PLAY_CACHE_MAX 存在时, 读取时锁定为 manual 且值取环境变量 --
+       但**不覆盖这里存的值**, 这样用户去掉环境变量后原设置还在(见 effectiveCapMode). */
+    capMode: CAP_MODES.has(o.capMode) ? o.capMode : DEFAULT_CAP_MODE,
+    capCeil: clampInt(o.capCeil, CAP_CEIL_MIN_GB, CAP_CEIL_MAX_GB, DEFAULT_CAP_CEIL_GB),
+    capRatio: clampInt(o.capRatio, CAP_RATIO_MIN, CAP_RATIO_MAX, DEFAULT_CAP_RATIO),
+    capFixed: clampInt(o.capFixed, CAP_CEIL_MIN_GB, CAP_CEIL_MAX_GB, DEFAULT_CAP_FIXED_GB),
   };
 }
 
@@ -5102,6 +5138,37 @@ function setThumbCfg(next) {
   thumbCfgCheckedAt = 0;
   try { writeThumbCfgFile(thumbCfg); } catch (e) { log('写入 thumbs.json 失败:', e.message); }
   return thumbCfg;
+}
+
+/** 此刻生效的缓存上限模式(Q1 第 15 版).
+ *  环境变量 PLAY_CACHE_MAX 存在时**锁定为 manual** -- 它给的是固定字节数, 不再跟随磁盘.
+ *  注意这里只覆盖"读到的模式", **不改写 thumbs.json 里存的 capMode**:
+ *  用户去掉环境变量后, 他原来选的模式还在. */
+function effectiveCapMode() {
+  if (PLAY_CACHE_MAX > 0) return 'manual';
+  return getThumbCfg().capMode || DEFAULT_CAP_MODE;
+}
+
+/** 此刻生效的缓存上限(字节). null = 不限模式(没有上限, 不挂告警也不做准入).
+ *  三个分支与设置页 #3 那颗 ? 的说明一一对应(Q1 6.6.3.1):
+ *    最大值生效  可用空间 x 比例 > 最大值     -> 受最大值限制
+ *    比例生效    下限 < 比例算出的值 < 最大值  -> 就是比例算出的值
+ *    下限生效    比例算出的值 < 下限          -> 受下限限制 */
+function effectiveCapLimit() {
+  const mode = effectiveCapMode();
+  if (mode === 'unlimited') return null;
+  if (PLAY_CACHE_MAX > 0) return PLAY_CACHE_MAX;
+  const cfg = getThumbCfg();
+  if (mode === 'manual') return (cfg.capFixed || DEFAULT_CAP_FIXED_GB) * GB;
+  // auto
+  const free = cacheFreeBytes();
+  /* statfs 取不到(老 Node / 权限): 退回最大值. 不能当 0 算 -- 那会让上限变 0,
+     于是每次都判"放不下", 转封装全部被拒(比"不设上限"危险得多). */
+  if (free === null) return (cfg.capCeil || DEFAULT_CAP_CEIL_GB) * GB;
+  const byRatio = free * ((cfg.capRatio || DEFAULT_CAP_RATIO) / 100);
+  const floor = CAP_FLOOR_GB * GB;
+  const ceil = (cfg.capCeil || DEFAULT_CAP_CEIL_GB) * GB;
+  return Math.min(ceil, Math.max(floor, byRatio));
 }
 
 /** 某个缓存根下有没有我们认得的缓存文件. 目前只有一个用途: 判断 setDir 之后
@@ -7040,11 +7107,8 @@ async function ensureThumb(rel, abs, kind, size, webpOk) {
 // 源文件本身是浏览器能播的容器时,前端根本不会走到这里.
 
 const PLAY_CACHE_SUB = 'play';
-// 转封装缓存上限:**0 = 不限制**(默认).想让缓存封顶就给环境变量 PLAY_CACHE_MAX(字节),
-// 例如 40GB -> 42949672960.留着这个开关是以后想收紧时不用改代码.
-// 不限的代价:每转一部电影都在 C 盘留一份跟源文件差不多大的 MP4(5.6GB 的片子 -> 6GB).
-// 好处是"转一次以后秒开",不会再出现"缓存满了把上一部删掉,下次又重转"的情况.
-const PLAY_CACHE_MAX = Number(process.env.PLAY_CACHE_MAX || 0);
+/* 转封装缓存上限的环境变量已在文件上方声明(见 CAP_MODES 那段, 那里写了为什么提前).
+   这里只留 trimPlayCache 的实现. */
 
 /** 转封装缓存超过上限就把最久没用过的删掉(都是可再生文件,删了下次播放再转).
  *  PLAY_CACHE_MAX 为 0 时直接返回 -- 不限制就什么都不删. */
@@ -10528,6 +10592,32 @@ async function handle(req, res) {
       });
     }
 
+    /* 视频缓存上限(Q1 第 15 版): 四个字段可选, 未携带的从当前 cfg 继承.
+       与 action='auto' 同一套写法 -- 单项 patch, 不整体重画. */
+    if (action === 'cap') {
+      const patch = { ...cfg };
+      if (body && body.capMode !== undefined) {
+        if (!CAP_MODES.has(body.capMode)) return sendError(res, 400, 'capMode 只能是 unlimited / auto / manual');
+        patch.capMode = body.capMode;
+      }
+      if (body && body.capCeil !== undefined) patch.capCeil = body.capCeil;
+      if (body && body.capRatio !== undefined) patch.capRatio = body.capRatio;
+      if (body && body.capFixed !== undefined) patch.capFixed = body.capFixed;
+      const next = normalizeThumbCfg(patch);
+      setThumbCfg(next);
+      const effMode = effectiveCapMode();
+      const effLimit = effectiveCapLimit();
+      log(`视频缓存上限:模式 ${effMode}, 生效值 ${effLimit === null ? '不限' : fmtBytes(effLimit)}`
+        + `(最大值 ${next.capCeil} GB / 比例 ${next.capRatio}% / 手动 ${next.capFixed} GB)`);
+      /* 返回整份配置 + 算出来的结果: 前端提交后按服务端的实际值回填
+         (用户可能填了超上界的数, 也可能被环境变量接管). */
+      return sendJson(res, 200, {
+        capMode: next.capMode, capCeil: next.capCeil, capRatio: next.capRatio, capFixed: next.capFixed,
+        capLimit: effLimit, capModeEffective: effMode,
+        envLocked: PLAY_CACHE_MAX > 0,
+      });
+    }
+
     if (action === 'video') {
       const seconds = clampInt(body && body.seconds, 0, 3600, cfg.videoSecond);      const changed = seconds !== cfg.videoSecond;
       setThumbCfg({ ...cfg, videoSecond: seconds });
@@ -11320,6 +11410,43 @@ async function handle(req, res) {
       bytes: st.bytes,
       playFiles: st.playFiles,
       playBytes: st.playBytes,
+      /* 视频缓存上限(Q1 第 15 版): 只给**算出来的结果**, 不给原始配置.
+         capLimit 为 null = 不限模式. 前端拿它做两件事:
+           作用 A  比较 playBytes > capLimit, 超了就挂面板告警
+           作用 B  准入拒绝时说明"上限是多少"(那一档的数字另由 507 响应体给)
+         [WARN] 不要在这里下发 capCeil / capRatio / capFixed --
+           那三个是原始配置, 属于 ?full=1 的范围(与本对象里 overrides / users 同档).
+           capLimit 不敏感: 它就是一个数字, 局域网用户本来就看得到 playBytes. */
+      capLimit: effectiveCapLimit(),
+      capMode: effectiveCapMode(),
+      /* 自动模式公式里的两个输入, 供设置页"实际上限"那颗 ? 的说明行做算术展示
+         (Q1 6.6.3.1). 不下发的话前端只能拿硬编码兜底值算, 于是说明行报的
+         "可用空间 263.9 GB / 结果为 10 GB" 与框里服务端算出的数对不上 --
+         2026-12-13 实测就是这个现象.
+         与 capCeil / capRatio / capFixed 分开: 那两个是**可写配置**, 这两个是**当下读数**,
+         读数不敏感(局域网用户本来就看得见 freeBytes), 不必等管理员. */
+      capFreeGB: (() => {
+        const fb = cacheFreeBytes();
+        return fb === null ? null : Math.round(fb / GB * 10) / 10;
+      })(),
+      /* 环境变量是否接管了上限. 与 search 那边的 envLocked 同一语义(11505 行那段注释):
+         被接管时设置页要把控件置灰并说明原因.
+         [WARN] 叫 capEnvLocked 不叫 envLocked -- thumbs 对象里已经有别的 envLocked
+           (thumbBrowseInfo 那个, 管的是 THUMB_SOURCE_MAX_MB), 同名会互相盖掉. */
+      capEnvLocked: PLAY_CACHE_MAX > 0,
+      /* 三个原始配置值. **只在管理员视角下给** -- 它们是可写的配置参数.
+         [WARN] 这里有两个坑, 都实测过:
+           1  不能用 wantFull: 那是 /api/config 分支里的局部变量, handle() 走到本分支时
+              不在它的作用域里 -> ReferenceError, 整个 GET 500.
+           2  不能只用 admPerm(req,'cache'): 本路由的 GET **不做 requireAdmin**
+              (本机免登录可读, 见上面那段注释), 所以 req.__adm 是空的, admPerm 恒 false.
+              结果就是管理员也永远拿不到这三个值.
+           正确判据: requireAdmin(req).ok -- 与 POST 分支同口径. 本机请求它返回 viaLocal=true. */
+      ...(requireAdmin(req).ok ? {
+        capCeil: cfg.capCeil,
+        capRatio: cfg.capRatio,
+        capFixed: cfg.capFixed,
+      } : {}),
       // 转封装的半成品(.tmp).**不并进 playFiles**(它不是能用缓存, 只是垃圾),但要报出来:
       // 2026-10-17 之前它连数字都没有,"清空缓存后还占着几个 GB"根本查不到.
       playTmpFiles: st.playTmpFiles,

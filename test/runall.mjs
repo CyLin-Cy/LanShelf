@@ -77,6 +77,18 @@ const GROUPS = {
 
 const SUITES = [
   { id: 'setcheck', file: 'setcheck.mjs', base: true, note: '设置页九分区, 列表与网格几何' },
+  /* 视频缓存上限的三处验证 (2026-12-13 纳入). 背景: Q1 落码之后, envLocked 的置灰 /
+     #3 说明的三个分支 / capCeil 与 capFixed 的独立性 三条路径都只靠读码判断"应该没问题",
+     从来没跑过. 实跑之后**两处是坏的**: 环境变量接管时三档与数值框都没锁, 而且锁定态
+     点一下还会把 thumbs.json 的 capMode 改掉; #3 说明行用的是硬编码兜底的可用空间,
+     连真机走的那一支都跟框里的数对不上(还把字节当 GB 念了出来).
+     ⚠ 它起**两个**实例(一个带 PLAY_CACHE_MAX, 一个不带): 环境变量只在启动时读,
+       同一进程没法中途切换, 所以这一档必须另起一个.
+     ⚠ 临时目录里的 .thumbcache 必须**先建出来**: cacheFreeBytes 对不存在的路径
+       statfsSync 会抛 -> 返回 null -> effectiveCapLimit 走"退回最大值"那一支,
+       比例分支根本测不到, 而说明行还在按自己的算法报数. 第一版就是这么跑的,
+       报出来的"比例 3 服务端算出 20 GB"是假红. 见文件里那段注释. */
+  { id: 'capcheck', file: 'capcheck.mjs', base: false, note: '视频缓存上限: 环境变量锁定 / 公式三分支 / 两值独立(双实例)' },
   { id: 'setovroot', file: 'setovroot.mjs', base: true, note: '添加浮层, 目录独立名单' },
   { id: 'dlgback', file: 'dlgback.mjs', base: true, note: '提示弹窗的返回键消费(真 Chrome 历史 traverse)' },
   { id: 'guardback', file: 'guardback.mjs', base: true, note: '三处双击返回守卫(真 Chrome 历史 traverse)' },

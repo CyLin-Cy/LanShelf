@@ -205,7 +205,10 @@ try {
   ok(c.accs.every((a) => near(a.w, 620, 2)), '每个面板都是整幅 620', c.accs.map((a) => a.w).join('/'));
   ok(c.accs.every((a) => near(a.x, c.secX, 2)), '面板左缘对齐分区', c.accs.map((a) => a.x).join('/'));
   ok(stacked(c.accs), '面板纵向排列(没有并排)', c.accs.map((a) => a.k + '@' + a.y).join(' '));
-  ok(c.accs.length === 4, '四块面板都在(含 prev)', c.accs.map((a) => a.k).join(','));
+  /* 缓存页面板数: 2026-12-13 起是 5 块 -- 新增了"视频缓存上限"(Q1 第 15 版).
+     顺序: place, prev, occupy, cap, auto. prev 是条件渲染的(只在旧位置有缓存时出现),
+     这条跑的是有 prev 的那种场景. */
+  ok(c.accs.length === 5, '五块面板都在(含 prev 与 cap)', c.accs.map((a) => a.k).join(','));
   /* 顶栏那句"改动即时生效" 2026-11-02 用户点单撤了: 元素不存在即通过.
      (旧判据是"hint 贴右", 元素没了之后 hintR 恒 null.) */
   ok(c.hintR === null, '顶栏提示已撤(元素不存在)', String(c.hintR));
