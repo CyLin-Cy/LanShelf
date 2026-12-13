@@ -6100,10 +6100,23 @@ try {
   ok(/spPushTrail\('pick', DIR\.path, p\)/.test(HTML_SRC)
     && /if \(spPushTrail\('browse', f\.path, bStart\)\) SP\.browse\.trail = true;/.test(HTML_SRC),
     '历史栈: 路径框深跳与浏览树深起点必须铺满中间层(spPushTrail)');
-  ok(CSS_SRC.indexOf('#spPick .sp-fgrid{grid-template-columns:repeat(auto-fill,minmax(92px,1fr));gap:8px}') >= 0,
-    '选择器: 手机网格 3 列(92px 档)源码钉子');
+  /* 手机档选择器网格(2026-12-13 修).
+     这条断言从 2026-12-11 (b7df7fc, 卡片尺寸模型 T) 起一直是红的, 而当时没发现:
+     那次把规则从 repeat(auto-fill,minmax(92px,1fr)) 改成 repeat(auto-fill,92px)
+     并加了一行 justify-content:center, 但提交里没带 test/setcheck.mjs, 于是断言还在
+     找那条单行的旧串. 两边**都已提交**, 所以 git status 看不见, 不是谁的工作区没保存.
+     为什么那次必须改: T 模型的核心就是"列宽固定 + 余量居中留白", 1fr 会把余量摊给列,
+     列数阶跃时卡片暴涨(容器 620 时最大跳变 139px). 所以这条断言该钉的正是
+     "固定列宽 + 居中"这两件事, 而不是旧串.
+     ⚠ 用正则而不是 indexOf: 规则现在是两行(justify-content 折到下一行), indexOf
+       要求逐字含换行与缩进, 改一次缩进就红, 而那与"网格是不是 3 列"无关.
+     ⚠ 必须带 #spPick 前缀: 全库有三条 .sp-fgrid 规则(2634 基础 / 4347 两列 / 4355 本条),
+       不带前缀会命中错的那条, 断言就变成"有网格"这种恒真判据. */
+  ok(/#spPick \.sp-fgrid\{grid-template-columns:repeat\(auto-fill,92px\);gap:8px;\s*\n?\s*justify-content:center\}/
+    .test(CSS_SRC),
+    '选择器: 手机网格 92px 固定列宽 + 余量居中(T 模型, 不再是 1fr)');
   /* 引导提示条(#spAddCoach)的字面钉子(2026-11-03): 教"点按进入/长按选中"的触屏 coach
-     mark, 方案 A(docs/Coach-Mark-引导提示条-制作方法.md). 四组各防一种退化:
+     mark, 方案 A(原 Coach-Mark-引导提示条-制作方法.md, 所在 docs/ 目录已于 2026-11 归档丢失). 四组各防一种退化:
      骨架删了 -> 手势回到无人教; CSS 删了 -> 布局破; 计数基建删了 -> 误触一次永久沉默;
      spPermAsk lv 丢了 -> 不可逆动作没确认. hintCounted 重置必须两处都在(spLpFire 与
      spLpEnter), 少一处那个入口的多选会话不重新起算. */
