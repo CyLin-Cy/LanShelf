@@ -7257,13 +7257,11 @@ async function trimPlayCache(root, needBytes) {
  *    另一个盘"(内容一个字都没变)都会被当成另一个文件 -- 实测把整个电影文件夹搬到另一个盘,
  *    5.64GB 的原片又白转了一遍(3.2GB 白写).作者本来的注释写的就是"带大小 + 修改时间",路径是多余的.
  *    身份**不能**用 ino:跨盘搬家 = 复制 + 删,ino 必换;大小 + mtime(复制/移动都会原样保留)才扛得住.
- *  legacy:v2 的键(带 abs)也一起算出来找一遍(见 playCacheHit)-- 没搬过家的老产物不必重转.
  *  v2(历史):门禁加上了音轨编码 + 三档降级,转出来的东西和 v1 不一样了.
  *  不换这个键会**复用 v1 转好的坏文件**(比如 TrueHD 原样搬进 MP4 的那种"有画无声"),改了代码也没效果.
  *  v4(2026-10):键里加了**音轨维度**(a0/a1/...).不换版本的下场最隐蔽:老键是"第一条音轨"
  *    转出来的, 用户在音轨菜单里选第 2 条, 服务端直接命中老产物 -> 听半天发现没变.
- *  候选键(见下面的 candidates): ai=0 时把 v3/v2 老键也算上(用户库里已经转好的不必重转);
- *    ai>0 时**只认新键** -- 老键里的音频一律是第 0 条. */
+ *  v5(2026-10-17):键里加了内容指纹. 旧键只有 size + mtime, 不同内容撞同一毫秒会"点 B 播 A". */
 /** 转封装的产物键里的"内容指纹":文件首尾各 64KB 的 sha1(截 16 位十六进制).
  *  为什么要它:键以前只有 `size + round(mtime)`,而**路径/内容都不参与** --
  *  两个内容不同但尺寸相同,mtime 又落进同一毫秒的文件(FAT/exFAT 的时间戳粒度是 2 秒,
@@ -7308,32 +7306,12 @@ function playTarget(abs, st, audioIdx = 0, force = false) {
   const key = crypto.createHash('sha1')
     .update(`play|${size}|${mtimeMs}|a${ai}|v5|${fp}${force ? '|f1' : ''}`)
     .digest('hex');
-  // 老键(v4 = 无指纹但带音轨维度;v3/v2 = 更老)只当**候选**用:库里已经转好的不必重转.
-  const v4Key = crypto.createHash('sha1')
-    .update(`play|${size}|${mtimeMs}|a${ai}|v4`)
-    .digest('hex');
-  const v3Key = crypto.createHash('sha1')
-    .update(`play|${size}|${mtimeMs}|v3`)
-    .digest('hex');
-  const legacyKey = crypto.createHash('sha1')
-    .update(`play|${abs}|${size}|${mtimeMs}|v2`)
-    .digest('hex');
   const shard = path.join(cacheDir(), PLAY_CACHE_SUB, key.slice(0, 2));
-  const v4Shard = path.join(cacheDir(), PLAY_CACHE_SUB, v4Key.slice(0, 2));
-  const v3Shard = path.join(cacheDir(), PLAY_CACHE_SUB, v3Key.slice(0, 2));
-  const legacyShard = path.join(cacheDir(), PLAY_CACHE_SUB, legacyKey.slice(0, 2));
   return {
     key, shard, out: path.join(shard, `${key}.mp4`), audioIdx: ai, force: !!force,
-    // 按顺序试的候选路径:
-    //   force   -> [自己]            见上面那段:普通键的产物可能正是"解不了的那一路"
-    //   ai=0    -> [v5, v4a0, v3, v2] 老键都不含音轨, 里面的音频就是第 0 条, 可以直接用
-    //   ai>0    -> [v5, v4aN]         v3/v2 **绝不**能命中(v3 之前 -map 恒为第 0 条)
-    candidates: force
-      ? [path.join(shard, `${key}.mp4`)]
-      : (ai === 0
-        ? [path.join(shard, `${key}.mp4`), path.join(v4Shard, `${v4Key}.mp4`),
-          path.join(v3Shard, `${v3Key}.mp4`), path.join(legacyShard, `${legacyKey}.mp4`)]
-        : [path.join(shard, `${key}.mp4`), path.join(v4Shard, `${v4Key}.mp4`)]),
+    /* 只有自己这个键 (v5). v4/v3/v2 的候选键随死代码清理移除 (2026-12-14):
+       项目未上线, 库里没有那三代键算出来的产物. 实测现存那个 play 缓存是按 v5 算的. */
+    candidates: [path.join(shard, `${key}.mp4`)],
   };
 }
 
@@ -7348,9 +7326,8 @@ function touchPlayCache(p) {
   try { const now = new Date(); fsp.utimes(p, now, now).catch(() => {}); } catch (_) { /* ignore */ }
 }
 
-/** 缓存里已经有转好的 MP4 了吗:按 t.candidates 的顺序找(先新键, ai=0 时再退到老键).
- *  返回**命中的那个文件路径**(都没有就是 null)-- 老键那份可能还躺在老位置,
- *  直接用它播放,不重转.
+/** 缓存里已经有转好的 MP4 了吗:按 t.candidates 找.
+ *  返回命中的那个文件路径 (都没有就是 null).
  *  ⚠ 这里**不**刷 mtime(那是调用方按场景决定的,见 touchPlayCache):本函数也被
  *    只读的详情接口用,见上面那段. */
 function playCacheHit(t) {
