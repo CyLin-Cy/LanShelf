@@ -4,7 +4,7 @@
    样本要求: 目录下放真实的 .mkv / .webm (脚本不内置任何片源路径).
    输出: 每个文件一行 JSON: 轨道字段, 时长, 实际读取字节数, 耗时 (毫秒).
    为什么放在 tools/dev: 这里是一次性测量工具, 不属于回归套件; 产品代码改完用它取成本数字.
-   注意: 它从 server.js 抠出 ebmlId..tsToMp4 的源码在沙箱里跑, 统计 readChunkSync 的字节数.
+   注意: 它从 server.js 抠出 ebmlId..probeFile 的源码在沙箱里跑, 统计 readChunkSync 的字节数.
    mkvCache 每条文件先清空, 模拟冷读. */
 import fs from 'node:fs';
 import path from 'node:path';
