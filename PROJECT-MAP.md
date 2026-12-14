@@ -8,9 +8,9 @@
 
 ## server.js
 
-`server.js` 共 12706 行, 402 个顶层函数, 34 个分区.
+`server.js` 共 13145 行, 409 个顶层函数, 34 个分区.
 
-归属来自 `tools/dev/sections.mjs` 的函数名精确匹配 (402/402 已归类).
+归属来自 `tools/dev/sections.mjs` 的函数名精确匹配 (399/409 已归类).
 
 > 注意: 函数在文件里的**物理顺序与分区不一致** (例如 `writeFileAtomic` 属 utilities,
 > 但物理位置排在 ffmpeg 家族之后). 所以下表是"逻辑归属", 不是"物理边界".
@@ -24,7 +24,7 @@
 | utilities: Range / HTTP 响应 | 11 | `etagOf` `parseRanges` `serveRaw` `markPhase` `sendJson` `sendError` `clientIp` `isLocalRequest` `requireLocalPage` `isLocalPageRequest` `readJsonBody` |
 | utilities: 主题 | 8 | `themeResolve` `normalizeThemeCfg` `writeThemeCfgFile` `readThemeCfgFile` `getThemeCfg` `setThemeCfg` `themePrefFor` `themeInfoFor` |
 | utilities: 错误页与登录页 | 7 | `errPageHead` `wantsHtml` `loginPageHtml` `sendAuthRequired` `sendConfigBroken` `sendNoAccount` `sendTooManyAuth` |
-| 文件夹(根目录)配置 | 27 | `normalizeUsers` `normalizeOverrides` `validOverrideKey` `writeRootsFile` `readRootsFile` `normalizeRoots` `getBrowseOpts` `setBrowseOpts` `normalizeHidden` `relInRoot` `isHiddenUnder` `readDriveVolumes` `driveVolumes` `driveDisplayName` `listDrives` `migrateDriveRootNames` `getRoots` `getOverrides` `setRootsSorted` `underRoot` `rootFor` `realRoot` `resolvePathUnfiltered` `resolvePath` `toRel` `rootCmpKey` `rootsCoveredByIndex` |
+| 文件夹(根目录)配置 | 26 | `normalizeUsers` `normalizeOverrides` `validOverrideKey` `writeRootsFile` `readRootsFile` `normalizeRoots` `getBrowseOpts` `setBrowseOpts` `normalizeHidden` `relInRoot` `isHiddenUnder` `readDriveVolumes` `driveVolumes` `driveDisplayName` `listDrives` `getRoots` `getOverrides` `setRootsSorted` `underRoot` `rootFor` `realRoot` `resolvePathUnfiltered` `resolvePath` `toRel` `rootCmpKey` `rootsCoveredByIndex` |
 | 共享文件夹的用户权限 | 5 | `rootsFor` `overrideFor` `canAccessOne` `canAccess` `logDenied` |
 | 登录与用户 | 15 | `normRole` `hashPassword` `scramFromK` `makeUserRecord` `writeUsersFile` `readUsersFile` `getUsers` `reloadUsers` `publicUsers` `findUser` `ensureLocalToken` `writeTokenFile` `pbkdf2Async` `verifyUser` `checkAuth` |
 | 限速 | 3 | `authBackoffMs` `noteAuthFail` `clearAuthFail` |
@@ -37,7 +37,7 @@
 | 搜索索引 (含 Everything 加速) | 45 | `normalizeSearchCfg` `writeSearchCfgFile` `readSearchCfgFile` `getSearchCfg` `setSearchCfg` `applySearchCfgChange` `searchCfgEffective` `searchEngineMode` `searchReady` `resyncSearchEngine` `idxKey` `readIdxSidecar` `writeIdxSidecar` `readIdxMeta` `applyIdxMeta` `loadSearchIdx` `dropSearchIdxFiles` `saveSearchIdx` `ensureSearchIdxLoaded` `idxNoteDir` `startSearchScan` `abortSearchScan` `scheduleSearchRebuild` `armSearchRebuildTimer` `evCheckDll` `evNoteOk` `evNoteFail` `evFallbackNote` `evScheduleRestart` `evInterrupt` `startEverything` `evAsk` `evProbe` `evApplyProbe` `evVersionText` `evStatus` `evStateSignature` `evBroadcastIfChanged` `searchViaEverything` `searchIdxFresh` `searchIndexed` `searchEntryFromIndex` `indexStat` `reindexSearch` `deleteSearchIdx` |
 | 缩略图缓存位置与自动清理 | 25 | `ensureCacheRoot` `cacheFreeBytes` `collectPrevFiles` `prevCopyBytes` `runPrevMove` `startPrevMove` `normalizeThumbCfg` `writeThumbCfgFile` `readThumbCfgFile` `getThumbCfg` `setThumbCfg` `dirHasCache` `prevSafe` `invalidatePrevStat` `prevStatCached` `cacheDir` `cacheStat` `invalidateCacheStat` `cacheStatCached` `dropEmptyShards` `clearCache` `expiredCache` `cleanOldThumbs` `sweepCacheTmps` `sweepSubOrphans` |
 | 缩略图: 封面 | 11 | `normalizeCovers` `writeCoversFile` `readCoversFile` `getCovers` `coverPrefixHit` `findCover` `putCoverCache` `coverCached` `withCoverDims` `coverFromCache` `coverCacheStat` |
-| 缩略图: 缓存路径与并发闸 | 21 | `isCacheMediaDir` `cacheMedia` `shardOf` `shard2Of` `cacheFilePath` `normalizePathKey` `findCachedThumb` `promoteThumbCache` `legacyCachePaths` `walkCacheFiles` `eachCacheFile` `withGenSlot` `pump` `withPlaySlot` `pumpPlay` `writeCacheMeta` `readCacheEngine` `cacheTmpName` `collectCacheKeys` `purgeCacheBucket` `purgeVideoThumbs` |
+| 缩略图: 缓存路径与并发闸 | 19 | `isCacheMediaDir` `cacheMedia` `shardOf` `shard2Of` `cacheFilePath` `normalizePathKey` `findCachedThumb` `walkCacheFiles` `eachCacheFile` `withGenSlot` `pump` `withPlaySlot` `pumpPlay` `writeCacheMeta` `readCacheEngine` `cacheTmpName` `collectCacheKeys` `purgeCacheBucket` `purgeVideoThumbs` |
 | 缩略图: 生成 | 20 | `runChild` `runPsThumb` `thumbFormatName` `clientWantsWebp` `defaultThumbFormat` `effectiveThumbFormat` `runSharpThumb` `withSharpTimeout` `runImageThumb` `sharpCapableExt` `legacyThumbUsable` `resetLegacyUsable` `clearThumbFailures` `imageThumbsInfo` `thumbSourceMaxMB` `thumbBrowseInfo` `runFfmpegOnce` `thumbWritten` `runFfmpegThumb` `ensureThumb` |
 | 缩略图: 图片引擎 (sharp / 兜底) | 9 | `sharpCandidates` `loadSharpFrom` `isSharpLike` `canLoadSharpFrom` `sharpActivePath` `detectSharp` `resetSharp` `imageEngine` `imageEngineFor` |
 | 列表 | 6 | `makeEntry` `syncBroadcastForFile` `entryKindOf` `listSingle` `listRecursive` `listRoots` |
@@ -52,6 +52,7 @@
 | raw files: 静态文件 | 4 | `readStaticCached` `serveIndex` `serveSettings` `serveStatic` |
 | 路由 | 2 | `handleContentLogin` `handle` |
 | 初始化 | 2 | `consoleSupportsUtf8` `main` |
+| (未归类) | 10 | `anyAutoOn` `effectiveCapMode` `effectiveCapLimit` `autoCutoffMs` `planTrim` `applyTrim` `admitPlay` `mp4AudioChannels` `mp4AacChannels` `parseAscChannels` |
 
 ### 代码里的锚点路标
 
@@ -95,7 +96,7 @@
 
 ## public/index.html
 
-`public/index.html` 共 25879 行, 716 个函数, 169 个分区 (含文件头).
+`public/index.html` 共 22305 行, 726 个函数, 104 个分区 (含文件头).
 
 这里的归属按锚点区间算 -- index.html 的锚点是逐段写的, 物理顺序与逻辑分区基本一致.
 
@@ -122,7 +123,7 @@
 | 灯箱"下载"按钮 | 2 | `getDlAnchor` `handleDownload` |
 | 灯箱预加载(Phase 1:图片) | 19 | `vprePlan` `vpreSaveData` `vpreKeepable` `vpreAllowed` `vpreWarm` `vprePump` `vpreKick` `vpreTake` `vphPick` `vphMode` `cardThumbSrc` `vpreReset` `setViewerControls` `setConvertBar` `convertBarOff` `adoptStatusCard` `paintStatusCard` `refreshConvertPos` `placeViewerToast` |
 | 转封装后台任务 | 15 | `expectJobSoon` `truncMid` `bgToast` `openRel` `bgNow` `jobKindWord` `convertWord` `renderBgChip` `scheduleBgPoll` `pollBgJobs` `refreshJobsNow` `syncJobs` `patchJobBadges` `jobFor` `checkPlayDone` |
-| "进入电影"的选择框 | 10 | `showChooseDialog` `hideChooseDialog` `showViewerCard` `showViewerCancelled` `hideViewerCancelled` `measureViewerTexts` `showViewerHint` `hideViewerHint` `showViewerPctParts` `hideViewerPct` |
+| "进入电影"的选择框 | 11 | `showChooseDialog` `hideChooseDialog` `showViewerCard` `showViewerCancelled` `hideViewerCancelled` `showViewerRefused` `measureViewerTexts` `showViewerHint` `hideViewerHint` `showViewerPctParts` `hideViewerPct` |
 | 浮层里的 .ts MSE 播放器(同一时刻最多一个) | 30 | `stopTsPlayer` `tsSleep` `tsAheadSec` `startTsPlayer` `tsProbe` `tsAnchor` `tsFetchLoop` `tsAppendLoop` `tsTrim` `tsSeekGuard` `tsPlayerFail` `fileExt` `remuxReason` `openLinkUrl` `openGoHref` `loadOpenInfo` `loadOpenInfoFailed` `applyOpenInfo` `revealOpenBtn` `jumpOpen` `hideOpenLink` `prettyName` `shortName` `fillOpenLink` `showOpenLink` `copyPlainText` `linkPanelShouldExit` `vOpenToast` `openViewer` `showCurrent` |
 | 字幕(3.3) | 1 | `subCacheSet` |
 | 三行标题的读数文案 | 4 | `subNudgeText` `subFontText` `subFontChanged` `subPref` |
@@ -163,12 +164,13 @@
 | 引导提示条(#spAddCoach, 2026-11-03): 教"点按进入 / 长按选中" | 23 | `spCoachState` `spCoachSave` `spAddCoachSync` `spCoachUse` `spCoachOff` `spAddPref` `spAddGo` `spAddJump` `spAddOpen` `spAddFocusFirst` `spAddClose` `spAddLoad` `spAddUp` `spAddRestore` `spPickRestore` `spAddCardBits` `spAddGridHtml` `spAddListHtml` `spAddRender` `spAddPaintHint` `spAddPick` `spAddMenuClose` `spAddMenu` |
 | 方案 C 硬规矩 #3(2026-11-03 真机钓出): 长按/连选抬手后浏览器补发的合成 | 4 | `spAddSubmit` `spCopyPath` `spSaveFolders` `spSaveOverrides` |
 | 分区: 用户与账号 */ | 7 | `spFlipCard` `spRenderUsers` `spSaveUser` `spUserFormCheck` `spUserFields` `spUserWire` `spAddUser` |
-| 分区: 封面图 / 缓存 | 16 | `spLoadThumb` `spAutoFlush` `spSegPress` `spAcc` `spCovNameBad` `spCovStartRename` `spCovOrderTo` `spCovDragDown` `spCovRowKey` `spRenderThumb` `spCacheAutoOutHtml` `spRenderCacheAutoOut` `spRenderCache` `spCacheAgo` `spCacheSource` `spSharpSource` |
+| 分区: 封面图 / 缓存 | 20 | `spLoadThumb` `spAutoFlush` `spSegPress` `spCapFlush` `spAcc` `spCovNameBad` `spCovStartRename` `spCovOrderTo` `spCovDragDown` `spCovRowKey` `spRenderThumb` `spAutoOn` `spCacheAutoOutHtml` `spRenderCacheAutoOut` `spCapPanel` `spCapLimitFormula` `spRenderCache` `spCacheAgo` `spCacheSource` `spSharpSource` |
 | 分区: 视频播放 | 5 | `spRenderPlay` `spJobPanelBody` `spFfmpegSource` `spJobLine` `spLoadJobs` |
 | 分区: 搜索与索引 */ | 3 | `spLoadSearch` `spEvState` `spEvPanelBody` |
 | 搜索数值框: 失焦即存 (2026-11-13) */ | 7 | `srLimIsDefault` `spSrCfgFromDom` `spSrCfgToUi` `spSrUiToCfg` `spSrLimFlush` `spSrRefreshDefaultLock` `spRenderSearch` |
-| 分区: 运行日志 */ | 11 | `spFsBar` `spMoreIcon` `spFollowBtn` `spFollowSet` `spMoreMenuToggle` `spBindMenuKey` `spRenderLog` `spStreamPull` `spLogPull` `spLogStart` `spLogStop` |
-| 管理审计 | 4 | `spRenderAudit` `spAuditPull` `spAuditStart` `spAuditStop` |
+| 分区: 运行日志 */ | 6 | `spFsBar` `spMoreIcon` `spFollowBtn` `spFollowSet` `spMoreMenuToggle` `spBindMenuKey` |
+| 自绘滚动条 | 9 | `spBarAttach` `spBarSync` `spBarDetach` `spPreWrap` `spRenderLog` `spStreamPull` `spLogPull` `spLogStart` `spLogStop` |
+| 管理审计 | 5 | `spAuditSnap` `spRenderAudit` `spAuditPull` `spAuditStart` `spAuditStop` |
 | 窄档分区折叠 | 10 | `spNavSet` `spSyncSecTitles` `spNavLabel` `spSecReadonly` `spNavRoTag` `spApplySec` `spShowSec` `spLoadSec` `spLoadConfig` `spEnter` |
 | 全部权限项数据(照样板 GROUPS/PRIV 逐字搬) | 37 | `spPerm` `spOwnPerms` `spPermsOf` `spAdmTargetName` `spCurPerms` `spAdmInherited` `spAdminAccounts` `spPermTally` `spPermTier` `spPermFoldAuto` `spPermFoldOpen` `spPermFoldSet` `spPermRosterHtml` `spPermRowsHtml` `spPermAsk` `spLoadAdmin` `spUaLabel` `spHm` `spAdminSessRows` `spAdmSeg` `spPermRow` `spPresetOf` `spPrivOnText` `spClosingNames` `spClosingSentence` `spTierPt` `spWhen` `spLastEdit` `panelPerms` `spUnitShow` `spUnitMinutes` `panelChan` `panelSess` `spRenderAdmin` `spSaveAdmin` `spAuditFullscreen` `spOnAdmin` |
 | 事件绑定(一次性) */ | 2 | `spSegOf` `spCloseTopLayer` |

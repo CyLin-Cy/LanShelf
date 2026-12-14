@@ -20,7 +20,7 @@ const SECTIONS = [
   { name: 'utilities: 主题', match: /^(themeResolve|normalizeThemeCfg|writeThemeCfgFile|readThemeCfgFile|getThemeCfg|setThemeCfg|themePrefFor|themeInfoFor)$/ },
   { name: 'utilities: 错误页与登录页', match: /^(errPageHead|wantsHtml|loginPageHtml|sendAuthRequired|sendConfigBroken|sendNoAccount|sendTooManyAuth)$/ },
 
-  { name: '文件夹(根目录)配置', match: /^(normalizeUsers|normalizeOverrides|validOverrideKey|writeRootsFile|readRootsFile|normalizeRoots|getBrowseOpts|setBrowseOpts|normalizeHidden|relInRoot|isHiddenUnder|readDriveVolumes|driveVolumes|driveDisplayName|listDrives|migrateDriveRootNames|getRoots|getOverrides|setRootsSorted|underRoot|rootFor|realRoot|resolvePathUnfiltered|resolvePath|toRel|rootCmpKey|rootsCoveredByIndex)$/ },
+  { name: '文件夹(根目录)配置', match: /^(normalizeUsers|normalizeOverrides|validOverrideKey|writeRootsFile|readRootsFile|normalizeRoots|getBrowseOpts|setBrowseOpts|normalizeHidden|relInRoot|isHiddenUnder|readDriveVolumes|driveVolumes|driveDisplayName|listDrives|getRoots|getOverrides|setRootsSorted|underRoot|rootFor|realRoot|resolvePathUnfiltered|resolvePath|toRel|rootCmpKey|rootsCoveredByIndex)$/ },
   { name: '共享文件夹的用户权限', match: /^(rootsFor|overrideFor|canAccessOne|canAccess|logDenied)$/ },
 
   { name: '登录与用户', match: /^(normRole|hashPassword|scramFromK|makeUserRecord|writeUsersFile|readUsersFile|getUsers|reloadUsers|publicUsers|findUser|ensureLocalToken|writeTokenFile|pbkdf2Async|verifyUser|checkAuth)$/ },
@@ -38,7 +38,7 @@ const SECTIONS = [
   { name: '缩略图缓存位置与自动清理', match: /^(normalizeThumbCfg|writeThumbCfgFile|readThumbCfgFile|getThumbCfg|setThumbCfg|dirHasCache|prevSafe|invalidatePrevStat|prevStatCached|cacheDir|ensureCacheRoot|cacheFreeBytes|collectPrevFiles|prevCopyBytes|runPrevMove|startPrevMove|cacheStat|invalidateCacheStat|cacheStatCached|dropEmptyShards|clearCache|expiredCache|cleanOldThumbs|sweepCacheTmps|sweepSubOrphans)$/ },
 
   { name: '缩略图: 封面', match: /^(normalizeCovers|writeCoversFile|readCoversFile|getCovers|coverPrefixHit|findCover|putCoverCache|coverCached|withCoverDims|coverFromCache|coverCacheStat)$/ },
-  { name: '缩略图: 缓存路径与并发闸', match: /^(isCacheMediaDir|cacheMedia|shardOf|shard2Of|cacheFilePath|normalizePathKey|findCachedThumb|promoteThumbCache|legacyCachePaths|walkCacheFiles|eachCacheFile|withGenSlot|pump|withPlaySlot|pumpPlay|collectCacheKeys|purgeCacheBucket|purgeVideoThumbs|cacheTmpName|writeCacheMeta|readCacheEngine)$/ },
+  { name: '缩略图: 缓存路径与并发闸', match: /^(isCacheMediaDir|cacheMedia|shardOf|shard2Of|cacheFilePath|normalizePathKey|findCachedThumb|walkCacheFiles|eachCacheFile|withGenSlot|pump|withPlaySlot|pumpPlay|collectCacheKeys|purgeCacheBucket|purgeVideoThumbs|cacheTmpName|writeCacheMeta|readCacheEngine)$/ },
   { name: '缩略图: 生成', match: /^(thumbSourceMaxMB|thumbBrowseInfo|runChild|runPsThumb|runFfmpegOnce|thumbWritten|runFfmpegThumb|ensureThumb|thumbFormatName|clientWantsWebp|defaultThumbFormat|effectiveThumbFormat|runSharpThumb|withSharpTimeout|runImageThumb|sharpCapableExt|legacyThumbUsable|resetLegacyUsable|clearThumbFailures|imageThumbsInfo)$/ },
   { name: '缩略图: 图片引擎 (sharp / 兜底)', match: /^(sharpCandidates|loadSharpFrom|isSharpLike|canLoadSharpFrom|sharpActivePath|detectSharp|resetSharp|imageEngine|imageEngineFor)$/ },
 
