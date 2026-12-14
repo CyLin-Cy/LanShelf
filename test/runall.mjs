@@ -194,6 +194,8 @@ const SUITES = [
   { id: 'exccheck', file: 'exccheck.mjs', base: false, note: '异常计数与主动退出: 阈值/退出码/衰减/窗口/日志' },
   /* 托盘探活 (2026-12-15 纳入, 第 3 步). 钉住: 默认 30s/3s/3 与环境变量覆盖 / 状态机 (ok 清零, 端口通+本托盘+HTTP 失败才计数, 3 次失败走重启, 端口不通与非本托盘不计数, 重启失败保留计数) / 真托盘里把 event loop 挂死 -> 端口仍通但 HTTP 不通 -> 连续 3 次失败 -> 真重启出新 PID 且 /api/stats 200. 复制 tray.ps1+server.js 到临时目录, 不碰 8787. 实测 36/0 (约 30s, 含真机重启). */
   { id: 'trayhealthcheck', file: 'trayhealthcheck.mjs', base: false, groupOnly: true, note: '托盘健康探活: 默认值/状态机/挂死->3次失败->真重启' },
+  /* 优雅关闭 (2026-12-15 纳入, 第 4 步). 钉住: /api/shutdown 授权黑盒 (无令牌/错令牌/本机同源页面/短令牌全 403 同字节, cookie 不行, GET 405) / 正确令牌 200 后 <2.5s 进程退出码 0, 端口释放, out.log 有开始与 drained 结束行, diag.log 有 shutdown begin / draining: 同一条活跃连接上管线化的第二个请求 503 Connection: close code=draining (新 TCP 连接被拒) / 半截请求头连接由硬上限 closeAllConnections 断开, out.log 记 timeout / 异常过多走 beginShutdown 仍退出码 3 且 drained / SSE 连接被服务端断开. 自起 4 个临时实例, 不碰 8787. 实测 46/0 (约 6s). */
+  { id: 'shutdowncheck', file: 'shutdowncheck.mjs', base: false, note: '优雅关闭: 授权/drain 503/硬上限/退出码/SSE 断开' },
   /* 卡片尺寸模型 T (2026-12-11 纳入). 背景: 用户报"拉窗口时卡片一直跳", 根因是
      .grid 用 minmax(--card-min,1fr), 列数阶跃时 1fr 把余量摊给列 -> 卡片暴涨.
      改成"列宽 = clamp 曲线本身 + 余量居中留白"后, 卡宽与列数解耦.

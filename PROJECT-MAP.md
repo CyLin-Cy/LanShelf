@@ -8,9 +8,9 @@
 
 ## server.js
 
-`server.js` 共 13436 行, 421 个顶层函数, 34 个分区.
+`server.js` 共 13528 行, 422 个顶层函数, 34 个分区.
 
-归属来自 `tools/dev/sections.mjs` 的函数名精确匹配 (411/421 已归类).
+归属来自 `tools/dev/sections.mjs` 的函数名精确匹配 (412/422 已归类).
 
 > 注意: 函数在文件里的**物理顺序与分区不一致** (例如 `writeFileAtomic` 属 utilities,
 > 但物理位置排在 ffmpeg 家族之后). 所以下表是"逻辑归属", 不是"物理边界".
@@ -50,7 +50,7 @@
 | raw files: 时长探测 | 5 | `riffDuration` `asfDuration` `flvDuration` `probeHeaderOnly` `probeFile` |
 | raw files: 直链签名 | 4 | `fileTokenSecret` `fileTokenTag` `fileToken` `fileTokenOk` |
 | raw files: 静态文件 | 7 | `acceptGzip` `staticGz` `derivedGzOf` `readStaticCached` `serveIndex` `serveSettings` `serveStatic` |
-| 路由 | 2 | `handleContentLogin` `handle` |
+| 路由 | 3 | `handleContentLogin` `handle` `beginShutdown` |
 | 初始化 | 2 | `consoleSupportsUtf8` `main` |
 | (未归类) | 10 | `anyAutoOn` `effectiveCapMode` `effectiveCapLimit` `autoCutoffMs` `planTrim` `applyTrim` `admitPlay` `mp4AudioChannels` `mp4AacChannels` `parseAscChannels` |
 
@@ -193,16 +193,16 @@
 
 从 handle() 里的 p 相等判断分支提取.
 
-共 43 条:
+共 44 条:
 
 `/api/admin/challenge` `/api/admin/login` `/api/admin/logout` `/api/admin/sessions`
 `/api/admin/session` `/api/admin/audit` `/api/admin/config` `/api/sync/events`
-`/api/login` `/api/logout` `/file` `/api/users`
-`/api/covers` `/api/thumbcache` `/api/playcfg` `/api/searchcfg`
-`/api/browseopts` `/api/roots` `/api/play/cancel` `/api/play/ack`
-`/api/play/background` `/` `/settings` `/api/stats`
-`/api/config` `/api/browse` `/api/log` `/api/search`
-`/api/list` `/api/cover` `/api/thumb` `/api/dims`
-`/api/probe` `/api/fileinfo` `/api/play/jobs` `/api/play/done`
-`/api/play/status` `/api/play/plan` `/api/subtitle` `/api/subtitle/ext`
-`/api/subtitle/ext/file` `/api/subtitle/file` `/api/play`
+`/api/login` `/api/logout` `/api/shutdown` `/file`
+`/api/users` `/api/covers` `/api/thumbcache` `/api/playcfg`
+`/api/searchcfg` `/api/browseopts` `/api/roots` `/api/play/cancel`
+`/api/play/ack` `/api/play/background` `/` `/settings`
+`/api/stats` `/api/config` `/api/browse` `/api/log`
+`/api/search` `/api/list` `/api/cover` `/api/thumb`
+`/api/dims` `/api/probe` `/api/fileinfo` `/api/play/jobs`
+`/api/play/done` `/api/play/status` `/api/play/plan` `/api/subtitle`
+`/api/subtitle/ext` `/api/subtitle/ext/file` `/api/subtitle/file` `/api/play`

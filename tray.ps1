@@ -454,16 +454,42 @@ function Start-Server {
 
 function Stop-Server {
   if ($script:Owned -and $script:Proc -and -not $script:Proc.HasExited) {
+    $pidToKill = $script:Proc.Id
+    $closed = $false
+    # 2026-12-15 第 4 步: 先试协作关闭 -- POST /api/shutdown, 只认托盘令牌 x-local-token.
+    # 服务正常应答后最多等 3 秒让它自己 (drain 后) 退出; 不应答/超时/拒绝走 taskkill 兜底.
+    # 用同步 Invoke-RestMethod: Stop-Server 会在消息循环退出后的 finally 里被调,
+    # 那时不能依赖 WinForms 定时器回调 (Invoke-LocalApiAsync 是给 UI 线程用的).
     try {
-      # /T 连整棵进程树一起收:node 可能正拉着 ffmpeg / PowerShell 生成缩略图,
-      # 只杀 node 会留下它们占着缓存文件
-      $pidToKill = $script:Proc.Id
-      & taskkill.exe /PID $pidToKill /T /F 2>&1 | Out-Null
-      if (-not $script:Proc.WaitForExit(3000)) { $script:Proc.Kill(); $script:Proc.WaitForExit(2000) | Out-Null }
-      Write-TrayLog "已结束 node (PID $pidToKill)"
-    } catch {
-      try { $script:Proc.Kill(); $script:Proc.WaitForExit(2000) | Out-Null; Write-TrayLog "已强制结束 node (PID $($script:Proc.Id))" }
-      catch { Write-TrayLog "结束 node 失败: $(Get-ErrText $_)" }
+      $tok = Get-LocalToken
+      if ($tok) {
+        $t0 = Get-Date
+        try {
+          $null = Invoke-RestMethod -Uri "http://127.0.0.1:$($script:Port)/api/shutdown" -Method Post -Headers @{ 'X-Local-Token' = $tok } -TimeoutSec 2 -ErrorAction Stop
+        } catch {
+          Write-TrayLog "优雅关闭请求未成功: $(Get-ErrText $_)"
+        }
+        while (((Get-Date) - $t0).TotalMilliseconds -lt 3000) {
+          if ($script:Proc.HasExited) { $closed = $true; break }
+          Start-Sleep -Milliseconds 100
+        }
+        if ($script:Proc.HasExited) { $closed = $true }
+      }
+    } catch { }
+    if ($closed) {
+      Write-TrayLog "已优雅关闭 node (PID $pidToKill)"
+    } else {
+      try {
+        Write-TrayLog "优雅关闭未在 3 秒内完成, 改为强制结束 node (PID $pidToKill)"
+        # /T 连整棵进程树一起收:node 可能正拉着 ffmpeg / PowerShell 生成缩略图,
+        # 只杀 node 会留下它们占着缓存文件
+        & taskkill.exe /PID $pidToKill /T /F 2>&1 | Out-Null
+        if (-not $script:Proc.WaitForExit(3000)) { $script:Proc.Kill(); $script:Proc.WaitForExit(2000) | Out-Null }
+        Write-TrayLog "已结束 node (PID $pidToKill)"
+      } catch {
+        try { $script:Proc.Kill(); $script:Proc.WaitForExit(2000) | Out-Null; Write-TrayLog "已强制结束 node (PID $($script:Proc.Id))" }
+        catch { Write-TrayLog "结束 node 失败: $(Get-ErrText $_)" }
+      }
     }
   }
   $script:Proc = $null

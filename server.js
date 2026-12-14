@@ -10406,6 +10406,13 @@ async function handleContentLogin(req, res) {
 }
 
 async function handle(req, res) {
+  /* 优雅关闭期间 (draining): 新请求立刻 503 + Connection: close.
+     放在 handle() 最前面, 排在 decodeURIComponent 与 checkAuth 之前 -- 否则新请求会先走
+     登录校验/读盘, 拖慢关闭. 正在关闭的这一个进程已经不再处理任何业务, 不设例外. */
+  if (draining) {
+    res.setHeader('Connection', 'close');
+    return sendJson(res, 503, { error: '服务正在关闭', code: 'draining' });
+  }
   const u = new URL(req.url, `http://${req.headers.host || 'localhost'}`);
   // 路径里的非法百分号转义(/%zz)会让 decodeURIComponent 抛错,
   // 那是客户端的错,不该变成 500
@@ -10466,6 +10473,25 @@ async function handle(req, res) {
     res.setHeader('Set-Cookie', CONTENT_COOKIE + '=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0');
     sendJson(res, 200, { ok: true });
     return;
+  }
+
+  /* 优雅关闭 (2026-12-15 第 4 步). 只认托盘令牌 x-local-token; 不认 cookie, 不认管理会话,
+     也不认本机同源页面 (本机浏览器开着页面不该能一键关服务). 三种失败方式同一个回包,
+     防枚举. 只接受 POST (GET 会被浏览器预取 / 图片标签误触发).
+     排在内容登录校验之前: 令牌本身就是完整凭据, 不依赖 fb-sid.
+     finish 之后才 beginShutdown: 200 必须真的发出去再停服务. */
+  if (p === '/api/shutdown') {
+    if (req.method !== 'POST') {
+      res.setHeader('Allow', 'POST');
+      return sendError(res, 405, '只支持 POST');
+    }
+    const given = String(req.headers['x-local-token'] || '');
+    const okToken = Boolean(localToken) && given.length > 0 && given.length === localToken.length
+      && crypto.timingSafeEqual(Buffer.from(given), Buffer.from(localToken));
+    if (!okToken) return sendJson(res, 403, { error: '需要本机托盘令牌', code: 'local-token-required' });
+    res.setHeader('Connection', 'close');
+    res.on('finish', () => setImmediate(() => beginShutdown('api/shutdown', 0)));
+    return sendJson(res, 200, { ok: true });
   }
 
   // 登录校验放在最前面:页面,接口,图片,视频一视同仁.
@@ -13115,7 +13141,7 @@ function noteServerError(kind, e, opts) {
       excExiting = true;
       try { log(`异常过多 (${EXC_LIMIT} 次 / ${Math.round(EXC_WINDOW_MS / 1000)}s): 主动退出, 退出码 ${EXC_EXIT_CODE}`); } catch { /* ignore */ }
       if (opts && opts.die === false) return;
-      process.exit(EXC_EXIT_CODE);
+      beginShutdown('too-many-errors', EXC_EXIT_CODE);
     }
   } catch { /* 异常计数失败不影响原本的"记日志, 继续跑" */ }
 }
@@ -13129,6 +13155,72 @@ function noteReqOk() {
     excDecayCredit = 0;
     if (excTimes.length) excTimes.shift();
   } catch { /* ignore */ }
+}
+
+/* ---------------- 优雅关闭 (2026-12-15 第 4 步) ----------------
+   /api/shutdown 只认 x-local-token (托盘持的 local.token), 不认 cookie 也不认管理会话.
+   判据: 令牌对不上 -> 403 同一个回包 (无令牌 / 错令牌 / 本机同源页面 / 管理 sid 全部一样,
+   不区分原因, 防枚举). 只接受 POST, 其他方法 405.
+
+   beginShutdown(reason, exitCode) 的顺序:
+     1  draining = true            新请求 (含已有 keep-alive 连接上的) 立刻 503 + Connection: close
+     2  关掉 SSE 客户端             syncCloseClient(client, 'shutdown', true)
+                                     (第 5 步在这里改为先写最后一帧 {reason:'shutdown'} 再 end)
+     3  server.close()             停止接受新连接
+     4  server.closeIdleConnections()  立刻放掉空闲 keep-alive 连接
+     5  等活跃连接自然结束, 上限 DRAIN_MAX_MS (默认 3000ms); 到点 server.closeAllConnections()
+     6  停掉正在跑的 ffmpeg (playAbort 里登记的句柄: 置 cancelled 再 abort)
+     7  (第 5 步: 删除本次进程写的 .tmp)
+     8  process.exit(exitCode)     /api/shutdown 走 0; 异常过多走 EXC_EXIT_CODE
+   第 2 步在 server.close() 之前做, 因为之后 socket 可能已关. 第 5 步是硬上限.
+   环境变量 DRAIN_MAX_MS 可覆盖 (验收用, 下限 100). */
+const DRAIN_MAX_MS = Math.max(100, Number(process.env.DRAIN_MAX_MS || 3000));
+let draining = false;
+let shutdownStarted = false;
+
+function beginShutdown(reason, exitCode) {
+  if (shutdownStarted) return;
+  shutdownStarted = true;
+  draining = true;
+  const code = Number.isFinite(Number(exitCode)) ? Number(exitCode) : 0;
+  let timer = null;
+  let exited = false;
+  const finish = (how) => {
+    if (exited) return;
+    exited = true;
+    if (timer) { clearTimeout(timer); timer = null; }
+    try { log(`优雅关闭结束 (${reason}/${how}), 退出码 ${code}`); } catch { /* ignore */ }
+    process.exit(code);
+  };
+  try { log(`开始优雅关闭 (${reason}), 退出码 ${code}, 最长等待 ${DRAIN_MAX_MS}ms`); } catch { /* ignore */ }
+  try { diag(`shutdown begin reason=${reason} exitCode=${code} drainMaxMs=${DRAIN_MAX_MS}`); } catch { /* ignore */ }
+  try {
+    // 2. SSE 客户端: 先收掉 (清心跳定时器 + 关闭连接)
+    for (const client of [...syncClients]) {
+      try { syncCloseClient(client, 'shutdown', true); } catch { /* ignore */ }
+    }
+    // 6. 正在跑的 ffmpeg
+    for (const tok of [...playAbort.values()]) {
+      try {
+        tok.cancelled = '服务正在关闭';
+        if (tok.abort) tok.abort('服务正在关闭');
+      } catch { /* ignore */ }
+    }
+    // 3. 停止接受新连接
+    server.close(() => finish('drained'));
+    // 4. 放掉空闲的 keep-alive 连接
+    if (typeof server.closeIdleConnections === 'function') server.closeIdleConnections();
+    // 5. 硬上限
+    timer = setTimeout(() => {
+      try {
+        if (typeof server.closeAllConnections === 'function') server.closeAllConnections();
+      } catch { /* ignore */ }
+      finish('timeout');
+    }, DRAIN_MAX_MS);
+  } catch (e) {
+    try { log('优雅关闭过程出错, 直接退出:', e && e.message ? e.message : e); } catch { /* ignore */ }
+    finish('error');
+  }
 }
 
 const server = http.createServer((req, res) => {

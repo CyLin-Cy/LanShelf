@@ -60,7 +60,7 @@ const SECTIONS = [
   { name: 'raw files: 直链签名', match: /^(fileTokenSecret|fileTokenTag|fileToken|fileTokenOk)$/ },
   { name: 'raw files: 静态文件', match: /^(readStaticCached|serveIndex|serveSettings|serveStatic|acceptGzip|staticGz|derivedGzOf)$/ },
 
-  { name: '路由', match: /^(handle|handleContentLogin)$/ },
+  { name: '路由', match: /^(handle|handleContentLogin|beginShutdown)$/ },
   { name: '初始化', match: /^(consoleSupportsUtf8|main)$/ },
 ];
 
