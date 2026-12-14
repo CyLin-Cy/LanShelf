@@ -121,6 +121,7 @@ grep SUMMARY /tmp/check.out
 | `playcancel.mjs` | "取消转封装"只做减法 - 不许起任务, 不许落缓存. 对 native 视频与从没打开过的非原生视频都要成立 | 无 |
 | `cachecheck.mjs` | 静态文件 `no-store` -> `no-cache` 后 304 协商是否真通; 以及 `/api/thumbcache` 的缓存数字口径 | 无 |
 | `perfcheck.mjs` | 静态文件"全量 200" vs "304 协商"两条路径的耗时对比 | 无 |
+| `mkvseek.mjs` | MKV/WebM 两段式读取的纯解析函数 (2026-12-15 加): `mkvSeekIndex` 解析 SeekHead 拿到 Tracks / Info 相对 Segment 负载起点的偏移, `mkvSeekTarget` 校验偏移处元素 ID 与声明长度. 覆盖正常 SeekHead / 没有 SeekHead / SeekHead 在 64KB 窗口外 / 未知长度 Segment / 错误 SeekID / 偏移越界 / 目标元素跨出窗口. 从 `server.js` 抠 `ebmlId..mkvReadTracks` 求值, 不启动服务 | 无 |
 | `gzipcheck.mjs` | 静态资源 gzip (2026-12-14 加): `/`, `/settings`, `/app.css` 在 `Accept-Encoding: gzip` 下确实被压; 两种表示共用 ETag + Vary; 304 在两种表示下都成立; 小于 `GZIP_MIN_BYTES` 不压; `serveRaw` 的 Range 响应不压; 改 mtime 后 ETag 变. 自起实例 + 临时数据目录 | 无 |
 | `statscheck.mjs` | /api/stats ????? (2026-12-15 ?): ???? (uptime/rss/reqTotal/requestsPerMin/caches/syncClients/playQueue/diskFree) / ??????? 401 admin-required / reqTotal ??????? requestsPerMin (?sec= ?? key) / ?????? (??) ? key ?? / listCache ? staticCache ?? Map.size / syncClients ? SSE ??? 1 ??? 0 / POST 405. ???? + ?????? | ? |
 | `exccheck.mjs` | 异常计数与主动退出 (2026-12-15 加): 少量异常只记日志不退 / 5 分钟窗口内 uncaughtException + unhandledRejection 累计到 EXC_LIMIT (默认 10) 主动退出, 退出码 EXC_EXIT_CODE (默认 3) / 每 EXC_DECAY_EVERY (默认 100) 个 2xx-3xx 请求减 1 / 超过窗口的旧异常不计数 / out.log 有原异常行与"主动退出"一行, diag.log 有 exc 计数行. 用 `node --require` 预加载注入, 产品代码不改; 自起 4 个临时实例 | 无 |

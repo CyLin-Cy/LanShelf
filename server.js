@@ -9369,6 +9369,97 @@ const MKV_VIDEO = 0xe0, MKV_PIXEL_W = 0xb0, MKV_PIXEL_H = 0xba;
 // 音轨声道数:Tracks > TrackEntry > Audio > Channels(EBML 无符号整数,一般 1 字节)
 const MKV_AUDIO = 0xe1, MKV_CHANNELS = 0x9f;
 
+/* ---- 2026-12-15 两段式读取 (方案 A): 用 SeekHead 直接定位 Tracks / Info, 不再每次读 8MB ----
+   SeekHead 是 Segment 的子元素, 里面每个 SeekEntry 给出一个子元素的 ID 与"相对 Segment 负载起点"
+   的偏移. 先读头 64KB 拿 SeekHead, 校验目标偏移处的元素 ID 真的是要找的那个, 再按元素头声明的
+   长度读完整负载. 任何一步不成立 (没有 SeekHead / 在窗口外 / ID 不对 / 越界) 都返回 null,
+   由调用方退回旧的 8MB 顺序扫描路径. */
+const MKV_SEEKHEAD = 0x114d9b74, MKV_SEEK = 0x4dbb, MKV_SEEKID = 0x53ab, MKV_SEEKPOS = 0x53ac;
+const MKV_HEAD_WINDOW = 64 * 1024;          // 第一段读多少
+const MKV_FAST_ELEMENT_MAX = 1024 * 1024;   // Tracks / Info 元素总长上限, 超过就走旧路径
+
+/** 解析 buf 里 off 处的 EBML 元素头.
+ *  返回 { id, payload, size, end, unknown, inBuf }. size 取声明值 (未知长度时取窗口剩余);
+ *  inBuf 表示该元素的完整负载是否落在 buf 内. 元素头本身读不出来 (截断 / 非法) 返回 null. */
+function mkvElement(buf, off) {
+  if (!buf || !(off >= 0) || off >= buf.length) return null;
+  const id = ebmlId(buf, off);
+  if (!id) return null;
+  const sz = ebmlSize(buf, off + id.len);
+  if (!sz) return null;
+  const payload = off + id.len + sz.len;
+  if (payload > buf.length) return null;
+  const unknown = sz.value < 0;
+  const size = unknown ? buf.length - payload : sz.value;
+  if (size < 0) return null;
+  const end = payload + size;
+  return { id: id.value, payload, size, end, unknown, inBuf: end <= buf.length };
+}
+
+/** 从文件头窗口里解析 EBML 头 -> Segment -> 第一个 SeekHead, 返回
+ *  { seg: { payload, size, unknown }, seeks: Map<元素 ID, 相对 Segment 负载起点的偏移> }.
+ *  seeks 为 null 表示窗口里没有可完整解析的 SeekHead (调用方退回旧路径).
+ *  找不到 Segment 或结构非法返回 null. 只读 buf, 不碰文件. */
+function mkvSeekIndex(buf) {
+  if (!buf || buf.length < 16) return null;
+  let p = 0, seg = null;
+  while (p + 2 <= buf.length) {
+    const el = mkvElement(buf, p);
+    if (!el) return null;
+    if (el.id === MKV_SEGMENT) { seg = el; break; }
+    if (el.unknown || !el.inBuf) return null;   // 跳过不了的元素, 后面不会再有 Segment
+    p = el.end;
+  }
+  if (!seg) return null;
+  const segInfo = { payload: seg.payload, size: seg.size, unknown: seg.unknown };
+  const segEnd = seg.unknown ? buf.length : Math.min(buf.length, seg.end);
+  let sh = null;
+  let q = seg.payload;
+  while (q < segEnd) {
+    const c = mkvElement(buf, q);
+    if (!c) break;
+    if (c.id === MKV_SEEKHEAD) { sh = c; break; }
+    if (c.unknown || !c.inBuf) break;           // 中间有个跨出窗口的元素, 顺序走不到 SeekHead
+    q = c.end;
+  }
+  if (!sh || !sh.inBuf) return { seg: segInfo, seeks: null };
+  const seeks = new Map();
+  eachEbml(buf, sh.payload, sh.end, (id, p2, size) => {
+    if (id !== MKV_SEEK) return true;
+    let sid = null, pos = null;
+    eachEbml(buf, p2, p2 + size, (cid, cp, csize) => {
+      if (cid === MKV_SEEKID && csize >= 1 && csize <= 4) {
+        let v = 0;
+        for (let i = 0; i < csize; i++) v = v * 256 + buf[cp + i];
+        sid = v;
+      } else if (cid === MKV_SEEKPOS && csize >= 1 && csize <= 8) {
+        pos = readEbmlUint(buf, cp, csize);
+      }
+      return true;
+    });
+    if (sid !== null && pos !== null && !seeks.has(sid)) seeks.set(sid, pos);
+    return true;
+  });
+  return { seg: segInfo, seeks };
+}
+
+/** 按 SeekHead 的条目定位一个 Segment 子元素. 只信"SeekID 命中 + 偏移处元素 ID 相同 +
+ *  长度非 0 且不超出文件 / 不超出已知 Segment 长度"的条目. 返回文件绝对偏移
+ *  { abs: 元素头起点, payload: 负载起点, size: 负载长度, end: 元素末尾 } 或 null. */
+function mkvSeekTarget(buf, index, id, fileSize) {
+  if (!buf || !index || !index.seeks || !index.seg) return null;
+  if (!(fileSize > 0)) return null;
+  const rel = index.seeks.get(id);
+  if (typeof rel !== 'number' || !(rel >= 0)) return null;
+  const abs = index.seg.payload + rel;
+  if (abs < 0 || abs >= buf.length) return null;
+  const el = mkvElement(buf, abs);
+  if (!el || el.id !== id || el.unknown || el.size <= 0) return null;
+  if (el.end > fileSize) return null;
+  if (!index.seg.unknown && el.end > index.seg.payload + index.seg.size) return null;
+  return { abs, payload: el.payload, size: el.size, end: el.end };
+}
+
 /** Matroska 的 CodecID -> MP4 的四字符码(归一化之后白名单和 label 表一套就够用).
  *  没有对应关系的就把原样 CodecID 当编码名返回:它一定不在白名单里 -> 当作"浏览器解不了",
  *  于是按钮会出现 -- 宁可多给用户一条出路,也别让人点了没声音又不知道为什么. */
