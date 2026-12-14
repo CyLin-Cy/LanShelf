@@ -9646,11 +9646,64 @@ function mkvReadTracks(buf, spot) {
   return out;
 }
 
+/** 读一段完整的 Matroska 顶层子元素, 先头 64KB 再按声明长度补读. 返回 { buf, payload } 或 null.
+ *  返回的 buf 从元素头起点开始 (与旧 mkvFindTracks 返回的 spot 坐标同一口径: spot.start 是
+ *  相对 buf 起点的负载偏移). 任何一步不成立都返回 null, 调用方退回旧的 8MB 路径.
+ *  head 是已经读到的文件头窗口 (可能短于 64KB). readFn 是 readChunkSync 的可注入版本 (单测用). */
+function mkvFastElement(abs, st, head, id, readFn) {
+  const read = readFn || readChunkSync;
+  const index = mkvSeekIndex(head);
+  const target = mkvSeekTarget(head, index, id, st.size);
+  if (!target) return null;
+  const total = target.end - target.abs;
+  if (!(total > 0) || total > MKV_FAST_ELEMENT_MAX) return null;
+  if (target.end <= head.length) {
+    // 完整落在头窗口里: 直接从 head 切一份, 不再读盘
+    return { buf: head.subarray(target.abs, target.end), payload: target.payload - target.abs };
+  }
+  const buf = read(abs, target.abs, total);
+  if (!buf || buf.length !== total) return null;
+  // 补读回来的字节里再校验一次 ID 与声明长度: 文件在读的过程中被截断/改写时不能盲信
+  const el = mkvElement(buf, 0);
+  if (!el || el.id !== id || el.unknown || el.size !== target.size || el.end !== total) return null;
+  return { buf, payload: el.payload };
+}
+
 function mkvTracks(abs, st) {
   const key = `${abs}|${st.size}|${Math.round(st.mtimeMs)}`;
   const hit = mkvCache.get(key);
   if (hit) return hit;
   const out = { video: null, audio: null, width: 0, height: 0, subs: [], subCount: 0, audioCount: 0 };
+  /* 把一份 mkvReadTracks 的结果累积进 out. 快速路径与旧的 8MB 路径共用这一份合并规则,
+     保证两条路输出的字段集合与取值完全一致 (旧路径从来不输出 channels 字段, 字幕编码去重). */
+  const merge = (got) => {
+    if (!out.video && got.video) out.video = got.video;
+    if (!out.audio && got.audio) out.audio = got.audio;
+    if (got.audioCount > out.audioCount) out.audioCount = got.audioCount;   // 同上的"取最大值"
+    if (!out.width && got.width) { out.width = got.width; out.height = got.height; }
+    // 字幕:个数取最大值(同一个 Tracks 被两个 spot 各扫一遍的话别记成两倍),编码去重后合并
+    if (got.subCount > out.subCount) out.subCount = got.subCount;
+    for (const c of got.subs || []) if (!out.subs.includes(c) && out.subs.length < 4) out.subs.push(c);
+  };
+  /* 2026-12-15 两段式读取 (方案 A): 先读 64KB 头 -> SeekHead 直接定位 Tracks -> 只读这个元素.
+     Tracks 在真实样本里只有几 KB; 旧实现无论文件多大都读满 min(大小, 8MB).
+     任何一步不成立 (没有 SeekHead / ID 不符 / 越界 / 超过 1MB) 都退回下面原来的 8MB 路径,
+     输出与旧实现一致. */
+  let fast = null;
+  try {
+    const head = readChunkSync(abs, 0, Math.min(st.size, MKV_HEAD_WINDOW));
+    if (head) fast = mkvFastElement(abs, st, head, MKV_TRACKS);
+  } catch (_) { fast = null; }
+  if (fast) {
+    // 快速路径只认 SeekHead 指向的那一个 Tracks; 不再做字节扫描 (扫描是为没有索引的文件准备的)
+    const got = mkvReadTracks(fast.buf, { start: fast.payload, size: fast.buf.length - fast.payload });
+    if (got.video || got.audio || got.subCount > 0 || got.width) {
+      merge(got);
+      if (mkvCache.size > 500) evictOldest(mkvCache, 500);
+      mkvCache.set(key, out);
+      return out;
+    }
+  }
   // 只看文件头:Tracks 在 ffmpeg / mkvmerge 写出来的文件里都紧跟 Segment 头部
   // (几百 KB 之内,实测如此).读 8MB 足够;读不到就当"未知"交给调用方.
   const buf = readChunkSync(abs, 0, Math.min(st.size, 8 * 1024 * 1024));
@@ -9658,17 +9711,9 @@ function mkvTracks(abs, st) {
     const found = mkvFindTracks(buf);
     const spots = found ? [found] : mkvTrackSpots(buf);   // 正规走法失败才去试字节扫描的位置
     for (const spot of spots) {
-      const got = mkvReadTracks(buf, spot);
       // 累积式合并:别用"找到第一个非空 spot 就整份赋值" -- 第一个 spot 可能只读到了
       // 编码,像素尺寸在别处(Tracks 跨在两个 spot 里 / 第一个 spot 只截到一半).
-      // 只有非空 / 非 0 的值才覆盖已经拿到的.
-      if (!out.video && got.video) out.video = got.video;
-      if (!out.audio && got.audio) out.audio = got.audio;
-      if (got.audioCount > out.audioCount) out.audioCount = got.audioCount;   // 同上的"取最大值"
-      if (!out.width && got.width) { out.width = got.width; out.height = got.height; }
-      // 字幕:个数取最大值(同一个 Tracks 被两个 spot 各扫一遍的话别记成两倍),编码去重后合并
-      if (got.subCount > out.subCount) out.subCount = got.subCount;
-      for (const c of got.subs || []) if (!out.subs.includes(c) && out.subs.length < 4) out.subs.push(c);
+      merge(mkvReadTracks(buf, spot));
       // ⚠ 这里也不 break:第一个 spot 里通常只有音视频轨(字幕轨在最后),一 break 就漏掉后面的 spot.
       // spot 一般只有 1~2 个,多扫一遍的成本可以忽略.
     }

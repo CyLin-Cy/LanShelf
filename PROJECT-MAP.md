@@ -8,9 +8,9 @@
 
 ## server.js
 
-`server.js` 共 13600 行, 423 个顶层函数, 34 个分区.
+`server.js` 共 13736 行, 427 个顶层函数, 34 个分区.
 
-归属来自 `tools/dev/sections.mjs` 的函数名精确匹配 (413/423 已归类).
+归属来自 `tools/dev/sections.mjs` 的函数名精确匹配 (417/427 已归类).
 
 > 注意: 函数在文件里的**物理顺序与分区不一致** (例如 `writeFileAtomic` 属 utilities,
 > 但物理位置排在 ffmpeg 家族之后). 所以下表是"逻辑归属", 不是"物理边界".
@@ -46,7 +46,7 @@
 | 字幕 | 18 | `subCacheDir` `subCachePaths` `normStem` `tokenPrefixMatch` `safeStem` `langTag` `isStrictUtf8` `readTextSmart` `srtToVtt` `vttNormalize` `extSubCachePaths` `probeExtSubs` `checkExtSub` `assToVtt` `extractExtSubtitle` `readSubCache` `extractSubtitle` `subToVtt` |
 | MPEG-TS 探测 | 4 | `readChunkSync` `parseTsChunk` `tsToMp4` `probeTs` |
 | MP4 box 解析 | 12 | `findBox` `mp4TopBox` `probeMp4` `boxAt` `seekBox` `parseTkhdDims` `readTkhdDimensions` `mp4AvcProfile` `mp4Tracks` `videoTrackOk` `badAvcProfile` `mp4CodecsOk` |
-| Matroska / WebM | 12 | `ebmlId` `ebmlSize` `eachEbml` `mkvCodecId` `mkvFindTracks` `mkvTrackSpots` `readEbmlUint` `mkvHeaderDuration` `mkvReadTracks` `mkvTracks` `mediaTracks` `probeMkv` |
+| Matroska / WebM | 16 | `ebmlId` `ebmlSize` `eachEbml` `mkvElement` `mkvSeekIndex` `mkvSeekTarget` `mkvCodecId` `mkvFindTracks` `mkvTrackSpots` `readEbmlUint` `mkvHeaderDuration` `mkvReadTracks` `mkvFastElement` `mkvTracks` `mediaTracks` `probeMkv` |
 | raw files: 时长探测 | 5 | `riffDuration` `asfDuration` `flvDuration` `probeHeaderOnly` `probeFile` |
 | raw files: 直链签名 | 4 | `fileTokenSecret` `fileTokenTag` `fileToken` `fileTokenOk` |
 | raw files: 静态文件 | 7 | `acceptGzip` `staticGz` `derivedGzOf` `readStaticCached` `serveIndex` `serveSettings` `serveStatic` |

@@ -54,7 +54,7 @@ const SECTIONS = [
 
   { name: 'MPEG-TS 探测', match: /^(readChunkSync|parseTsChunk|probeTs|tsToMp4)$/ },
   { name: 'MP4 box 解析', match: /^(findBox|mp4TopBox|probeMp4|boxAt|seekBox|parseTkhdDims|readTkhdDimensions|mp4AvcProfile|mp4Tracks|videoTrackOk|badAvcProfile|mp4CodecsOk)$/ },
-  { name: 'Matroska / WebM', match: /^(ebmlId|ebmlSize|eachEbml|mkvCodecId|mkvFindTracks|mkvTrackSpots|readEbmlUint|mkvHeaderDuration|mkvReadTracks|mkvTracks|probeMkv|mediaTracks)$/ },
+  { name: 'Matroska / WebM', match: /^(ebmlId|ebmlSize|eachEbml|mkvCodecId|mkvElement|mkvSeekIndex|mkvSeekTarget|mkvFastElement|mkvFindTracks|mkvTrackSpots|readEbmlUint|mkvHeaderDuration|mkvReadTracks|mkvTracks|probeMkv|mediaTracks)$/ },
   { name: 'raw files: 时长探测', match: /^(riffDuration|asfDuration|flvDuration|probeHeaderOnly|probeFile)$/ },
 
   { name: 'raw files: 直链签名', match: /^(fileTokenSecret|fileTokenTag|fileToken|fileTokenOk)$/ },
