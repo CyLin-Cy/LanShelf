@@ -192,6 +192,8 @@ const SUITES = [
   { id: 'statscheck', file: 'statscheck.mjs', base: false, note: '/api/stats 与请求计数: 字段/授权/归并/有界/caches/SSE' },
   /* 异常计数与主动退出 (2026-12-15 纳入, 第 2 步). 钉住: 少量异常不退 / 窗口内累计到阈值以退出码 3 退 / unhandledRejection 也计数 / 成功请求衰减 / 窗口过期 / diag 与 out 日志留痕. 用 --require 预加载注入, 产品代码不改; 自起 4 个实例, 临时目录. 实测 24/0 (约 12s). */
   { id: 'exccheck', file: 'exccheck.mjs', base: false, note: '异常计数与主动退出: 阈值/退出码/衰减/窗口/日志' },
+  /* 托盘探活 (2026-12-15 纳入, 第 3 步). 钉住: 默认 30s/3s/3 与环境变量覆盖 / 状态机 (ok 清零, 端口通+本托盘+HTTP 失败才计数, 3 次失败走重启, 端口不通与非本托盘不计数, 重启失败保留计数) / 真托盘里把 event loop 挂死 -> 端口仍通但 HTTP 不通 -> 连续 3 次失败 -> 真重启出新 PID 且 /api/stats 200. 复制 tray.ps1+server.js 到临时目录, 不碰 8787. 实测 36/0 (约 30s, 含真机重启). */
+  { id: 'trayhealthcheck', file: 'trayhealthcheck.mjs', base: false, groupOnly: true, note: '托盘健康探活: 默认值/状态机/挂死->3次失败->真重启' },
   /* 卡片尺寸模型 T (2026-12-11 纳入). 背景: 用户报"拉窗口时卡片一直跳", 根因是
      .grid 用 minmax(--card-min,1fr), 列数阶跃时 1fr 把余量摊给列 -> 卡片暴涨.
      改成"列宽 = clamp 曲线本身 + 余量居中留白"后, 卡宽与列数解耦.

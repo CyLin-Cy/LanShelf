@@ -476,6 +476,139 @@ function Restart-Server {
   return (Start-Server)
 }
 
+<# ---------------- 健康探活 (2026-12-15 第 3 步) ----------------
+   背景: Start-Server 只在启动时探一次端口, 之后再也不检查. 而 server.js 的
+   uncaughtException 处理是"记日志继续跑", 所以服务卡死时托盘一无所知.
+   这里每 HEALTH_INTERVAL_MS (默认 30s) 打一次 /api/stats (短超时 3s),
+   连续 HEALTH_FAIL_MAX (默认 3) 次失败 -> 自动重启并留日志.
+   四条约束 (草案 3.2):
+     1) 只在端口通且 HTTP 不通时才累计失败 -- 端口都不通是另一回事 (可能用户手动停了), 不计数.
+     2) 请求要短超时 (HEALTH_TIMEOUT_SEC=3), 不让检测周期被拖长.
+     3) 先写 tray.log 再重启, 否则自动重启看起来像无缘无故.
+     4) 仅在 $script:Owned 为真时重启 (服务不是本托盘拉起的, 不去动它).
+   为了可测: 状态机 Health-Decide 与 Health-OnProbeResult 是纯函数 (可 dot-source 后
+   注入桩测); 网络入口是 Health-ProbeOnce (发一次请求, 回调里进状态机).
+   环境变量: LANSHELF_HEALTH=0 关闭探活; HEALTH_INTERVAL_MS / HEALTH_TIMEOUT_SEC /
+   HEALTH_FAIL_MAX 可覆盖 (验收用). #>
+$script:HealthFailCount = 0
+$script:HealthTimer = $null
+$script:HealthBusy = $false
+$script:HealthRestarting = $false
+$script:HealthWasFailing = $false
+
+function Get-HealthIntervalMs {
+  $v = 0
+  if ($env:HEALTH_INTERVAL_MS -and [int]::TryParse($env:HEALTH_INTERVAL_MS, [ref]$v) -and $v -ge 200) { return $v }
+  return 30000
+}
+function Get-HealthTimeoutSec {
+  $v = 0
+  if ($env:HEALTH_TIMEOUT_SEC -and [int]::TryParse($env:HEALTH_TIMEOUT_SEC, [ref]$v) -and $v -ge 1) { return $v }
+  return 3
+}
+function Get-HealthFailMax {
+  $v = 0
+  if ($env:HEALTH_FAIL_MAX -and [int]::TryParse($env:HEALTH_FAIL_MAX, [ref]$v) -and $v -ge 1) { return $v }
+  return 3
+}
+
+<# 纯状态机: 吃一次探活结果, 回下一步动作.
+   入参 ok = 这次请求成功与否; portBusy = 端口通不通; owned = 是否本托盘拉起的.
+   返回 'ok' (清零继续) | 'ignore' (端口不通或不是本托盘的服务, 不动计数) | 'fail' (计数+1 未到阈值)
+        | 'restart' (到阈值, 该重启了). 不碰网络/进程, 方便单测. #>
+function Health-Decide([bool]$ok, [bool]$portBusy, [bool]$owned) {
+  if ($ok) {
+    $script:HealthFailCount = 0
+    return 'ok'
+  }
+  if (-not $portBusy) {
+    # 端口都不通: 可能是用户手动停了, 不记为"卡死"失败; 计数保持原样
+    return 'ignore'
+  }
+  if (-not $owned) { return 'ignore' }
+  $script:HealthFailCount++
+  if ($script:HealthFailCount -ge (Get-HealthFailMax)) {
+    return 'restart'
+  }
+  return 'fail'
+}
+
+<# 把一次探活的结果落到托盘动作上.
+   默认走 Restart-Server; 单测时可先设 $script:HealthRestartHook = { param($n) ... } 接管. #>
+function Health-OnProbeResult([bool]$ok, [string]$errText) {
+  $busy = Test-PortBusy $script:Port
+  $act = Health-Decide $ok $busy ([bool]$script:Owned)
+  if ($act -eq 'ok') {
+    if ($script:HealthFailCount -eq 0 -and $script:HealthWasFailing) {
+      Write-TrayLog '探活恢复: /api/stats 重新应答, 失败计数清零'
+    }
+    $script:HealthWasFailing = $false
+    return 'ok'
+  }
+  if ($act -eq 'ignore') { return 'ignore' }
+  $script:HealthWasFailing = $true
+  $max = Get-HealthFailMax
+  if ($act -eq 'fail') {
+    Write-TrayLog "探活失败 $($script:HealthFailCount)/$max (端口通但 /api/stats 未应答: $errText)"
+    return 'fail'
+  }
+  # restart: 到阈值. 先留痕再动手 (约束 3)
+  Write-TrayLog "探活连续 $($script:HealthFailCount) 次失败 (端口通但 /api/stats 未应答: $errText): 自动重启服务"
+  if ($script:HealthRestarting) { return 'restart' }
+  $script:HealthRestarting = $true
+  try {
+    $fresh = $false
+    if ($script:HealthRestartHook) {
+      $fresh = & $script:HealthRestartHook $script:HealthFailCount
+    } else {
+      $fresh = Restart-Server
+    }
+    if ($fresh -and $script:Owned) {
+      Write-TrayLog '探活触发的自动重启成功'
+      $script:HealthFailCount = 0
+      $script:HealthWasFailing = $false
+      if (-not $script:HealthRestartHook) { try { Show-RestartBalloon } catch { Write-TrayLog "重启后气泡失败: $(Get-ErrText $_)" } }
+    } else {
+      Write-TrayLog '探活触发的自动重启失败: 服务没有起来'
+      try { if ($script:Ni) { $script:Ni.ShowBalloonTip(4000, 'Lan Shelf - 服务没有响应', "连续 $max 次探活失败, 自动重启没有成功. 详情见 logs\tray.log.", 'Warning') } } catch { }
+    }
+  } catch {
+    Write-TrayLog "探活触发的自动重启异常: $(Get-ErrText $_)"
+  } finally {
+    $script:HealthRestarting = $false
+  }
+  return 'restart'
+}
+
+<# 发一次探活请求. 用 Invoke-LocalApiAsync 的短超时 (约束 2).
+   不阻塞 UI: 结果在回调里进状态机. 同一时刻最多一个在飞 ($script:HealthBusy). #>
+function Health-ProbeOnce {
+  if ($script:HealthBusy -or $script:HealthRestarting) { return }
+  $script:HealthBusy = $true
+  $tsec = Get-HealthTimeoutSec
+  Invoke-LocalApiAsync -Path '/api/stats' -TimeoutSec $tsec -OnDone {
+    param($tag, $res)
+    $script:HealthBusy = $false
+    $ok = [bool]($res -and $res.ok)
+    $errTxt = if ($ok) { '' } else { if ($res -and $res.error) { [string]$res.error } else { '无响应' } }
+    $null = Health-OnProbeResult $ok $errTxt
+  }
+}
+
+function Start-HealthWatch {
+  if ($env:LANSHELF_HEALTH -eq '0') { Write-TrayLog '健康探活已关闭 (LANSHELF_HEALTH=0)'; return }
+  if ($script:HealthTimer) { return }
+  $ms = Get-HealthIntervalMs
+  $tm = New-Object System.Windows.Forms.Timer
+  $tm.Interval = $ms
+  $tm.add_Tick({
+    try { Health-ProbeOnce } catch { Write-TrayLog "探活调度异常: $(Get-ErrText $_)" }
+  })
+  $tm.Start()
+  $script:HealthTimer = $tm
+  Write-TrayLog "健康探活已启动: 每 $ms ms 一次 /api/stats, 超时 $(Get-HealthTimeoutSec)s, 连续 $(Get-HealthFailMax) 次失败自动重启"
+}
+
 # 菜单里"重启服务"的落地动作.
 # ⚠ Start-Server 在"端口已被占用"时**返回 $true**(接管现有服务),所以不能拿返回值
 #   判断成败;要看 $script:Owned -- 重启完还是 false 就说明服务不是本托盘拉起来的,
@@ -757,6 +890,8 @@ try {
   $ni.Visible = $true
   # 点气泡 = 打开网页.系统气泡本来就支持这个回调.
   $ni.add_BalloonTipClicked({ try { Open-WebPage } catch { Write-TrayLog "点气泡打开网页失败: $(Get-ErrText $_)" } })
+  # 健康探活 (2026-12-15): 建完托盘图标就起表, 不等第一次气泡回调; 退出时 finally 里停表.
+  try { Start-HealthWatch } catch { Write-TrayLog "启动健康探活失败: $(Get-ErrText $_)" }
 
   $menu = New-Object System.Windows.Forms.ContextMenuStrip
 
@@ -890,6 +1025,7 @@ try {
   try {
     [System.Windows.Forms.Application]::Run($ctx)
   } finally {
+    try { if ($script:HealthTimer) { $script:HealthTimer.Stop(); $script:HealthTimer.Dispose(); $script:HealthTimer = $null } } catch { }
     Stop-Server
     $ni.Visible = $false
     $ni.Dispose()

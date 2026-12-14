@@ -1,0 +1,240 @@
+/* 托盘健康探活体检 (2026-12-15 建, 第 3 步).
+
+   钉住 2026-12-15 第 3 步 (见 test/定案-优雅关闭与健康检查-2026-12-15.md):
+   1  默认值: 间隔 30s, 短超时 3s, 连续失败阈值 3; 环境变量可覆盖 (下限保护).
+   2  状态机 (Health-OnProbeResult -> Health-Decide, 从 tray.ps1 原文 dot-source, 注入桩):
+      ok 清零; 端口通 + 本托盘拉起 + HTTP 失败 才计数; 第 3 次失败 -> 走重启钩子;
+      端口不通不计数; 非本托盘的服务不计数; 重启成功清零; 重启失败保留计数.
+   3  真机链路: 把 tray.ps1 与 server.js 复制到临时目录 (托盘用 $PSScriptRoot 当 Root,
+      日志/令牌/数据/缓存全落在临时目录, 不碰 8787 与仓库 logs/), 用 NODE_OPTIONS=--require
+      预加载注入一个"到点让 event loop 死循环"的钩子 (仅在触发文件出现且存在时才挂起一次):
+        A 正常阶段: tray.log 有"健康探活已启动"; 连续约 4 次探活无误报; diag.log 有
+                    GET 200 /api/stats 请求行 (证明探活真到了服务端);
+        B 卡死阶段: 写触发文件 -> node event loop 被占住, 端口仍通 (内核 backlog 接管握手),
+                    但 HTTP 不应答 -> 托盘连续 3 次探活失败 -> tray.log 先有"探活连续 3 次失败
+                    ... 自动重启服务", 随后有"探活触发的自动重启成功" -> 新 PID 在端口上应答
+                    /api/stats 200 (真重启, 不是假日志);
+        C 退出: TRAY_EXIT_AFTER_SECONDS 到点, 托盘退出并收走它拉起的 node, 端口释放.
+
+   ⚠ 自起临时实例; 端口默认 8808 (THPORT 可覆盖), 与 8787 不同, 所以互斥体不冲突.
+   用法: node test/trayhealthcheck.mjs                                            */
+if (process.env.NODE_TEST_CONTEXT) {
+  console.log('SKIP: 本套件需手动跑 (node test/' + 'trayhealthcheck.mjs' + '), 见 test/README.md 的"并行污染"一节');
+  process.exit(0);
+}
+
+import { spawn, spawnSync } from 'node:child_process';
+import net from 'node:net';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+
+const ROOT = path.resolve(import.meta.dirname, '..');
+const PORT = Number(process.env.THPORT || 8808);
+const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'fb-trayhealth-'));
+const app = path.join(tmp, 'app');
+fs.mkdirSync(app, { recursive: true });
+const logs = path.join(app, 'logs');
+const lapp = path.join(tmp, 'lapp');
+const trigger = path.join(tmp, 'hang-now');
+const preload = path.join(tmp, 'hang-preload.cjs');
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+let pass = 0, fail = 0;
+const ok = (cond, label, extra) => {
+  if (cond) { pass++; console.log('  OK  ' + label + (extra === undefined ? '' : '  [' + extra + ']')); }
+  else { fail++; console.log('  XX  ' + label + (extra === undefined ? '' : '  -> ' + extra)); }
+};
+const portBusy = (p) => new Promise((resolve) => {
+  const s = net.connect({ host: '127.0.0.1', port: p });
+  const done = (v) => { try { s.destroy(); } catch {} resolve(v); };
+  s.setTimeout(400, () => done(false));
+  s.on('connect', () => done(true));
+  s.on('error', () => done(false));
+});
+function httpGet(p, pathname, headers = {}, timeoutMs = 2500) {
+  return new Promise((resolve) => {
+    const r = net.connect({ host: '127.0.0.1', port: p }, () => {
+      r.write(`GET ${pathname} HTTP/1.0\r\nHost: 127.0.0.1:${p}\r\nConnection: close\r\n` +
+        Object.entries(headers).map(([k, v]) => k + ': ' + v + '\r\n').join('') + '\r\n');
+    });
+    let buf = '';
+    r.setTimeout(timeoutMs, () => { r.destroy(); resolve({ status: 0, text: buf }); });
+    r.on('data', (d) => { buf += d.toString('utf8'); });
+    r.on('end', () => { const m = /^HTTP\/1\.[01] (\d+)/.exec(buf); resolve({ status: m ? Number(m[1]) : 0, text: buf }); });
+    r.on('error', () => resolve({ status: 0, text: buf }));
+  });
+}
+
+const children = [];
+const killTree = (pid) => { try { spawnSync('taskkill.exe', ['/PID', String(pid), '/T', '/F'], { stdio: 'ignore' }); } catch {} };
+
+try {
+  /* ---------- 1. 单元: tray.ps1 函数区原文 + Windows PowerShell 5.1 ---------- */
+  console.log('\n单元 (tray.ps1 原文 dot-source + 桩)');
+  const traySrc = fs.readFileSync(path.join(ROOT, 'tray.ps1'), 'utf8');
+  const cut = traySrc.indexOf('# ================================================================= 主流程');
+  if (cut < 0) throw new Error('tray.ps1 找不到主流程标记');
+  const headPath = path.join(tmp, 'tray-funcs.ps1');
+  fs.writeFileSync(headPath, traySrc.slice(0, cut), 'utf8');
+  const psTest = path.join(tmp, 'unit.ps1');
+  const unit = [
+    "$ErrorActionPreference = 'Stop'",
+    "$p = '" + headPath.replace(/'/g, "''") + "'",
+    ". $p",
+    "$ErrorActionPreference = 'Stop'",
+    "$script:LogDir = '" + logs.replace(/'/g, "''") + "'",
+    "$script:TrayLog = Join-Path $script:LogDir 'tray.log'",
+    "$script:Port = " + PORT,
+    "function ok($c,$label){ if($c){ Write-Host ('OK ' + $label) } else { Write-Host ('XX ' + $label); exit 1 } }",
+    "Remove-Item Env:HEALTH_INTERVAL_MS,Env:HEALTH_TIMEOUT_SEC,Env:HEALTH_FAIL_MAX -ErrorAction SilentlyContinue",
+    "ok ((Get-HealthIntervalMs) -eq 30000) 'default interval 30000'",
+    "ok ((Get-HealthTimeoutSec) -eq 3) 'default timeout 3'",
+    "ok ((Get-HealthFailMax) -eq 3) 'default failmax 3'",
+    "$env:HEALTH_INTERVAL_MS='250'; ok ((Get-HealthIntervalMs) -eq 250) 'env interval override 250'",
+    "$env:HEALTH_INTERVAL_MS='10'; ok ((Get-HealthIntervalMs) -eq 30000) 'interval below 200 ignored'",
+    "Remove-Item Env:HEALTH_INTERVAL_MS",
+    "$env:HEALTH_TIMEOUT_SEC='1'; ok ((Get-HealthTimeoutSec) -eq 1) 'env timeout override 1'",
+    "$env:HEALTH_FAIL_MAX='5'; ok ((Get-HealthFailMax) -eq 5) 'env failmax override 5'",
+    "Remove-Item Env:HEALTH_TIMEOUT_SEC,Env:HEALTH_FAIL_MAX",
+    "$script:HealthFailCount = 0; $script:HealthWasFailing = $false; $script:Owned = $true",
+    "$script:TestBusy = $true",
+    "function Test-PortBusy([int]$p) { return [bool]$script:TestBusy }",
+    "$script:RestartCalls = 0",
+    "$script:HealthRestartHook = { param($n) $script:RestartCalls++; return $true }",
+    "$a = Health-OnProbeResult $true ''; ok ($a -eq 'ok' -and $script:HealthFailCount -eq 0) 'ok -> ok, count 0'",
+    "$a = Health-OnProbeResult $false 'timeout'; ok ($a -eq 'fail' -and $script:HealthFailCount -eq 1) '1st fail -> fail, count 1'",
+    "$a = Health-OnProbeResult $false 'timeout'; ok ($a -eq 'fail' -and $script:HealthFailCount -eq 2) '2nd fail -> fail, count 2'",
+    "$script:TestBusy = $false; $a = Health-OnProbeResult $false 'refused'; ok ($a -eq 'ignore' -and $script:HealthFailCount -eq 2) 'port closed -> ignore, count unchanged'",
+    "$script:TestBusy = $true; $script:Owned = $false; $a = Health-OnProbeResult $false 'timeout'; ok ($a -eq 'ignore' -and $script:HealthFailCount -eq 2) 'not owned -> ignore'",
+    "$script:Owned = $true; $a = Health-OnProbeResult $false 'timeout'; ok ($a -eq 'restart' -and $script:RestartCalls -eq 1) '3rd fail -> restart, hook called once'",
+    "ok ($script:HealthFailCount -eq 0) 'restart success resets count'",
+    "$a = Health-OnProbeResult $false 'x'; $a2 = Health-OnProbeResult $true ''; ok ($a2 -eq 'ok' -and $script:HealthFailCount -eq 0) 'recovery ok resets count'",
+    "$script:HealthFailCount = 2; $script:HealthRestartHook = { param($n) return $false }",
+    "$a = Health-OnProbeResult $false 'timeout'; ok ($a -eq 'restart' -and $script:HealthFailCount -eq 3) 'restart failure keeps count'",
+    "Write-Host 'UNIT_DONE'",
+  ].join('\n');
+  fs.writeFileSync(psTest, unit, 'utf8');
+  const u = spawnSync('powershell.exe', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', psTest], { encoding: 'utf8', timeout: 60000 });
+  const uOut = (u.stdout || '') + (u.stderr || '');
+  for (const line of uOut.split(/\r?\n/)) {
+    if (/^OK /.test(line.trim())) { pass++; console.log('  OK  ' + line.trim().slice(3)); }
+  }
+  ok(u.status === 0 && /UNIT_DONE/.test(uOut), 'Windows PowerShell 单元段全部通过',
+    'exit=' + u.status + (/XX /.test(uOut) ? ' ' + uOut.split(/\r?\n/).find((l) => /XX /.test(l)) : ''));
+  // 单元段 dot-source 的是 tray.ps1 的函数区, Write-TrayLog 会写进 logs/tray.log; 清掉它给真机段一个干净起点
+  try { fs.rmSync(path.join(logs, 'tray.log'), { force: true }); } catch {}
+
+
+  /* ---------- 2. 真机: 临时目录里的 tray.ps1 + server.js ---------- */
+  console.log('\n真托盘 (端口 ' + PORT + ', 临时目录)');
+  fs.copyFileSync(path.join(ROOT, 'tray.ps1'), path.join(app, 'tray.ps1'));
+  fs.copyFileSync(path.join(ROOT, 'server.js'), path.join(app, 'server.js'));
+  fs.writeFileSync(preload, [
+    "const fs = require('fs');",
+    "const trig = process.env.HEALTH_TEST_HANG_TRIGGER;",
+    "if (trig) {",
+    "  setInterval(() => {",
+    "    try {",
+    "      if (!fs.existsSync(trig)) return;",
+    "      fs.unlinkSync(trig);",
+    "      const end = Date.now() + 120000;",
+    "      while (Date.now() < end) { /* event loop hung on purpose */ }",
+    "    } catch {}",
+    "  }, 80).unref();",
+    "}",
+  ].join('\n'), 'utf8');
+
+  const tray = spawn('powershell.exe', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-WindowStyle', 'Hidden', '-File', path.join(app, 'tray.ps1')], {
+    cwd: app,
+    env: {
+      ...process.env, PORT: String(PORT), LOCALAPPDATA: lapp,
+      LANSHELF_DATA: path.join(tmp, 'data'), LANSHELF_CACHE: path.join(tmp, 'cache'),
+      LANSHELF_HEALTH: '1', HEALTH_INTERVAL_MS: '600', HEALTH_TIMEOUT_SEC: '1', HEALTH_FAIL_MAX: '3',
+      TRAY_NO_ERROR_POPUP: '1', TRAY_EXIT_AFTER_SECONDS: '26',
+      HEALTH_TEST_HANG_TRIGGER: trigger,
+      NODE_OPTIONS: '--require ' + preload.replace(/\\/g, '/'),
+      BROWSE_ROOT: tmp, SEARCH_ENGINE: 'index', SHARP_DISABLE: '1',
+    },
+    stdio: 'ignore',
+  });
+  children.push(tray);
+  const trayLog = path.join(logs, 'tray.log');
+  const trayText = () => { try { return fs.readFileSync(trayLog, 'utf8'); } catch { return ''; } };
+  const pidsSeen = () => [...trayText().matchAll(/已启动 node \(PID (\d+)\),端口/g)].map((m) => Number(m[1]));
+
+  let up = false;
+  for (let i = 0; i < 80; i++) { await sleep(250); if (await portBusy(PORT)) { up = true; break; } }
+  ok(up, '托盘拉起临时实例 (端口 ' + PORT + ' 通)');
+  if (!up) { console.log('--- tray.log ---\n' + trayText() + '\n--- files ---\n' + fs.readdirSync(logs).join(', ')); }
+  await sleep(2600);
+  const t1 = trayText();
+  ok(/健康探活已启动: 每 600 ms 一次 \/api\/stats, 超时 1s, 连续 3 次失败自动重启/.test(t1),
+    'tray.log 有"健康探活已启动"一行 (节拍/超时/阈值都对)', (t1.split(/\r?\n/).find((l) => l.includes('健康探活已启动')) || '').slice(21));
+  ok(!/探活失败|自动重启服务/.test(t1), '正常实例 2.6s 内无误报 (约 4 次探活)');
+  let outTxt = '';
+  try { outTxt = fs.readFileSync(path.join(logs, 'server.out.log'), 'utf8'); } catch {}
+  ok(/GET 200 \/api\/stats\b/.test(outTxt), 'server.out.log 有 GET 200 /api/stats 请求行 (探活真到服务端)');
+  const firstPids = pidsSeen();
+  ok(firstPids.length === 1, '目前只起过 1 个 node', JSON.stringify(firstPids));
+  const pid1 = firstPids[0];
+
+  // 让 node 的 event loop 卡死
+  fs.writeFileSync(trigger, '1', 'utf8');
+  await sleep(900);
+  ok(await portBusy(PORT), '卡死后端口仍通 (内核 backlog 接管握手)');
+  const hung = await httpGet(PORT, '/api/stats', { 'Sec-Fetch-Site': 'same-origin' }, 1200);
+  ok(hung.status === 0, '卡死后 /api/stats 在 1.2s 内没有应答 (HTTP 不通)');
+
+  // 等托盘连续 3 次失败后重启
+  let restarted = false;
+  for (let i = 0; i < 60; i++) {
+    await sleep(250);
+    if (pidsSeen().length >= 2) { restarted = true; break; }
+  }
+  ok(restarted, '托盘探活触发真重启: tray.log 出现第二个 "已启动 node (PID ...)"', JSON.stringify(pidsSeen()));
+  let t2 = trayText();
+  ok(/探活失败 1\/3/.test(t2) && /探活失败 2\/3/.test(t2), '前两次失败逐次记日志 (1/3, 2/3)');
+  ok(/探活连续 3 次失败 \(端口通但 \/api\/stats 未应答: [^)]+\): 自动重启服务/.test(t2), '重启前先写原因: 探活连续 3 次失败 ... 自动重启服务');
+  const iFail = t2.indexOf('探活连续 3 次失败'), iKill = t2.indexOf('已结束 node (PID ' + pid1 + ')'), iOk = t2.indexOf('探活触发的自动重启成功');
+  ok(iFail >= 0 && iKill > iFail && iOk > iKill, '日志顺序: 失败达到阈值 -> 结束旧 node -> 自动重启成功');
+  ok(!t2.includes('探活触发的自动重启失败') && !t2.includes('FATAL'), '没有重启失败或 FATAL 行');
+  const pid2 = pidsSeen()[pidsSeen().length - 1];
+  ok(pid2 && pid2 !== pid1, '新 PID 与旧 PID 不同', pid1 + ' -> ' + pid2);
+  let after = { status: 0 };
+  for (let i = 0; i < 30; i++) {
+    await sleep(250);
+    after = await httpGet(PORT, '/api/stats', { 'Sec-Fetch-Site': 'same-origin' }, 1500);
+    if (after.status === 200) break;
+  }
+  ok(after.status === 200 && /"uptime":\d+/.test(after.text), '重启后的新实例 /api/stats 应答 200 (真重启成功)', 'status=' + after.status);
+  ok(!fs.existsSync(trigger), '挂起触发文件已被消费 (新实例不会再被挂起)');
+  await sleep(1800);
+  const t3 = trayText();
+  ok(!/探活失败/.test(t3.slice(t3.lastIndexOf('探活触发的自动重启成功'))), '重启后 1.8s 内探活恢复正常, 不再记失败');
+
+  // 等托盘自己退出 (TRAY_EXIT_AFTER_SECONDS=26)
+  let trayExited = false;
+  for (let i = 0; i < 60; i++) { await sleep(300); if (!(await portBusy(PORT)) && /托盘已退出/.test(trayText())) { trayExited = true; break; } }
+  ok(trayExited, '托盘到点退出: 日志有"托盘已退出"且端口释放');
+  for (const pid of pidsSeen()) {
+    let alive = true;
+    try { process.kill(pid, 0); } catch { alive = false; }
+    ok(!alive, 'node PID ' + pid + ' 已不在 (退出时收走)');
+  }
+} catch (e) {
+  fail++;
+  console.log('  XX 异常: ' + (e && e.stack || e));
+} finally {
+  // 清理: 先按日志里记录的 node PID 连树杀, 再杀托盘
+  try {
+    const txt = fs.readFileSync(path.join(logs, 'tray.log'), 'utf8');
+    for (const m of txt.matchAll(/已启动 node \(PID (\d+)\),端口/g)) killTree(Number(m[1]));
+  } catch {}
+  for (const c of children) { try { c.kill(); } catch {} }
+  await sleep(300);
+  try { fs.rmSync(tmp, { recursive: true, force: true }); } catch {}
+}
+
+console.log('\ntrayhealthcheck: 通过 ' + pass + ' 条, 失败 ' + fail + ' 条');
+process.exit(fail ? 1 : 0);
