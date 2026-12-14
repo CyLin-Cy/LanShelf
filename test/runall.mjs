@@ -190,6 +190,8 @@ const SUITES = [
   { id: 'gzipcheck', file: 'gzipcheck.mjs', base: false, note: '静态资源 gzip: 两种表示/ETag/Vary/Range/小文件' },
   /* /api/stats 与请求计数 (2026-12-15 纳入). 钉住: 字段形状 / 401 授权面 / reqTotal 与按路径归并的 requestsPerMin / 随机路径并进 (其他) / listCache 与 staticCache 是真 Map.size / syncClients 随 SSE 生死 / POST 405. 自起实例 + 临时数据目录, 不碰 8787. 实测 30/0 (约 2s). */
   { id: 'statscheck', file: 'statscheck.mjs', base: false, note: '/api/stats 与请求计数: 字段/授权/归并/有界/caches/SSE' },
+  /* 异常计数与主动退出 (2026-12-15 纳入, 第 2 步). 钉住: 少量异常不退 / 窗口内累计到阈值以退出码 3 退 / unhandledRejection 也计数 / 成功请求衰减 / 窗口过期 / diag 与 out 日志留痕. 用 --require 预加载注入, 产品代码不改; 自起 4 个实例, 临时目录. 实测 24/0 (约 12s). */
+  { id: 'exccheck', file: 'exccheck.mjs', base: false, note: '异常计数与主动退出: 阈值/退出码/衰减/窗口/日志' },
   /* 卡片尺寸模型 T (2026-12-11 纳入). 背景: 用户报"拉窗口时卡片一直跳", 根因是
      .grid 用 minmax(--card-min,1fr), 列数阶跃时 1fr 把余量摊给列 -> 卡片暴涨.
      改成"列宽 = clamp 曲线本身 + 余量居中留白"后, 卡宽与列数解耦.

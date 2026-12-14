@@ -13071,10 +13071,71 @@ function serveStatic(res, abs, type, cache, req) {
 
 // --------------------------------------------------------------------- init
 
+/* ---------------- 异常计数与主动退出 (2026-12-15 第 2 步) ----------------
+   现状: uncaughtException / unhandledRejection 记一条日志然后继续跑 -- 对文件服务器是对的
+   (一张缩略图失败不该让服务死). 代价是服务没有机制说"我不健康, 重启我".
+   这里加的是保守的自我了断:
+     5 分钟内 (滚动) 异常次数 >= EXC_LIMIT (默认 10) -> 退出码 EXC_EXIT_CODE (默认 3),
+     托盘的退出码判断会把它当作异常退出, 走自己的重启流程.
+   三条必须守住的:
+   1) 不是第一次异常就退 (草案 6 节), 积到 10 次才退.
+   2) 随成功请求衰减: 每 100 个 2xx/3xx 请求减 1, 下界 0. 否则跑三天的服务会被分散在
+      三天的 10 次异常重启.
+   3) 异常处理本身不许抛: 计数或写日志失败时只保留原行为 (记日志, 继续跑).
+   窗口用"滚动 5 分钟": 每次异常 push 时间戳, 先丢掉 5 分钟以前的; 计数只看窗口内条数.
+   环境变量可调是为了验收 (EXC_LIMIT / EXC_WINDOW_MS / EXC_DECAY_EVERY), 默认值见 CONST. */
+const EXC_WINDOW_MS = Math.max(1000, Number(process.env.EXC_WINDOW_MS || 5 * 60 * 1000));
+const EXC_LIMIT = Math.max(1, Number(process.env.EXC_LIMIT || 10));
+const EXC_DECAY_EVERY = Math.max(1, Number(process.env.EXC_DECAY_EVERY || 100));
+const EXC_EXIT_CODE = Math.max(1, Number(process.env.EXC_EXIT_CODE || 3));
+const excTimes = [];          // 窗口内的异常时间戳 (毫秒), 升序
+let excDecayCredit = 0;       // 自上次衰减以来累计的成功请求数
+let excExiting = false;       // 已决定退出: 后续异常只记日志, 不重复走退出
+
+/** 窗口内的异常次数. 顺带丢掉窗口外的旧时间戳. 不抛错. */
+function excCountInWindow(now) {
+  const t = now || Date.now();
+  while (excTimes.length && excTimes[0] <= t - EXC_WINDOW_MS) excTimes.shift();
+  return excTimes.length;
+}
+
+/** 记一次异常. opts.die=true 表示走主动退出路径 (第 4 步接 drain 后由它调;
+   现在先直接 process.exit(EXC_EXIT_CODE)). 不抛错. */
+function noteServerError(kind, e, opts) {
+  try {
+    if (excExiting) return;
+    const now = Date.now();
+    excTimes.push(now);
+    excCountInWindow(now);
+    // 先写日志再判退出: 退出原因必须留痕 (托盘日志/诊断日志能查到)
+    try {
+      diag(`exc ${kind} inWindow=${excTimes.length}/${EXC_LIMIT} windowMs=${EXC_WINDOW_MS}`);
+    } catch { /* diag 失败不拦退出判定 */ }
+    if (excTimes.length >= EXC_LIMIT) {
+      excExiting = true;
+      try { log(`异常过多 (${EXC_LIMIT} 次 / ${Math.round(EXC_WINDOW_MS / 1000)}s): 主动退出, 退出码 ${EXC_EXIT_CODE}`); } catch { /* ignore */ }
+      if (opts && opts.die === false) return;
+      process.exit(EXC_EXIT_CODE);
+    }
+  } catch { /* 异常计数失败不影响原本的"记日志, 继续跑" */ }
+}
+
+/** 一个 2xx/3xx 请求完成: 每 EXC_DECAY_EVERY 个成功请求把窗口内最早的一次异常减掉.
+    只减不增; 窗口内没有异常时不动. 不抛错. */
+function noteReqOk() {
+  try {
+    excDecayCredit++;
+    if (excDecayCredit < EXC_DECAY_EVERY) return;
+    excDecayCredit = 0;
+    if (excTimes.length) excTimes.shift();
+  } catch { /* ignore */ }
+}
+
 const server = http.createServer((req, res) => {
   const started = Date.now();
   res.__t0 = started;      // 分阶段计时的起点(见 markPhase)
   res.on('finish', () => {
+    if (res.statusCode >= 200 && res.statusCode < 400) noteReqOk();
     if (req.url && req.url.startsWith('/api/thumb')) return; // too chatty
     /* 2026-11-12 运行日志自激整改 (见 test/定案-运行日志侦查-2026-11-12.md):
        日志/审计面板每拉一次增量, 请求行本身被写进 server.out.log 后, 面板下一轮又把自己
@@ -13108,8 +13169,14 @@ const server = http.createServer((req, res) => {
   });
 });
 
-process.on('uncaughtException', (e) => log('uncaughtException', e && e.stack ? e.stack : e));
-process.on('unhandledRejection', (e) => log('unhandledRejection', e && e.stack ? e.stack : e));
+process.on('uncaughtException', (e) => {
+  log('uncaughtException', e && e.stack ? e.stack : e);
+  noteServerError('uncaughtException', e);
+});
+process.on('unhandledRejection', (e) => {
+  log('unhandledRejection', e && e.stack ? e.stack : e);
+  noteServerError('unhandledRejection', e);
+});
 
 /**
  * A Windows console created with code page 936 renders UTF-8 CJK as mojibake.

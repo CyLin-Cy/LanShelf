@@ -8,9 +8,9 @@
 
 ## server.js
 
-`server.js` 共 13369 行, 418 个顶层函数, 34 个分区.
+`server.js` 共 13436 行, 421 个顶层函数, 34 个分区.
 
-归属来自 `tools/dev/sections.mjs` 的函数名精确匹配 (408/418 已归类).
+归属来自 `tools/dev/sections.mjs` 的函数名精确匹配 (411/421 已归类).
 
 > 注意: 函数在文件里的**物理顺序与分区不一致** (例如 `writeFileAtomic` 属 utilities,
 > 但物理位置排在 ffmpeg 家族之后). 所以下表是"逻辑归属", 不是"物理边界".
@@ -19,7 +19,7 @@
 | 分区 | 函数数 | 函数 |
 | --- | --- | --- |
 | ffmpeg 探测与编码器 | 12 | `normFfmpegEnv` `ffmpegCandidates` `ffmpegPath` `ffmpegEncoderAvailable` `aacFastCoderAvailable` `hwProbeKey` `hwProbeEncoder` `ffmpegEncoderStatus` `resolutionBucket` `hwEncoderPreflight` `resetFfmpeg` `isNativeVideoExt` |
-| utilities | 34 | `dirWritable` `localAppDataDir` `isProgramFilesDir` `portableFlagState` `baseDirOnRemovableVolume` `dimsInlineWanted` `isSysDirName` `diagRotate` `diagWrite` `stampNow` `log` `diag` `which` `warnOnce` `samePath` `writeFileAtomic` `kindOf` `normRelKey` `sha256Hex` `b64` `unb64` `hmacHex` `hmacB64` `xorBuf` `cookieValue` `mimeOf` `mapLimit` `clampInt` `sortEntries` `fmtBytes` `normDir` `noteReqStat` `reqStatsSnapshot` `lanUrls` |
+| utilities | 37 | `dirWritable` `localAppDataDir` `isProgramFilesDir` `portableFlagState` `baseDirOnRemovableVolume` `dimsInlineWanted` `isSysDirName` `diagRotate` `diagWrite` `stampNow` `log` `diag` `which` `warnOnce` `samePath` `writeFileAtomic` `kindOf` `normRelKey` `sha256Hex` `b64` `unb64` `hmacHex` `hmacB64` `xorBuf` `cookieValue` `mimeOf` `mapLimit` `clampInt` `sortEntries` `fmtBytes` `normDir` `noteReqStat` `reqStatsSnapshot` `lanUrls` `excCountInWindow` `noteServerError` `noteReqOk` |
 | utilities: 图片元数据 | 4 | `exifOrientation` `parseImageSize` `readImageSize` `readImageSizeCached` |
 | utilities: Range / HTTP 响应 | 11 | `etagOf` `parseRanges` `serveRaw` `markPhase` `sendJson` `sendError` `clientIp` `isLocalRequest` `requireLocalPage` `isLocalPageRequest` `readJsonBody` |
 | utilities: 主题 | 8 | `themeResolve` `normalizeThemeCfg` `writeThemeCfgFile` `readThemeCfgFile` `getThemeCfg` `setThemeCfg` `themePrefFor` `themeInfoFor` |

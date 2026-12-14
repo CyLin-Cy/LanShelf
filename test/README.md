@@ -123,6 +123,7 @@ grep SUMMARY /tmp/check.out
 | `perfcheck.mjs` | 静态文件"全量 200" vs "304 协商"两条路径的耗时对比 | 无 |
 | `gzipcheck.mjs` | 静态资源 gzip (2026-12-14 加): `/`, `/settings`, `/app.css` 在 `Accept-Encoding: gzip` 下确实被压; 两种表示共用 ETag + Vary; 304 在两种表示下都成立; 小于 `GZIP_MIN_BYTES` 不压; `serveRaw` 的 Range 响应不压; 改 mtime 后 ETag 变. 自起实例 + 临时数据目录 | 无 |
 | `statscheck.mjs` | /api/stats ????? (2026-12-15 ?): ???? (uptime/rss/reqTotal/requestsPerMin/caches/syncClients/playQueue/diskFree) / ??????? 401 admin-required / reqTotal ??????? requestsPerMin (?sec= ?? key) / ?????? (??) ? key ?? / listCache ? staticCache ?? Map.size / syncClients ? SSE ??? 1 ??? 0 / POST 405. ???? + ?????? | ? |
+| `exccheck.mjs` | 异常计数与主动退出 (2026-12-15 加): 少量异常只记日志不退 / 5 分钟窗口内 uncaughtException + unhandledRejection 累计到 EXC_LIMIT (默认 10) 主动退出, 退出码 EXC_EXIT_CODE (默认 3) / 每 EXC_DECAY_EVERY (默认 100) 个 2xx-3xx 请求减 1 / 超过窗口的旧异常不计数 / out.log 有原异常行与"主动退出"一行, diag.log 有 exc 计数行. 用 `node --require` 预加载注入, 产品代码不改; 自起 4 个临时实例 | 无 |
 | `dlgback.mjs` | 提示弹窗的返回键消费. 真 Chrome 用 `Page.navigateToHistoryEntry` 做浏览器级历史 traverse, 验弹窗开着按返回只关弹窗, 留在高级设置页; 兼钉点[取消]/Esc, 刷新, 目录层内弹窗, 真实按钮, 工具栏前进回放 | Chrome + 一个在跑的服务 |
 | `guardback.mjs` | 三处双击返回守卫(高级设置页 / 添加浮层 / 目录选择器). 同样用浏览器级历史 traverse, 验第一击留在原界面, 第二击才退出; 目录选择器先逐级退回 🏠 此电脑 才轮到守卫; 兼钉两种设置页形态, 页面内按钮不受守卫影响, 弹窗叠加, 前进回放自愈, 刷新后守卫条目复用仍是两次退出 | Chrome + 一个在跑的服务 |
 | `logpoll.mjs` | 运行日志/管理审计两支轮询: 服务端不写自引用行到 `server.out.log`(2026-12-14 起改落 `server.diag.log`, 套件成对断言: out 里 0 行 + diag 里 >= 1 行),只读态不启轮询,403 后归零停表且可恢复,rotated 成功路径不回归. 自起实例 + 临时日志目录 | Chrome |
