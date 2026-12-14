@@ -84,7 +84,7 @@ const GROUPS = {
          admui     7 处 CSS_SRC  -> 只查置灰那三条规则, 归 settings 的权限语境
          tierlint  拼 HTML+CSS 做档位对拍 -> 归 legacy
          dpcheck   拼 HTML+CSS 查"定义恰好一套" -> 归 legacy */
-  ui: ['mobilecheck', 'widecheck', 'landscapecheck', 'p1check', 'tmodel', 'sbprobe2', 'sbdeskfull', 'sbrepaint', 'cssvar', 'themedark', 'e2e', 'sbrealtime', 'bomlint', 'setcheck', 'logpoll', 'commentlint', 'fwlint'],
+  ui: ['mobilecheck', 'widecheck', 'landscapecheck', 'p1check', 'tmodel', 'sbprobe2', 'sbdeskfull', 'sbrepaint', 'cssvar', 'themedark', 'e2e', 'sbrealtime', 'bomlint', 'setcheck', 'logpoll', 'gzipcheck', 'commentlint', 'fwlint'],
   phone: ['mobilecheck', 'mobmenu', 'landscapecheck', 'commentlint'],
   folders: ['setcheck', 'commentlint'],
   overlay: ['setovroot', 'commentlint'],
@@ -184,6 +184,10 @@ const SUITES = [
   { id: 'cachecheck', file: 'cachecheck.mjs', base: false, note: '静态文件 304 协商 + 缓存数字口径' },
   { id: 'playcancel', file: 'playcancel.mjs', base: false, note: '取消转封装只做减法(需 ffmpeg)' },
   { id: 'perfcheck', file: 'perfcheck.mjs', base: false, note: '静态文件 200 vs 304 两条路径耗时' },
+  /* 静态资源 gzip (2026-12-14 纳入). 钉住: 三份大资源在 Accept-Encoding: gzip 下确实被压,
+     两种表示共用一个 ETag + Vary, 304 在两种表示下都成立, 小文件不压, Range 响应不压.
+     自起实例 + 临时数据目录, 不碰 8787. 实测 34/0 (约 1.7s, 含 q=0 与 Range 两条). */
+  { id: 'gzipcheck', file: 'gzipcheck.mjs', base: false, note: '静态资源 gzip: 两种表示/ETag/Vary/Range/小文件' },
   /* 卡片尺寸模型 T (2026-12-11 纳入). 背景: 用户报"拉窗口时卡片一直跳", 根因是
      .grid 用 minmax(--card-min,1fr), 列数阶跃时 1fr 把余量摊给列 -> 卡片暴涨.
      改成"列宽 = clamp 曲线本身 + 余量居中留白"后, 卡宽与列数解耦.

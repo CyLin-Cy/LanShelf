@@ -12698,6 +12698,62 @@ async function handle(req, res) {
 const staticCache = new Map();
 const STATIC_CACHE_MAX = 32;
 
+/* 静态资源的压缩白名单: 按内容类型 (这里用扩展名等价) 决定压不压, **不按大小** (大小只决定
+   压不压够本, 走 GZIP_MIN_BYTES). 缩略图 (webp/jpg) 与 cue-preview.mp4 已经压过, 再压只烧 CPU;
+   serveRaw 的 Range 响应更不能碰 -- 压缩会破坏 byte-range 语义. 那两类都不走这个函数. */
+const STATIC_GZ_EXT = new Set(['.css', '.js', '.mjs', '.json', '.svg', '.txt', '.vtt', '.html']);
+
+function acceptGzip(req) {
+  /* 逐段看 q: "gzip;q=0" 明确表示**不接受** gzip (RFC 9110 的权重语义).
+     只做 /\bgzip\b/ 匹配会把 q=0 当成接受. 没有 q 参数 = 权重 1. */
+  const raw = String((req && req.headers['accept-encoding']) || '');
+  let ok = false;
+  for (const part of raw.split(',')) {
+    const seg = part.trim().split(';');
+    const name = seg[0].trim().toLowerCase();
+    if (name !== 'gzip' && name !== 'x-gzip') continue;
+    let q = 1;
+    for (const p of seg.slice(1)) {
+      const m = /^\s*q\s*=\s*([0-9.]+)\s*$/i.exec(p);
+      if (m) q = Number(m[1]);
+    }
+    ok = q > 0;
+  }
+  return ok;
+}
+
+/* 一份静态文件的 gzip 表示. 懒算并挂在缓存记录上: 同一个文件只压一次, 直到 mtime/size 变.
+   压完没变小 (小文件常见) 就记 null, 以后不再重试. 失败时退回原文, 不抛.
+   级别用默认 6: 这里是"压一次然后一直用", 不是 sendJson 那种每个请求都压 (那边用 Z_BEST_SPEED). */
+function staticGz(rec, abs) {
+  if (rec.__gz !== undefined) return rec.__gz;
+  rec.__gz = null;
+  if (!STATIC_GZ_EXT.has(path.extname(abs).toLowerCase()) || rec.buf.length < GZIP_MIN_BYTES) return null;
+  try {
+    const gz = zlib.gzipSync(rec.buf, { level: 6 });
+    if (gz.length < rec.buf.length) rec.__gz = gz;
+  } catch { /* 退回原文 */ }
+  return rec.__gz;
+}
+
+/* 派生文档 (serveIndex / serveSettings 组装出来的整页) 的压缩缓存.
+   键就是 ETag: 它已含模板的 size+mtime 与主题变体, 内容一变键就变, 旧条目永远不会被命中.
+   变体空间有界 (主题 pref x light 最多 9 种, 两个文档各自一份), 上限 64 只防
+   "主题配置反复改" 这种长期漂移. */
+const derivedGz = new Map();
+const DERIVED_GZ_MAX = 64;
+function derivedGzOf(etag, buf) {
+  const hit = derivedGz.get(etag);
+  if (hit) return hit;
+  if (buf.length < GZIP_MIN_BYTES) return null;
+  let gz = null;
+  try { gz = zlib.gzipSync(buf, { level: 6 }); } catch { gz = null; }
+  if (!gz || !(gz.length < buf.length)) return null;
+  if (derivedGz.size >= DERIVED_GZ_MAX) evictOldest(derivedGz, DERIVED_GZ_MAX - 1);
+  derivedGz.set(etag, gz);
+  return gz;
+}
+
 /* ==== raw files: 静态文件 ==== */
 function readStaticCached(abs) {
   let st;
@@ -12712,7 +12768,11 @@ function readStaticCached(abs) {
     size: st.size,
     etag: `"${st.size.toString(16)}-${Math.round(st.mtimeMs).toString(16)}"`,
   };
-  if (staticCache.size >= STATIC_CACHE_MAX) staticCache.clear();
+  /* 淘汰策略: 原来到顶就整表 clear(), 一次让 32 条全部重读 + 重新压缩.
+     改成按插入顺序丢最老的那条 (evictOldest 是现成的, 另有十几个 Map 都在用).
+     注意 Map.set 对已存在的 key 不改变插入位置, 所以"改了 mtime 的旧文件"不会因重读而变新;
+     静态文件只有个位数, 远不到 32 条上限, 这个近似足够. */
+  if (staticCache.size >= STATIC_CACHE_MAX) evictOldest(staticCache, STATIC_CACHE_MAX - 1);
   staticCache.set(abs, rec);
   return rec;
 }
@@ -12756,17 +12816,25 @@ function serveIndex(req, res) {
   const buf = Buffer.from(body, 'utf8');
   const etag = rec.etag.replace(/"$/, '-' + t.pref + '-'
     + (t.light === null ? 'x' : (t.light ? 'l' : 'd')) + '"');
+  /* 2026-12-14 静态资源 gzip: 派生文档按 ETag 缓存一份压缩结果 (ETag 含模板指纹与主题变体).
+     规则同 serveStatic: 共用 ETag, 靠 Vary 区分两种表示. */
+  const gz = derivedGzOf(etag, buf);
+  const vary = gz ? { 'Vary': 'Accept-Encoding' } : {};
   if (String(req.headers['if-none-match'] || '').split(',').some((v) => v.trim() === etag)) {
-    res.writeHead(304, { 'ETag': etag, 'Cache-Control': 'no-cache' });
+    res.writeHead(304, { 'ETag': etag, 'Cache-Control': 'no-cache', ...vary });
     return res.end();
   }
-  res.writeHead(200, {
+  const useGz = gz && acceptGzip(req);
+  const out = useGz ? gz : buf;
+  const headers = {
     'Content-Type': 'text/html; charset=utf-8',
-    'Content-Length': buf.length,
+    'Content-Length': out.length,
     'Cache-Control': 'no-cache',
-    'ETag': etag,
-  });
-  res.end(buf);
+    'ETag': etag, ...vary,
+  };
+  if (useGz) headers['Content-Encoding'] = 'gzip';
+  res.writeHead(200, headers);
+  res.end(out);
 }
 
 /** 独立设置页文档(2026-11-03 设置页抽离, /settings): 用 public/index.html 当**唯一事实来源**,
@@ -12844,17 +12912,24 @@ function serveSettings(req, res) {
   const cssTag = cssRec ? '-' + cssRec.etag.replace(/^"|"$/g, '') : '';
   const etag = rec.etag.replace(/"$/, cssTag + '-set-' + t.pref + '-'
     + (t.light === null ? 'x' : (t.light ? 'l' : 'd')) + '"');
+  /* 2026-12-14 静态资源 gzip: 同 serveIndex, 按 ETag 缓存压缩结果. */
+  const gz = derivedGzOf(etag, buf);
+  const vary = gz ? { 'Vary': 'Accept-Encoding' } : {};
   if (String(req.headers['if-none-match'] || '').split(',').some((v) => v.trim() === etag)) {
-    res.writeHead(304, { 'ETag': etag, 'Cache-Control': 'no-cache' });
+    res.writeHead(304, { 'ETag': etag, 'Cache-Control': 'no-cache', ...vary });
     return res.end();
   }
-  res.writeHead(200, {
+  const useGz = gz && acceptGzip(req);
+  const out = useGz ? gz : buf;
+  const headers = {
     'Content-Type': 'text/html; charset=utf-8',
-    'Content-Length': buf.length,
+    'Content-Length': out.length,
     'Cache-Control': 'no-cache',
-    'ETag': etag,
-  });
-  res.end(buf);
+    'ETag': etag, ...vary,
+  };
+  if (useGz) headers['Content-Encoding'] = 'gzip';
+  res.writeHead(200, headers);
+  res.end(out);
 }
 
 function serveStatic(res, abs, type, cache, req) {
@@ -12885,15 +12960,25 @@ function serveStatic(res, abs, type, cache, req) {
   }
   const rec = readStaticCached(abs);
   if (!rec) return sendError(res, 404, '未找到');
+  /* 2026-12-14 静态资源 gzip: 同一份内容两种表示 (压/不压), **共用同一个 ETag**, 靠 Vary 分开.
+     只要存在 gz 表示就写 Vary -- 连 304 与"这次不带 Accept-Encoding 所以发原文"的 200 也写:
+     没有它, 中间缓存可能把 gzip 那份发给不支持 gzip 的客户端.
+     ETag 不随编码变: 两个 ETag 会让浏览器为同一份内容存两份副本. */
+  const gz = staticGz(rec, abs);
+  const vary = gz ? { 'Vary': 'Accept-Encoding' } : {};
   if (req && String(req.headers['if-none-match'] || '').split(',').some((t) => t.trim() === rec.etag)) {
-    res.writeHead(304, { 'ETag': rec.etag, 'Cache-Control': cc });
+    res.writeHead(304, { 'ETag': rec.etag, 'Cache-Control': cc, ...vary });
     return res.end();
   }
-  res.writeHead(200, {
-    'Content-Type': type, 'Content-Length': rec.buf.length,
-    'Cache-Control': cc, 'ETag': rec.etag,
-  });
-  res.end(rec.buf);
+  const useGz = gz && acceptGzip(req);
+  const body = useGz ? gz : rec.buf;
+  const headers = {
+    'Content-Type': type, 'Content-Length': body.length,
+    'Cache-Control': cc, 'ETag': rec.etag, ...vary,
+  };
+  if (useGz) headers['Content-Encoding'] = 'gzip';
+  res.writeHead(200, headers);
+  res.end(body);
 }
 
 // --------------------------------------------------------------------- init
