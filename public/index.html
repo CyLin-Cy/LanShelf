@@ -21633,7 +21633,6 @@ function setViewMode(mode, size) {
     localStorage.setItem('fb-view', state.view);
     localStorage.setItem('fb-grid-size', state.gridSize);
     localStorage.setItem('fb-list-size', state.listSize);
-    localStorage.setItem('fb-card-size', state.gridSize);   // 旧键也写一份(留着能退回旧版本)
   } catch (_) {}
   // 换了形式 / 档位,两边的窗口化尺寸都要重新量
   resetGridState();
@@ -22243,10 +22242,10 @@ function adoptThemePref() {
     return;
   }
   // ---- 以下全部是主页 boot ----
-  // 恢复上次的形式和两个档位.旧版本只有 fb-card-size(卡片的档位),没有就退回它.
+  // 恢复上次的形式和两个档位.
   try {
     if (localStorage.getItem('fb-view') === 'list') state.view = 'list';
-    const gs = localStorage.getItem('fb-grid-size') || localStorage.getItem('fb-card-size');
+    const gs = localStorage.getItem('fb-grid-size');
     if (SIZES.includes(gs)) state.gridSize = gs;
     const ls = localStorage.getItem('fb-list-size');
     if (SIZES.includes(ls)) state.listSize = ls;

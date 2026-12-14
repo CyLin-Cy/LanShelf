@@ -3816,7 +3816,7 @@ try {
      与这一页其它"进分区就重置为全展开"的面板不同(thumb / play / search 仍是置 null),
      这四个(chan / sess / perms / audit)的开合要**跨会话记住**.
      ⚠ 介质是 localStorage 而不是 sessionStorage: 它是布局偏好(与 fb-theme / fb-view /
-       fb-card-size 同族), 关标签页也该记得; 而全屏驻留(fb-sp-logbig)是临时视图, 用
+       fb-grid-size 同族), 关标签页也该记得; 而全屏驻留(fb-sp-logbig)是临时视图, 用
        sessionStorage. 两组介质不一致是**刻意的**, 别为了"统一"把这条改回去.
      ⚠ 标题行那颗是一颗切换(全部展开 <-> 全部收起), 不是两颗. 条件显示方案里
        "全部收起"永远出不来; 两颗并排则必有一颗恒为无效.
