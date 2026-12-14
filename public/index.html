@@ -8853,7 +8853,8 @@ const SP = {
     dedup: {},        // 本轮请求级去重缓存 (URL -> Promise), tick 入口替换引用
     testFreeze: false,// 测试冻结: true 时 run 入口早退, 供注入式断言隔离总线
     conn: null,       // SSE AbortController, 文档级单连接
-    connState: 'closed', // connecting / open / closed / auth, 只供测试读取, 不进 sig
+    connState: 'closed', // connecting / open / closed / auth / shutdown, 只供测试读取, 不进 sig
+    stopped: false,   // 2026-12-15: 收到服务端关闭帧 {reason:'shutdown'} 后置真, 不再重连 (刷新页面才清)
     connSeq: 0,       // 连接代次, 断连与重连都 +1, 旧响应回来直接作废
     retryMs: 1000,    // 重连退避当前值, 成功收到事件后回到 1000
     retryTimer: 0,    // 重连定时器, 由 spSyncDisconnect 统一清掉
@@ -9463,9 +9464,11 @@ function spSyncDisconnect(reason) {
   if (ctl) { try { if (ctl.abort) ctl.abort(); } catch (_) {} }
 }
 
-/* 普通断线退避 1/2/4/8/15s. 429 是连接上限, 单独用固定 60s, 不重置普通退避计数. */
+/* 普通断线退避 1/2/4/8/15s. 429 是连接上限, 单独用固定 60s, 不重置普通退避计数.
+   2026-12-15: 收到服务端关闭帧后 SP.sync.stopped 为真, 这里不再排重连 (服务正在停, 重连只会
+   撞 503/连接拒绝, 页面应停在"服务已停止"). */
 function spSyncScheduleRetry(delay) {
-  if (!SP.admin || SP.sync.retryTimer) return;
+  if (!SP.admin || SP.sync.retryTimer || SP.sync.stopped) return;
   const seq = SP.sync.connSeq;
   const ms = Math.max(100, Number(delay) || 1000);
   const timer = setTimeout(() => {
@@ -9489,7 +9492,7 @@ function spSyncAuthLeave() {
 
 /* 文档级单连接. SP.admin 为假时不发请求, 避免只读态打出必然 401/403 的噪音. */
 function spSyncConnect() {
-  if (!SP.admin || SP.sync.conn || SP.sync.retryTimer) return;
+  if (!SP.admin || SP.sync.conn || SP.sync.retryTimer || SP.sync.stopped) return;
   const seq = ++SP.sync.connSeq;
   const ctl = typeof AbortController !== 'undefined' ? new AbortController() : null;
   SP.sync.conn = ctl || { abort() {} };
@@ -9529,6 +9532,15 @@ function spSyncConnect() {
           if (msg) {
             if (!gotEvent) { gotEvent = true; SP.sync.retryMs = 1000; }
             if (msg.reason === 'auth') { spSyncAuthLeave(); return; }
+            if (msg.reason === 'shutdown') {
+              /* 2026-12-15 第 5 步: 服务端关闭前的最后一帧. 停重连, 显示"服务已停止",
+                 不要走普通断线的退避重连. spSyncDisconnect 会 abort 当前流并清 retryTimer. */
+              SP.sync.stopped = true;
+              spSyncDisconnect('shutdown');
+              SP.sync.connState = 'shutdown';
+              try { toast('服务已停止', 12000); } catch (_) {}
+              return;
+            }
             if (Array.isArray(msg.keys)) spSyncInvalidate(msg.keys);
           }
         }

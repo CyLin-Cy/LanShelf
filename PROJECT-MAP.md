@@ -8,9 +8,9 @@
 
 ## server.js
 
-`server.js` 共 13528 行, 422 个顶层函数, 34 个分区.
+`server.js` 共 13600 行, 423 个顶层函数, 34 个分区.
 
-归属来自 `tools/dev/sections.mjs` 的函数名精确匹配 (412/422 已归类).
+归属来自 `tools/dev/sections.mjs` 的函数名精确匹配 (413/423 已归类).
 
 > 注意: 函数在文件里的**物理顺序与分区不一致** (例如 `writeFileAtomic` 属 utilities,
 > 但物理位置排在 ffmpeg 家族之后). 所以下表是"逻辑归属", 不是"物理边界".
@@ -35,7 +35,7 @@
 | 远程管理员通道: 登录协议 | 10 | `adminAuthMessage` `adminWaitMs` `noteAdminFail` `clearAdminFail` `requireAdmin` `requireAdminInner` `sendAdminDenied` `adminChallenge` `adminLoginVerify` `handleAdminApi` |
 | 远程管理员通道: 会话与失效信号 | 7 | `adminSweep` `createAdminSession` `adminSessionFrom` `syncAdminStillValid` `syncCloseClient` `broadcastInvalidate` `handleSyncEvents` |
 | 搜索索引 (含 Everything 加速) | 45 | `normalizeSearchCfg` `writeSearchCfgFile` `readSearchCfgFile` `getSearchCfg` `setSearchCfg` `applySearchCfgChange` `searchCfgEffective` `searchEngineMode` `searchReady` `resyncSearchEngine` `idxKey` `readIdxSidecar` `writeIdxSidecar` `readIdxMeta` `applyIdxMeta` `loadSearchIdx` `dropSearchIdxFiles` `saveSearchIdx` `ensureSearchIdxLoaded` `idxNoteDir` `startSearchScan` `abortSearchScan` `scheduleSearchRebuild` `armSearchRebuildTimer` `evCheckDll` `evNoteOk` `evNoteFail` `evFallbackNote` `evScheduleRestart` `evInterrupt` `startEverything` `evAsk` `evProbe` `evApplyProbe` `evVersionText` `evStatus` `evStateSignature` `evBroadcastIfChanged` `searchViaEverything` `searchIdxFresh` `searchIndexed` `searchEntryFromIndex` `indexStat` `reindexSearch` `deleteSearchIdx` |
-| 缩略图缓存位置与自动清理 | 25 | `ensureCacheRoot` `cacheFreeBytes` `collectPrevFiles` `prevCopyBytes` `runPrevMove` `startPrevMove` `normalizeThumbCfg` `writeThumbCfgFile` `readThumbCfgFile` `getThumbCfg` `setThumbCfg` `dirHasCache` `prevSafe` `invalidatePrevStat` `prevStatCached` `cacheDir` `cacheStat` `invalidateCacheStat` `cacheStatCached` `dropEmptyShards` `clearCache` `expiredCache` `cleanOldThumbs` `sweepCacheTmps` `sweepSubOrphans` |
+| 缩略图缓存位置与自动清理 | 26 | `ensureCacheRoot` `cacheFreeBytes` `collectPrevFiles` `prevCopyBytes` `runPrevMove` `startPrevMove` `normalizeThumbCfg` `writeThumbCfgFile` `readThumbCfgFile` `getThumbCfg` `setThumbCfg` `dirHasCache` `prevSafe` `invalidatePrevStat` `prevStatCached` `cacheDir` `cacheStat` `invalidateCacheStat` `cacheStatCached` `dropEmptyShards` `clearCache` `expiredCache` `cleanOldThumbs` `sweepCacheTmps` `sweepSubOrphans` `sweepOwnCacheTmps` |
 | 缩略图: 封面 | 11 | `normalizeCovers` `writeCoversFile` `readCoversFile` `getCovers` `coverPrefixHit` `findCover` `putCoverCache` `coverCached` `withCoverDims` `coverFromCache` `coverCacheStat` |
 | 缩略图: 缓存路径与并发闸 | 19 | `isCacheMediaDir` `cacheMedia` `shardOf` `shard2Of` `cacheFilePath` `normalizePathKey` `findCachedThumb` `walkCacheFiles` `eachCacheFile` `withGenSlot` `pump` `withPlaySlot` `pumpPlay` `writeCacheMeta` `readCacheEngine` `cacheTmpName` `collectCacheKeys` `purgeCacheBucket` `purgeVideoThumbs` |
 | 缩略图: 生成 | 20 | `runChild` `runPsThumb` `thumbFormatName` `clientWantsWebp` `defaultThumbFormat` `effectiveThumbFormat` `runSharpThumb` `withSharpTimeout` `runImageThumb` `sharpCapableExt` `legacyThumbUsable` `resetLegacyUsable` `clearThumbFailures` `imageThumbsInfo` `thumbSourceMaxMB` `thumbBrowseInfo` `runFfmpegOnce` `thumbWritten` `runFfmpegThumb` `ensureThumb` |
@@ -96,7 +96,7 @@
 
 ## public/index.html
 
-`public/index.html` 共 22312 行, 726 个函数, 104 个分区 (含文件头).
+`public/index.html` 共 22324 行, 726 个函数, 104 个分区 (含文件头).
 
 这里的归属按锚点区间算 -- index.html 的锚点是逐段写的, 物理顺序与逻辑分区基本一致.
 

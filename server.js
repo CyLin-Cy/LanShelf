@@ -2645,7 +2645,15 @@ function syncAdminStillValid(client) {
 function syncCloseClient(client, reason, endRes) {
   if (!syncClients.delete(client)) return;
   if (client.timer) { clearInterval(client.timer); client.timer = 0; }
-  if (endRes !== false) { try { client.res.end(); } catch { /* ignore */ } }
+  /* 2026-12-15 第 5 步: 服务关闭时先写最后一帧 {reason:'shutdown'} 再 end.
+     必须在 res.end() 之前写, 否则 socket 已关写不进去; 客户端 (spSyncConnect) 认这一帧,
+     显示"服务已停止"并不再重连. auth / beat-fail 不走这里 (它们已有各自的原因帧或无需). */
+  if (endRes !== false) {
+    if (reason === 'shutdown') {
+      try { client.res.write(`data: ${JSON.stringify({ reason: 'shutdown' })}\n\n`); } catch { /* ignore */ }
+    }
+    try { client.res.end(); } catch { /* ignore */ }
+  }
   diag(`sync events close reason=${reason} clients=${syncClients.size}`);
 }
 
@@ -6776,6 +6784,60 @@ function cacheTmpName(key, fmt) {
   return `${key}.${fmt}.${process.pid}.${Date.now()}.tmp`;
 }
 
+/* ---------------- 关闭时精确清理本次进程留下的半成品 (2026-12-15 第 5 步) ----------------
+   半成品命名规则 (现有代码): 
+     缩略图  <40位hex>.<jpg|webp>.<pid>.<ts>.tmp            与 CACHE_TMP_RE 一致
+     转封装  <40位hex>.mp4.<pid>.<ts>.tmp                   与 CACHE_PLAY_TMP_RE 一致 (out 是 40 位键)
+     字幕    <stem>.<track>.<16位hex>.vtt.part / .in.ass / .part
+   识别按**文件名里的 pid**: 只有 pid === process.pid 的才算本次进程; 别的 pid 是上一次
+   进程 (或并发清理没跑完) 留下的, 不在这里动 -- 它们仍由启动全清 / 定时清理收走.
+   这一条区别就是"精确"二字的全部: 下次启动 sweepCacheTmps({all:true}) 会一律清, 但关闭
+   这一刻只清自己写过的.
+   扫描范围: cacheDir() 整棵 (jpg/webp/video 分片 + play 分片 + subs), 深度不限但
+   只匹配上面三种形状, 用户放在缓存目录里的其它文件不碰.
+   在 beginShutdown 里, process.exit 之前调用; 用同步 fs (进程要退出了, async 来不及等).
+   返回 { removed, freed, paths } (paths 供测试断言, 不进日志). */
+const CLOSE_TMP_THUMB_RE = /^[0-9a-f]{40}\.(jpg|webp)\.(\d+)\.\d+\.tmp$/;
+const CLOSE_TMP_PLAY_RE = /^[0-9a-f]{40}\.mp4\.(\d+)\.\d+\.tmp$/;
+/* assToVtt 运行中的两个半成品 (in.ass / .part); 名字不带 pid, 用这个集合登记自己写的. */
+const assTmpPaths = new Set();
+function sweepOwnCacheTmps() {
+  const me = String(process.pid);
+  const root = cacheDir();
+  let removed = 0, freed = 0;
+  const paths = [];
+  /* 字幕半成品名里不带 pid (<stem>.<track>.<hash>.vtt.part / .in.ass / .part), 靠 subJobs
+     登记识别: subJobs 的 key 是 `${abs}|${track}`, 每个 value 补一个 tmp 路径, 写半成品前
+     登记, finally 清掉. 关闭时只看 subJobs 里还在的那些路径, 别的进程写的不动. */
+  const ownSubTmps = new Set();
+  for (const rec of subJobs.values()) if (rec && rec.tmp) ownSubTmps.add(path.resolve(rec.tmp));
+  for (const p of assTmpPaths) ownSubTmps.add(path.resolve(p));
+  const walk = (dir, depth) => {
+    if (depth > 6) return;
+    let items;
+    try { items = fs.readdirSync(dir, { withFileTypes: true }); } catch { return; }
+    for (const it of items) {
+      const full = path.join(dir, it.name);
+      if (it.isDirectory()) { walk(full, depth + 1); continue; }
+      if (!it.isFile()) continue;
+      let mine = false;
+      const m1 = CLOSE_TMP_THUMB_RE.exec(it.name);
+      const m2 = CLOSE_TMP_PLAY_RE.exec(it.name);
+      if (m1) mine = m1[2] === me;
+      else if (m2) mine = m2[1] === me;
+      else if (path.basename(dir) === 'subs') mine = ownSubTmps.has(full);
+      if (!mine) continue;
+      try {
+        const sz = fs.statSync(full).size;
+        fs.unlinkSync(full);
+        removed++; freed += sz; paths.push(full);
+      } catch { /* 删不掉就留给下次启动 */ }
+    }
+  };
+  walk(root, 0);
+  return { removed, freed, paths };
+}
+
 /** 缓存目录里的合法文件:内容键 -> 文件名.用来判断某个桶里有没有"落单"的旧视频缩略图
  *  ⚠ 2026-11-09 核实: 当前**没有调用点**. cleanOldThumbs 只按 mtime 过期清理,
  *  不识别"没有对应源文件"的落单缓存 -- 所以那种文件会一直留到过期为止.
@@ -8435,6 +8497,8 @@ async function assToVtt(subAbs, outBase) {
   const text = await readTextSmart(subAbs);
   const tmpIn = `${outBase}.in.ass`;
   const tmpOut = `${outBase}.part`;
+  /* 2026-12-15 第 5 步: 名字不带 pid, 登记进 assTmpPaths 让关闭时的精确清理认得 (finally 摘掉). */
+  assTmpPaths.add(tmpIn); assTmpPaths.add(tmpOut);
   fs.writeFileSync(tmpIn, text, 'utf8');
   try {
     await runChild(ff, [
@@ -8448,6 +8512,7 @@ async function assToVtt(subAbs, outBase) {
   } finally {
     try { fs.unlinkSync(tmpIn); } catch (_) { /* 已经没了 */ }
     try { fs.unlinkSync(tmpOut); } catch (_) { /* 已经没了 */ }
+    assTmpPaths.delete(tmpIn); assTmpPaths.delete(tmpOut);
   }
 }
 
@@ -8533,7 +8598,7 @@ async function extractSubtitle(ff, abs, st, track, codec, onJob) {
   const tmp = p.vtt + '.part';
   const handle = { cancelled: null, abort: null };
   const key = `${abs}|${track}`;
-  subJobs.set(key, { at: Date.now(), abort: (why) => { try { if (handle.abort) handle.abort(why); } catch (_) {} } });
+  subJobs.set(key, { at: Date.now(), tmp, abort: (why) => { try { if (handle.abort) handle.abort(why); } catch (_) {} } });
   if (onJob) onJob(() => { try { if (handle.abort) handle.abort('已取消字幕提取'); } catch (_) {} });
   try {
     // -map 0:s:N 只挑那一条字幕轨;-c:s webvtt 让 ffmpeg 自己转文本(mov_text/SRT/ASS 都能转;
@@ -13189,6 +13254,13 @@ function beginShutdown(reason, exitCode) {
     if (exited) return;
     exited = true;
     if (timer) { clearTimeout(timer); timer = null; }
+    /* 2026-12-15 第 5 步: 退出前精确清掉本次进程写的缓存半成品 (带本进程 pid 的缩略图/转封装
+       .tmp + 本进程登记在 subJobs/assTmpPaths 的字幕半成品). 被占用删不掉的留给下次启动. */
+    try {
+      const gp = sweepOwnCacheTmps();
+      if (gp.removed) log(`关闭时清掉本次进程写的半成品 ${gp.removed} 个 (${fmtBytes(gp.freed)})`);
+      diag(`shutdown tmp sweep removed=${gp.removed} freed=${gp.freed}`);
+    } catch (e) { try { log('关闭时清理半成品出错:', e && e.message ? e.message : e); } catch { /* ignore */ } }
     try { log(`优雅关闭结束 (${reason}/${how}), 退出码 ${code}`); } catch { /* ignore */ }
     process.exit(code);
   };

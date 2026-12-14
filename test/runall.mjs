@@ -196,6 +196,8 @@ const SUITES = [
   { id: 'trayhealthcheck', file: 'trayhealthcheck.mjs', base: false, groupOnly: true, note: '托盘健康探活: 默认值/状态机/挂死->3次失败->真重启' },
   /* 优雅关闭 (2026-12-15 纳入, 第 4 步). 钉住: /api/shutdown 授权黑盒 (无令牌/错令牌/本机同源页面/短令牌全 403 同字节, cookie 不行, GET 405) / 正确令牌 200 后 <2.5s 进程退出码 0, 端口释放, out.log 有开始与 drained 结束行, diag.log 有 shutdown begin / draining: 同一条活跃连接上管线化的第二个请求 503 Connection: close code=draining (新 TCP 连接被拒) / 半截请求头连接由硬上限 closeAllConnections 断开, out.log 记 timeout / 异常过多走 beginShutdown 仍退出码 3 且 drained / SSE 连接被服务端断开. 自起 4 个临时实例, 不碰 8787. 实测 46/0 (约 6s). */
   { id: 'shutdowncheck', file: 'shutdowncheck.mjs', base: false, note: '优雅关闭: 授权/drain 503/硬上限/退出码/SSE 断开' },
+  /* 优雅关闭收尾 (2026-12-15 纳入, 第 5 步). 钉住: SSE 最后一帧 {reason:'shutdown'} 且之后无其它帧 / 非关闭断开不带该帧 / 真 headless Chrome 里收到帧后 SP.sync.stopped=true, connState=shutdown, retryTimer=0, toast 显示 服务已停止, 4.2s 内不再发起 /api/sync/events / 不落 localStorage/sessionStorage / 关闭时精确删 .tmp: 本进程 pid 的缩略图与 play .tmp 删除, 别的 pid 的,正式缓存,.meta,用户 other.tmp,subs 里未登记的半成品都不动; out.log/diag.log 有计数. 自起临时实例 (端口 8813) + headless Chrome (CDP 9361), 不碰 8787. 实测 33/0 (约 15s). */
+  { id: 'gracetailcheck', file: 'gracetailcheck.mjs', base: false, note: '优雅关闭收尾: SSE 最后一帧/前端 服务已停止/精确删 .tmp' },
   /* 卡片尺寸模型 T (2026-12-11 纳入). 背景: 用户报"拉窗口时卡片一直跳", 根因是
      .grid 用 minmax(--card-min,1fr), 列数阶跃时 1fr 把余量摊给列 -> 卡片暴涨.
      改成"列宽 = clamp 曲线本身 + 余量居中留白"后, 卡宽与列数解耦.
