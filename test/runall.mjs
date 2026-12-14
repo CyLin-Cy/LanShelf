@@ -190,6 +190,8 @@ const SUITES = [
   { id: 'mkvread', file: 'mkvread.mjs', base: false, note: 'MKV mkvTracks: 快路径读取量/输出一致/各 fallback/损坏文件' },
   /* MKV/WebM 时长读取 (2026-12-15 纳入, 第 4 步). 钉住: probeMkv 快路径只读 min(大小, 64KB) / Info 超过 64KB 二次补读 / 超过 1MB 或没有 SeekHead 时退回旧路径 / mkvHeaderDuration 在已知 Segment 长度大于窗口时仍读出窗口内的 Info / 未知长度 Segment 仍按窗口解析 / Info 截断或在窗口外返回 0 / 7 天上限与 TimestampScale 换算. 实测 31/0 (秒级). */
   { id: 'mkvtime', file: 'mkvtime.mjs', base: false, note: 'MKV 时长: probeMkv 快路径/补读/退回, mkvHeaderDuration 窗口语义' },
+  /* MKV/WebM 两段式读取异常面 (2026-12-15 纳入, 第 5 步). 钉住: 小夹具逐字节截断 (0..文件末尾) 与头部前 160 字节逐字节取反, mkvTracks 与 probeMkv 不抛异常且返回形状合法 / 超大 Tracks 与超大 Info (>1MB) 退回旧路径, 输出仍正确 / 零字节文件与只有 EBML 头的文件返回空结果. 实测 12/0 (约 1 秒). */
+  { id: 'mkvfuzz', file: 'mkvfuzz.mjs', base: false, note: 'MKV 异常面: 逐字节截断/头部破坏/超大元素/零字节文件' },
   /* 静态资源 gzip (2026-12-14 纳入). 钉住: 三份大资源在 Accept-Encoding: gzip 下确实被压,
      两种表示共用一个 ETag + Vary, 304 在两种表示下都成立, 小文件不压, Range 响应不压.
      自起实例 + 临时数据目录, 不碰 8787. 实测 34/0 (约 1.7s, 含 q=0 与 Range 两条). */
