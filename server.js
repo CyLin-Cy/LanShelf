@@ -106,35 +106,6 @@ const DATA_DIR = (() => {
  *   于是每次启动都误报"程序目录不可写".) */
 const DATA_DIR_RELOCATED = !process.env.LANSHELF_DATA && !APP_DIR_WRITABLE;
 
-/* 一次性迁移: 把旧布局平铺在程序目录根的 10 个配置搬到 config/.
- * 只在默认布局(DATA_DIR === CONFIG_DIR)下跑; LANSHELF_DATA 显式指定时用户自己管位置.
- * 目标已存在就不覆盖(以 config/ 里的为准), 只搬缺的. 搬不动(被占用/权限)就跳过并记日志,
- * 绝不让启动失败 -- 配置文件读不到会走"空表"分支, 用户最多是重新配一次.
- *
- * ⚠ 这里**不能**直接调 log(): log 依赖的 SYNC_STDOUT 是第 457 行的 const, 此刻还在
- *   暂时性死区(TDZ), 一调就 ReferenceError. 所以先把消息收进数组, 等 main() 里再打. */
-const LEGACY_CONFIG_FILES = [
-  'folders.json', 'users.json', 'covers.json', 'thumbs.json', 'theme.json',
-  'browse.json', 'search.json', 'admin.json', 'admin-secret.key', 'file-token.key',
-];
-const MIGRATED_CONFIG = [];
-(function migrateLegacyConfig() {
-  if (DATA_DIR !== CONFIG_DIR) return;
-  for (const name of LEGACY_CONFIG_FILES) {
-    const from = path.join(BASE_DIR, name);
-    const to = path.join(CONFIG_DIR, name);
-    try {
-      if (!fs.existsSync(from)) continue;
-      if (fs.existsSync(to)) continue;          // config/ 里已有, 以它为准
-      fs.mkdirSync(CONFIG_DIR, { recursive: true });
-      fs.renameSync(from, to);
-      MIGRATED_CONFIG.push(name);
-    } catch (e) {
-      MIGRATED_CONFIG.push(`${name} (失败: ${e.message})`);
-    }
-  }
-})();
-
 /**
  * 缓存根:缩略图 + 搜索索引 + 转封装.和配置**分开放**,因为两者的生命周期正好相反 --
  * 配置是几百字节,丢了要重新配;缓存是几百 MB 到几十 GB,删了会自动重建.混在同一层时,
@@ -13097,9 +13068,6 @@ async function main() {
     fs.mkdirSync(DATA_DIR, { recursive: true });
   } catch (e) {
     log('创建数据目录失败:', e.message);
-  }
-  if (MIGRATED_CONFIG.length) {
-    log(`配置已从程序目录根迁移到 ${path.basename(CONFIG_DIR)}/: ${MIGRATED_CONFIG.join(', ')}`);
   }
   if (DATA_DIR_RELOCATED) {
     log(`注意:程序目录不可写,配置改放在 ${DATA_DIR}`
