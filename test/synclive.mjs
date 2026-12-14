@@ -428,8 +428,11 @@ try {
   await openAdminPage(pageB, basic(userB, passB), 'cache');
   await loginAdmin(pageA, userA, passA, 'cache');
   await loginAdmin(pageB, userB, passB, 'cache');
-  /* 初始态用 waitFor: 首帧 render 现在走 50ms 分区合并窗, 登录返回后可能尚未落画. */
-  const initMs = await waitFor(async () => (await textOf(pageB, '#spCacheAutoOut')).includes('关闭中'),
+  /* 初始态用 waitFor: 首帧 render 现在走 50ms 分区合并窗, 登录返回后可能尚未落画.
+     判据用定稿文案全串 (Q3 2026-12-14). 不要退回 /关闭中/ 这类半句:
+     改文案时半句会静默通过, 这条断言就不再守"关闭态写什么"了. */
+  const OFF_TXT = '四类全部关闭, 未执行自动清理';
+  const initMs = await waitFor(async () => (await textOf(pageB, '#spCacheAutoOut')).includes(OFF_TXT),
     'B 初始看到自动清理关闭', 2500);
   ok(initMs >= 0, 'B 初始看到自动清理关闭', initMs);
 
@@ -448,7 +451,7 @@ try {
   await clickA(pageA, ALL_ON_DAY(3650));
   let ms = await waitFor(async () => {
     const t = await textOf(pageB, '#spCacheAutoOut');
-    return t.includes('下次检查') && !t.includes('关闭中');
+    return t.includes('下次检查') && !t.includes(OFF_TXT);
   }, 'B 看到自动清理开启', 2500);
   ok(ms >= 0, 'A 开启后 B 在 2.5s 内看到开启态', ms);
   /* 数据新鲜 (审查第 10/13 轮): B 的状态槽必须已是新值, 不是"信号到了数据还是旧的".
@@ -465,7 +468,7 @@ try {
       thumb: { on: false }, cover: { on: false }, sub: { on: false }, play: { on: false },
     },
   });
-  ms = await waitFor(async () => (await textOf(pageB, '#spCacheAutoOut')).includes('关闭中, 不会自动清理'),
+  ms = await waitFor(async () => (await textOf(pageB, '#spCacheAutoOut')).includes(OFF_TXT),
     'B 看到自动清理关闭', 2500);
   ok(ms >= 0, 'A 关闭后 B 在 2.5s 内看到关闭态', ms);
   /* 缺口 1 (2026-11-19 实测 BUG): 说明行会更新, 但控件的状态曾停在旧档.

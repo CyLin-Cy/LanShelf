@@ -456,7 +456,7 @@ try {
   ok(ck.sub === true, '缓存页: 来源是值下方的附注(.sp-sub)');
   ok(/^来源 · /.test(ck.subTxt || ''),
     '缓存页: 来源行是"来源 · X"间隔点格式(三处统一)', ck.subTxt);
-  ok(/关闭中/.test(ck.last || ''), '缓存页: 自动清理默认关(显"关闭中, 不会自动清理")', (ck.last || '').slice(0, 40));
+  ok(/四类全部关闭/.test(ck.last || ''), '缓存页: 自动清理默认关(显"四类全部关闭, 未执行自动清理")', (ck.last || '').slice(0, 40));
   ok(ck.nextLine === false, '缓存页: 关着时不画"下次检查"那一行');
   ok(ck.qOpen === true && ck.qAria === 'true' && ck.qClosed === true,
     '缓存页: ? 点开 / 再点收起, aria-expanded 跟着翻', JSON.stringify([ck.qOpen, ck.qAria, ck.qClosed]));
@@ -479,7 +479,7 @@ try {
     /* Q3 第 2 步: SP.thumb 的形状变了 -- auto 是四类对象, scope / keepUnit / keepValue
        不再挂在 SP.thumb 上. 这里造一个"四类全开但保留期同值"的夹具.
        原来那两条注入 (SP.thumb.auto = true / SP.thumb.scope = {...}) 已经无效:
-       spAutoOf 只读 auto, 写旧字段它看不见. */
+       spAutoOn / spCacheAutoOutHtml 只读 auto, 写旧字段它们看不见. */
     var mkAuto = function(on, unit, value){ return {
       thumb:{on:on,unit:unit,value:value}, cover:{on:on,unit:unit,value:value},
       sub:{on:on,unit:unit,value:value}, play:{on:on,unit:unit,value:value} }; };
@@ -906,13 +906,15 @@ try {
      原来有两档:
        "四项都关着, 不会清理任何东西"  -- 总开关开 + 四项全不勾
        "关闭中, 不会自动清理"          -- 总开关关
-     四细分之后没有"总开关"了, 那个状态在数据上不存在 --
-     所以两档塌成一档, 这条断言从"验第一档"改成"验唯一那一档".
-     ⚠ 别把它改回 /四项都关着/: 那个字符串已经不存在了. */
-  ok(/关闭中|四类全部关闭/.test(ck2.noScope || ''),
-    '缓存页: 四类全关时说明"不会清理"', (ck2.noScope || '').slice(0, 40));
+     四细分之后没有"总开关"了, 那个状态在数据上不存在 -- 两档塌成一档,
+     文案定稿 "四类全部关闭, 未执行自动清理" (理由见 spCacheAutoOutHtml 的注释
+     与 样板-自动清理四细分-定稿 第 200 行).
+     [WARN] 用逐字全串断言, 不用 /关闭中/ 这种半句 -- 半句在改文案时静默通过,
+     起不到"防文案漂移"的作用, 而那正是这条断言存在的理由. */
+  ok(ck2.noScope === '四类全部关闭, 未执行自动清理',
+    '缓存页: 四类全关时写定稿文案', (ck2.noScope || '').slice(0, 40));
   ok(ck2.noScopeNext === false, '缓存页: 四类全关时不画"下次检查"');
-  ok(!/四项都关着|四类全部关闭|关闭中/.test(ck2.hasScope || ''),
+  ok(!/四类全部关闭|未执行自动清理/.test(ck2.hasScope || ''),
     '缓存页: 四类开回来后恢复上次清理读数', (ck2.hasScope || '').slice(0, 40));
   ok(ck2.kbEnter === true && ck2.kbSpace === true && ck2.kbAria === 'false',
     '缓存页: ? 圆点键盘 Enter 开 / Space 关', JSON.stringify([ck2.kbEnter, ck2.kbSpace, ck2.kbAria]));
@@ -2910,8 +2912,8 @@ try {
       });
 
       /* (3) 只读区动态更新 (修正 AI/AJ): 关->开, 节点保留 grow col
-         Q3 四细分: 没有总开关了. 要看到"关闭中"必须**四类全关** --
-         关掉一类只让 willRun 从 4 类降到 3 类, 读数仍然是上次清理的结果.
+         Q3 四细分: 没有总开关了. 要看到关闭态必须**四类全关** --
+         关掉一类只让"会跑"从 4 类降到 3 类, 读数仍然是上次清理的结果.
          这是四细分带来的语义变化: "全关"从一个开关变成一个组合状态. */
       SP.thumb.auto = mkAuto(true, 'month', 1);
       spRenderCache(); await wait(60);
@@ -3070,7 +3072,7 @@ try {
   ok(px.unitThenKeep === '200' && px.unitPatchSent === true,
     '切单位后改保留期: 天档输入200不被旧上界120回退, patch带200(修正 K)',
     JSON.stringify([px.unitThenKeep, px.unitPatchSent]));
-  ok(/关闭中/.test(px.readoff || '') && !/下次检查/.test(px.readoff || '')
+  ok(/四类全部关闭/.test(px.readoff || '') && !/下次检查/.test(px.readoff || '')
       && /上次清理|尚未清理|检查过/.test(px.readon || '') && px.readNodeSame === true,
     '只读区: 切开关三档文案随之更新, 容器节点未替换(修正 AI/AJ)',
     JSON.stringify([px.readoff, px.readon, px.readNodeSame]));

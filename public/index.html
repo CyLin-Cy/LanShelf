@@ -15557,9 +15557,9 @@ function spRenderThumb() {
   spAccSyncReset();   // 标题行那颗[全部展开/收起]跟着这次重画走(2026-11-12)
 }
 
-/** 四类里有没有开着的 (Q3 第 1 步的过渡垫片, 第 4 步重写 UI 时删).
- *  四细分之后 SP.thumb.auto 是对象, `!!t.auto` 恒为真 --
- *  不归一化的话: 开关永远显示"开启", 结果行永远走"四项都关着"那一档, 与真实状态相反.
+/** 四类里有没有开着的, 与 server.js 的 anyAutoOn 同口径.
+ *  四细分之后 SP.thumb.auto 是对象, `!!t.auto` 恒为真 -- 直接取真值会让开关永远显示
+ *  "开启", 结果行永远走"开着"那一档, 与真实状态相反.
  *  兼容两种形状: 对象 -> 看四类有没有 on; 布尔(旧服务端) -> 原样.
  *  ⚠ 判据与 server.js 的 anyAutoOn 必须同口径, 否则"界面说开着, 实际不跑". */
 function spAutoOn(t) {
@@ -15571,51 +15571,40 @@ function spAutoOn(t) {
 }
 
 /** 四类的键与显示名 (Q3 四细分, 2026-12-14).
- *  顺序与占用面板四行 / 清理范围四颗 chip / server.js 的 AUTO_KEYS 逐字一致 (代价从低到高).
- *  ⚠ 改一个要改四处: 这里 / server.js 的 AUTO_LABELS / 占用面板 NAME / 测试断言. */
+ *  顺序与占用面板四行 / server.js 的 AUTO_KEYS 逐字一致 (代价从低到高).
+ *  ⚠ 改一个要改三处: 这里 / server.js 的 AUTO_LABELS / 测试断言. */
 const AUTO_KEYS = ['thumb', 'cover', 'sub', 'play'];
 const AUTO_LABELS = { thumb: '图片封面', cover: '视频封面', sub: '字幕缓存', play: '视频缓存' };
 
-/** 从 SP.thumb.auto 派生旧形状三字段 (Q3 第 2 步, UI 重写前的中转).
- *  服务端已经不下发 keepUnit / keepValue / scope -- 缓存页的渲染与事件代码仍按
- *  旧形状读, 所以在这里统一派生一次, 各处读 spAutoOf(t) 而不是 t.keepUnit.
- *  ⚠ 四类各自的保留期现在不同, 旧形状只有一个值 -- 取 thumb 那一类 (与占用面板
- *    第一行同名同序), 只为了让未改完的代码不崩. 第 4 步重写 UI 时整段删掉.
- *  ⚠ 别在调用处各写一遍, 那样第 4 步要改十几处. */
-function spAutoOf(t) {
-  const a = (t || {}).auto;
-  if (!a || typeof a !== 'object') {
-    return { unit: 'month', value: 1, scope: { thumb: true, cover: true, sub: true, play: true } };
-  }
-  const th = a.thumb || {};
-  return {
-    unit: th.unit === 'day' ? 'day' : 'month',
-    value: Math.max(1, Math.round(Number(th.value) || 1)),
-    scope: {
-      thumb: !!(a.thumb && a.thumb.on), cover: !!(a.cover && a.cover.on),
-      sub: !!(a.sub && a.sub.on), play: !!(a.play && a.play.on),
-    },
-  };
-}
-
-/** "上次清理"只读区 (.auto-out) 三档文案, 从 SP.thumb 现读.
+/** "上次清理"只读区 (.auto-out) 的文案, 从 SP.thumb 现读.
  *  spRenderCache 渲染与局部回写 (spRenderCacheAutoOut) 共用这一个口径, 避免漂移.
- *  spEsc / spSize / spCacheAgo 都是全局函数, sc 从 SP.thumb 现读 (2026-11-18 修正 AI). */
+ *  spEsc / spSize / spCacheAgo 都是全局函数, 状态从 SP.thumb 现读 (2026-11-18 修正 AI).
+ *
+ *  关闭态只有一档 (Q3 四细分 2026-12-14). 四细分之前有两档:
+ *    总开关开 + 四项全不勾  ->  "四项都关着, 不会清理任何东西"
+ *    总开关关              ->  "关闭中, 不会自动清理"
+ *  四细分之后没有"总开关", 第一档在数据上不存在 -- 两档塌成一档.
+ *
+ *  文案 "四类全部关闭, 未执行自动清理" 的理由 (2026-12-14 定案):
+ *    1  开关标签写 [关闭|开启], 状态词与控件同词, 用 "关闭" 不用口语 "关着".
+ *    2  四细分之后一类一份配置, "类" 比 "项" 准. 三处注释一并统一.
+ *    3  行名 "上次清理" 是过去时, "不会" 是将来时, 时态打架; "未执行" 让整句都在说过去.
+ *    4  不加 "目前 / 当前 / 暂" 这类时态副词 -- 整行本来就在说一个具体时刻.
+ *    5  "未执行自动清理" 里 "自动清理" 是宾语; 原句 "不会自动清理" 里它是动词,
+ *       与面板标题同名, 读着像同义反复. */
 function spCacheAutoOutHtml() {
   const t = SP.thumb || {};
-  const d = spAutoOf(t);
-  const sc = d.scope;
   let last;
   if (!t.lastClean) last = '<span class="src">尚未清理</span>';
   else if (!t.lastCleanRemoved) last = spEsc(spCacheAgo(t.lastClean)) + ' · 检查过, 没有过期的';
   else last = spEsc(spCacheAgo(t.lastClean)) + ' · 删 ' + t.lastCleanRemoved + ' 个 · ' + spSize(t.lastCleanFreed);
-  const autoOn = spAutoOn(t);
-  const willRun = autoOn && (sc.thumb || sc.cover || sc.sub || sc.play);
+  /* willRun 与"四类里有开着的"是同一件事: 四细分之后不再有"总开关开但一类都不选"的状态.
+     nextCleanAt 由服务端算, 四类全关时下发 0 (见 server.js 那处的 anyAutoOn 判据). */
+  const willRun = spAutoOn(t);
   const nextAgo = (willRun && t.nextCleanAt) ? spCacheAgo(t.nextCleanAt) : '';
   const next = nextAgo
     ? '下次检查 ' + (/^刚刚$/.test(nextAgo) ? '即将开始' : '约 ' + spEsc(nextAgo)) : '';
-  return '<div>' + (willRun ? last : '<span class="src">' + (autoOn
-    ? '四项都关着, 不会清理任何东西' : '关闭中, 不会自动清理') + '</span>')
+  return '<div>' + (willRun ? last : '<span class="src">四类全部关闭, 未执行自动清理</span>')
     + '</div>' + (next ? '<p class="sp-note">' + next + '</p>' : '');
 }
 
@@ -20217,11 +20206,6 @@ async function spOnCache(b) {
     return;
   }
   const t = SP.thumb || {};
-  /* 旧形状三字段从 auto 派生 (Q3 第 2 步). 见 spAutoOf 的注释. */
-  const autoOf2 = spAutoOf(t);
-  const sc = autoOf2.scope;
-  const unit = autoOf2.unit;
-  const keepValue = autoOf2.value;
   const post = (json) => spFetch('/api/thumbcache', { method: 'POST', json });
   /* 自动清理四行的提交走 spAutoFlush: 按被改字段发单项 patch.
      清除(clear-)仍用上面的 post. */
