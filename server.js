@@ -5678,71 +5678,22 @@ function normalizePathKey(abs) {
 }
 
 /**
- * 找一个已经存在的缓存(还认老布局的位置,见 legacyCachePaths).
+ * 找一个已经存在的缓存.
  * 命中 **不是** 只 stat 一次:先看本轮引擎那个桶,再退一步看另一个引擎,以及 jpg 那一份.
  *   1) 换过引擎(--> 缓存键不同):旧引擎那份还能用,不必重新生成;
  *   2) sharp 单张失败退了 PowerShell:那条缓存的键是按**预测**引擎(sharp)算的,
  *      所以本轮键也能直接命中,报出来的引擎由 .meta 决定(见 readCacheEngine);
  *   3) 格式:认 webp 的浏览器要 webp,不认的要 jpg -- 同一张图只该存一份可用的,
  *      缺哪个格式就退到另一份,而不是又生成一份.
+ *  返回 null 表示没有任何一份可用的缓存.
  */
 async function findCachedThumb(root, kind, slot) {
-  // 两层候选:先按"键"(slot.key = 内容身份),再退到老键(slot.legacyKeys = 键里带绝对路径的那套,见 ensureThumb);
-  // 每层内部再按"位置"退(legacyCachePaths = 老版本的一级/一级桶布局).
-  // legacyKey 标出"这条是老键找到的":调用方据此把它 promote 到新键的位置(见 promoteThumbCache).
-  const keys = [slot.key, ...(slot.legacyKeys || [])];
-  for (const k of keys) {
-    const candidates = [cacheFilePath(root, kind, k, slot.fmt), ...legacyCachePaths(root, kind, k, slot.fmt)];
-    for (const p of candidates) {
-      try {
-        const st = await fsp.stat(p);
-        if (st.isFile() && st.size > 0) return { out: p, st, legacyKey: k !== slot.key };
-      } catch (_) { /* 换下一个位置 */ }
-    }
-  }
+  const p = cacheFilePath(root, kind, slot.key, slot.fmt);
+  try {
+    const st = await fsp.stat(p);
+    if (st.isFile() && st.size > 0) return { out: p, st };
+  } catch (_) { /* 这一份就没有 */ }
   return null;
-}
-
-/**
- * 命中"老键"(键里带绝对路径的那套)时,把缓存挪到"内容身份"的位置上去.
- * 为什么非得挪:v7 那份不出现的话,改文件夹名之后照样找不到它 -- 挪一次以后就和路径彻底脱钩了.
- * 文件就在缓存目录里(同一个卷),rename 只改目录项(毫秒级),不是复制,不动用户数据.
- * 挪不动(被占用 / 目标已存在 / 没权限)就当没这回事,继续用老位置,下次改名重做一次而已.
- * 返回最终可用的路径.
- */
-async function promoteThumbCache(out, kind, key, fmt) {
-  const target = cacheFilePath(cacheDir(), kind, key, fmt);
-  if (normalizePathKey(target) === normalizePathKey(out)) return out;
-  try {
-    const ts = await fsp.stat(target);
-    if (ts.size > 0) return target;          // 新位置已经有了(并发生成过),直接用;老那份留给自动清理收
-  } catch (_) { /* 新位置还空着,往下挪 */ }
-  try {
-    await fsp.mkdir(path.dirname(target), { recursive: true });
-    await fsp.rename(out, target);
-  } catch (_) {
-    return out;
-  }
-  // .meta 跟着搬(记的是"这条缓存实际是谁生成的"),丢了不算错,只是命中时报的引擎不够准
-  await fsp.rename(`${out}.meta`, `${target}.meta`).catch(() => {});
-  const rec = metaCache.get(out);
-  if (rec) { metaCache.set(target, rec); metaCache.delete(out); }
-  return target;
-}
-
-/**
- * 旧布局的候选位置(1.7.1 及以前生成的那些).它们**内容完全一样**,只是位置不同:
- *   1) 老版本的一级布局:      <根>\<一级分片>\<key>.<fmt>
- *   2) 1.8.0 早期的一级桶布局:<根>\<桶>\<一级分片>\<key>.<fmt>
- * 缓存键变了(keyOf 用绝对路径 + 实际引擎),所以这些老文件只可能是"同一个键"的旧位置,
- * 命中就直接复用,不重新生成;它们会被算成 legacy 文件,下次清理缓存时一起收掉.
- */
-function legacyCachePaths(root, media, key, fmt) {
-  const bucket = cacheMedia(media);
-  return [
-    path.join(root, bucket, shardOf(key), `${key}.${fmt}`),
-    path.join(root, shardOf(key), `${key}.${fmt}`),
-  ];
 }
 
 /** 递归往下收(不管分片有几级):自己建的桶 -> 两位十六进制分片 ... -> 缓存文件.
@@ -7036,13 +6987,8 @@ async function ensureThumb(rel, abs, kind, size, webpOk) {
   const keyOf = (f, eng) => crypto.createHash('sha1')
     .update(`c|${st.size}|${mtimeMs}|${size}|${THUMB_QUALITY}|b${THUMB_BG}|e${eng}|f${f}|v7${kind === 'video' ? `|s${vsec}` : ''}`)
     .digest('hex');
-  // v6 的老键(带绝对路径):**现存**的缩略图都是它算出来的.找缓存时带上,
-  // 命中就 promote 到新位置(见 promoteThumbCache),既不白重做,又能就此和路径脱钩.
-  const keyOfV6 = (f, eng) => crypto.createHash('sha1')
-    .update(`${normalizePathKey(abs)}|${st.size}|${mtimeMs}|${size}|${THUMB_QUALITY}|b${THUMB_BG}|e${eng}|f${f}|v6${kind === 'video' ? `|s${vsec}` : ''}`)
-    .digest('hex');
-  // 一个"槽位" = 键(新 + 老) + 想要的格式 + 引擎
-  const mkSlot = (f, eng) => ({ key: keyOf(f, eng), legacyKeys: [keyOfV6(f, eng)], fmt: f, eng });
+  // 一个"槽位" = 键 + 想要的格式 + 引擎
+  const mkSlot = (f, eng) => ({ key: keyOf(f, eng), fmt: f, eng });
 
   // 按优先级找已经存在的缓存.顺序的用意:
   //   1) 本轮引擎 + 想要的格式:完全命中,什么都不用做;
@@ -7072,15 +7018,6 @@ async function ensureThumb(rel, abs, kind, size, webpOk) {
   }
 
   if (found) {
-    // 这条缓存是老键(带绝对路径)找到的:顺手挪到内容身份的位置上去,
-    // 这样"改文件夹名 -> 缩略图重做"从此不再发生(见 promoteThumbCache).
-    // 挪完 st 重新取一次(路径变了);挪不动就按老位置继续用.
-    if (found.legacyKey) {
-      const moved = await promoteThumbCache(found.out, kind, slot.key, slot.fmt);
-      if (moved !== found.out) {
-        found = { out: moved, st: await fsp.stat(moved).catch(() => found.st), legacyKey: false };
-      }
-    }
     // 记下"最近被访问"供自动清理判断:一小时内重复命中不重复写盘
     if (Date.now() - found.st.mtimeMs > 3600 * 1000) {
       const now = new Date();
