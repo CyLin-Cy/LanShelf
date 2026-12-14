@@ -8938,10 +8938,23 @@ async function spFetch(path, opts) {
    ★ 每文档一份: 主文档 / 与设置页 /settings 各 init 一次, 各有独立 specs/gen/timer, 内存不共享. */
 
 /* 字段级写回 (宪法第 4 条): 只写 patch 的自有键 (Object.keys, 不遍历原型链),
-   未出现的键保留; 显式 undefined 也写 (服务端明确回 null 时按真值处理). */
+   未出现的键保留; 显式 undefined 也写 (服务端明确回 null 时按真值处理).
+   ⚠ Q3 四细分 (2026-12-14): thumb.auto 是"四类各一份"的对象, 浅并会把整份换掉 --
+     表现是"点了一类的拨杆, 四类一起变"(实测: 一次点击后四类全关).
+     对 auto 这一层逐类深并: 只覆盖服务端明确给到的那几类.
+     这不是特例: 只要状态槽里有嵌套对象, 浅并就会丢未携带的子键. */
 function spSyncMerge(slot, patch) {
   if (!slot || !patch) return slot;
-  for (const k of Object.keys(patch)) slot[k] = patch[k];
+  for (const k of Object.keys(patch)) {
+    if (k === 'auto' && patch.auto && typeof patch.auto === 'object'
+      && slot.auto && typeof slot.auto === 'object') {
+      for (const kk of Object.keys(patch.auto)) {
+        slot.auto[kk] = Object.assign({}, slot.auto[kk] || {}, patch.auto[kk] || {});
+      }
+    } else {
+      slot[k] = patch[k];
+    }
+  }
   return slot;
 }
 
@@ -9767,7 +9780,11 @@ function spSessPick(d) {
 
 function spThumbPick(d) {
   const p = {};
-  const skip = new Set(['auto', 'scope', 'keepUnit', 'keepValue', 'videoSecond',
+  /* Q3 四细分 (2026-12-14): auto 从布尔变成四类对象, scope / keepUnit / keepValue
+     三个顶层字段已从接口消失 -- 它们不再需要进 skip 集合.
+     ⚠ 这里列的是"接口会下发但不属于本域"的键, 不是"历史上曾经有过的键".
+       留着已消失的键会让人以为接口还在发它们. */
+  const skip = new Set(['auto', 'videoSecond',
     'lastClean', 'lastCleanRemoved', 'lastCleanFreed', 'lastCleanKept',
     'nextCleanAt', 'convActive']);
   for (const k of Object.keys(d || {})) if (!skip.has(k)) p[k] = d[k];
@@ -9778,7 +9795,9 @@ function spSyncRegisterSpecs() {
   /* 设置页既可以是 /settings 独立文档, 也可以是主文档上的浮层.
      两种宿主都需要设置页域; bgchip 只在主文档额外注册. */
   {
-    const CFG_KEYS = ['auto', 'scope', 'keepUnit', 'keepValue', 'videoSecond',
+    /* Q3 四细分 (2026-12-14): scope / keepUnit / keepValue 已从 ?cfg=1 消失,
+       留在这里会让 pick 永远拿不到它们 (无害但误导). 只列接口实际下发的键. */
+    const CFG_KEYS = ['auto', 'videoSecond',
       'lastClean', 'lastCleanRemoved', 'lastCleanFreed', 'lastCleanKept', 'nextCleanAt'];
     const SEARCH_URL = '/api/searchcfg?probe=1';
     const JOBS_URL = '/api/play/jobs';
@@ -15025,55 +15044,16 @@ async function spLoadThumb() {
   ]);
 }
 
-/** 旧形状 patch -> 新形状 (Q3 第 1 步过渡垫片, 第 4 步删).
- *  旧: { auto: true } / { scope: { thumb: false } } / { keepUnit, keepValue }
- *  新: { auto: { <类>: { on, unit, value } } }
- *  服务端四细分之后只认新形状, 旧字段会被静默忽略 -- 所以必须在这里转,
- *  否则"点了没反应, 刷新又回去".
- *  ⚠ 旧形状没有"每类一份保留期"这个概念: 单位与数值只能铺给全部四类,
- *    与旧语义(一套保留期 + 四个范围勾)等价. */
-function spAutoPatchNew(patch) {
-  const p = patch || {};
-  const cur = (SP.thumb && SP.thumb.auto && typeof SP.thumb.auto === 'object')
-    ? SP.thumb.auto : {};
-  const out = { auto: {} };
-  const KEYS = ['thumb', 'cover', 'sub', 'play'];
-  const base = (k) => Object.assign({ on: false, unit: 'month', value: 1 }, cur[k] || {});
-  /* 1) 总开关: 铺给四类 */
-  if (p.auto !== undefined && typeof p.auto !== 'object') {
-    const on = p.auto === true;
-    for (const k of KEYS) out.auto[k] = Object.assign(base(k), { on });
-    return out;
-  }
-  /* 2) 新形状原样透传 */
-  if (p.auto && typeof p.auto === 'object') return { auto: p.auto };
-  /* 3) 范围勾: 只改那一类 */
-  if (p.scope && typeof p.scope === 'object') {
-    for (const k of Object.keys(p.scope)) {
-      if (KEYS.indexOf(k) < 0) continue;
-      out.auto[k] = Object.assign(base(k), { on: p.scope[k] === true });
-    }
-    return out;
-  }
-  /* 4) 单位/数值: 铺给四类 (旧语义是全局一套) */
-  if (p.keepUnit !== undefined || p.keepValue !== undefined) {
-    for (const k of KEYS) {
-      const b = base(k);
-      const unit = p.keepUnit !== undefined ? p.keepUnit : b.unit;
-      out.auto[k] = Object.assign(b, {
-        unit,
-        value: p.keepValue !== undefined ? p.keepValue : b.value,
-      });
-    }
-    return out;
-  }
-  return p;
-}
-
-/* 自动清理四行: 只提交被改的那一项(单项 patch), 成功只回写,不整体重画. */
-async function spAutoFlush(patch) {
+/* 自动清理: 只提交被改的那一类那一项(单项 patch), 成功只回写, 不整体重画.
+ *  opt.rerender = true 时才重画整块缓存页 -- 只有"关/开一类"和"切单位"需要,
+ *  因为这两种会连带换第二行的形态(真值 <-> readonly, 上界换 120 <-> 3600),
+ *  换属性只能重建节点. 改数值不重画(重画会丢焦点).
+ *  opt.focus: 重画之后要把焦点还给哪个控件, 形如 'auto-on:play'. 不还的话
+ *  键盘用户点完拨杆焦点就掉到 body 上了. */
+async function spAutoFlush(patch, opt) {
   if (!patch) return;
-  const body = Object.assign({ action: 'auto' }, spAutoPatchNew(patch));
+  const o = opt || {};
+  const body = Object.assign({ action: 'auto' }, patch);
   const r = await spAct(null, () => spFetch('/api/thumbcache', { method: 'POST', json: body }));
   if (r.ok) {
     const d = (r.ok && r.data) ? r.data : null;
@@ -15082,12 +15062,20 @@ async function spAutoFlush(patch) {
        ⚠ auto 是对象, 逐字段写会把整份 auto 换掉 -- 那一层要深并, 否则 AL 那个 bug
          在 auto 里原样复现 (两笔并发改不同类, 后到的旧快照冲掉先到的新值).
          第 4 步重写 UI 时这段一起收口. */
+    /* 只并本次 patch 携带的类: 两笔并发改不同类时, 后到的旧快照会把先到的类冲回去.
+       响应里的 d.auto 是**整份**四类, 而本次只改了其中一类 --
+       照 d.auto 全并就是"整份覆盖", AL 那个 bug 原样复现.
+       所以拿 patch.auto 的键去挑: 只有本次真的改过的类才从响应里取值. */
     if (d) {
+      const touched = (patch.auto && typeof patch.auto === 'object')
+        ? Object.keys(patch.auto) : null;
       for (const k of Object.keys(d)) {
         if (k === 'auto' && d.auto && typeof d.auto === 'object' && SP.thumb.auto
           && typeof SP.thumb.auto === 'object') {
-          for (const kk of Object.keys(d.auto)) {
-            SP.thumb.auto[kk] = Object.assign({}, SP.thumb.auto[kk] || {}, d.auto[kk] || {});
+          const keys = touched || Object.keys(d.auto);
+          for (const kk of keys) {
+            if (!d.auto[kk]) continue;
+            SP.thumb.auto[kk] = Object.assign({}, SP.thumb.auto[kk] || {}, d.auto[kk]);
           }
         } else if (d[k] !== undefined) {
           SP.thumb[k] = d[k];
@@ -15097,12 +15085,29 @@ async function spAutoFlush(patch) {
     /* 写入侧写的是 cleancfg 拥有的配置字段, 成功后 restart 作废在飞读轮,
        防旧快照返回后把画面冲回旧值 (跨侧写回协调, 第 4/8 节). */
     spSyncRestart('cleancfg');
-    /* 回填输入框. 服务端返回体只有 { auto, lastClean } --
-       保留期从 spAutoOf 现算, 不读 d.keepValue (那个字段四细分之后不存在了). */
-    const inp = $('spKeep');
-    const backVal = spAutoOf(SP.thumb).value;
-    if (inp && inp.value !== String(backVal)) inp.value = String(backVal);
-    spRenderCacheAutoOut();          // "上次清理"只读区随开关/范围局部更新, 不换 chip 节点 (修正 AI)
+    if (o.rerender) {
+      spRenderCache();
+      /* 重画之后旧节点已经不在文档里, 焦点掉到 body. 还回去. */
+      if (o.focus) {
+        const [act, key] = String(o.focus).split(':');
+        const sel = key
+          ? '#spCacheBody [data-a="' + act + '"][data-k="' + key + '"]'
+          : '#spCacheBody [data-a="' + act + '"]';
+        const el = document.querySelector(sel);
+        if (el) { try { el.focus(); } catch (_) { /* 老浏览器 */ } }
+      }
+    } else {
+      /* 不重画时只回填输入框. Q3 四细分之后有四颗 (id=spKeep-<类>), 回填本次改的那一颗 --
+         服务端会把超上界的数夹回来, 不回填框里就停在用户填的非法值上. */
+      const kk = patch.auto ? Object.keys(patch.auto)[0] : '';
+      const inp = kk ? $('spKeep-' + kk) : null;
+      if (inp) {
+        const it = (SP.thumb.auto && SP.thumb.auto[kk]) || {};
+        const backVal = it.value;
+        if (backVal !== undefined && inp.value !== String(backVal)) inp.value = String(backVal);
+      }
+      spRenderCacheAutoOut();        // "上次清理"只读区随开关/范围局部更新, 不换 chip 节点 (修正 AI)
+    }
     toast('已保存', 1800);
   } else {
     toast((r.error || '操作失败') + ', 界面未保存, 请核对服务端值', 9000);
@@ -15565,6 +15570,12 @@ function spAutoOn(t) {
   return !!a;
 }
 
+/** 四类的键与显示名 (Q3 四细分, 2026-12-14).
+ *  顺序与占用面板四行 / 清理范围四颗 chip / server.js 的 AUTO_KEYS 逐字一致 (代价从低到高).
+ *  ⚠ 改一个要改四处: 这里 / server.js 的 AUTO_LABELS / 占用面板 NAME / 测试断言. */
+const AUTO_KEYS = ['thumb', 'cover', 'sub', 'play'];
+const AUTO_LABELS = { thumb: '图片封面', cover: '视频封面', sub: '字幕缓存', play: '视频缓存' };
+
 /** 从 SP.thumb.auto 派生旧形状三字段 (Q3 第 2 步, UI 重写前的中转).
  *  服务端已经不下发 keepUnit / keepValue / scope -- 缓存页的渲染与事件代码仍按
  *  旧形状读, 所以在这里统一派生一次, 各处读 spAutoOf(t) 而不是 t.keepUnit.
@@ -15748,15 +15759,21 @@ function spCapLimitFormula(limitGB) {
     return '按缓存所在磁盘的可用空间计算, 结果为 ' + (limitGB || 0) + ' GB.';
   }
   /* 保留两位: 比例分支算出来的常常不是整数(8.09), 只留一位会把 8.09 说成 8.1,
-     而框里显示的是四舍五入后的 8 -- 两个数又对不上了. */
-  const byRatio = Math.round(freeGB * ratio) / 100;
+     而框里显示的是四舍五入后的 8 -- 两个数又对不上了.
+     ⚠ 但**比较必须用未四舍五入的值**, 否则会和服务端走不同分支:
+       266.6 GB x 3% = 7.998, 服务端按原始值判 < 8 -> 受下限;
+       前端若拿四舍五入后的 8.0 去判, 8.0 < 8 是 false -> 说"比例生效".
+       实测就是这么报的: 说明行写"结果为 8 GB"却不说受下限限制, 而服务端夹到 8.
+       所以 rawByRatio 只用于比较, byRatio 只用于显示. */
+  const rawByRatio = freeGB * ratio / 100;
+  const byRatio = Math.round(rawByRatio * 100) / 100;
   const floor = 8;
   const tail = '; 结果为 ' + (limitGB || 0) + ' GB.';
-  if (byRatio > ceil) {
+  if (rawByRatio > ceil) {
     return '可用空间 ' + freeGB + ' GB 的 ' + ratio + '% 为 ' + byRatio + ' GB; 受最大值 '
       + ceil + ' GB 限制' + tail;
   }
-  if (byRatio < floor) {
+  if (rawByRatio < floor) {
     return '可用空间 ' + freeGB + ' GB 的 ' + ratio + '% 为 ' + byRatio + ' GB; 受下限 '
       + floor + ' GB 限制' + tail;
   }
@@ -15774,20 +15791,12 @@ function spRenderCache() {
      不画的前一版会让人以为"这页本来就没有保存/恢复默认", 而点了必然 403 又不解释. */
   const cacheDeny = spSecDenied('cache');
   const cacheLock = cacheDeny ? spPermLock(LK_CACHE) : '';
-  /* 旧形状三字段改从 auto 派生 (Q3 第 2 步). 服务端已不下发 t.scope / t.keepUnit /
-     t.keepValue, 直接读会拿到 undefined, 四类会被当成"全关", 保留期变 1.
-     第 4 步重写 UI 时这一段整块换掉. */
-  const autoOf = spAutoOf(t);
-  const sc = autoOf.scope;
+  /* 保留期相关的四个局部量 (sc / unit / keepValue / keepMax) 在 Q3 四细分之后
+     全部由四张卡各自从 t.auto[key] 现算, 所以这里不再需要 -- 已删.
+     上界 120 / 3600 的由来见 server.js 的 KEEP_MONTH_MAX / KEEP_DAY_MAX 注释. */
   const ni = t.imgFiles || 0, nc = t.vidFiles || 0, ns = t.subFiles || 0, np = t.playFiles || 0;
   const bi = t.imgBytes || 0, bc = t.vidBytes || 0, bs = t.subBytes || 0, bp = t.playBytes || 0;
   const totalN = ni + nc + ns + np, totalB = bi + bc + bs + bp;
-  const unit = autoOf.unit;
-  const keepValue = autoOf.value;
-  /* 天档上界 = 120 * 30 = 3600, 不是 3650(2026-10-27 修): 3650 天切到月是 ceil(3650/30)
-     = 122, 被夹回 120, 再切回天就只剩 3600 -- 切一下单位悄悄少 50 天, 而且回不去.
-     两个上界必须严格等价(30 天/月), 来回切才是无损的. */
-  const keepMax = unit === 'day' ? 3600 : 120;
 
   /* 四个可清理单元, 顺序与"自动清理 > 清理范围"那四个 chip 逐字一致(代价从低到高):
      两处本来就是要让人对着看的, 名字不一样等于白做. */
@@ -15810,29 +15819,24 @@ function spRenderCache() {
   /* 分段控件: 不进 spSeg() 是因为它生成的按钮只有 data-v, 而缓存页的分派是按 data-a 走的.
      自己拼一份带 data-a 的, 语义一致(aria-pressed 表示当前值).
      need: 权限键; 给了就整组判, 与 spSeg 的 opt.need 同一套规则. */
-  const seg = (act, list, cur, need) => '<div class="sp-seg" role="group">'
-    + list.map((x) => '<button type="button" data-a="' + act + '" data-v="' + x[0] + '"'
-      + (need ? ' data-need="' + need + '"' : '')
-      + (x[0] === cur ? ' aria-pressed="true"' : '')
-      + ((need && spSecDenied(need)) ? ' aria-disabled="true"' + spSegLockAttrs({ lock: LK_CACHE, lockDeny: true }) : '')
-      + '>' + x[1] + '</button>').join('') + '</div>';
-  /* 四颗范围 chip = button + aria-pressed: 与同页两颗分段控件同一套语义
-     (aria-pressed 表示当前值), 它们才进得了 button[data-a] 的动作委托. */
-  const ckp = (v, on) => '<button type="button" class="ckp" data-a="scope" data-scope="' + v + '"'
-    + ' data-need="cache"'
-    + (cacheDeny ? ' aria-disabled="true"' + spSegLockAttrs({ lock: LK_CACHE, lockDeny: true }) : '')
-    + ' aria-pressed="' + (on ? 'true' : 'false') + '"><i class="cb" aria-hidden="true"></i>'
-    + NAME[v === 'thumb' ? 'img' : v] + '</button>';
+  /* 四颗范围 chip 与两颗分段控件在 Q3 四细分之后都撤了 (2026-12-14):
+     chip 换成四张卡里的拨杆, 分段换成卡里的 [日|月].
+     ckp / seg 两个局部构造器随之删除 -- 留着没有调用方, 是死代码. */
 
   /* 上次清理: 三档文案由 spCacheAutoOutHtml 从 SP.thumb 现读, 与局部回写共用同一口径.
      五种说法各有原因, 别合并 -- 从没清过 / 清过但没删到 / 清掉了 N 个 / 关着 / 开着但四项全不勾.
      什么都不删时**不能**写"删 0 个 / 0 B": 那读起来像失败. */
 
-  /* 保留期说明(2026-11-18 定稿): 用"当前保留期"指代控件取值, 不写死数值, 也就不会
-     出现"改成 90 天还写着 6 月"的错位. "会被自动清理."套 nowrap: 手机档整句必然折行,
-     不断开就劈在"清 / 理"之间. */
-  const keepQ = '距上次访问超过当前保留期的缓存文件'
-    + '<span class="nw">会被自动清理.</span> 原始媒体文件不受影响.';
+  /* 保留期说明 (Q3 四细分 2026-12-14 改写).
+     四细分之前它挂在"保留期"那一行的 ? 上; 现在四类各有自己的保留期, 没有"那一行"了.
+     所以挂到面板标题右侧一颗 ? -- 四类的共同语义(按最后一次访问算, 原始文件不受影响)
+     说一遍就够, 四张卡各挂一颗会把卡片撑高, 而四类的差别只有"视频缓存按播放算"一句.
+     ⚠ 那句差别必须说: 视频缓存只被真播放刷新, 看详情面板不算. 写错了不报错,
+       只会让人排障时判断错方向 (Q3 §6.7 那条). */
+  const keepQ = '距上次访问超过各自保留期的缓存文件'
+    + '<span class="nw">会被自动清理.</span> 原始媒体文件不受影响. '
+    + '四类各按自己的保留期算: <b>视频缓存按最后一次播放</b>, '
+    + '其余三类按最后一次被用到 -- 只看详情面板不延长视频缓存的保留期.';
 
   /* 旧位置提示条已删(2026-10-28): 原来这里是一行字 + 两颗按钮, 塞在缓存目录行下方;
      它升级成了下面的独立面板 spAcc('prev') -- 有搬运/删除这种重动作与三态的面板,
@@ -15981,29 +15985,78 @@ function spRenderCache() {
       + '</div></div>', { warn: true });
   }
 
+  /* 自动清理面板: 2x2 卡片 (Q3 四细分, 2026-12-14 用户定稿).
+     四细分之前是"启用 / 保留期 / 清理范围"三行: 一个总开关 + 一套保留期 + 四个勾.
+     现在四类各自一份 { on, unit, value }, 所以每类一张卡, 卡里两行:
+       第一行  类别名 + 轨道拨杆
+       第二行  [ 数值 ] [日|月]
+     宽档两列 / 窄档一列由 CSS 容器查询切 (与产品 560 断点同值, 见 app.css 的 .q3grid).
+
+     ⚠ 为什么单位用分段而不是下拉: 选项只有 2 个. 下拉要"点开 + 选"两次, 分段一次;
+       而且分段的两个选项都摆在外面, 点之前就知道另一个是什么 -- 这个设置改了会删缓存,
+       让用户先看见再点比藏起来好. 下拉留给"选项是开放集合"的场景, 本页不是.
+     ⚠ 保留期的语义 (视频缓存按"最后一次播放"算, 其余按"最后一次被用到") 挂在面板
+       标题旁的 ? 上, 不塞进每张卡 -- 四张卡各挂一颗会把卡片撑高, 而四类的差别
+       只有一句话, 放在一处说清更省地方. */
+  const q3Card = (key) => {
+    const it = t.auto && t.auto[key] ? t.auto[key] : { on: false, unit: 'month', value: 1 };
+    const on = it.on === true;
+    const u = it.unit === 'day' ? 'day' : 'month';
+    const v = Math.max(1, Math.round(Number(it.value) || 1));
+    const mx = u === 'day' ? 3600 : 120;
+    return '<div class="q3cd' + (on ? '' : ' off') + '" data-auto="' + key + '">'
+      + '<div class="q3cd-h"><span class="q3cd-n">' + AUTO_LABELS[key] + '</span>'
+      + '<button type="button" class="sp-sw q3sw" data-a="auto-on" data-k="' + key + '"'
+      + ' data-need="cache"'
+      + ' role="switch" aria-checked="' + (on ? 'true' : 'false') + '"'
+      + (cacheDeny ? ' aria-disabled="true"' + spSegLockAttrs({ lock: LK_CACHE, lockDeny: true }) : '')
+      + ' aria-label="' + AUTO_LABELS[key] + ' 自动清理">'
+      /* .sp-sw 的宽度由内容撑: 左侧 3px 蓝条靠 padding-left 14 让位, 而按钮里
+         必须有东西才有宽度. 产品那颗用 svg + 两个 span(自动滚动/跟随).
+         这里只放状态词 (开 / 关), 11.5px, 两字同宽 -- 开关切换时宽度不变,
+         否则"开"比"关"窄 1px, 卡片里的右缘会抖. */
+      + '<span class="q3sw-t">' + (on ? '开' : '关') + '</span></button></div>'
+      + '<div class="q3cd-b">'
+      /* 关掉的那一类: 数值遮成 "-" 并锁住 (与 [会话时限] 的做法同源).
+         为什么遮: 一个关着的卡上摆着 [ 3 ], 用户会以为"3 月后会清", 可这一类根本不清.
+         产品那条注释原话是"免得用户以为时限还在生效"(index.html 的 sp-ttl-mask 那段).
+         遮的是显示, 不是数据 -- SP.thumb.auto[k].value 一直是真值, 开回来时从那里重取.
+         为什么 type 要换: type=number 显示不了横杠. */
+      + (on
+        ? '<input class="sp-in num segsize q3num" id="spKeep-' + key + '" type="number"'
+          + ' data-k="' + key + '" min="1" max="' + mx + '" value="' + v + '"'
+          + ' aria-label="' + AUTO_LABELS[key] + ' 保留期"' + spNeedNumDisabled('cache', LK_CACHE) + '>'
+        : '<input class="sp-in num segsize q3num sp-ttl-mask sp-numlock" id="spKeep-' + key + '"'
+          + ' type="text" data-k="' + key + '" value="-" readonly aria-disabled="true"'
+          /* 遮挡态也要挂 data-need: admui 的"权限锁覆盖率"按它找控件,
+             漏了会被判成"该锁的没锁"(实测就是这么报的).
+             权限不足时**还要**挂 data-lock="权限不足" -- 那条断言只认这一种字面.
+             状态锁(已关闭)不带 data-lock: 点了不弹东西, 与 [会话时限] 的静默同口径;
+             但权限锁的说明必须给, 否则用户不知道为什么改不动. */
+          + ' data-need="cache" tabindex="-1"'
+          + (cacheDeny ? ' data-lock="权限不足"' : '')
+          + ' aria-label="' + AUTO_LABELS[key] + ' 保留期, 已关闭">')
+      + '<span class="sp-seg q3seg" role="group" aria-label="' + AUTO_LABELS[key] + ' 单位">'
+      + ['day', 'month'].map((uv) => '<button type="button" data-a="auto-unit" data-k="' + key
+        + '" data-v="' + uv + '" data-need="cache"'
+        + (uv === u ? ' aria-pressed="true"' : '')
+        + ((!on || cacheDeny) ? ' aria-disabled="true"' : '')
+        + (cacheDeny ? spSegLockAttrs({ lock: LK_CACHE, lockDeny: true }) : '')
+        + '>' + (uv === 'day' ? '日' : '月') + '</button>').join('')
+      + '</span></div></div>';
+  };
   const auto =
-    '<div class="sp-linerow"><span class="lab">启用</span><div class="grow">'
-    + seg('cache-auto', [['off', '关闭'], ['on', '开启']], spAutoOn(t) ? 'on' : 'off', 'cache') + '</div></div>'
-    + '<div class="sp-linerow"><span class="lab">保留期'
-    /* ? 圆点与[输出格式]那颗同款, 但这里补了 tabindex 与 aria-expanded: 产品原来那颗
-       i 不可聚焦, 键盘用户到不了. 展开时圆点自己变亮, 那是"这段话从哪点出来"的唯一锚点. */
+    /* 说明行: 四类共同的语义挂一颗 ? (见 keepQ 那段注释).
+       不放进卡片里 -- 四张卡各挂一颗会把每张卡撑高 16px, 而四类只差一句话. */
+    '<div class="sp-linerow q3qrow"><span class="lab">保留期'
     + '<i class="sp-q" data-a="keepq" role="button" tabindex="0" aria-expanded="false"'
-    + ' aria-controls="spKeepQ" aria-label="保留期说明">?</i></span><div class="grow">'
-    + '<input class="sp-in num segsize" id="spKeep" type="number" min="1" max="' + keepMax + '"'
-    + ' value="' + keepValue + '" aria-describedby="spKeepQ"' + spNeedNumDisabled('cache', LK_CACHE) + '>'
-    + seg('keep-unit', [['month', '月'], ['day', '天']], unit, 'cache') + '</div></div>'
+    + ' aria-controls="spKeepQ" aria-label="保留期说明">?</i></span>'
+    + '<div class="grow"><span class="sp-note">四类各按自己的保留期清理</span></div></div>'
     + '<p class="sp-qnote" id="spKeepQ" hidden>' + keepQ + '</p>'
-    + '<div class="sp-linerow"><span class="lab">清理范围</span><div class="grow">'
-    /* role=group + aria-label: 四个按钮与左边那行字只有视觉关联, 不加组名读屏会
-       逐个念"图片封面 按钮"而说不出这是一组什么(2026-10-28 补). */
-    + '<div class="ckpills" role="group" aria-label="清理范围">'
-    + ckp('thumb', sc.thumb) + ckp('cover', sc.cover) + ckp('sub', sc.sub) + ckp('play', sc.play)
-    + '</div></div></div>'
-    /* 分割线: 上面三行是能改的设置, 下面这是只读的结果. 关掉开关后"上次清理"会变成
-       "关闭中", 而上面四个勾选仍然亮着(按定案不禁用) -- 不分开的话看不出这一列混了两种东西. */
+    + '<div class="q3grid">' + AUTO_KEYS.map(q3Card).join('') + '</div>'
+    /* 分割线: 上面是能改的设置, 下面这是只读的结果. */
     + '<div class="auto-out"><div class="sp-linerow"><span class="lab">上次清理</span>'
-    /* 三档文案由 spCacheAutoOutHtml 从 SP.thumb 现读: 开关开着但四项全不勾时,
-       定时任务照样跑却一个都不清, 这一档必须自己说出来. 容器保留 grow col 供测试选择器命中. */
+    /* 四档文案由 spCacheAutoOutHtml 从 SP.thumb 现读. 容器保留 grow col 供测试选择器命中. */
     + '<div class="grow col" id="spCacheAutoOut">' + spCacheAutoOutHtml() + '</div></div></div>';
 
   /* 面板顺序(2026-10-28 用户定案, 样板 mockup-prevdir-redesign.html): 两块"旧缓存位置"
@@ -16054,26 +16107,31 @@ function spRenderCache() {
     });
   }
 
-  /* 保留期数字: 失焦即存. 非法值回读旧值并提示, 不把半截值发出去. */
-  const keepInp = $('spKeep');
-  if (keepInp) {
-    keepInp.addEventListener('change', () => {
-      /* 不重画后, 渲染闭包的 unit / keepValue / keepMax 永远停在首次渲染值 (修正 K):
-         现读 SP.thumb 重算, 否则切到天档后输入 200 会被旧上界 120 判非法,回退成旧值.
-         Q3 第 2 步: 现读的入口换成 spAutoOf (服务端不再下发顶层 keepUnit / keepValue). */
-      const cur = spAutoOf(SP.thumb);
-      const curUnit = cur.unit;
-      const curKeepValue = cur.value;
-      const curKeepMax = curUnit === 'day' ? 3600 : 120;
-      const v = Math.round(Number(keepInp.value));
-      if (!Number.isFinite(v) || v < 1 || v > curKeepMax) {
-        keepInp.value = String(curKeepValue);
-        toast('请填 1~' + curKeepMax + (curUnit === 'day' ? ' 天' : ' 月') + ' 的整数, 已恢复原值');
+  /* 四张卡的保留期数字: 失焦即存. 非法值回读旧值并提示, 不把半截值发出去.
+     Q3 四细分之后每张卡一颗数值框 (id=spKeep-<类>), 所以用**委托**而不是逐颗绑:
+     卡片会随 spRenderCache 重画, 绑在节点上的监听每画一次就丢一次.
+     上界与当前值一律现读 SP.thumb.auto[k] -- 不读渲染闭包, 那停在首次渲染值
+     (切到日档后输入 200 会被旧上界 120 判非法, 回退成旧值 -- 修正 K 的同一个坑). */
+  const cacheBody2 = $('spCacheBody');
+  if (cacheBody2 && cacheBody2.dataset.keepwired !== '1') {
+    cacheBody2.dataset.keepwired = '1';
+    cacheBody2.addEventListener('change', (e) => {
+      const el = e.target;
+      if (!el || !el.classList || !el.classList.contains('q3num')) return;
+      const k = el.dataset.k;
+      const it = (SP.thumb && SP.thumb.auto && SP.thumb.auto[k]) || { unit: 'month', value: 1 };
+      const curUnit = it.unit === 'day' ? 'day' : 'month';
+      const curValue = Math.max(1, Math.round(Number(it.value) || 1));
+      const curMax = curUnit === 'day' ? 3600 : 120;
+      const v = Math.round(Number(el.value));
+      if (!Number.isFinite(v) || v < 1 || v > curMax) {
+        el.value = String(curValue);
+        toast('请填 1~' + curMax + (curUnit === 'day' ? ' 日' : ' 月') + ' 的整数, 已恢复原值');
         return;
       }
-      if (v === curKeepValue) return;
-      keepInp.value = String(v);      // 半截值(12.7 这类)先规范化
-      spAutoFlush({ keepValue: v });
+      if (v === curValue) return;
+      el.value = String(v);           // 半截值(12.7 这类)先规范化
+      spAutoFlush({ auto: { [k]: { value: v } } });
     });
   }
 
@@ -20344,38 +20402,35 @@ async function spOnCache(b) {
     return;
   }
 
-  /* 自动清理这三组控件(开关 / 单位 / 范围 chip). 一律只翻 DOM 的当前值, 然后立即提交:
-     按被改字段发单项 patch.
-     ⚠ Q3 第 1 步过渡: 服务端已改成"按类 patch"({ auto: { <类>: {...} } }),
-       下面三支仍发旧形状. 不转形状的话请求会被服务端静默忽略 --
-       表现是"点了开关, 界面变了, 刷新又回去", 比报错更难查.
-       第 4 步重写 UI 时这三支一起换成新形状, 那时删掉 spAutoFlushLegacy. */
-  if (a === 'scope') {
-    const on = b.getAttribute('aria-pressed') !== 'true';
-    b.setAttribute('aria-pressed', on ? 'true' : 'false');
-    spAutoFlush({ scope: { [b.dataset.scope]: on } });
+  /* 自动清理: 四张卡的两组控件 (Q3 四细分, 2026-12-14).
+     服务端从第 1 步起就只认新形状 { auto: { <类>: { on, unit, value } } },
+     所以这里直接发新形状.
+     ⚠ 单位换算必须在这一支里做, 不能只翻按钮: 6 月直接变成 6 天会把还有半年的
+       缓存一次清光. 月 -> 日 x30; 日 -> 月 /30 **向上取整**(round 会把 44 天
+       压成 30 天, 保留期反而变短). 上界跟着换 (月 1~120 / 日 1~3600).
+     ⚠ 数值一律现读 SP.thumb.auto[k], 不读渲染闭包 -- 闭包停在首次渲染值. */
+  if (a === 'auto-on') {
+    if (b.getAttribute('aria-disabled') === 'true') return;   // 权限锁: 点了没反应
+    const k = b.dataset.k;
+    const on = b.getAttribute('aria-checked') !== 'true';
+    /* 只翻 DOM, 然后交给 spRenderCache 重画那一张卡 --
+       关/开要连带换第二行的形态 (真值 <-> readonly), 换属性只能重建节点.
+       整块重画会让焦点掉到 body, 所以画完把焦点还给新拨杆. */
+    spAutoFlush({ auto: { [k]: { on } } }, { rerender: true, focus: 'auto-on:' + k });
     return;
   }
-  if (a === 'cache-auto') {
-    const v = b.dataset.v === 'on' ? 'on' : 'off';
-    spSegPress(b.parentNode, 'cache-auto', v);
-    spAutoFlush({ auto: v === 'on' });
-    return;
-  }
-  if (a === 'keep-unit') {
-    const nextUnit = b.dataset.v === 'day' ? 'day' : 'month';
-    if (nextUnit !== unit) {
-      /* 换单位**必须换算数值**, 不能只换标签: 6 月直接变成 6 天会把还有半年的缓存一次清光.
-         月 -> 天 x30; 天 -> 月 /30 **向上取整**(round 会把 44 天压成 30 天, 保留期反而变短).
-         算出来的值直接写回框里, 并随 patch 一起发出, 上界也跟着换. */
-      const nextValue = nextUnit === 'day'
-        ? Math.min(3600, Math.max(1, keepValue * 30))
-        : Math.min(120, Math.max(1, Math.ceil(keepValue / 30)));
-      const inp = $('spKeep');
-      if (inp) { inp.value = String(nextValue); inp.max = String(nextUnit === 'day' ? 3600 : 120); }
-      spSegPress(b.parentNode, 'keep-unit', nextUnit);
-      spAutoFlush({ keepUnit: nextUnit, keepValue: nextValue });
-    }
+  if (a === 'auto-unit') {
+    if (b.getAttribute('aria-disabled') === 'true') return;
+    const k = b.dataset.k;
+    const cur = (SP.thumb && SP.thumb.auto && SP.thumb.auto[k]) || { unit: 'month', value: 1 };
+    const from = cur.unit === 'day' ? 'day' : 'month';
+    const to = b.dataset.v === 'day' ? 'day' : 'month';
+    if (to === from) return;
+    const oldVal = Math.max(1, Math.round(Number(cur.value) || 1));
+    const nextValue = to === 'day'
+      ? Math.min(3600, Math.max(1, oldVal * 30))
+      : Math.min(120, Math.max(1, Math.ceil(oldVal / 30)));
+    spAutoFlush({ auto: { [k]: { unit: to, value: nextValue } } }, { rerender: true });
     return;
   }
 

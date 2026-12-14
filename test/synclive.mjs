@@ -468,13 +468,16 @@ try {
   ms = await waitFor(async () => (await textOf(pageB, '#spCacheAutoOut')).includes('关闭中, 不会自动清理'),
     'B 看到自动清理关闭', 2500);
   ok(ms >= 0, 'A 关闭后 B 在 2.5s 内看到关闭态', ms);
-  /* 缺口 1 (2026-11-19 实测 BUG): 说明行会更新, 但 [关|开] 分段按钮的 aria-pressed 曾停在旧档.
-     整块 render 收口后按钮必须跟到新值, 不靠浏览器刷新. */
+  /* 缺口 1 (2026-11-19 实测 BUG): 说明行会更新, 但控件的状态曾停在旧档.
+     整块 render 收口后控件必须跟到新值, 不靠浏览器刷新.
+     Q3 四细分 (2026-12-14): [关|开] 分段换成四张卡里的拨杆,
+     断的是"四颗拨杆的 aria-checked 全是 false". */
   ms = await waitFor(async () => pageB.EV(`(function(){
-    var b=document.querySelector('#spCacheBody [data-a="cache-auto"][data-v="off"]');
-    return b && b.getAttribute('aria-pressed')==='true';
-  })()`), 'B 自动清理按钮翻到关', 2500);
-  ok(ms >= 0, 'A 关闭后 B 的 [关|开] 按钮同步翻到 [关] (无需刷新)', ms);
+    var sws=[].slice.call(document.querySelectorAll('#spCacheBody [data-a="auto-on"]'));
+    return sws.length===4 && sws.every(function(b){
+      return b.getAttribute('aria-checked')==='false'; });
+  })()`), 'B 四颗拨杆都翻到关', 2500);
+  ok(ms >= 0, 'A 关闭后 B 的四颗拨杆同步翻到关 (无需刷新)', ms);
 
   console.log('\n== 4. A 自动清理, B 统计与占用同时更新 ==');
   await clickA(pageA, ALL_ON_DAY(1));
@@ -520,7 +523,7 @@ try {
   await pageB.EV("spShowSec('cache')");
   await sleep(400);
   const dirtySetup = await pageB.EV(`(function(){
-    var el=document.getElementById('spKeep');
+    var el=document.getElementById('spKeep-thumb');
     if(!el) return 'no-input';
     el.value='777';
     el.dispatchEvent(new Event('input',{bubbles:true}));
@@ -529,21 +532,21 @@ try {
   ok(dirtySetup === '1', 'B 在 cache 分区输入后打上 dirty 标记', dirtySetup);
   await pageB.EV("spShowSec('search')");
   await sleep(300);
-  // A 改配置触发 cache 域广播, 跨分区重画应被 dirty 门挂起, 不重建 spKeep.
+  // A 改配置触发 cache 域广播, 跨分区重画应被 dirty 门挂起, 不重建 spKeep-thumb.
   await clickA(pageA, { action: 'auto', keepValue: 3650 });
   await sleep(1100);
   const dirtyState = await pageB.EV(`(function(){
-    var el=document.getElementById('spKeep');
+    var el=document.getElementById('spKeep-thumb');
     return JSON.stringify({val:el?el.value:'gone',dirty:el?el.getAttribute('data-sync-dirty'):''});
   })()`);
   const ds = JSON.parse(dirtyState || '{}');
   ok(ds.val === '777' && ds.dirty === '1',
     '跨分区重画不冲掉未提交输入 (dirty 门生效)', dirtyState);
   // 解除 dirty 后分区恢复重画 (超时兜底路径的可观测等价: 显式清标后补画).
-  await pageB.EV(`(function(){var el=document.getElementById('spKeep');if(el&&window.spSyncClearDirty)spSyncClearDirty(el);return true;})()`);
+  await pageB.EV(`(function(){var el=document.getElementById('spKeep-thumb');if(el&&window.spSyncClearDirty)spSyncClearDirty(el);return true;})()`);
   await sleep(300);
   const afterClear = await pageB.EV(`(function(){
-    var el=document.getElementById('spKeep');
+    var el=document.getElementById('spKeep-thumb');
     return JSON.stringify({dirty:el?el.getAttribute('data-sync-dirty'):'gone'});
   })()`);
   ok(!/\"dirty\":\"1\"/.test(afterClear), 'dirty 解除后节点状态复位', afterClear);
@@ -679,7 +682,7 @@ try {
   console.log('\n== 14. focus-only 焦点门释放 ==');
   await pageB.EV("spShowSec('cache')");
   const focusValue = await pageB.EV(`(function(){
-    var el = document.getElementById('spKeep');
+    var el = document.getElementById('spKeep-thumb');
     if (!el) return 'no-input';
     el.focus();
     return String(el.value);
@@ -699,17 +702,17 @@ try {
   ok(keepBack === 99, 'A 写保存周期为 99', JSON.stringify(r).slice(0, 160));
   await sleep(200);
   await pageB.EV(`(function(){
-    var el = document.getElementById('spKeep');
+    var el = document.getElementById('spKeep-thumb');
     if (document.activeElement === el) el.blur();
     if (window.spSyncRenderRelease) spSyncRenderRelease();
     return true;
   })()`);
   ms = await waitFor(async () => pageB.EV(`(function(){
-    var el = document.getElementById('spKeep');
+    var el = document.getElementById('spKeep-thumb');
     return !!el && el.value === '99';
   })()`), 'B 焦点离开后补画保存周期', 3000);
   const focusAfter = await pageB.EV(`(function(){
-    var el = document.getElementById('spKeep');
+    var el = document.getElementById('spKeep-thumb');
     var q = SP.sync.renderQ.cache || {};
     return JSON.stringify({val:el?el.value:'gone',dirty:el?el.getAttribute('data-sync-dirty'):'gone',
       activeTag:document.activeElement?document.activeElement.tagName:'',

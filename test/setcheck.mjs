@@ -343,8 +343,8 @@ try {
        报出来的却是"保留期与开关不同宽", 指向完全无关的地方.
        这条断言的本意是"同一块面板里两颗控件成列", 所以两边都按 auto 面板限定. */
     var autoPanel = b.querySelector('.acc[data-acc="auto"]');
-    var seg = autoPanel ? autoPanel.querySelector('.sp-seg') : null;
-    var keep = document.getElementById('spKeep');
+    /* Q3 四细分: 旧的 [关|开] 分段与单颗保留期框都没了, 换成四张卡.
+       seg / keep 两个局部变量已删; 卡片形态在下面 cardMeta 那一段按卡量. */
     var q = b.querySelector('[data-a="keepq"]');
     var out = {
       /* wico 自 2026-11-13 起恒在(显隐交给 acc-warn), 所以不能再拿 :first-child 当标题 --
@@ -353,9 +353,9 @@ try {
       rows: [].map.call(b.querySelectorAll('.sp-card .sp-item .nm'), function(n){ return n.textContent; }),
       /* chip 自 2026-10-28 起本身是 button(里面只有 <i class="cb"> 无文字), 名字就在自己身上;
          原来读 parentNode 是因为它曾是 label 的文本. */
-      chips: [].map.call(b.querySelectorAll('[data-scope]'), function(c){ return c.dataset.scope + ':' + c.textContent.trim(); }),
       acts: [].map.call(b.querySelectorAll('[data-a]'), function(x){ return x.dataset.a; }),
-      seg: seg ? R(seg) : null, keep: keep ? R(keep) : null,
+      /* Q3 四细分: 四张卡的名字, 与占用面板四行同名同序 (替代原来的 chips). */
+      cards: [].map.call(b.querySelectorAll('#spCacheBody .q3cd .q3cd-n'), function(n){ return n.textContent; }),
       dir: (document.getElementById('spCacheDir')||{}).value,
       effective: (SP.thumb||{}).effectiveDir,
       sub: !!b.querySelector('.sp-sub'),
@@ -390,44 +390,68 @@ try {
     JSON.stringify(ck.titles));
   ok(JSON.stringify(ck.rows) === JSON.stringify(['图片封面', '视频封面', '字幕缓存', '视频缓存']),
     '缓存页: 占用卡四行(顺序与自动清理那四项一致)', JSON.stringify(ck.rows));
-  ok(JSON.stringify(ck.chips) === JSON.stringify(['thumb:图片封面', 'cover:视频封面', 'sub:字幕缓存', 'play:视频缓存']),
-    '缓存页: 四个 chip 与四行同名同序', JSON.stringify(ck.chips));
-
-  /* 四颗范围 chip 的形态:
-     - button 才进得了 button[data-a] 的动作委托, 也才有 aria-pressed 可读
-     - 容器必须 user-select:none, 否则连点两下就选中名字文本
-     - role=group + aria-label 让读屏说出"这是一组什么" */
-  const chipMeta = JSON.parse(await EV(`(async function(){
-    var p = document.querySelector('#spCacheBody .ckpills');
-    var chips = p ? [].slice.call(p.querySelectorAll('.ckp')) : [];
-    var st = p ? getComputedStyle(p) : null;
-    var srv = await (await fetch('/api/thumbcache')).json();
-    var sc = srv.scope || {};
+  /* Q3 四细分 (2026-12-14): 四颗 chip 换成四张卡里的拨杆, 旧的 [关|开] 分段与
+     保留期数字框合并进卡片. 三条断言改写成按卡片取:
+       .q3cd-n      类别名 (与占用面板四行同名同序)
+       .q3sw        拨杆 (role=switch + aria-checked)
+       .q3num       数值框
+       .q3seg       单位分段 [日|月] */
+  ok(JSON.stringify(ck.cards) === JSON.stringify(['图片封面', '视频封面', '字幕缓存', '视频缓存']),
+    '缓存页: 四张卡的名字与占用面板四行同名同序', JSON.stringify(ck.cards));
+  const cardMeta = JSON.parse(await EV(`(async function(){
+    var cards = [].slice.call(document.querySelectorAll('#spCacheBody .q3cd'));
+    var srv = await (await fetch('/api/thumbcache?cfg=1')).json();
+    var keys = ['thumb','cover','sub','play'];
     return JSON.stringify({
-      role: p ? p.getAttribute('role') : '', label: p ? p.getAttribute('aria-label') : '',
-      tag: chips.length ? chips[0].tagName : '',
-      pressed: chips.map(function(x){ return x.getAttribute('aria-pressed'); }).join(','),
-      /* 与服务端四项比, 不断"默认全按下" -- 用例会改服务器状态,
-         第二次跑 setcheck 时实例未必是干净的. */
-      srv: ['thumb','cover','sub','play'].map(function(k){ return String(!!sc[k]); }).join(','),
-      box: chips.length ? !!chips[0].querySelector('.cb') : false,
-      userSel: st ? (st.userSelect || st.webkitUserSelect || '') : '',
+      n: cards.length,
+      names: cards.map(function(c){ return c.querySelector('.q3cd-n').textContent; }),
+      /* 拨杆: role=switch + aria-checked 与服务端 on 一致 */
+      swRole: cards.map(function(c){ return c.querySelector('.q3sw').getAttribute('role'); }).join(','),
+      swChecked: cards.map(function(c){
+        return String(c.querySelector('.q3sw').getAttribute('aria-checked') === 'true'); }).join(','),
+      srvOn: keys.map(function(k){ return String(!!(srv.auto && srv.auto[k] && srv.auto[k].on)); }).join(','),
+      /* 单位分段: 每张卡两颗按钮, 各带 data-v=day|month */
+      segN: cards.map(function(c){ return c.querySelectorAll('.q3seg button').length; }).join(','),
+      segVals: cards.map(function(c){
+        return [].map.call(c.querySelectorAll('.q3seg button'), function(b){
+          return b.dataset.v; }).join('|'); }).join(','),
+      /* 关着的卡: 数值遮成 "-" 且 readonly */
+      masked: cards.map(function(c){
+        var i = c.querySelector('.q3num');
+        return (i.value === '-' && i.readOnly) ? '1' : '0'; }).join(','),
+      offCards: cards.map(function(c){ return c.classList.contains('off') ? '1' : '0'; }).join(','),
     });
   })()`) || '{}');
-  ok(chipMeta.tag === 'BUTTON' && chipMeta.pressed === chipMeta.srv,
-    '缓存页: 四颗范围 chip 是 button, aria-pressed 反映服务端四项', JSON.stringify(chipMeta));
-  ok(chipMeta.box === true, '缓存页: chip 自画的勾选框在(.cb)');
-  ok(chipMeta.userSel === 'none',
-    '缓存页: chip 容器 user-select:none(连点不会选中名字文字)', chipMeta.userSel);
-  ok(chipMeta.role === 'group' && chipMeta.label === '清理范围',
-    '缓存页: 四颗 chip 有组语义(role=group + aria-label)', chipMeta.role + '/' + chipMeta.label);
+  ok(cardMeta.n === 4, '缓存页: 四张卡都在', String(cardMeta.n));
+  ok(cardMeta.swRole === 'switch,switch,switch,switch',
+    '缓存页: 四颗拨杆都是 role=switch', cardMeta.swRole);
+  ok(cardMeta.swChecked === cardMeta.srvOn,
+    '缓存页: 拨杆 aria-checked 反映服务端四类的 on', cardMeta.swChecked + ' vs ' + cardMeta.srvOn);
+  ok(cardMeta.segN === '2,2,2,2' && cardMeta.segVals === 'day|month,day|month,day|month,day|month',
+    '缓存页: 每张卡的单位分段是 [日|月] 两档', cardMeta.segN + ' / ' + cardMeta.segVals);
+  ok(cardMeta.masked === cardMeta.offCards,
+    '缓存页: 关着的卡数值遮成 "-" 且 readonly', cardMeta.masked + ' vs ' + cardMeta.offCards);
 
+  /* 动作表: chip 与旧分段撤了, 但它们各自的动作名还在别的控件上 --
+     keepq 现在挂在"保留期"那一行的 ? 上, 其余是路径框/清除按钮. */
   for (const act of ['cache-copy', 'cache-pick', 'cache-save', 'cache-reset',
     'clear-all', 'clear-img', 'clear-cover', 'clear-sub', 'clear-play', 'keepq']) {
     ok((ck.acts || []).indexOf(act) >= 0, '缓存页: 有动作 ' + act);
   }
-  ok(!!ck.keep && !!ck.seg && ck.keep.join() === ck.seg.join(),
-    '缓存页: 保留期数字框与 [关|开] 左缘/宽/高全等(同宽同高成列)', JSON.stringify([ck.keep, ck.seg]));
+  /* Q3 四细分: 旧的"保留期数字框与 [关|开] 分段等宽"那条作废 --
+     两者都不在原来那两行了, 现在每张卡里数值框与 [日|月] 分段等宽 (79).
+     断言改成按卡量. */
+  const segW = JSON.parse(await EV(`(function(){
+    var cards = [].slice.call(document.querySelectorAll('#spCacheBody .q3cd'));
+    return JSON.stringify(cards.map(function(c){
+      var n = c.querySelector('.q3num').getBoundingClientRect();
+      var s = c.querySelector('.q3seg').getBoundingClientRect();
+      return [Math.round(n.width), Math.round(n.height),
+              Math.round(s.width), Math.round(s.height)];
+    }));
+  })()`) || '[]');
+  ok(segW.length === 4 && segW.every((x) => x[0] === x[2] && x[1] === x[3]),
+    '缓存页: 每张卡的数值框与 [日|月] 分段同宽同高', JSON.stringify(segW));
   ok(!!ck.dir && ck.dir === ck.effective, '缓存页: 路径框里是当前生效目录', ck.dir);
   ok(ck.sub === true, '缓存页: 来源是值下方的附注(.sp-sub)');
   ok(/^来源 · /.test(ck.subTxt || ''),
@@ -604,14 +628,14 @@ try {
     out.last40 = ((b.querySelector('.auto-out .grow')||{}).textContent || '').trim();
 
     // 12) 天档上界 3600. 不点单选框 -- 那会 POST 写服务器配置(setcheck 不写配置)
-    /* Q3 第 2 步: 单位挂在 auto.thumb 上, 不再有顶层 keepUnit / keepValue. */
+    /* Q3 四细分: 每类一张卡, 数值框 id 是 spKeep-<类>. 取第一张卡的.
+       上界跟着单位走: 月 120 / 日 3600 (KEEP_MONTH_MAX / KEEP_DAY_MAX, 严格等价). */
     SP.thumb.auto = mkAuto(true, 'day', 3600);
     spRenderCache();
-    var ki = document.getElementById('spKeep');
+    var ki = document.getElementById('spKeep-thumb');
     out.dayMax = ki ? ki.max : null;
-    // H5 对齐规则: 数值框与[月|天]分段控件**等宽**(79x32), 两行左缘才全等.
-    // 只在桌面档量 -- 手机档 .sp-seg{flex:1 1 auto} 会把分段拉伸铺满, 那是全局行为.
-    var ks = ki.parentNode.querySelector('.sp-seg');
+    // 数值框与 [日|月] 分段等宽 (79x32). 只在桌面档量 -- 手机档 .sp-seg 会铺满整行.
+    var ks = ki ? ki.parentNode.querySelector('.q3seg') : null;
     out.keepW = (ki && ks)
       ? { kw: Math.round(ki.getBoundingClientRect().width),
           sw: Math.round(ks.getBoundingClientRect().width) } : null;
@@ -2825,73 +2849,85 @@ try {
     try {
       document.querySelector('#spNav [data-sec="cache"]').click();
       await wait(500);
+      /* 四类同值的夹具. 每个 EV 块各定义一个 -- 块之间不共享作用域. */
+      var mkAuto = function(on, unit, value){ return {
+        thumb:{on:on,unit:unit,value:value}, cover:{on:on,unit:unit,value:value},
+        sub:{on:on,unit:unit,value:value}, play:{on:on,unit:unit,value:value} }; };
       var b = document.getElementById('spCacheBody');
-      var keep = document.getElementById('spKeep');
       var posts = [];
-      /* 缓存桩: 单项 patch 原样回显 + keepValue 夹取演示 (12.7 -> 13) */
+      /* 缓存桩: 单项 patch 原样回显. Q3 四细分之后请求形状是
+         { action:'auto', auto: { <类>: { on, unit, value } } } --
+         桩要按这个形状把值并进 savedThumb 再回, 否则前端读不到更新后的状态. */
       window.fetch = function(u, o){
         var url = String(u), m = o && o.method;
         if (url.indexOf('/api/thumbcache') >= 0 && m === 'POST') {
           var bd = JSON.parse(o.body); posts.push(bd);
-          var cfg = Object.assign({}, savedThumb, bd);
-          cfg = Object.assign({}, cfg);
-          ['auto','keepUnit','keepValue','scope','lastClean'].forEach(function(k){
-            if (bd[k] !== undefined) cfg[k] = bd[k];
-          });
-          if (bd.keepValue !== undefined) cfg.keepValue = Math.round(Number(bd.keepValue));
-          return Promise.resolve(new Response(JSON.stringify(cfg),
+          var cfg = JSON.parse(JSON.stringify(savedThumb));
+          if (bd.auto && typeof bd.auto === 'object') {
+            cfg.auto = cfg.auto || {};
+            Object.keys(bd.auto).forEach(function(k){
+              cfg.auto[k] = Object.assign({ on:false, unit:'month', value:1 },
+                cfg.auto[k] || {}, bd.auto[k] || {});
+            });
+          }
+          if (bd.lastClean !== undefined) cfg.lastClean = bd.lastClean;
+          return Promise.resolve(new Response(JSON.stringify({ auto: cfg.auto, lastClean: cfg.lastClean || 0 }),
             { status: 200, headers: { 'Content-Type': 'application/json' } }));
         }
         return realFetch.apply(this, arguments);
       };
 
       /* (1) 保留期框: 节点未替换 + toast + 无 ReferenceError (修正 Z-a)
-         Q3 第 1 步之后请求形状变了: 顶层 keepValue 换成 auto.<类>.value,
-         而 spAutoFlush 的旧形状转换层会把 { keepValue } 铺给四类.
-         所以这里断"新形状里四类的 value 都到了", 不再断顶层键名. */
-      SP.thumb.keepUnit = 'month'; SP.thumb.keepValue = 6;
+         Q3 四细分: 四张卡各有自己的数值框 (id=spKeep-<类>), 改一张只发那一类.
+         所以断"posts[0].auto.thumb.value === 9"且其余三类不在这次 patch 里. */
+      SP.thumb.auto = mkAuto(true, 'month', 6);
       spRenderCache(); await wait(60);
-      keep = document.getElementById('spKeep');
+      keep = document.getElementById('spKeep-thumb');
       var keepNode = keep;
       posts.length = 0;
       keep.value = '9'; keep.dispatchEvent(new Event('change', { bubbles: true }));
       await wait(380);
-      out.keepNodeSame = (keepNode === document.getElementById('spKeep'));
+      out.keepNodeSame = (keepNode === document.getElementById('spKeep-thumb'));
       out.keepPatchOnly = posts.length === 1
-        && ['thumb','cover','sub','play'].every(function(k){
-             return posts[0].auto && posts[0].auto[k] && posts[0].auto[k].value === 9;
-           });
+        && posts[0].auto && posts[0].auto.thumb && posts[0].auto.thumb.value === 9
+        && Object.keys(posts[0].auto).length === 1;
       out.keepToast = /已保存/.test((document.getElementById('toast')||{}).textContent || '');
       out.keepNoRefErr = !errs.some(function(s){ return /ReferenceError/.test(s); });
 
-      /* (2) 切单位->改保留期 (修正 K): 天档输入 200 不被旧上界 120 回退 */
-      SP.thumb.keepUnit = 'month'; SP.thumb.keepValue = 6;
+      /* (2) 切单位->改保留期 (修正 K): 日档输入 200 不被旧上界 120 回退
+         四细分: 单位挂在卡里 ([日|月] 分段), 动作名是 auto-unit. */
+      SP.thumb.auto = mkAuto(true, 'month', 6);
       spRenderCache(); await wait(60);
-      var ub = document.querySelector('#spCacheBody [data-a="keep-unit"][data-v="day"]');
+      var ub = document.querySelector('#spCacheBody [data-a="auto-unit"][data-k="thumb"][data-v="day"]');
       if (ub) ub.click();
       await wait(380);
-      keep = document.getElementById('spKeep');
+      keep = document.getElementById('spKeep-thumb');
       keep.value = '200'; keep.dispatchEvent(new Event('change', { bubbles: true }));
       await wait(380);
       out.unitThenKeep = keep.value;              // 期望 '200'
       out.unitPatchSent = posts.some(function(x){
-        return x.auto && ['thumb','cover','sub','play'].every(function(k){
-          return x.auto[k] && x.auto[k].value === 200;
-        });
+        return x.auto && x.auto.thumb && x.auto.thumb.value === 200;
       });
 
-      /* (3) 只读区三档动态更新 (修正 AI/AJ): 关->开, 节点保留 grow col */
-      SP.thumb.auto = true; SP.thumb.scope = { thumb:true,cover:true,sub:true,play:true };
+      /* (3) 只读区动态更新 (修正 AI/AJ): 关->开, 节点保留 grow col
+         Q3 四细分: 没有总开关了. 要看到"关闭中"必须**四类全关** --
+         关掉一类只让 willRun 从 4 类降到 3 类, 读数仍然是上次清理的结果.
+         这是四细分带来的语义变化: "全关"从一个开关变成一个组合状态. */
+      SP.thumb.auto = mkAuto(true, 'month', 1);
       spRenderCache(); await wait(60);
-      /* 重画会换掉分段节点, 必须重查 (用重画前的引用点不到) */
-      var autoOff = document.querySelector('#spCacheBody [data-a="cache-auto"][data-v="off"]');
-      var autoOn = document.querySelector('#spCacheBody [data-a="cache-auto"][data-v="on"]');
-      if (autoOff) autoOff.click();
-      await wait(380);
+      /* 逐个关掉四类. 每次都重画, 所以每轮都要重查节点. */
+      for (var ci = 0; ci < 4; ci++) {
+        var swAny = document.querySelector('#spCacheBody [data-a="auto-on"][aria-checked="true"]');
+        if (!swAny) break;
+        swAny.click();
+        await wait(300);
+      }
       var outBox = document.querySelector('#spCacheBody .auto-out .grow');
       out.readoff = (outBox ? outBox.textContent : '');
       out.readNodeSame = !!document.getElementById('spCacheAutoOut');
-      if (autoOn) autoOn.click();
+      /* 再全部开回来: 只点第一类, 读数就该恢复 */
+      var swOn = document.querySelector('#spCacheBody [data-a="auto-on"][data-k="thumb"]');
+      if (swOn) swOn.click();
       await wait(380);
       out.readon = (document.querySelector('#spCacheBody .auto-out .grow')||{}).textContent || '';
 
@@ -2900,14 +2936,14 @@ try {
          那一层必须深并, 否则 AL 那个 bug 在 auto 里原样复现.
          所以这条改成在 auto 内部验: 两笔各改一类, 乱序回来后两类的新值都要留住. */
       var def = function(){ return Promise.resolve(); };
-      SP.thumb.keepUnit = 'month'; SP.thumb.keepValue = 6;
+      SP.thumb.auto = mkAuto(true, 'month', 6);
       var pending = [];
       /* 模拟服务端: 每笔 POST 在"处理时刻"抓一份完整快照入队, 响应乱序由我们控制 resolve 顺序.
          整份合并实现会把后到的旧快照整份覆盖, 逐字段/深并则不受影响. */
-      var mkAuto = function(on){ return {
+      var mkAutoObj = function(on){ return {
         thumb:{on:on,unit:'month',value:6}, cover:{on:on,unit:'month',value:6},
         sub:{on:on,unit:'month',value:6}, play:{on:on,unit:'month',value:6} }; };
-      var srvState = { auto: mkAuto(true), lastClean:0 };
+      var srvState = { auto: mkAutoObj(true), lastClean:0 };
       window.fetch = function(u, o){
         var url = String(u), m = o && o.method;
         if (url.indexOf('/api/thumbcache') >= 0 && m === 'POST') {
@@ -2922,33 +2958,30 @@ try {
         }
         return realFetch.apply(this, arguments);
       };
-      /* chip scope 关 thumb (先) + 开关 auto 关 (后): 两笔快照不同.
-         resolve 顺序反过来: 后笔(auto, 四类全关)先回, 先笔(只有 thumb 关)后回.
-         整份合并 -> auto 快照把 thumb 冲回 false 之外还冲掉 cover/sub/play (测红);
+      /* thumb 拨杆关 (先) + cover 拨杆关 (后): 两笔快照不同.
+         resolve 顺序反过来: 后笔(cover 关)先回, 先笔(thumb 关)后回.
+         整份合并 -> 后到的旧快照把 thumb 冲回开 (测红);
          深并 -> 各写各的类 (测绿). */
-      SP.thumb.auto = mkAuto(true);
-      SP.thumb.scope = { thumb:true,cover:true,sub:true,play:true };
+      SP.thumb.auto = mkAutoObj(true);
       spRenderCache(); await wait(60);
-      var chip = document.querySelector('#spCacheBody [data-a="scope"][data-scope="thumb"]');
-      var autoOff2 = document.querySelector('#spCacheBody [data-a="cache-auto"][data-v="off"]');
-      if (chip) chip.click();
+      var swT = document.querySelector('#spCacheBody [data-a="auto-on"][data-k="thumb"]');
+      var swC = document.querySelector('#spCacheBody [data-a="auto-on"][data-k="cover"]');
+      if (swT) swT.click();
       await wait(20);
-      if (autoOff2) autoOff2.click();
+      if (swC) swC.click();
       await wait(40);
       if (pending.length >= 2) {
         pending[1].res(new Response(JSON.stringify(pending[1].snap),
-          { status:200, headers:{'Content-Type':'application/json'} }));   // auto 全关快照先回
+          { status:200, headers:{'Content-Type':'application/json'} }));   // cover 关的快照先回
         await wait(30);
         pending[0].res(new Response(JSON.stringify(pending[0].snap),
-          { status:200, headers:{'Content-Type':'application/json'} }));   // 只有 thumb 关的快照后回
+          { status:200, headers:{'Content-Type':'application/json' } }));   // thumb 关的快照后回
         await wait(120);
       }
-      /* alScope: thumb 那一类必须是"关"(两笔里后到的先笔说关, 深并应留住)
-         alAuto: 其余三类必须仍是"开"(auto 全关那一笔不该把它们冲掉) */
+      /* alScope: thumb 那一类必须是"关"(后到的先笔说关, 深并应留住)
+         alAuto: cover 那一类也必须是"关"(先到的后笔说关, 不该被后到的旧快照冲回开) */
       out.alScope = !!(SP.thumb.auto && SP.thumb.auto.thumb && SP.thumb.auto.thumb.on === false);
-      out.alAuto = !!(SP.thumb.auto && ['cover','sub','play'].every(function(k){
-        return SP.thumb.auto[k] && SP.thumb.auto[k].on === true;
-      }));
+      out.alAuto = !!(SP.thumb.auto && SP.thumb.auto.cover && SP.thumb.auto.cover.on === false);
       pending.length = 0;
 
       /* (5) 失败文案 (修正 AE): 桩抛错带 error, 断言原文 + 界面未保存 */
@@ -2958,7 +2991,7 @@ try {
         }
         return realFetch.apply(this, arguments);
       };
-      keep = document.getElementById('spKeep');
+      keep = document.getElementById('spKeep-thumb');
       if (keep) { keep.value = '15'; keep.dispatchEvent(new Event('change', { bubbles: true })); }
       await wait(300);
       out.failToast = (document.getElementById('toast')||{}).textContent || '';
@@ -5592,31 +5625,32 @@ try {
   console.log('  截图: ' + p2);
 
   /* 缓存页的手机档(2026-10-27 补): 这一段原来只量封面图分区 -- 缓存页是后来拆出来的,
-     桌面档跟上了, 手机档没进矩阵. 而这一页恰恰是 361 宽下控件最密的一页
-     (4 个 chip / 数值框 + 分段控件 / 路径框 + 三颗按钮). */
+     桌面档跟上了, 手机档没进矩阵. 而这一页恰恰是 361 宽下控件最密的一页.
+     Q3 四细分 (2026-12-14): 四颗 chip 与 [关|开] 分段都没了, 换成四张卡.
+     窄档下量的是"卡片落成一列"(而不是两列), 以及数值框与 [日|月] 是否仍同宽. */
   await EV(`document.querySelector('#spNav [data-sec="cache"]').click()`);
   await sleep(900);
   const m3 = await EV(`(function(){
     var b=document.getElementById('spCacheBody');
-    var k=document.getElementById('spKeep');
-    var sg=k.parentNode.querySelector('.sp-seg');
+    var k=document.getElementById('spKeep-thumb');
+    if(!k) return JSON.stringify({noCard:true});
+    var sg=k.parentNode.querySelector('.q3seg');
     var r=k.getBoundingClientRect(), s2=sg.getBoundingClientRect();
-    var chips=b.querySelectorAll('.ckpills .ckp'), rows={};
-    for(var i=0;i<chips.length;i++){ rows[Math.round(chips[i].getBoundingClientRect().top)]=1; }
+    var cards=b.querySelectorAll('.q3cd'), rows={};
+    for(var i=0;i<cards.length;i++){ rows[Math.round(cards[i].getBoundingClientRect().top)]=1; }
     return JSON.stringify({
       overflowX: document.documentElement.scrollWidth > document.documentElement.clientWidth + 1,
       kw: Math.round(r.width), sw: Math.round(s2.width), sameRow: Math.abs(r.top-s2.top)<2,
-      chipRows: Object.keys(rows).length});
+      cardRows: Object.keys(rows).length});
   })()`);
   const mc = JSON.parse(m3 || '{}');
   ok(!mc.overflowX, '手机: 缓存页横向没有溢出', m3);
-  /* 手机档 .sp-seg{flex:1 1 auto} 会把分段拉伸铺满(与"开关"那行同款全局行为),
-     所以这里**不**断等宽 -- 那是桌面档(上面 keepW)的事. 手机档只要求:
-     两颗还在同一行, 数字框保持 79 左右(4 位数放得下, 没被挤扁). */
+  /* 手机档数值框与 [日|月] 同排, 数值框仍 79 左右(4 位数放得下, 没被挤扁).
+     Q3 四细分: 断的是卡里的那一对 (原来断的是"保留期"行与 [关|开] 分段). */
   ok(mc.sameRow === true && mc.kw >= 70 && mc.kw <= 100,
-    '手机: 缓存页的保留期数值框与[月|天]同排, 数字框仍可用', 'kw=' + mc.kw + ' sw=' + mc.sw);
-  ok((mc.chipRows || 0) >= 2, '手机: 缓存页四个清理范围 chip 折成多行(不硬挤一行)',
-    'rows=' + mc.chipRows);
+    '手机: 卡里的数值框与 [日|月] 同排, 数字框仍可用', 'kw=' + mc.kw + ' sw=' + mc.sw);
+  /* 窄档四张卡必须落成一列 (容器查询在 560 处切). 原来这条断的是"四颗 chip 折行". */
+  ok(mc.cardRows === 4, '手机: 四张卡落成一列(不硬挤两列)', 'rows=' + mc.cardRows);
   /* 上一个缓存位置面板的手机档(2026-10-28): 类与桌面同一套, 按钮四颗 --
      361 下 .sp-foot 靠 flex-wrap 换行, 这里断"无横向溢出 + 按钮组确实折行了 + 默认展开".
      注入后先量再截图(mobile-cache.png 带上面板), 最后还原. */
@@ -6588,7 +6622,11 @@ ok(/id="spMissing"/.test(HTML_SRC)
     '列表仅显示当前会话. 查看全部在线会话需要[当前会话]项目,查看权限.',
     '当前页面使用明文', '同一网段的其他设备',
     '未找到与自定义封面名称匹配', '仅 sharp 引擎支持生成',
-    '距上次访问超过当前保留期的缓存文件', '原始媒体文件不受影响',
+    /* Q3 四细分 (2026-12-14): 保留期说明从"当前保留期"改成"各自保留期" --
+       四类各有一份, "当前"说不清是哪一类. 后半句"视频缓存按最后一次播放"是新增的,
+       它是 Q3 §6.7 那条"写错了不报错"的语义, 必须留在界面上. */
+    '距上次访问超过各自保留期的缓存文件', '原始媒体文件不受影响',
+    '视频缓存按最后一次播放',
     '远程管理员会话达到空闲超时或最长登录时限后自动退出.<br>',
     '关闭时, 新登录的远程会话不会因这两项时限自动退出.<br>',
     '该设置从下一次登录起生效, 不追溯修改已登录会话的时限.',
@@ -6668,8 +6706,15 @@ ok(/仅 sharp 引擎支持生成/.test(HTML_SRC)
   ok(fmtWhy && segBranch && needDenyFirst,
     '批D 分锁结构: disWhy 走状态锁, needDeny 权限锁仍在优先分支',
     JSON.stringify({ fmtWhy, segBranch, needDenyFirst }));
-  ok(segLockCalls === 4,
-    '批D 公共助手不扩散: spSegLockAttrs 调用点仍为 4, 本体未增分支',
+  /* 调用点数 (2026-12-14 四细分之后): 4 处.
+       spSeg 内部两个分支 (needDeny / disWhy)  2
+       缓存页卡里的拨杆                         1
+       缓存页卡里的 [日|月] 分段                 1
+     旧的四颗 chip 与两颗旧分段各带一处, 撤掉后净增 0.
+     这条断言的本意是"公共助手不扩散", 所以是**上界**而不是等式 --
+     以后再加调用点就该红, 逼人回来想一遍"是不是又复制了一份锁逻辑". */
+  ok(segLockCalls <= 4,
+    '批D 公共助手不扩散: spSegLockAttrs 调用点不超过 4, 本体未增分支',
     JSON.stringify({ segLockCalls }));
 }
 /* 批A (2026-11-22) 掩码框居中 + 遮挡态静默: 两条居中钩子并列, 静默开关同构, 旧文案归零. */

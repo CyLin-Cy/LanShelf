@@ -82,17 +82,24 @@ ok(CSS_SRC.indexOf('.sp-in[readonly][aria-disabled="true"]') >= 0
    路径框三处(spSharpPath / spCacheDir / spFfmpegPath)仍用 spNeedInput, 所以不断言它清零. */
 ok(HTML_SRC.indexOf('function spNeedNumDisabled(') >= 0
   && HTML_SRC.indexOf('id="spVideoSec"') >= 0
-  && HTML_SRC.indexOf('id="spKeep"') >= 0,
-  '静态: 数值框 disabled 版 helper 在位, spVideoSec / spKeep 两框仍在',
+  /* Q3 四细分 (2026-12-14): 缓存页的保留期框从单颗 spKeep 变成四颗
+     spKeep-<类> (拼在 q3Card 里). 断言改成认那个拼接片段. */
+  && /id="spKeep-' \+ key \+ '"/.test(HTML_SRC),
+  '静态: 数值框 disabled 版 helper 在位, spVideoSec / spKeep-<类> 仍在',
   JSON.stringify([HTML_SRC.indexOf('function spNeedNumDisabled(') >= 0]));
-/* 三颗数值框所在行不再拼 spNeedInput('cache'...): 逐颗定位到 id 后再向后截一小段检查. */
-const NUM_FRAME_IDS = ['spBrowseMB', 'spVideoSec', 'spKeep'];
+/* 三颗数值框所在行不再拼 spNeedInput('cache'...): 逐颗定位到 id 后再向后截一小段检查.
+   Q3 四细分之后 spKeep 是拼出来的 (id="spKeep-' + key + '"), 所以查它的模板片段. */
+const NUM_FRAME_IDS = ['spBrowseMB', 'spVideoSec'];
 const numFrameClean = NUM_FRAME_IDS.every((id) => {
   const at = HTML_SRC.indexOf('id="' + id + '"');
   if (at < 0) return false;
   const chunk = HTML_SRC.slice(at, at + 420);
   return chunk.indexOf("spNeedInput('cache'") < 0;
-});
+}) && (function(){
+  const at = HTML_SRC.indexOf("id=\"spKeep-' + key + '\"");
+  if (at < 0) return false;
+  return HTML_SRC.slice(at, at + 420).indexOf("spNeedInput('cache'") < 0;
+})();
 ok(numFrameClean,
   '静态: 三颗数值框不再拼 spNeedInput(cache) 的 readonly 版(已统一 disabled+)',
   JSON.stringify(NUM_FRAME_IDS.map((id) => [id, HTML_SRC.indexOf('id="' + id + '"')])));
@@ -1892,12 +1899,16 @@ try {
           return { o: cs.opacity, c: cs.cursor };
         }) };
       }
-      out.ckpLock = sample('.ckp[aria-disabled="true"]', 'spCacheBody');
+      /* Q3 四细分: 四颗范围 chip 没了, 换成四张卡里的拨杆. 这里量卡里的锁态:
+         拨杆 (.q3sw) 与单位分段 (.q3seg button) 在远程无 cache 时都该是 .45. */
+      out.ckpLock = sample('#spCacheBody .q3sw[aria-disabled="true"]', 'spCacheBody');
+      out.q3segLock = sample('#spCacheBody .q3seg button[aria-disabled="true"]', 'spCacheBody');
       out.addLock = sample('.cov-addrow[aria-disabled="true"]', 'spThumbBody');
-      /* 2026-11-18: spVideoSec / spKeep 真 disabled; spBrowseMB 是方案一样板,
+      /* 2026-11-18: spVideoSec 真 disabled; spBrowseMB 是方案一样板,
          远程无 cache 时为 readonly + aria-disabled + data-lock + tabindex=-1 + .sp-numlock.
-         两种形态都量, 本机态在块外测. */
-      out.numBoxes = ['spBrowseMB', 'spVideoSec', 'spKeep'].map(function(id){
+         Q3 四细分: 缓存页那四颗是 spKeep-<类>, 关着的走遮挡态(type=text + value="-"),
+         开着的走 spNeedNumDisabled. 两种都量. */
+      out.numBoxes = ['spBrowseMB', 'spVideoSec', 'spKeep-thumb'].map(function(id){
         var el = document.getElementById(id);
         return el ? { id: id, disabled: el.disabled, readOnly: el.readOnly === true,
           aria: el.getAttribute('aria-disabled'), lock: el.getAttribute('data-lock'),
@@ -1923,24 +1934,38 @@ try {
   ok(cov.nakedN === 0,
     '权限锁覆盖率: 没有漏标的可交互控件(只读动作走白名单)',
     JSON.stringify(cov.naked));
-  /* 计划一(2026-11-18): 两类独立控件置灰渲染层断言. 覆盖率只验属性, 这里验样式真命中. */
+  /* 计划一(2026-11-18): 两类独立控件置灰渲染层断言. 覆盖率只验属性, 这里验样式真命中.
+     Q3 四细分 (2026-12-14): 四颗 chip 换成四张卡里的拨杆 + 四组单位分段.
+     拨杆 4 颗, 分段 8 颗(每卡 2), 都该是 .45 / not-allowed. */
   const ckpLock = (cov.ckpLock && cov.ckpLock.vals) || [];
   ok(ckpLock.length === 4 && ckpLock.every((v) => v.o === '0.45' && v.c === 'not-allowed'),
-    '置灰补漏: 四颗清理范围 chip 锁住时 opacity .45 + not-allowed',
+    '置灰补漏: 四颗拨杆锁住时 opacity .45 + not-allowed',
     JSON.stringify(cov.ckpLock));
+  const q3segLock = (cov.q3segLock && cov.q3segLock.vals) || [];
+  ok(q3segLock.length === 8 && q3segLock.every((v) => v.o === '0.45' && v.c === 'not-allowed'),
+    '置灰补漏: 四组 [日|月] 分段锁住时 opacity .45 + not-allowed',
+    JSON.stringify(cov.q3segLock));
   const addLock = (cov.addLock && cov.addLock.vals) || [];
   ok(addLock.length === 1 && addLock[0].o === '0.45' && addLock[0].c === 'not-allowed',
     '置灰补漏: 文件夹封面[添加名称]锁住时 opacity .45 + not-allowed',
     JSON.stringify(cov.addLock));
-  /* 数值框(2026-11-18): spVideoSec / spKeep 仍真 disabled; spBrowseMB 方案一样板,
+  /* 数值框(2026-11-18): spVideoSec 真 disabled; spBrowseMB 方案一样板,
      远程无 cache 时 readonly + aria-disabled + data-lock=权限不足 + tabindex=-1 + sp-numlock,
-     点下去弹 toast(由 data-lock 委托)但不聚焦不选中. data-need 三颗都保留 cache. */
+     点下去弹 toast(由 data-lock 委托)但不聚焦不选中. data-need 都保留 cache.
+     Q3 四细分: 缓存页那颗改成 spKeep-thumb, 关着时走遮挡态(type=text + "-"),
+     同样是 readonly + aria-disabled + data-lock. */
   const numBoxes = cov.numBoxes || [];
   const mbSample = numBoxes.find((b) => b.id === 'spBrowseMB') || {};
-  const numDisabled = numBoxes.filter((b) => b.id === 'spVideoSec' || b.id === 'spKeep');
-  ok(numDisabled.length === 2 && numDisabled.every((b) => b.disabled === true && b.need === 'cache'),
-    '数值框统一: spVideoSec / spKeep 远程全关时真 disabled 且 data-need=cache',
+  const numDisabled = numBoxes.filter((b) => b.id === 'spVideoSec');
+  ok(numDisabled.length === 1 && numDisabled.every((b) => b.disabled === true && b.need === 'cache'),
+    '数值框统一: spVideoSec 远程全关时真 disabled 且 data-need=cache',
     JSON.stringify(numDisabled));
+  const keepSample = numBoxes.find((b) => b.id === 'spKeep-thumb') || {};
+  ok(keepSample.readOnly === true && keepSample.aria === 'true'
+      && keepSample.lock === '权限不足' && keepSample.tab === '-1'
+      && keepSample.need === 'cache',
+    '数值框统一: spKeep-thumb 远程全关时 readonly+aria-disabled+data-lock+tabindex=-1',
+    JSON.stringify(keepSample));
   ok(mbSample.readOnly === true && mbSample.aria === 'true'
       && mbSample.lock === '权限不足' && mbSample.tab === '-1'
       && /sp-numlock/.test(mbSample.cls || '') && mbSample.disabled === false
@@ -1957,20 +1982,36 @@ try {
       var all = {}; (ADMIN_PRIV_KEYS || []).forEach(function(k){ all[k] = true; });
       SP.adm = { remotePerms: all };
       spRenderThumb(); spRenderCache();
-      return JSON.stringify(['spBrowseMB','spVideoSec','spKeep'].map(function(id){
+      /* 本机全开: 开着的类必须可编辑. Q3 四细分之后"可编辑"不是恒真 --
+         关着的那一类本来就 readonly (遮挡态 [-]), 与权限无关.
+         所以这里先看卡的 off 类, 再断"开着的那张可编辑". */
+      return JSON.stringify(['spBrowseMB','spVideoSec'].map(function(id){
         var el = document.getElementById(id);
         return el ? { id: id, disabled: el.disabled, readOnly: el.readOnly === true }
-          : { id: id, missing: true }; }));
+          : { id: id, missing: true }; }).concat(
+        [].map.call(document.querySelectorAll('#spCacheBody .q3cd'), function(c){
+          var i = c.querySelector('.q3num');
+          return { id: i.id, off: c.classList.contains('off'),
+            disabled: i.disabled, readOnly: i.readOnly === true };
+        })));
     } finally {
       if (snapMe !== null && SP.cfg && SP.cfg.me) SP.cfg.me.viaLocal = snapMe;
       SP.adm = snapAdm; SP.admin = snapAdmin;
       spRenderThumb(); spRenderCache();
     }
   })()`) || '[]');
-  ok(Array.isArray(numLocal) && numLocal.length === 3
-      && numLocal.every((b) => b.disabled === false && b.readOnly === false),
-    '数值框统一: 本机全开时三颗遗漏框可编辑(既不 disabled 也不 readonly)',
-    JSON.stringify(numLocal));
+  /* Q3 四细分: 本机全开时, 开着的类必须可编辑; 关着的那一类仍然 readonly
+     (遮挡态, 与权限无关). 两件事分开断. */
+  const fixedTwo = numLocal.filter((b) => b.id === 'spBrowseMB' || b.id === 'spVideoSec');
+  const q3Cards = numLocal.filter((b) => /^spKeep-/.test(b.id || ''));
+  ok(Array.isArray(numLocal) && fixedTwo.length === 2
+      && fixedTwo.every((b) => b.disabled === false && b.readOnly === false),
+    '数值框统一: 本机全开时 spBrowseMB / spVideoSec 可编辑(既不 disabled 也不 readonly)',
+    JSON.stringify(fixedTwo));
+  ok(q3Cards.length === 4
+      && q3Cards.every((b) => (b.off ? b.readOnly === true : b.readOnly === false)),
+    '数值框统一: 本机全开时四张卡里"开着的可编辑, 关着的仍遮挡只读"',
+    JSON.stringify(q3Cards));
 } catch (e) {
   fail++;
   console.log('  XX  异常: ' + ((e && e.stack) || e));

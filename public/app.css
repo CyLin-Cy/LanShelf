@@ -3527,6 +3527,54 @@
   /* 分割线: 上面是能改的设置, 下面是只读的结果. 线必须比行间线重一档 --
      每行本来就有 1px border-top, 用同一个色画下去等于多了一条看不出区别的线. */
   .auto-out{margin-top:10px;padding-top:2px;border-top:1px solid var(--line-hover)}
+  /* ---------------- 自动清理的四张卡 (Q3 四细分, 2026-12-14) ----------------
+     四细分之前是三行: 启用 / 保留期 / 清理范围. 现在四类各自一份 { on, unit, value },
+     所以每类一张卡, 卡里两行: 类别名 + 拨杆 / 数值框 + [日|月].
+
+     宽档两列 / 窄档一列: 用容器查询而不是 @media.
+     为什么: 这块面板在设置页里, 而设置页既可能是独立文档(/settings)也可能是浮层,
+     两者的视口宽一样但**面板可用宽不同**(浮层有内边距). @media 只看视口,
+     会把"视口够宽但面板被挤窄"的浮层情形漏掉.
+     ⚠ 容器查询的宿主是 .q3grid 的父层(.acc > .bd), 所以 container-type 挂在
+       .bd 上而不是 .q3grid 自己 -- 查询的是"面板有多宽", 不是"网格自己有多宽"
+       (后者恒等于自己的宽, 永远命中).
+     ⚠ 只给"含 .q3grid 的那个 .bd"挂 container-type, 用 :has() 限定.
+       给所有 .acc > .bd 挂会改变其余十二块面板的包含块语义 -- container-type
+       会创建包含块, 面板里的 position:fixed / absolute 子元素会改参照物. */
+  #spCacheBody .acc > .bd:has(.q3grid){container-type:inline-size}
+  .q3grid{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+  .q3cd{border:1px solid var(--line);border-radius:9px;background:var(--bg2);
+    padding:9px 11px;display:flex;flex-direction:column;gap:8px;min-width:0}
+  .q3cd-h{display:flex;align-items:center;gap:8px;min-width:0}
+  .q3cd-n{flex:1 1 auto;min-width:0;font-size:12.5px;color:var(--fg);font-weight:600;
+    overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .q3cd-b{display:flex;align-items:center;gap:6px;min-width:0}
+  /* 关掉的那一类: 名字转灰, 第二行的灰由 readonly/aria-disabled 自己承担 --
+     不整行 opacity, 那会叠出第二套灰, 与产品的锁态观感对不上. */
+  .q3cd.off .q3cd-n{color:var(--fg3);font-weight:400}
+  /* 拨杆复用产品的 .sp-sw (左侧 3px 蓝条 + 状态词). 三处调整:
+     ① flex:0 0 auto -- 不给会被 .q3cd-n 挤成一条竖线 (实测只剩 8px, 蓝条看不见)
+     ② 高度收到 26, 与卡片里 32 高的数值框同一视觉重量, 不抢
+     ③ 状态词两字同宽 ("开" / "关"), 开关切换时宽度不变 --
+        否则右缘会抖 1px, 四张卡排在一起看得出来 */
+  .q3cd .q3sw{flex:0 0 auto;height:26px;padding:0 10px 0 14px;font-size:11.5px;
+    min-width:44px;justify-content:center}
+  .q3cd .q3sw::before{top:5px;bottom:5px}
+  .q3cd .q3sw .q3sw-t{display:inline-block;width:1em;text-align:center}
+  /* 拨杆的锁态 (Q3 四细分新增): 产品里 .sp-sw 从来没被锁过 -- 它只出现在
+     全屏工具条与审计面板的"跟随"上, 那两处不跟权限走.
+     现在它进了缓存页, 远程无 cache 权限时要置灰.
+     灰与全站锁态同档 .45 + not-allowed, 与 .ckp[aria-disabled] 那条同值. */
+  .q3cd .q3sw[aria-disabled="true"]{opacity:.45;cursor:not-allowed}
+  .q3cd .q3sw[aria-disabled="true"]:hover{background:var(--bg2);color:var(--fg2)}
+  /* 数值框与分段等宽 79 (与 #spCacheBody .sp-seg 同一条像素契约, 见上方那段注释). */
+  .q3cd .q3num{width:79px;height:32px;padding:0;text-align:center;font-size:12.5px}
+  .q3cd .q3seg{width:79px}
+  .q3cd .q3seg button{padding:0;font-size:12px}
+  /* 窄档: 面板宽度小于 560 时落成一列 (与产品 .sp-linerow 的 560 断点同值). */
+  @container (max-width:560px){
+    .q3grid{grid-template-columns:1fr}
+  }
   /* 占用卡外的两条注记(2026-10-27): 颜色只编码一件事 --
      灰(--fg3) = 系统正在干活(转封装进行中), 橙(--warn) = 有额外占用值得看见(残留).
      不要把"进行中"也画成橙色: 那个时刻用户既不该清, 也清不掉(文件正被 ffmpeg 占着).
