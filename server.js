@@ -1084,50 +1084,6 @@ async function listDrives() {
   return out;
 }
 
-/** 老配置里的盘符根叫 "G_": 添加时显示名 "G:" 被 normalizeRoots 把冒号洗成了下划线.
- *  现在显示名改成 "备份 (G:)", 这里把**一眼看得出是自动起的名字**的那几条换过来:
- *    path 必须正好是 "X:\", name 必须正好是 "X_" 或 "X:", 而且盘上有卷标.
- *  用户自己改过的名字一个字都不动(哪怕它就是 "G_" 这种形状, 只要 path 不是盘符根也不动).
- *  overrides 的键是 "根名/相对路径"(全小写), 改名要连键前缀一起换, 否则子目录规则全成了孤儿.
- *  幂等: 换完名字就不再匹配, 下次启动什么都不做. */
-async function migrateDriveRootNames() {
-  const cur = getRoots();
-  if (!cur.length) return;
-  const cand = [];
-  cur.forEach((f, i) => {
-    const m = /^([A-Za-z]):[\\/]*$/.exec(String(f.path));
-    if (!m) return;
-    const L = m[1];
-    const nm = String(f.name).trim();
-    const auto = (nm.length === 2 && nm[0].toUpperCase() === L.toUpperCase() && nm[1] === '_')
-      || nm.toUpperCase() === L.toUpperCase() + ':';
-    if (auto) cand.push({ i: i, letter: L.toUpperCase() + ':' });
-  });
-  if (!cand.length) return;
-  const vols = await driveVolumes();
-  const list = cur.map((f) => ({ name: f.name, path: f.path, users: f.users }));
-  const ov = Object.assign({}, overrides || {});
-  let changed = false;
-  for (const c of cand) {
-    const info = vols.get(c.letter);
-    if (!info || !String(info.label || '').trim()) continue;   // 没卷标就不猜
-    const oldName = list[c.i].name;
-    const newName = driveDisplayName(c.letter, info);
-    if (oldName === newName) continue;
-    list[c.i].name = newName;
-    const a = oldName.toLowerCase() + '/';
-    const b = newName.toLowerCase() + '/';
-    for (const k of Object.keys(ov)) {
-      if (k.indexOf(a) === 0) { ov[b + k.slice(a.length)] = ov[k]; delete ov[k]; }
-    }
-    log('盘符根改名(自动): ' + oldName + ' -> ' + newName);
-    changed = true;
-  }
-  if (!changed) return;
-  writeRootsFile(list, ov);
-  roots = null;                 // 让下一次 getRoots 按新文件重新读一遍
-  rootsCheckedAt = 0;
-}
 /** 当前文件夹列表;folders.json 变了会自动重载(最多每秒 stat 一次) */
 function getRoots() {
   const now = Date.now();
@@ -13002,10 +12958,6 @@ async function main() {
         + (DEFAULT_ROOT ? `(来自环境变量 BROWSE_ROOT:${DEFAULT_ROOT})` : '(空:请在设置页的"共享文件夹"里添加)'));
     } catch (e) { log('创建 folders.json 失败:', e.message); }
   }
-  // 盘符根的老名字("G_")换成卷标形态("备份 (G:)"), 与资源管理器一致.
-  // 只在配置里真有那种"一眼是自动起的"名字时才跑 PowerShell; 其余情况立即返回.
-  // 放在 listen 之前: 第一屏就该是最终名字, 不要先闪一下 "G_" 再变.
-  try { await migrateDriveRootNames(); } catch (e) { log('盘符根改名失败:', e.message); }
   // 还没有 covers.json 就先写一份:默认**空名单 + 自动找图**(用文件夹里第一张图片),
   // 设了 COVER_NAME 才预置那一个名字
   if (!fs.existsSync(COVERS_FILE)) {
