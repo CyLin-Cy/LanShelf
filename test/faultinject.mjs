@@ -124,6 +124,39 @@ const CASES = [
     expect: { themedark: 'red' },
     note: 'themedark 期望红: body 背景透明 + 对比度算不出',
   },
+  {
+    id: 'part-missing',
+    why: '删掉 parts.json 里 spGoSettings 的条目, 模拟"新增顶层函数漏标记". '
+      + '验 partlint 规则 1 (漏标 = 红): 没有它, 将来搬走或新增的函数会静默没有归属.',
+    file: 'public/parts.json',
+    find: '    "spGoSettings": "set",\n',
+    replace: '',
+    suites: ['partlint'],
+    expect: { partlint: 'red' },
+    note: 'partlint 期望红 (漏标 1 个: spGoSettings)',
+  },
+  {
+    id: 'part-ghost',
+    why: '把 parts.json 里的 adoptThemePref 改名成不存在的 adoptThemePrefX, 模拟"函数已删或改名而清单没同步". '
+      + '验 partlint 规则 2 (幽灵条目 = 红) 与规则 1 同时报出.',
+    file: 'public/parts.json',
+    find: '    "adoptThemePref": "home",\n',
+    replace: '    "adoptThemePrefX": "home",\n',
+    suites: ['partlint'],
+    expect: { partlint: 'red' },
+    note: 'partlint 期望红: 漏标 adoptThemePref + 幽灵条目 adoptThemePrefX',
+  },
+  {
+    id: 'part-badvalue',
+    why: '把 parts.json 里 render 的归属改成拼错的 bth, 模拟"手改清单打错字". '
+      + '验 partlint 规则 1 对非法取值的判定.',
+    file: 'public/parts.json',
+    find: '    "render": "both",\n',
+    replace: '    "render": "bth",\n',
+    suites: ['partlint'],
+    expect: { partlint: 'red' },
+    note: 'partlint 期望红: 非法取值 render="bth"',
+  },
 ];
 
 /* --------------------------------------------------------------------------- */

@@ -63,7 +63,7 @@ const ONLY = String(opt('only', '')).split(',').map((s) => s.trim()).filter(Bool
    settings -- 上面两者都动了, 或者拿不准
    sec      -- 动了鉴权 / 会话 / 权限矩阵 / 管理通道密码学 (2026-12-10 新增) */
 const GROUPS = {
-  doc: ['commentlint', 'fwlint', 'versionlint', 'themelint'],
+  doc: ['commentlint', 'fwlint', 'versionlint', 'themelint', 'partlint'],
   /* ui 分组的分组依据是"**读了哪个文件**", 不是"动了哪块界面" (2026-12-13 改).
      原来按界面区块划, 于是改 app.css 跑 ui 会漏掉真正读 CSS 的套件 --
      2026-12-13 查出的两条红都是这个形状:
@@ -319,6 +319,11 @@ const SUITES = [
      server.js 的注释里只留下"现在只能人工保证改一边就改另一边". 这支配 4 个桩
      执行两边的规则并逐组比对 -- 实测桩数 4, 没到"改用文本指纹"的阈值 (8). */
   { id: 'themelint', file: 'themelint.mjs', base: false, note: '主题判定规则对拍(server vs index.html)' },
+  /* 函数归属清单对账 (2026-12-15 纳入, 架构评测 3.1+3.2 的 B-1).
+     partlint 用 tools/dev/parts.mjs 的 analyze() 现算 index.html 顶层函数, 再对账
+     public/parts.json: 规则 1 漏标/非法值 = 红; 规则 2 幽灵条目 = 红; 规则 3 (顶层 let)
+     等方案 C 之后才启用, 现在只报告数量. 零依赖, 秒级, 挂 doc 组. */
+  { id: 'partlint', file: 'partlint.mjs', base: false, note: '函数归属清单对账: 漏标 / 幽灵条目 / 非法值(静态)' },
   /* ---- 2026-12-10 修复后转正的三支 ----
      它们原来都是"一次性工具", 钉的是 2026-10 的界面结构, 之后 index.html 改了六轮,
      于是长期红着没人管. 这轮逐条查清后修好:
