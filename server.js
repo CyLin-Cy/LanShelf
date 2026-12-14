@@ -1278,7 +1278,6 @@ function toRel(abs) {
 //     ServerKey = HMAC(K, "Server Key")
 //   远程管理员登录走 SCRAM(RFC 5802), 服务端只拿 storedKey 验证, 全程不需要 K;
 //   浏览用的 Basic 那条路仍然要现算 K(PBKDF2), 算完立刻折成 storedKey 比对, K 不缓存不落盘.
-// 老文件就地迁移(见 readUsersFile): 两个派生物都能从旧 hash 算出来, **不需要用户重输密码**.
 // 用户列表为空时 = 不启用登录,和以前一样谁都能看.
 
 const PBKDF2_ITER = 150000;
@@ -1348,15 +1347,12 @@ function writeUsersFile(list) {
 }
 
 /**
- * 读 users.json.返回 { list, migrated }; **文件存在但读不出来时返回 null**
+ * 读 users.json.返回 { list }; **文件存在但读不出来时返回 null**
  * (调用方沿用上一次成功的清单,绝不静默变成"没配用户"= 免密).
- *
- * migrated = 有记录是从旧格式(只有 hash)现算出来的,调用方应当写回一次,
- * 把 hash 从磁盘上抹掉. 写回失败不影响本次运行(内存里已经是新格式了).
  */
 function readUsersFile() {
   let raw;
-  try { raw = fs.readFileSync(USERS_FILE, 'utf8'); } catch { return { list: [], migrated: false }; } // 文件不存在 = 明确没配用户
+  try { raw = fs.readFileSync(USERS_FILE, 'utf8'); } catch { return { list: [] }; } // 文件不存在 = 明确没配用户
   if (raw.charCodeAt(0) === 0xfeff) raw = raw.slice(1);
   let data;
   try { data = JSON.parse(raw); }
@@ -1376,25 +1372,15 @@ function readUsersFile() {
     return null;
   }
   const out = [];
-  let migrated = false;
   for (const u of list) {
     if (!u || typeof u.name !== 'string' || !u.name || !u.salt) {
       warnOnce('users-bad-item', '警告:users.json 里有缺少 name/salt 的记录,已跳过(这条用户暂时登不进来)');
       continue;
     }
-    let storedKey = typeof u.storedKey === 'string' ? u.storedKey : '';
-    let serverKey = typeof u.serverKey === 'string' ? u.serverKey : '';
-    // 旧格式(<=1.9.x)只有 hash = PBKDF2(pass). 两个 SCRAM 派生物都能从它直接算出来,
-    // 所以这次升级不需要任何人重输密码;算完就把 hash 丢掉(见 getUsers 里的写回).
-    // 注意:老的 users.json 备份仍然等于口令的等价物,想彻底干净得换一次密码.
-    if ((!storedKey || !serverKey) && typeof u.hash === 'string' && u.hash) {
-      const k = scramFromK(u.hash);
-      storedKey = k.storedKey;
-      serverKey = k.serverKey;
-      migrated = true;
-    }
+    const storedKey = typeof u.storedKey === 'string' ? u.storedKey : '';
+    const serverKey = typeof u.serverKey === 'string' ? u.serverKey : '';
     if (!storedKey || !serverKey) {
-      warnOnce('users-bad-verifier', '警告:users.json 里有记录既没有 storedKey(新)也没有 hash(旧),已跳过(这条用户暂时登不进来)');
+      warnOnce('users-bad-verifier', '警告:users.json 里有记录缺少 storedKey/serverKey,已跳过(这条用户暂时登不进来)');
       continue;
     }
     // iterations 被手改坏会永久登不进来(对不上存储的 storedKey),
@@ -1408,7 +1394,7 @@ function readUsersFile() {
       role: normRole(u.role),
     });
   }
-  return { list: out, migrated };
+  return { list: out };
 }
 
 function getUsers() {
@@ -1423,17 +1409,6 @@ function getUsers() {
   if (next !== null) {
     users = next.list;
     usersBroken = false;
-    // 旧格式迁移:写回一次,把 hash 从磁盘上抹掉. 先写再算 mtime,
-    // 否则下一次 getUsers 会因为 mtime 变了又读一遍,又写一遍(风车).
-    if (next.migrated) {
-      try {
-        writeUsersFile(users);
-        try { usersStamp = fs.statSync(USERS_FILE).mtimeMs; } catch { usersStamp = -1; }
-        log('users.json 已升级为 storedKey/serverKey 格式(旧 hash 已删除,不需要重输密码)');
-      } catch (e) {
-        log('users.json 格式升级写回失败(本次运行不受影响,重启后会再试):', e.message);
-      }
-    }
   }
   else {
     // 第一次就读不出来:清单留空,但把"坏掉了"这件事记下来--
