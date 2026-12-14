@@ -14,7 +14,7 @@ const SECTIONS = [
      是"这个进程能不能转封装 / 用哪个编码器"的全部判据. 单列一区, 不塞进 utilities --
      因为它们的共同点是"探测外部能力", 与 utilities 那些纯函数不是一回事. */
   { name: 'ffmpeg 探测与编码器', match: /^(normFfmpegEnv|ffmpegCandidates|ffmpegPath|ffmpegEncoderAvailable|aacFastCoderAvailable|hwProbeKey|hwProbeEncoder|ffmpegEncoderStatus|resolutionBucket|hwEncoderPreflight|resetFfmpeg|isNativeVideoExt)$/ },
-  { name: 'utilities', match: /^(dirWritable|localAppDataDir|isProgramFilesDir|portableFlagState|baseDirOnRemovableVolume|dimsInlineWanted|isSysDirName|log|diag|diagWrite|diagRotate|stampNow|flatArgs|which|warnOnce|writeFileAtomic|kindOf|normRelKey|samePath|clampInt|fmtBytes|normDir|sha256Hex|b64|unb64|hmacHex|hmacB64|xorBuf|cookieValue|mimeOf|mapLimit|sortEntries|lanUrls)$/ },
+  { name: 'utilities', match: /^(dirWritable|localAppDataDir|isProgramFilesDir|portableFlagState|baseDirOnRemovableVolume|dimsInlineWanted|isSysDirName|log|diag|diagWrite|diagRotate|stampNow|flatArgs|noteReqStat|reqStatsSnapshot|which|warnOnce|writeFileAtomic|kindOf|normRelKey|samePath|clampInt|fmtBytes|normDir|sha256Hex|b64|unb64|hmacHex|hmacB64|xorBuf|cookieValue|mimeOf|mapLimit|sortEntries|lanUrls)$/ },
   { name: 'utilities: 图片元数据', match: /^(exifOrientation|parseImageSize|readImageSize|readImageSizeCached)$/ },
   { name: 'utilities: Range / HTTP 响应', match: /^(etagOf|parseRanges|serveRaw|markPhase|sendJson|sendError|clientIp|isLocalRequest|requireLocalPage|isLocalPageRequest|readJsonBody)$/ },
   { name: 'utilities: 主题', match: /^(themeResolve|normalizeThemeCfg|writeThemeCfgFile|readThemeCfgFile|getThemeCfg|setThemeCfg|themePrefFor|themeInfoFor)$/ },

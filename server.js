@@ -10092,6 +10092,51 @@ function sendError(res, status, msg) {
   sendJson(res, status, { error: msg });
 }
 
+/* ---------------- 请求计数 (/api/stats 的 reqTotal 与 requestsPerMin) ----------------
+   纯内存, 不写盘, 不改变任何路由行为. 按 60 个一秒槽位记, 每个槽位只留当秒的计数:
+     写   noteReqStat(pathname)     handle() 入口调一次
+     读   reqStatsSnapshot()        最近 60 秒(含当前秒)各 key 之和
+   有界: 路径先按白名单归并 (未知 /api 路径, 任意 404 探测都并进 (其他)),
+   每个槽位里的 key 数再封顶 REQ_STAT_SLOT_MAX. 换着 query / 换着乱路径打都不会让计数涨内存.
+   槽位按 sec % 60 复用, 新的一秒直接把旧槽换成空 Map. */
+const REQ_STAT_WINDOW_SEC = 60;
+const REQ_STAT_SLOT_MAX = 128;
+const REQ_STAT_NAMED = new Set([
+  '/', '/settings', '/app.css', '/favicon.svg', '/favicon.ico', '/file',
+  '/cue-preview.mp4', '/cue-preview.vtt',
+]);
+const reqStatSlots = new Array(REQ_STAT_WINDOW_SEC).fill(null);
+let reqStatTotal = 0;
+
+/** 记一次请求. 只认 pathname, query (?sec= 等) 不进 key. 不抛错. */
+function noteReqStat(pathname) {
+  try {
+    reqStatTotal++;
+    const nowSec = Math.floor(Date.now() / 1000);
+    const idx = nowSec % REQ_STAT_WINDOW_SEC;
+    let slot = reqStatSlots[idx];
+    if (!slot || slot.sec !== nowSec) {
+      slot = { sec: nowSec, counts: new Map() };
+      reqStatSlots[idx] = slot;
+    }
+    let key = String(pathname || '');
+    if (!REQ_STAT_NAMED.has(key) && !/^\/api\/[a-z]+(?:\/[a-z]+)?$/.test(key)) key = '(其他)';
+    if (!slot.counts.has(key) && slot.counts.size >= REQ_STAT_SLOT_MAX) key = '(其他)';
+    slot.counts.set(key, (slot.counts.get(key) || 0) + 1);
+  } catch { /* 计数失败不影响请求 */ }
+}
+
+/** 最近 60 秒的请求数: { '/api/list': 3, ... }. 只有非零项. */
+function reqStatsSnapshot() {
+  const out = {};
+  const nowSec = Math.floor(Date.now() / 1000);
+  for (const slot of reqStatSlots) {
+    if (!slot || slot.sec > nowSec || slot.sec <= nowSec - REQ_STAT_WINDOW_SEC) continue;
+    for (const [k, n] of slot.counts) out[k] = (out[k] || 0) + n;
+  }
+  return out;
+}
+
 // ------------------------------------------------------------------ routing
 
 /** 请求来自哪个地址(只用于日志/限速,不当权限判断) */
@@ -10366,6 +10411,7 @@ async function handle(req, res) {
   // 那是客户端的错,不该变成 500
   let p;
   try { p = decodeURIComponent(u.pathname); } catch { return sendError(res, 400, '请求路径不合法'); }
+  noteReqStat(p);
   const isHead = req.method === 'HEAD';
 
   // 管理审计: 所有改配置的请求在**响应结束时**记一条, 由 requireAdmin 顺手留在这里的身份决定.
@@ -11326,6 +11372,48 @@ async function handle(req, res) {
   // 它们没有任何权限或路径校验需求(就是两个随包文件, 和 favicon.svg 同类), 所以不进 /api.
   if (p === '/cue-preview.mp4') return serveRaw(req, res, path.join(PUBLIC_DIR, 'cue-preview.mp4'), false);
   if (p === '/cue-preview.vtt') return serveRaw(req, res, path.join(PUBLIC_DIR, 'cue-preview.vtt'), false);
+
+  /* 运行统计 (/api/stats): 给托盘探活与排障用. 纯读内存, 不写盘; 唯一的系统调用是
+     cacheFreeBytes 的一次 statfs (取不到就 null). 不需要管理员权限也能回答的几个数字
+     也在这里, 但入口仍挂在 requireAdmin 后面 -- 口径见归档文档 4.4, 不新增匿名可读面.
+     caches 只挑有名字的 Map/Set, 值都是 size, 不含任何路径或账号. */
+  if (p === '/api/stats') {
+    const adm = requireAdmin(req);
+    if (!adm.ok) return sendAdminDenied(res, adm);
+    if (req.method !== 'GET' && req.method !== 'HEAD') return sendError(res, 405, '只支持 GET');
+    return sendJson(res, 200, {
+      uptime: Math.round(process.uptime()),
+      rss: Math.round(process.memoryUsage().rss / (1024 * 1024)),
+      reqTotal: reqStatTotal,
+      requestsPerMin: reqStatsSnapshot(),
+      caches: {
+        listCache: listCache.size,
+        coverCache: coverCache.size,
+        coverInFlight: coverInFlight.size,
+        staticCache: staticCache.size,
+        derivedGz: derivedGz.size,
+        realRootCache: realRootCache.size,
+        dimCache: dimCache.size,
+        metaCache: metaCache.size,
+        fpCache: fpCache.size,
+        durCache: durCache.size,
+        videoDimsCache: videoDimsCache.size,
+        extSubCache: extSubCache.size,
+        probeCache: probeCache.size,
+        trackCache: trackCache.size,
+        mkvCache: mkvCache.size,
+        subInfoCache: subInfoCache.size,
+        audioInfoCache: audioInfoCache.size,
+        playJobs: playJobs.size,
+        playProg: playProg.size,
+        inFlight: inFlight.size,
+        thumbFailed: thumbFailed.size,
+      },
+      syncClients: syncClients.size,
+      playQueue: { queued: playQueue.length, active: playActive },
+      diskFree: cacheFreeBytes(),
+    });
+  }
 
   if (p === '/api/config') {
     // 设置页要全量清单(用来编辑权限):?full=1,判定走 requireAdmin -- 本机页面 / 托盘令牌 /
