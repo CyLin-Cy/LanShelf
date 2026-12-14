@@ -9567,8 +9567,31 @@ function readEbmlUint(buf, off, size) {
 //   (和 mkvFindTracks 上面那段踩过的坑是同一个). */
 const MKV_INFO = 0x1549a966, MKV_DURATION = 0x4489, MKV_TIMESTAMP_SCALE = 0x2ad7b1;
 
-/** 从文件头缓冲区里读出 Matroska/WebM 的总时长(秒);读不出来返回 0. */
+/** 从一段 Info 元素的负载里读总时长 (秒); 读不出来返回 0.
+ *  buf 里 [start, start+size) 是 Info 的负载. 与 mkvHeaderDuration 共用同一套解析,
+ *  区别只是调用方已经把 Info 元素单独取出来了. */
+function mkvInfoDuration(buf, start, size) {
+  if (!buf || !(size > 0)) return 0;
+  let scale = 1000000, dur = 0;
+  eachEbml(buf, start, start + size, (cid, cstart, csize) => {
+    if (cid === MKV_TIMESTAMP_SCALE && csize >= 1 && csize <= 8) scale = readEbmlUint(buf, cstart, csize);
+    else if (cid === MKV_DURATION && (csize === 4 || csize === 8)) {
+      dur = csize === 4 ? buf.readFloatBE(cstart) : buf.readDoubleBE(cstart);
+    }
+    return true;
+  });
+  if (!(dur > 0) || !(scale > 0)) return 0;
+  const sec = (dur * scale) / 1e9;
+  // 上限挡一下(损坏的头会给出天文数字):7 天.留 3 位小数,和 ffprobe 的口径一致.
+  return (sec > 0 && sec < 7 * 24 * 3600) ? Math.round(sec * 1000) / 1000 : 0;
+}
+
+/** 从文件头缓冲区里读出 Matroska/WebM 的总时长(秒);读不出来返回 0.
+ *  2026-12-15: 已知长度的 Segment 声明长度超过读窗口时, 不再直接放弃 -- 窗口内能走到的
+ *  子元素照常解析 (Info 通常在头部), 只有真正需要的数据在窗口外时才会读不到.
+ *  Segment 长度未知时仍按"到缓冲区末尾"处理. */
 function mkvHeaderDuration(buf) {
+  if (!buf) return 0;
   let p = 0;
   while (p + 12 <= buf.length) {
     const id = ebmlId(buf, p);
@@ -9576,8 +9599,10 @@ function mkvHeaderDuration(buf) {
     const sz = ebmlSize(buf, p + id.len);
     if (!sz) return 0;
     const start = p + id.len + sz.len;
-    const end = sz.value < 0 ? buf.length : start + sz.value;   // Segment 常写"未知长度"
-    if (end > buf.length) return 0;                             // 8MB 头没覆盖到
+    if (start > buf.length) return 0;
+    const declaredEnd = sz.value < 0 ? buf.length : start + sz.value;   // Segment 常写"未知长度"
+    // 窗口截断: 声明的长度可能比读到的头长 (8MB 头没读完整个 Segment), 只按窗口内的范围遍历.
+    const end = Math.min(declaredEnd, buf.length);
     if (id.value === MKV_SEGMENT) {
       let info = null;
       eachEbml(buf, start, end, (cid, cstart, csize) => {
@@ -9585,20 +9610,10 @@ function mkvHeaderDuration(buf) {
         return true;
       });
       if (!info) return 0;
-      let scale = 1000000, dur = 0;
-      eachEbml(buf, info.start, info.start + info.size, (cid, cstart, csize) => {
-        if (cid === MKV_TIMESTAMP_SCALE && csize >= 1 && csize <= 8) scale = readEbmlUint(buf, cstart, csize);
-        else if (cid === MKV_DURATION && (csize === 4 || csize === 8)) {
-          dur = csize === 4 ? buf.readFloatBE(cstart) : buf.readDoubleBE(cstart);
-        }
-        return true;
-      });
-      if (!(dur > 0) || !(scale > 0)) return 0;
-      const sec = (dur * scale) / 1e9;
-      // 上限挡一下(损坏的头会给出天文数字):7 天.留 3 位小数,和 ffprobe 的口径一致.
-      return (sec > 0 && sec < 7 * 24 * 3600) ? Math.round(sec * 1000) / 1000 : 0;
+      return mkvInfoDuration(buf, info.start, info.size);
     }
-    p = end;
+    if (declaredEnd > buf.length) return 0;   // 非 Segment 的顶层元素跨出窗口, 后面没法再走
+    p = declaredEnd;
   }
   return 0;
 }
@@ -10068,8 +10083,22 @@ function probeHeaderOnly(abs, st, calc) {
  *  所以没装 ffprobe 的机器上 .mkv 也能有时长角标与进度百分比.
  *  宽高/编码不在这里给:mediaTracks() 会读,而 /api/probe 只在该给的时候才调它(见那里的注释). */
 function probeMkv(abs, st) {
-  const head = readChunkSync(abs, 0, Math.min(st.size, 8 * 1024 * 1024));
-  const sec = head ? mkvHeaderDuration(head) : 0;
+  /* 2026-12-15 两段式读取 (方案 A): 时长在 Info 里, 用 SeekHead 直接定位并只读这个元素.
+     旧实现读满 min(大小, 8MB); 任何一步不成立就退回旧路径, 由 mkvHeaderDuration 解析. */
+  let sec = 0;
+  let fast = false;
+  try {
+    const head = readChunkSync(abs, 0, Math.min(st.size, MKV_HEAD_WINDOW));
+    const got = head ? mkvFastElement(abs, st, head, MKV_INFO) : null;
+    if (got) {
+      sec = mkvInfoDuration(got.buf, got.payload, got.buf.length - got.payload);
+      fast = true;
+    }
+  } catch (_) { sec = 0; fast = false; }
+  if (!fast) {
+    const head = readChunkSync(abs, 0, Math.min(st.size, 8 * 1024 * 1024));
+    sec = head ? mkvHeaderDuration(head) : 0;
+  }
   return {
     container: path.extname(abs).slice(1).toLowerCase() || 'matroska',
     streams: [],

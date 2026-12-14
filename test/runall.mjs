@@ -188,6 +188,8 @@ const SUITES = [
   { id: 'mkvseek', file: 'mkvseek.mjs', base: false, note: 'MKV SeekHead 纯解析: 定位/缺失/越界/未知长度/跨窗口' },
   /* MKV/WebM mkvTracks 快路径与旧路径对拍 (2026-12-15 纳入). 钉住: 快路径只读 64KB 且输出逐字段一致 / Tracks 超过 64KB 时二次读完整元素 / 超过 1MB 或没有 SeekHead / SeekHead 在窗口外 / 错误 SeekID 时退回旧 8MB 路径 / 未知长度 Segment / 只有音频与字幕 / 随机字节与截断文件不抛异常 / 声明长度撒谎时不越界读. 夹具在进程内拼 EBML 写临时文件, 读字节数与次数由注入的 readChunkSync 统计. 实测 26/0 (秒级). */
   { id: 'mkvread', file: 'mkvread.mjs', base: false, note: 'MKV mkvTracks: 快路径读取量/输出一致/各 fallback/损坏文件' },
+  /* MKV/WebM 时长读取 (2026-12-15 纳入, 第 4 步). 钉住: probeMkv 快路径只读 min(大小, 64KB) / Info 超过 64KB 二次补读 / 超过 1MB 或没有 SeekHead 时退回旧路径 / mkvHeaderDuration 在已知 Segment 长度大于窗口时仍读出窗口内的 Info / 未知长度 Segment 仍按窗口解析 / Info 截断或在窗口外返回 0 / 7 天上限与 TimestampScale 换算. 实测 31/0 (秒级). */
+  { id: 'mkvtime', file: 'mkvtime.mjs', base: false, note: 'MKV 时长: probeMkv 快路径/补读/退回, mkvHeaderDuration 窗口语义' },
   /* 静态资源 gzip (2026-12-14 纳入). 钉住: 三份大资源在 Accept-Encoding: gzip 下确实被压,
      两种表示共用一个 ETag + Vary, 304 在两种表示下都成立, 小文件不压, Range 响应不压.
      自起实例 + 临时数据目录, 不碰 8787. 实测 34/0 (约 1.7s, 含 q=0 与 Range 两条). */
