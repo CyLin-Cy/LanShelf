@@ -22216,8 +22216,8 @@ function adoptThemePref() {
   // 这一次是保证"配置读不到"那条路也落.偏好**不在这里读**:state.theme 在 init 最开头
   // 就由 adoptThemePref() 从 head 那段脚本算好的结果里采纳了(这里是老 bug 的现场).
   applyTheme();
-  // 从老版本升上来的用户:localStorage 里可能早就有选择,但还没有 cookie.
-  // 启动时补一次镜像,错误页和首屏注入(server.js 读 cookie)才能跟着一致.
+  // localStorage 里有选择时补一次镜像: 错误页和首屏注入(server.js 读 cookie)才能跟着一致.
+  // 两者是双写关系, 不是"老用户才需要补".
   writeThemeCookie(state.theme);
   // ---- 独立设置页文档的 boot(2026-11-03 抽离): 只做设置页自己的事 ----
   // 分区还原(上次停在哪个分区) + 入口点名的分区(spGoSettings 塞的 fb-sp-goto-sec,
