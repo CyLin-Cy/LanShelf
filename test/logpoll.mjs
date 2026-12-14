@@ -15,6 +15,15 @@
      现在改成"至少 1 次" -- 它要防的是"一次都不拉"(页面根本没在工作), 不是"拉得够不够勤".
      频率与延迟归 sbrealtime 管(RT-3 上界 / RT-6 中位 <= 300ms), 两支分工不重叠.
 
+   ⚠⚠ 2026-12-14 分通道之后, 第 1 条的口径从"消掉"改成"搬家" (见
+     test/定案-日志通道分文件-2026-12-14.md):
+     成功的 /api/log 与 /api/admin/audit 请求行现在写 server.diag.log, 不写 out.log.
+     所以第 [2] 节变成**成对断言**: out.log 里 0 行 (面板不自激)
+     且 diag.log 里 >= 1 行 (痕迹没丢). 只验前一半是假绿 -- 把整行删掉同样能绿,
+     而那样就退回到"那类 bug 只能靠 CDP 抓包才发现"的老状态.
+     server.diag.log **不进 LOG_FILES**, 网页读不到它; 本套件直接从文件系统读,
+     这也顺带钉住"它没有变成第三个网页可读的日志桶".
+
    自起临时实例 (不对着正在用的实例跑), stdout 按托盘方式重定向到
    LANSHELF_LOG_DIR/server.out.log, 这样 /api/log 读到的正是被写进去的那份文件.
 
@@ -65,6 +74,9 @@ fs.mkdirSync(cacheDir, { recursive: true });
 const profile = fs.mkdtempSync(path.join(os.tmpdir(), 'lslp-'));
 const outFile = path.join(dataDir, 'server.out.log');
 const errFile = path.join(dataDir, 'server.err.log');
+/* 2026-12-14 分通道: 诊断行(请求行 / sync 广播)改落 server.diag.log.
+   它**不进** LOG_FILES, 所以只能从文件系统读 -- 这也正是本套件要验的形状. */
+const diagFile = path.join(dataDir, 'server.diag.log');
 fs.writeFileSync(outFile, '');
 fs.writeFileSync(errFile, '');
 /* log() 在非 TTY 下走 fs.writeSync(1, ...); stdout 必须真指到 server.out.log,
@@ -134,6 +146,9 @@ try {
   /* 只取基线之后的字节. 日志里有中文, 不能用字符串 slice(按字符) 当字节偏移. */
   const sizeNow = () => fs.statSync(outFile).size;
   const newText = (from) => fs.readFileSync(outFile).subarray(from).toString('utf8');
+  /* diag 是独立文件, 起点默认 0 (它不存在就当空). */
+  const diagSize = () => { try { return fs.statSync(diagFile).size; } catch (_) { return 0; } };
+  const diagNew = (from) => { try { return fs.readFileSync(diagFile).subarray(from).toString('utf8'); } catch (_) { return ''; } };
   const countSelf = (s) => s.split(/\r?\n/)
     .filter((l) => /^\[[^\]]+\]\s+GET\s+\d+\s+\/api\/(log|admin\/audit)/.test(l)).length;
   const polls = (arr, re) => arr.filter((x) => re.test(x.url)).length;
@@ -158,12 +173,13 @@ try {
   fs.appendFileSync(outFile, '[2026-11-12 00:00:00] GET 200 /api/log?src=out&off=1 1ms' + os.EOL);
   ok(countSelf(newText(s0)) === 1, '人为注入一行 /api/log 自引用能被数到', countSelf(newText(s0)));
 
-  console.log('\n[2] 运行日志分区: 拉取真的发生, 但服务端不再写自引用行');
-  const s1 = sizeNow(); const n1 = net.length;
+  console.log('\n[2] 运行日志分区: 拉取真的发生, out.log 里零自引用, diag.log 里有');
+  const s1 = sizeNow(); const n1 = net.length; const d1 = diagSize();
   await EV("spShowSec('log')");
   await sleep(6500);
   const live = polls(net.slice(n1), /\/api\/log/);
   const self2 = countSelf(newText(s1));
+  const selfDiag = countSelf(diagNew(d1));
   const off2 = await EV('SP.log.off');
   /* 下限是 1 而不是 3(2026-12-13 方案 D): 推送成主路径后 interval 是 15000, 6.5 秒内
      只会有进分区那一次首拉. 这条要防的是"页面根本没在拉"(那样 self2 也会是 0, 两个
@@ -171,7 +187,13 @@ try {
      ⚠ 不要为了让数字变大而调大这里的 sleep: interval 15000 意味着要等到 3 次轮询得
        睡 45 秒, 而那段时间测的仍是"兜底定时器", 与用户感知的延迟已经无关. */
   ok(live >= 1, '6.5s 内 /api/log 拉取确实发生 (防假绿)', live);
-  ok(self2 === 0, '同期服务端新增行里 /api/log 自引用 = 0', self2);
+  ok(self2 === 0, '同期 out.log 新增行里 /api/log 自引用 = 0 (面板不会自激)', self2);
+  /* 2026-12-14 分通道: 两条必须一起断言. 只验"out 里没有"是假绿 --
+     把整行删掉也能让它变绿, 而那样就回到了"bug 只能靠 CDP 发现"的老状态.
+     这两条同时成立才说明: 面板不自激, 且痕迹留在了 diag 里. */
+  ok(selfDiag >= 1, '同期 diag.log 里有 /api/log 请求行 (痕迹没丢)', selfDiag);
+  ok(/\bsec=log\b/.test(diagNew(d1)), '该行带 sec=log (前端把当前分区带上来了)',
+    JSON.stringify((diagNew(d1).match(/GET \d+ \/api\/log[^\n]*/) || [''])[0].slice(0, 120)));
   ok(off2 > 0, '增量偏移正常推进 (面板没被改坏)', off2);
   await EV('spLogStop()');
 

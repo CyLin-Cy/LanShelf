@@ -44,6 +44,10 @@ if (PASS && !USER) {
   process.exit(2);
 }
 const LOG = 'E:/LanShelf/logs/server.out.log';
+/* 2026-12-14 分通道: 成功读 /api/log 的请求行改落 server.diag.log (见
+   test/定案-日志通道分文件-2026-12-14.md). 所以"服务端自引用 = 0"要成对验:
+   out 里 0 行 + diag 里 >= 1 行. 只验前者等于把"整行删掉"也判成通过. */
+const DIAG = 'E:/LanShelf/logs/server.diag.log';
 const OUT = path.join(os.tmpdir(), 'lanshelf-check',
   `p1check-output-${new Date().toISOString().replace(/[:.]/g, '-')}.json`);
 fs.mkdirSync(path.dirname(OUT), { recursive: true });   // os.tmpdir()/lanshelf-check 可能不存在
@@ -123,6 +127,10 @@ const tailFrom = (off) => {
 };
 const countSelf = (lines) => lines.filter((l) => /\/api\/log/.test(l)).length;
 const countStatus = (lines, code) => lines.filter((l) => new RegExp('\\s' + code + '\\s').test(l)).length;
+/* diag 文件的尾巴, 起点固定 0 (排障文件本来就小); 不存在就当空. */
+const diagLines = () => {
+  try { return fs.readFileSync(DIAG, 'utf8').split('\n').filter(Boolean); } catch (_) { return []; }
+};
 
 const STATE = `JSON.stringify((function(){
   var pre=document.getElementById('spLogText');
@@ -241,23 +249,28 @@ try {
   /* ---------- 4. 零注入阶段: 只等 8 秒 ---------- */
   c.net.length = 0; c.bad.length = 0;
   const off0 = fs.statSync(LOG).size;
+  const diagAt0 = countSelf(diagLines());
   await sleep(8000);
   const lines = tailFrom(off0);
+  const diagSelf = countSelf(diagLines()) - diagAt0;
   const s1 = {
     seconds: 8, polls: c.net.length,
     byStatus: c.net.reduce((a, x) => { a[x.status] = (a[x.status] || 0) + 1; return a; }, {}),
-    serviceNew: lines.length, serviceSelf: countSelf(lines),
+    serviceNew: lines.length, serviceSelf: countSelf(lines), diagSelf,
     badUrls: [...new Set(c.bad.map((x) => x.status + ' ' + x.url))].slice(0, 10),
     state: JSON.parse(await c.ev(STATE)),
   };
   report.steps.stage = s1;
   console.log('[6] 8s 阶段: ' + JSON.stringify({
     polls: s1.polls, byStatus: s1.byStatus, serviceNew: s1.serviceNew,
-    serviceSelf: s1.serviceSelf, badUrls: s1.badUrls,
+    serviceSelf: s1.serviceSelf, diagSelf: s1.diagSelf, badUrls: s1.badUrls,
     off: s1.state.logOff, textLen: s1.state.logTextLen, timer: s1.state.logTimer }));
   ok(s1.polls >= 3, '8s 内 /api/log 轮询确实发生 (防假绿)', s1.polls);
   ok(Object.keys(s1.byStatus).join(',') === '200', '轮询全 200', JSON.stringify(s1.byStatus));
-  ok(s1.serviceSelf === 0, '同期服务端新增行里 /api/log 自引用 = 0', s1.serviceSelf);
+  ok(s1.serviceSelf === 0, '同期 out.log 新增行里 /api/log 自引用 = 0 (面板不会自激)', s1.serviceSelf);
+  /* 成对断言 (2026-12-14 分通道): 上面那条只证明"没写进 out", 单独存在等于
+     "把整行删掉"也能通过. 下面这条证明痕迹留在了 diag -- 两条一起才有判别力. */
+  ok(s1.diagSelf >= 1, '同期 diag.log 里有 /api/log 请求行 (痕迹没丢)', s1.diagSelf);
   ok(s1.state.logOff > 0, '增量偏移正常推进', s1.state.logOff);
   ok(s1.state.logTextLen > 0, '本地缓冲有内容', s1.state.logTextLen);
   ok(s1.badUrls.length === 0, '稳态零 4xx', JSON.stringify(s1.badUrls));

@@ -123,7 +123,7 @@ grep SUMMARY /tmp/check.out
 | `perfcheck.mjs` | 静态文件"全量 200" vs "304 协商"两条路径的耗时对比 | 无 |
 | `dlgback.mjs` | 提示弹窗的返回键消费. 真 Chrome 用 `Page.navigateToHistoryEntry` 做浏览器级历史 traverse, 验弹窗开着按返回只关弹窗, 留在高级设置页; 兼钉点[取消]/Esc, 刷新, 目录层内弹窗, 真实按钮, 工具栏前进回放 | Chrome + 一个在跑的服务 |
 | `guardback.mjs` | 三处双击返回守卫(高级设置页 / 添加浮层 / 目录选择器). 同样用浏览器级历史 traverse, 验第一击留在原界面, 第二击才退出; 目录选择器先逐级退回 🏠 此电脑 才轮到守卫; 兼钉两种设置页形态, 页面内按钮不受守卫影响, 弹窗叠加, 前进回放自愈, 刷新后守卫条目复用仍是两次退出 | Chrome + 一个在跑的服务 |
-| `logpoll.mjs` | 运行日志/管理审计两支轮询: 服务端不写自引用行,只读态不启轮询,403 后归零停表且可恢复,rotated 成功路径不回归. 自起实例 + 临时日志目录 | Chrome |
+| `logpoll.mjs` | 运行日志/管理审计两支轮询: 服务端不写自引用行到 `server.out.log`(2026-12-14 起改落 `server.diag.log`, 套件成对断言: out 里 0 行 + diag 里 >= 1 行),只读态不启轮询,403 后归零停表且可恢复,rotated 成功路径不回归. 自起实例 + 临时日志目录 | Chrome |
 | `logboundcheck.mjs` | 运行日志边界: 900000 字符裁剪(面板与缓冲必须一致),off>size 的 rotated 回退,5MB 档的 maxKB 上限与单次 256KB. 自起实例 + 临时日志目录, **不碰真实 logs/** | Chrome |
 | `admui.mjs` | 远程管理员在真浏览器里的整条路: 从局域网 IP 打开(只读) -> 页面登录 SCRAM -> 各分区解锁 -> **服务端 403 矩阵在 UI 上的镜像**(哪些键该灰/该放行) -> 踢自己 -> 退出 -> 四档布局. 含一条元断言钉"远程置灰走 aria-disabled" | Chrome + 一个非 loopback 的局域网 IPv4 (没有则跳过, 可用 `ADMUI_LAN_IP` 指定) |
 | `p1check.mjs` | 设备 Chrome 完整链路: 站点登录页 -> `/api/login` -> 主应用 -> 管理员 SCRAM -> 日志轮询 -> 站点退出 -> 无效 sid 的真实 401 -> 恢复; 兼钉限流两侧(未登录浏览不累计 / 连续错误密码仍 429) | 设备 Chrome + `LS_PASS`, 缺任一项自动跳过 |

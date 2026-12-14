@@ -229,14 +229,19 @@ const THEME_FILE = path.join(DATA_DIR, 'theme.json');
 // 老版本留在安装目录里的 local.token 会被自动搬过来(见 ensureLocalToken).
 const TOKEN_DIR = LOCAL_APP_DATA ? path.join(LOCAL_APP_DATA, 'LanShelf') : BASE_DIR;
 const TOKEN_FILE = path.join(TOKEN_DIR, 'local.token');
-// 日志目录.这两个文件是**托盘**重定向 stdout/stderr 写出来的(tray.ps1 Start-Server),
-// node 自己并不知道写到了哪 -- 所以由托盘用 LANSHELF_LOG_DIR 告诉它(子进程继承环境变量).
+// 日志目录.
+//   server.out.log / server.err.log 是**托盘**重定向 stdout/stderr 写出来的
+//     (tray.ps1 Start-Server), node 自己并不知道写到了哪 -- 所以由托盘用
+//     LANSHELF_LOG_DIR 告诉它(子进程继承环境变量).
+//   server.diag.log 由 node 自己写 (见下面的 diag()), 不走 stdout.
 // 没设(直接 node server.js 调试)就退到程序目录的 logs\.
-// ⚠ 这个目录只用来拼下面 LOG_FILES 里那两个**固定文件名**,不接受任何外部传入的路径:
+// ⚠ 这个目录只用来拼下面这几个**固定文件名**,不接受任何外部传入的路径:
 //   网页"运行日志"分区是读文件的接口,路径一旦可传就是任意文件读取.
 const LOG_DIR = process.env.LANSHELF_LOG_DIR
   ? path.resolve(process.env.LANSHELF_LOG_DIR)
   : path.join(BASE_DIR, 'logs');
+/* ⚠ 只有这两个进网页. server.diag.log 故意不在表里 -- 它是排障用的本地文件,
+   不对外提供读取入口 (与今天的 server.out.log 同一可读面, 不新增表面). */
 const LOG_FILES = { out: 'server.out.log', err: 'server.err.log' };
 // 还没有 folders.json 时用什么当第一个文件夹:**只有**显式设置了环境变量
 // BROWSE_ROOT 才自动配一个;否则留空,让页面提示去设置页添加.
@@ -453,15 +458,63 @@ const MIME = {
 // pushing raw UTF-8 bytes at a legacy code page.
 const SYNC_STDOUT = !process.stdout.isTTY;
 
-/* 只静默广播, **不**静默写日志. > 0 时 log() 照常写 out.log, 只是不发广播.
-   用途: 给"广播诊断行"加豁免, 切断 log -> 广播 -> log 的自激环.
+/* 诊断通道 (2026-12-14, 见 test/定案-日志通道分文件-2026-12-14.md).
+   两个文件, 写哪个由"调用哪个函数"决定:
+     log()  -> server.out.log   业务事件: 启动 / 配置变更 / 清理 / 错误. 用户与运行日志面板看这个.
+     diag() -> server.diag.log  诊断行: 每个请求一行 / 分阶段计时 / sync 广播. 排障时 grep 这个.
 
-   ⚠⚠ 2026-12-13: 这个变量**不能**做成"既不写也不广播".
-      诊断行 `sync broadcast keys=... clients=N` 是排障的主要线索
-      (查"谁在刷广播""推送有没有发出去"全靠它). 完全静默之后它从 out.log
-      里彻底消失, 以后出问题反而更难查.
-      所以这里只抑制广播: 自激同样被切断(广播不触发广播), 排障线索保留. */
-let logNoBroadcast = 0;
+   ⚠ diag() 绝不广播 (不调 broadcastInvalidate). 这是这套改动的成败点:
+      以前 log() 写完就广播, 而广播自己也要写一行, 于是靠 logNoBroadcast 计数器
+      压制 log -> 广播 -> 诊断行 log -> 广播 的自激环. 分通道之后自激环在结构上
+      不存在了 -- 诊断行只落 diag, 而 diag 不广播. 计数器随之删除.
+   ⚠ server.diag.log 不进 LOG_FILES: 网页"运行日志"分区只认 out/err 两个固定文件名,
+      diag 只留在文件系统里, 与今天的 out.log 同一可读面, 不新增网页读日志的入口. */
+const DIAG_FILE = path.join(LOG_DIR, 'server.diag.log');
+const DIAG_MAX = 20 * 1024 * 1024;   // 单份上限. 诊断行密度远高于业务行, 给 20MB
+let diagFd = -1;
+let diagSize = 0;
+let diagFail = 0;
+
+/** 把当前这份改名成 .1 (覆盖上一份), 下一行重新开头.
+    只留 1 份: 诊断行是"排障时 grep 最近一段", 不需要多份历史. */
+function diagRotate() {
+  try { if (diagFd >= 0) fs.closeSync(diagFd); } catch { /* ignore */ }
+  diagFd = -1;
+  try { fs.renameSync(DIAG_FILE, DIAG_FILE + '.1'); } catch { /* 不存在就算了 */ }
+  diagSize = 0;
+}
+
+function diagWrite(line) {
+  try {
+    if (diagFd < 0) {
+      fs.mkdirSync(LOG_DIR, { recursive: true });
+      diagFd = fs.openSync(DIAG_FILE, 'a');
+      try { diagSize = fs.statSync(DIAG_FILE).size; } catch { diagSize = 0; }
+    }
+    const buf = Buffer.from(line + '\n', 'utf8');
+    fs.writeSync(diagFd, buf);
+    diagSize += buf.length;
+    if (diagSize > DIAG_MAX) diagRotate();
+  } catch (e) {
+    /* 诊断日志写不进去不影响主流程 (托盘可能把目录设成只读).
+       只在 out.log 里提醒一次 -- 它本身就是"排障线索少了"这件事. */
+    diagFail++;
+    if (diagFail === 1) {
+      try { warnOnce('diag-file', '警告:诊断日志写不进去(不影响运行,只是排障线索少了):' + e.message); } catch { /* TDZ 早期 */ }
+    }
+  }
+}
+
+/* 时间戳带日期: 跨天之后"最早那条日志是今天还是昨天"只能靠文件时间猜,
+   而"某个文件夹列目录慢"这种事往往要隔天对比才看得出来. 零成本. */
+function stampNow() {
+  const d = new Date();
+  const pad2 = (n) => (n < 10 ? '0' + n : String(n));
+  return `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())} `
+    + `${pad2(d.getHours())}:${pad2(d.getMinutes())}:${pad2(d.getSeconds())}`;
+}
+
+const flatArgs = (a) => a.map((x) => (typeof x === 'string' ? x : String(x))).join(' ');
 
 /* 广播就绪闸: log() 定义在下面几行, 而它广播要用的 syncClients 等 const
    在两千多行之后才初始化. 早期 log() 调用 (warnOnce / logDenied) 一旦走到
@@ -471,15 +524,8 @@ let logNoBroadcast = 0;
 let syncReady = false;
 
 function log(...a) {
-  // 以前这里只有 HH:MM:SS:跨天之后"最早那条日志是今天还是昨天"只能靠文件时间猜,
-  // 而"某个文件夹列目录慢"这种事往往要隔天对比才看得出来.带上日期,零成本.
-  const d = new Date();
-  const pad2 = (n) => (n < 10 ? '0' + n : String(n));
-  const t = `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())} `
-    + `${pad2(d.getHours())}:${pad2(d.getMinutes())}:${pad2(d.getSeconds())}`;
-  const line = `[${t}] ${a.map((x) => (typeof x === 'string' ? x : String(x))).join(' ')}`;
-  /* ⚠ 这里原来在 SYNC_STDOUT 分支里写 `return`, 会跳过函数末尾的一切后续逻辑.
-     要让 log() 在写完之后顺手广播, 就必须去掉那个 return 改成 if/else.
+  const line = `[${stampNow()}] ${flatArgs(a)}`;
+  /* ⚠ 这里原来在 SYNC_STDOUT 分支里写 return, 会跳过函数末尾的广播.
      两种分支的语义不变: 管道场景写 fd 1, 真控制台走 console.log. */
   if (SYNC_STDOUT) {
     try { fs.writeSync(1, line + os.EOL); } catch { /* fd closed */ }
@@ -487,12 +533,14 @@ function log(...a) {
     try { console.log(line); } catch { /* ignore */ }
   }
   /* 写完再广播 (2026-12-13 方案 D): 让 stream 域不再靠到点轮询去发现新内容.
-     ⚠ 两个守卫都缺一不可:
-        syncReady      -- 早期 log() 调用时 syncClients 还在 TDZ, 一碰就崩;
-        logNoBroadcast -- 广播诊断行自己也在写日志, 不拦就是
-                          log -> 广播 -> 诊断行 log -> 广播 -> 无限.
-                          50ms 合并窗口会把它压成每秒 20 轮. */
-  if (syncReady && !logNoBroadcast) broadcastInvalidate(['log']);
+     syncReady 这道闸不能省, 理由见它声明处那段注释. */
+  if (syncReady) broadcastInvalidate(['log']);
+}
+
+/** 诊断行. 写 server.diag.log, 不广播 (理由见 DIAG_FILE 那段注释).
+    每个请求一行, 分阶段计时, sync 广播都走这里, out.log 里不再出现. */
+function diag(...a) {
+  diagWrite(`[${stampNow()}] ${flatArgs(a)}`);
 }
 
 function which(cmd) {
@@ -2598,7 +2646,7 @@ function syncCloseClient(client, reason, endRes) {
   if (!syncClients.delete(client)) return;
   if (client.timer) { clearInterval(client.timer); client.timer = 0; }
   if (endRes !== false) { try { client.res.end(); } catch { /* ignore */ } }
-  log(`sync events close reason=${reason} clients=${syncClients.size}`);
+  diag(`sync events close reason=${reason} clients=${syncClients.size}`);
 }
 
 /** 广播域 key. 50ms 同轮合并, 写失败或背压满的连接直接移除, 广播异常不影响写接口. */
@@ -2625,24 +2673,19 @@ function broadcastInvalidate(keys) {
           if (ok === false) syncCloseClient(client, 'backpressure', true);
         } catch (e) {
           syncCloseClient(client, 'write-fail', true);
-          log(`sync events write fail: ${e && e.message ? e.message : e}`);
+          diag(`sync events write fail: ${e && e.message ? e.message : e}`);
         }
       }
-      /* ⚠ 这一行必须**不广播**, 否则自激: 它一写日志就会再触发一次广播,
-         50ms 合并窗口下每秒 20 轮, out.log 每秒涨数 KB.
-         但**照常写日志** -- 这行是排障的主要线索 (查谁在刷广播 / 推送发没发出去).
-         只抑制广播, 不抑制落盘, 见 logNoBroadcast 的声明处那段注释.
-
-         ⚠ 这条 log() 位于 setTimeout 回调内部, 是异步执行的; 但 logNoBroadcast++
-            与 log(...) 之间没有 await, 属同一段同步代码, 所以计数确实生效.
-            若以后有人把它挪进 Promise.then, 这个 try/finally 会失效 -- 挪动时重新想一遍. */
-      logNoBroadcast++;
-      try { log(`sync broadcast keys=${next.join(',')} clients=${syncClients.size}`); }
-      finally { logNoBroadcast--; }
+      /* ⚠ 这一行走 diag(), 不写 out.log, 也不广播.
+         以前它是 log() + logNoBroadcast 计数器: 广播自己写日志会再触发广播,
+         50ms 合并窗口下每秒 20 轮. 分通道之后这个自激环在结构上不存在了 --
+         诊断行只落 diag, 而 diag 不广播, 所以计数器已经删掉, 不需要再包 try/finally.
+         这行仍是排障的主要线索 (查谁在刷广播 / 推送发没发出去), 只是位置换成 diag.log. */
+      diag(`sync broadcast keys=${next.join(',')} clients=${syncClients.size}`);
     }, SYNC_MERGE_MS);
     if (syncMergeTimer && syncMergeTimer.unref) syncMergeTimer.unref();
   } catch (e) {
-    log(`sync broadcast error: ${e && e.message ? e.message : e}`);
+    diag(`sync broadcast error: ${e && e.message ? e.message : e}`);
   }
 }
 
@@ -2651,7 +2694,7 @@ function handleSyncEvents(req, res) {
   const adm = requireAdmin(req);
   if (!adm.ok) return sendAdminDenied(res, adm);
   if (syncClients.size >= SYNC_CLIENT_MAX) {
-    log(`sync events reject 429 clients=${syncClients.size}`);
+    diag(`sync events reject 429 clients=${syncClients.size}`);
     return sendJson(res, 429, { error: 'sync events client limit', code: 'sync-client-limit' });
   }
   res.writeHead(200, {
@@ -2674,7 +2717,7 @@ function handleSyncEvents(req, res) {
   };
   syncClients.add(client);
   try { res.write(':connected\n\n'); } catch { /* close handler will remove */ }
-  log(`sync events open user=${client.user || 'local'} clients=${syncClients.size}`);
+  diag(`sync events open user=${client.user || 'local'} clients=${syncClients.size}`);
   res.on('close', () => syncCloseClient(client, 'close', false));
   client.timer = setInterval(() => {
     if (!syncClients.has(client)) return;
@@ -12860,14 +12903,21 @@ const server = http.createServer((req, res) => {
   res.__t0 = started;      // 分阶段计时的起点(见 markPhase)
   res.on('finish', () => {
     if (req.url && req.url.startsWith('/api/thumb')) return; // too chatty
-    /* 2026-11-12 运行日志自激整改: 日志/审计面板每 1.5s / 5s 拉一次增量,
-       请求行本身被写进 server.out.log 后, 面板下一轮又把自己刚写的那行读回来,
-       永远'有新内容'. 实测 12s 内服务端新增行 100% 是 /api/log 自己, 业务日志被挤没
-       (见 test/定案-运行日志侦查-2026-11-12.md).
-       只跳过成功的读请求; 非 2xx 仍写, 保留越权/会话失效探测的可见性. */
+    /* 2026-11-12 运行日志自激整改 (见 test/定案-运行日志侦查-2026-11-12.md):
+       日志/审计面板每拉一次增量, 请求行本身被写进 server.out.log 后, 面板下一轮又把自己
+       刚写的那行读回来, 永远'有新内容'. 实测 12s 内服务端新增行 100% 是 /api/log 自己.
+       2026-12-14 分通道: 理由不变, **落点改了**. 那时为了不自激, 连痕迹一起消掉 --
+       于是"非日志分区仍在拉 /api/log"那个 bug 只能靠 CDP 抓包发现, 日志里 100% 看不见.
+       现在这两类请求行写 diag.log, 不写 out.log:
+         面板 tail 的是 out.log, 所以自激照旧不发生;
+         而"谁在什么时候拉了日志"在 diag.log 里留下来了.
+       ?sec= 由前端带上 (它在发请求时就知道当前分区), 服务端只把它抄进这一行,
+       不参与任何判据. 纯粹的记录字段, 不影响缓存/去重/行为.
+       非 2xx 仍写 out.log, 保留越权/会话失效探测的可见性. */
+    let toDiag = false;
     if (res.statusCode < 400 && (req.method === 'GET' || req.method === 'HEAD')) {
       const q = (req.url || '').split('?')[0];
-      if (q === '/api/log' || q === '/api/admin/audit') return;
+      if (q === '/api/log' || q === '/api/admin/audit') toDiag = true;
     }
     // 别在日志里 decodeURIComponent:非法转义(/%zz)会抛异常,
     // %0A/%0D 还能伪造日志行
@@ -12875,7 +12925,8 @@ const server = http.createServer((req, res) => {
     try { shown = decodeURIComponent(shown); } catch (_) { /* 保持原样 */ }
     // 分阶段计时(只有主动 mark 过的请求才有):看这一行就知道慢在 readdir / stat / 读尺寸 / 压缩
     const phases = (res.__marks && res.__marks.length) ? ' ' + res.__marks.join(' ') : '';
-    log(`${req.method} ${res.statusCode} ${shown.replace(/[\r\n]/g, '')} ${Date.now() - started}ms${phases}`);
+    const reqLine = `${req.method} ${res.statusCode} ${shown.replace(/[\r\n]/g, '')} ${Date.now() - started}ms${phases}`;
+    if (toDiag) diag(reqLine); else log(reqLine);
   });
   handle(req, res).catch((e) => {
     log('ERROR', req.url, e && e.stack ? e.stack : e);

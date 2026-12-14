@@ -17260,8 +17260,13 @@ async function spStreamPull(st, path, query, reset, onDenied, guard) {
   }
 }
 
+/* ?sec= 只用于服务端记录 (2026-12-14 分通道): /api/log 的请求行落 server.diag.log,
+   带上当前分区,"停在 [视频播放] 时还在拉日志"这类问题在日志里直接看得见,
+   不需要 CDP 抓包 (上一轮那个 bug 就是这么藏住的).
+   服务端只把这个值抄进日志行, 不参与任何判据 -- 不能影响缓存/去重/行为,
+   否则会引入"同一请求因 sec 不同而行为不同"的新问题. */
 function spLogPull(reset, guard, onDenied) {
-  return spStreamPull(SP.log, '/api/log', { src: SP.log.src }, reset,
+  return spStreamPull(SP.log, '/api/log', { src: SP.log.src, sec: SP.sec || '' }, reset,
     onDenied || spLogStop, guard);
 }
 
@@ -17385,7 +17390,9 @@ function spRenderAudit(snap) {
 }
 
 function spAuditPull(reset, guard, onDenied) {
-  return spStreamPull(SP.audit, '/api/admin/audit', null, reset,
+  /* sec 同上: 只给服务端记进 diag.log 用 (2026-12-14 分通道).
+     审计页长在 [管理员与远程访问] 里, 分区名就是 SP.sec 的值, 不需要另写常量. */
+  return spStreamPull(SP.audit, '/api/admin/audit', { sec: SP.sec || '' }, reset,
     onDenied || spAuditStop, guard);
 }
 

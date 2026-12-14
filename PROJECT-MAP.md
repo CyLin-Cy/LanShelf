@@ -8,9 +8,9 @@
 
 ## server.js
 
-`server.js` 共 13145 行, 409 个顶层函数, 34 个分区.
+`server.js` 共 13196 行, 413 个顶层函数, 34 个分区.
 
-归属来自 `tools/dev/sections.mjs` 的函数名精确匹配 (399/409 已归类).
+归属来自 `tools/dev/sections.mjs` 的函数名精确匹配 (403/413 已归类).
 
 > 注意: 函数在文件里的**物理顺序与分区不一致** (例如 `writeFileAtomic` 属 utilities,
 > 但物理位置排在 ffmpeg 家族之后). 所以下表是"逻辑归属", 不是"物理边界".
@@ -19,7 +19,7 @@
 | 分区 | 函数数 | 函数 |
 | --- | --- | --- |
 | ffmpeg 探测与编码器 | 12 | `normFfmpegEnv` `ffmpegCandidates` `ffmpegPath` `ffmpegEncoderAvailable` `aacFastCoderAvailable` `hwProbeKey` `hwProbeEncoder` `ffmpegEncoderStatus` `resolutionBucket` `hwEncoderPreflight` `resetFfmpeg` `isNativeVideoExt` |
-| utilities | 28 | `dirWritable` `localAppDataDir` `isProgramFilesDir` `portableFlagState` `baseDirOnRemovableVolume` `dimsInlineWanted` `isSysDirName` `log` `which` `warnOnce` `samePath` `writeFileAtomic` `kindOf` `normRelKey` `sha256Hex` `b64` `unb64` `hmacHex` `hmacB64` `xorBuf` `cookieValue` `mimeOf` `mapLimit` `clampInt` `sortEntries` `fmtBytes` `normDir` `lanUrls` |
+| utilities | 32 | `dirWritable` `localAppDataDir` `isProgramFilesDir` `portableFlagState` `baseDirOnRemovableVolume` `dimsInlineWanted` `isSysDirName` `diagRotate` `diagWrite` `stampNow` `log` `diag` `which` `warnOnce` `samePath` `writeFileAtomic` `kindOf` `normRelKey` `sha256Hex` `b64` `unb64` `hmacHex` `hmacB64` `xorBuf` `cookieValue` `mimeOf` `mapLimit` `clampInt` `sortEntries` `fmtBytes` `normDir` `lanUrls` |
 | utilities: 图片元数据 | 4 | `exifOrientation` `parseImageSize` `readImageSize` `readImageSizeCached` |
 | utilities: Range / HTTP 响应 | 11 | `etagOf` `parseRanges` `serveRaw` `markPhase` `sendJson` `sendError` `clientIp` `isLocalRequest` `requireLocalPage` `isLocalPageRequest` `readJsonBody` |
 | utilities: 主题 | 8 | `themeResolve` `normalizeThemeCfg` `writeThemeCfgFile` `readThemeCfgFile` `getThemeCfg` `setThemeCfg` `themePrefFor` `themeInfoFor` |
@@ -96,7 +96,7 @@
 
 ## public/index.html
 
-`public/index.html` 共 22305 行, 726 个函数, 104 个分区 (含文件头).
+`public/index.html` 共 22312 行, 726 个函数, 104 个分区 (含文件头).
 
 这里的归属按锚点区间算 -- index.html 的锚点是逐段写的, 物理顺序与逻辑分区基本一致.
 
