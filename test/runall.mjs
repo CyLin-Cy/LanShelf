@@ -63,7 +63,7 @@ const ONLY = String(opt('only', '')).split(',').map((s) => s.trim()).filter(Bool
    settings -- 上面两者都动了, 或者拿不准
    sec      -- 动了鉴权 / 会话 / 权限矩阵 / 管理通道密码学 (2026-12-10 新增) */
 const GROUPS = {
-  doc: ['commentlint', 'fwlint', 'versionlint', 'themelint', 'partlint'],
+  doc: ['commentlint', 'fwlint', 'versionlint', 'themelint', 'partlint', 'changeloglint'],
   /* ui 分组的分组依据是"**读了哪个文件**", 不是"动了哪块界面" (2026-12-13 改).
      原来按界面区块划, 于是改 app.css 跑 ui 会漏掉真正读 CSS 的套件 --
      2026-12-13 查出的两条红都是这个形状:
@@ -324,6 +324,11 @@ const SUITES = [
      public/parts.json: 规则 1 漏标/非法值 = 红; 规则 2 幽灵条目 = 红; 规则 3 (顶层 let)
      等方案 C 之后才启用, 现在只报告数量. 零依赖, 秒级, 挂 doc 组. */
   { id: 'partlint', file: 'partlint.mjs', base: false, note: '函数归属清单对账: 漏标 / 幽灵条目 / 非法值(静态)' },
+  /* CHANGELOG 对账 (2026-12-15 纳入, 架构评测 3.7).
+     规则 1 CHANGELOG 提到的每份 test/定案-*.md 必须存在 (漏链=红); 规则 2 每份定案必须被提到
+     (白名单可豁免), 覆盖率 >= 80%; 规则 3 版本小节必须对应 server.js 带版本号的注释段.
+     零依赖, 秒级, 挂 doc 组. */
+  { id: 'changeloglint', file: 'changeloglint.mjs', base: false, note: 'CHANGELOG 对账: 漏链 / 未提及 / 版面对不上(静态)' },
   /* ---- 2026-12-10 修复后转正的三支 ----
      它们原来都是"一次性工具", 钉的是 2026-10 的界面结构, 之后 index.html 改了六轮,
      于是长期红着没人管. 这轮逐条查清后修好:

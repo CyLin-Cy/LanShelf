@@ -157,6 +157,39 @@ const CASES = [
     expect: { partlint: 'red' },
     note: 'partlint 期望红: 非法取值 render="bth"',
   },
+  {
+    id: 'changelog-deadlink',
+    why: '把 CHANGELOG.md 里 [准入拒绝卡] 的定案路径改成不存在的日期, 模拟"目录写错文件名". '
+      + '验 changeloglint 规则 1 (漏链 = 红) 与规则 2 同时报出.',
+    file: 'CHANGELOG.md',
+    find: '- `test/定案-准入拒绝卡-2026-12-14.md`: 前端读取服务端 `refused`, 渲染拒绝卡而不是失败卡.',
+    replace: '- `test/定案-准入拒绝卡-2099-01-01.md`: 前端读取服务端 `refused`, 渲染拒绝卡而不是失败卡.',
+    suites: ['changeloglint'],
+    expect: { changeloglint: 'red' },
+    note: 'changeloglint 期望红: 漏链 1 个 + 未提及 准入拒绝卡',
+  },
+  {
+    id: 'changelog-miss',
+    why: '删掉 CHANGELOG.md 里 [准入拒绝卡] 那一行, 模拟"新定案没登记进目录". '
+      + '验 changeloglint 规则 2 (未提及 = 红).',
+    file: 'CHANGELOG.md',
+    find: '- `test/定案-准入拒绝卡-2026-12-14.md`: 前端读取服务端 `refused`, 渲染拒绝卡而不是失败卡.\n',
+    replace: '',
+    suites: ['changeloglint'],
+    expect: { changeloglint: 'red' },
+    note: 'changeloglint 期望红: 未提及 1 份 (覆盖率 42/43 仍 >= 80%, 所以必须靠未提及规则红)',
+  },
+  {
+    id: 'changelog-version',
+    why: '把 CHANGELOG.md 的 1.10.0 小节标题改成 server.js 注释段里没有的 1.10.9, 模拟"版本号小节写错". '
+      + '验 changeloglint 规则 3 (版本对不上 = 红).',
+    file: 'CHANGELOG.md',
+    find: '## 1.10.0 (2026-10-21)',
+    replace: '## 1.10.9 (2026-10-21)',
+    suites: ['changeloglint'],
+    expect: { changeloglint: 'red' },
+    note: 'changeloglint 期望红: 版本对不上 1.10.9',
+  },
 ];
 
 /* --------------------------------------------------------------------------- */
