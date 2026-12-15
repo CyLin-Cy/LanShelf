@@ -8,9 +8,9 @@
 
 ## server.js
 
-`server.js` 共 13765 行, 428 个顶层函数, 34 个分区.
+`server.js` 共 13784 行, 429 个顶层函数, 34 个分区.
 
-归属来自 `tools/dev/sections.mjs` 的函数名精确匹配 (418/428 已归类).
+归属来自 `tools/dev/sections.mjs` 的函数名精确匹配 (419/429 已归类).
 
 > 注意: 函数在文件里的**物理顺序与分区不一致** (例如 `writeFileAtomic` 属 utilities,
 > 但物理位置排在 ffmpeg 家族之后). 所以下表是"逻辑归属", 不是"物理边界".
@@ -49,7 +49,7 @@
 | Matroska / WebM | 17 | `ebmlId` `ebmlSize` `eachEbml` `mkvElement` `mkvSeekIndex` `mkvSeekTarget` `mkvCodecId` `mkvFindTracks` `mkvTrackSpots` `readEbmlUint` `mkvInfoDuration` `mkvHeaderDuration` `mkvReadTracks` `mkvFastElement` `mkvTracks` `mediaTracks` `probeMkv` |
 | raw files: 时长探测 | 5 | `riffDuration` `asfDuration` `flvDuration` `probeHeaderOnly` `probeFile` |
 | raw files: 直链签名 | 4 | `fileTokenSecret` `fileTokenTag` `fileToken` `fileTokenOk` |
-| raw files: 静态文件 | 7 | `acceptGzip` `staticGz` `derivedGzOf` `readStaticCached` `serveIndex` `serveSettings` `serveStatic` |
+| raw files: 静态文件 | 8 | `acceptGzip` `staticGz` `derivedDocGet` `derivedDocPut` `readStaticCached` `serveIndex` `serveSettings` `serveStatic` |
 | 路由 | 3 | `handleContentLogin` `handle` `beginShutdown` |
 | 初始化 | 2 | `consoleSupportsUtf8` `main` |
 | (未归类) | 10 | `anyAutoOn` `effectiveCapMode` `effectiveCapLimit` `autoCutoffMs` `planTrim` `applyTrim` `admitPlay` `mp4AudioChannels` `mp4AacChannels` `parseAscChannels` |

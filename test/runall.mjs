@@ -84,7 +84,7 @@ const GROUPS = {
          admui     7 处 CSS_SRC  -> 只查置灰那三条规则, 归 settings 的权限语境
          tierlint  拼 HTML+CSS 做档位对拍 -> 归 legacy
          dpcheck   拼 HTML+CSS 查"定义恰好一套" -> 归 legacy */
-  ui: ['mobilecheck', 'widecheck', 'landscapecheck', 'p1check', 'tmodel', 'sbprobe2', 'sbdeskfull', 'sbrepaint', 'cssvar', 'themedark', 'e2e', 'sbrealtime', 'bomlint', 'setcheck', 'logpoll', 'gzipcheck', 'commentlint', 'fwlint'],
+  ui: ['mobilecheck', 'widecheck', 'landscapecheck', 'p1check', 'tmodel', 'sbprobe2', 'sbdeskfull', 'sbrepaint', 'cssvar', 'themedark', 'e2e', 'sbrealtime', 'bomlint', 'setcheck', 'logpoll', 'gzipcheck', 'docacheck', 'commentlint', 'fwlint'],
   phone: ['mobilecheck', 'mobmenu', 'landscapecheck', 'commentlint'],
   folders: ['setcheck', 'commentlint'],
   overlay: ['setovroot', 'commentlint'],
@@ -196,6 +196,12 @@ const SUITES = [
      两种表示共用一个 ETag + Vary, 304 在两种表示下都成立, 小文件不压, Range 响应不压.
      自起实例 + 临时数据目录, 不碰 8787. 实测 34/0 (约 1.7s, 含 q=0 与 Range 两条). */
   { id: 'gzipcheck', file: 'gzipcheck.mjs', base: false, note: '静态资源 gzip: 两种表示/ETag/Vary/Range/小文件' },
+  /* 派生文档正文缓存 (2026-12-15 纳入, 架构评测 3.1+3.2 的 A-1b). 钉住: 命中后 / 与 /settings 正文正确
+     (gzip 解压后与不压逐字节一致, 同 ETag + Vary, 304) / 三档主题各自成条 ETag 不同属性正确 /
+     命中路径服务端函数内中位 < 0.2ms (临时副本埋点) / caches.derivedDoc 有界 <= 12 且是真数字 /
+     改 index.html mtime 两文档 ETag 都变, 改 app.css mtime 只有 /settings 变 / 连造新 ETag 淘汰后仍正确.
+     自起实例 (端口 8806, DCPORT 可覆盖) + 复制 public 到临时目录, 不碰 8787 与仓库文件. 实测 36/0 (约 9s). */
+  { id: 'docacheck', file: 'docacheck.mjs', base: false, note: '派生文档正文缓存: 命中内容/主题变体/耗时 < 0.2ms/失效/有界(自起实例)' },
   /* /api/stats 与请求计数 (2026-12-15 纳入). 钉住: 字段形状 / 401 授权面 / reqTotal 与按路径归并的 requestsPerMin / 随机路径并进 (其他) / listCache 与 staticCache 是真 Map.size / syncClients 随 SSE 生死 / POST 405. 自起实例 + 临时数据目录, 不碰 8787. 实测 30/0 (约 2s). */
   { id: 'statscheck', file: 'statscheck.mjs', base: false, note: '/api/stats 与请求计数: 字段/授权/归并/有界/caches/SSE' },
   /* 异常计数与主动退出 (2026-12-15 纳入, 第 2 步). 钉住: 少量异常不退 / 窗口内累计到阈值以退出码 3 退 / unhandledRejection 也计数 / 成功请求衰减 / 窗口过期 / diag 与 out 日志留痕. 用 --require 预加载注入, 产品代码不改; 自起 4 个实例, 临时目录. 实测 24/0 (约 12s). */

@@ -11647,7 +11647,7 @@ async function handle(req, res) {
         coverCache: coverCache.size,
         coverInFlight: coverInFlight.size,
         staticCache: staticCache.size,
-        derivedGz: derivedGz.size,
+        derivedDoc: derivedDocs.size,
         realRootCache: realRootCache.size,
         dimCache: dimCache.size,
         metaCache: metaCache.size,
@@ -13080,22 +13080,34 @@ function staticGz(rec, abs) {
   return rec.__gz;
 }
 
-/* 派生文档 (serveIndex / serveSettings 组装出来的整页) 的压缩缓存.
-   键就是 ETag: 它已含模板的 size+mtime 与主题变体, 内容一变键就变, 旧条目永远不会被命中.
-   变体空间有界 (主题 pref x light 最多 9 种, 两个文档各自一份), 上限 64 只防
-   "主题配置反复改" 这种长期漂移. */
-const derivedGz = new Map();
-const DERIVED_GZ_MAX = 64;
-function derivedGzOf(etag, buf) {
-  const hit = derivedGz.get(etag);
-  if (hit) return hit;
-  if (buf.length < GZIP_MIN_BYTES) return null;
+/* 派生文档 (serveIndex / serveSettings 组装出来的整页) 正文缓存 (2026-12-15, A-1b).
+   键是文档前缀 (i| / s|) + data-theme-src + ETag. ETag 已含模板 size+mtime, 设置页另含
+   app.css 的指纹, 也含主题变体; 内容一变 ETag 就变, 旧条目永远不会被命中. t.src 必须
+   进键: 它只影响排查属性 data-theme-src (不进 ETag), 但字节不同, 不能共用条目.
+   命中路径只查表, 不再做 toString / 正则替换 / Buffer.from, 也不重新压 gzip:
+   2026-12-15 实测每次 / 省约 2.5ms, /settings 省约 4.2ms (都是同步阻塞 event loop 的时间);
+   首次组装仍会吃一次组装 + gzipSync 的成本 (约 35 到 50ms), 之后一直复用.
+   条目同时存正文 buf 与压缩表示 gz (可压时; 压完没变小就存 null), 两种表示共用
+   同一个 ETag + Vary: Accept-Encoding (规则同 serveStatic).
+   变体: pref=auto/light/dark x src=cookie/default, 每文档最多 6 条, 两个文档最多 12 条.
+   上限 12 正好容纳全变体; 按插入顺序 FIFO 淘汰, 不整表 clear (并发正在用的条目不会被连带丢掉).
+   内存上界: 单条 settings 约 2.36MB (正文 1.72MB + gz 0.64MB), index 约 1.85MB;
+   12 条全满 (6 settings + 6 index) 约 25MB. */
+const derivedDocs = new Map();
+const DERIVED_DOC_MAX = 12;
+function derivedDocGet(etag) {
+  return derivedDocs.get(etag) || null;
+}
+function derivedDocPut(etag, buf) {
   let gz = null;
-  try { gz = zlib.gzipSync(buf, { level: 6 }); } catch { gz = null; }
-  if (!gz || !(gz.length < buf.length)) return null;
-  if (derivedGz.size >= DERIVED_GZ_MAX) evictOldest(derivedGz, DERIVED_GZ_MAX - 1);
-  derivedGz.set(etag, gz);
-  return gz;
+  if (buf.length >= GZIP_MIN_BYTES) {
+    try { gz = zlib.gzipSync(buf, { level: 6 }); } catch { gz = null; }
+    if (gz && !(gz.length < buf.length)) gz = null;
+  }
+  if (derivedDocs.size >= DERIVED_DOC_MAX) evictOldest(derivedDocs, DERIVED_DOC_MAX - 1);
+  const rec = { buf, gz };
+  derivedDocs.set(etag, rec);
+  return rec;
 }
 
 /* ==== raw files: 静态文件 ==== */
@@ -13137,32 +13149,37 @@ function serveIndex(req, res) {
   const rec = readStaticCached(abs);
   if (!rec) return sendError(res, 404, '未找到');
   const t = themeInfoFor(req);
-  const tpl = rec.buf.toString('utf8');
-  // 只替换 **<html> 标签里** 的那个占位符:文件顶部的注释里也提到过它(说明它是干什么的),
-  // 对全文做 replace 会把属性替换进注释里,标签上反而没动(实测踩过一次).
-  const tagRe = /<html\b[^>]*__FB_THEME_ATTRS__[^>]*>/i;
-  let body;
-  if (tagRe.test(tpl)) {
-    body = tpl.replace(tagRe, (tag) => tag.replace(THEME_ATTRS_SLOT, t.attrs.trim()));
-  } else if (/<html\b[^>]*>/i.test(tpl)) {
-    // 占位符没了(有人改过 index.html):退回"往 <html> 标签里塞属性".
-    body = tpl.replace(/<html\b([^>]*)>/i, (m, g) => '<html' + g + t.attrs + '>');
-    log('警告:public/index.html 的 <html> 标签里没有 ' + THEME_ATTRS_SLOT + ' 占位,已按标签注入主题');
-  } else {
-    body = tpl;
-    log('警告:public/index.html 里找不到 <html> 标签,首屏主题只能靠页面脚本');
-  }
-  // 手机地址栏颜色:能确定亮暗时顺手把模板里那份也改对(确定不了就留暗色,和页面默认一致)
-  if (t.light !== null) {
-    body = body.replace(/(<meta name="theme-color"[^>]*content=")[^"]*(")/i,
-      '$1' + (t.light ? '#f4f6fa' : '#0e1116') + '$2');
-  }
-  const buf = Buffer.from(body, 'utf8');
   const etag = rec.etag.replace(/"$/, '-' + t.pref + '-'
     + (t.light === null ? 'x' : (t.light ? 'l' : 'd')) + '"');
-  /* 2026-12-14 静态资源 gzip: 派生文档按 ETag 缓存一份压缩结果 (ETag 含模板指纹与主题变体).
-     规则同 serveStatic: 共用 ETag, 靠 Vary 区分两种表示. */
-  const gz = derivedGzOf(etag, buf);
+  /* 2026-12-15 A-1b: ETag 只依赖模板指纹与主题, 先算出来查正文缓存, 命中就不再组装.
+     t.src 也要进键: data-theme-src 只是排查属性, 不进 ETag, 但字节不同, 必须分开存. */
+  const key = 'i|' + t.src + '|' + etag;
+  let doc = derivedDocGet(key);
+  if (!doc) {
+    const tpl = rec.buf.toString('utf8');
+    // 只替换 **<html> 标签里** 的那个占位符:文件顶部的注释里也提到过它(说明它是干什么的),
+    // 对全文做 replace 会把属性替换进注释里,标签上反而没动(实测踩过一次).
+    const tagRe = /<html\b[^>]*__FB_THEME_ATTRS__[^>]*>/i;
+    let body;
+    if (tagRe.test(tpl)) {
+      body = tpl.replace(tagRe, (tag) => tag.replace(THEME_ATTRS_SLOT, t.attrs.trim()));
+    } else if (/<html\b[^>]*>/i.test(tpl)) {
+      // 占位符没了(有人改过 index.html):退回"往 <html> 标签里塞属性".
+      body = tpl.replace(/<html\b([^>]*)>/i, (m, g) => '<html' + g + t.attrs + '>');
+      log('警告:public/index.html 的 <html> 标签里没有 ' + THEME_ATTRS_SLOT + ' 占位,已按标签注入主题');
+    } else {
+      body = tpl;
+      log('警告:public/index.html 里找不到 <html> 标签,首屏主题只能靠页面脚本');
+    }
+    // 手机地址栏颜色:能确定亮暗时顺手把模板里那份也改对(确定不了就留暗色,和页面默认一致)
+    if (t.light !== null) {
+      body = body.replace(/(<meta name="theme-color"[^>]*content=")[^"]*(")/i,
+        '$1' + (t.light ? '#f4f6fa' : '#0e1116') + '$2');
+    }
+    const buf = Buffer.from(body, 'utf8');
+    doc = derivedDocPut(key, buf);
+  }
+  const { buf, gz } = doc;
   const vary = gz ? { 'Vary': 'Accept-Encoding' } : {};
   if (String(req.headers['if-none-match'] || '').split(',').some((v) => v.trim() === etag)) {
     res.writeHead(304, { 'ETag': etag, 'Cache-Control': 'no-cache', ...vary });
@@ -13195,69 +13212,71 @@ function serveSettings(req, res) {
   const rec = readStaticCached(abs);
   if (!rec) return sendError(res, 404, '未找到');
   const t = themeInfoFor(req);
-  const tpl = rec.buf.toString('utf8');
-  const themeJs = tpl.slice(tpl.indexOf('<script>'), tpl.indexOf('</script>') + 9);
-  /* 2026-12-10: 样式表抽到 public/app.css 之后, 这里不再从 index.html 里切 <style>,
-     改成读那个文件再包一层 <style>. 设置页要的是**内联**样式 (它是独立文档,
-     多一次 /app.css 请求等于多一次首屏阻塞), 所以这里必须内联, 不能改成 <link>.
-     !!! 读不到 app.css 就走下面那条 500: 设置页没有样式等于不可用, 不能静默降级. */
-  let styleCss = '';
+  /* 2026-12-15 A-1b: 同 serveIndex, 先算 ETag 查派生文档正文缓存, 命中就不再组装.
+     ETag 必须同时含 app.css 的指纹(2026-12-10 修: T7 把样式表抽出去之后漏了这一步).
+     cssRec 为空(读不到 app.css)时退回原口径, 不额外制造一个会变的 ETag; 这种请求
+     下面组装阶段会回 500, 不会写进缓存. t.src 也要进键 (data-theme-src 不进 ETag). */
   let cssRec = null;
-  try {
-    cssRec = readStaticCached(path.join(PUBLIC_DIR, 'app.css'));
-    if (cssRec && cssRec.buf) styleCss = '<style>\n' + cssRec.buf.toString('utf8') + '\n</style>';
-  } catch (_) { styleCss = ''; }
-  // 从 SP:SETDOM 标记注释**之后**开始切(2026-11-03 用户报"设置页 [🔳 查看] 失效"的修法):
-  // 标记契约是"标记到结束标记之间的内容原样搬走", 不能从 <div id="setPage" 切 --
-  // 否则将来任何放在标记内, setPage 子树外的元素(现在: #spViewMenu)都会被静默丢掉.
-  const markA = tpl.indexOf('<!-- SP:SETDOM');
-  const domA = markA >= 0 ? tpl.indexOf('-->', markA) + 3 : tpl.indexOf('<div id="setPage"');
-  const domB = tpl.indexOf('<!-- /SP:SETDOM');
-  if (!themeJs || !styleCss || domA < 3 || domB < 0 || domB <= domA) {
-    log('警告:public/index.html 组装设置页失败(标记/样式块缺失), 请检查 SP:SETDOM 标记');
-    return sendError(res, 500, '设置页模板损坏');
-  }
-  const setDom = tpl.slice(domA, domB);
-  const mainJs = tpl.slice(tpl.lastIndexOf('<script>'), tpl.lastIndexOf('</script>') + 9);
-  const pick = (re) => { const m = tpl.match(re); return m ? m[0] : ''; };
-  const doc = '<!doctype html>\n'
-    // <html> 标签同样带占位符, 与 serveIndex 同一替换逻辑(见上面那条"只换标签里"的注释)
-    + '<html lang="zh-CN" ' + THEME_ATTRS_SLOT + '>\n<head>\n'
-    + pick(/<meta[^>]+charset[^>]*>/i) + '\n'
-    + pick(/<meta[^>]+viewport[^>]*>/i) + '\n'
-    + pick(/<meta[^>]+theme-color[^>]*>/i) + '\n'
-    + '<title>设置 - Lan Shelf</title>\n'
-    + pick(/<link rel="icon"[^>]*>/i) + '\n'
-    + themeJs + '\n'
-    + styleCss + '\n'
-    + '</head>\n<body data-page="settings">\n'
-    + setDom + '\n'
-    // 双击返回守卫第一击要给"再按一次返回"的提示: toast() 找的是 #toast, 而它不在
-    // SP:SETDOM 标记内(属于主页外壳). 独立文档少了这个容器时, 提示会静默不显示,
-    // 用户只看到"按了没反应". 这里把模板里那个容器原样搬一份, 样式 styleCss 已含 .toast.
-    + pick(/<div id="toast"[^>]*><\/div>/i) + '\n'
-    + mainJs + '\n</body>\n</html>\n';
-  // 主题注入: 与 serveIndex 相同的占位符替换 + 亮暗可确定时改 theme-color
-  const tagRe = /<html\b[^>]*__FB_THEME_ATTRS__[^>]*>/i;
-  let body = doc.replace(tagRe, (tag) => tag.replace(THEME_ATTRS_SLOT, t.attrs.trim()));
-  if (t.light !== null) {
-    body = body.replace(/(<meta name="theme-color"[^>]*content=")[^"]*(")/i,
-      '$1' + (t.light ? '#f4f6fa' : '#0e1116') + '$2');
-  }
-  const buf = Buffer.from(body, 'utf8');
-  /* ETag 必须同时含 app.css 的指纹(2026-12-10 修: T7 把样式表抽出去之后漏了这一步).
-     ⚠ 症状: 只改 app.css 时设置页**永远不刷新** -- 旧 ETag 只由 index.html 的
-       size+mtime 算出, index.html 没动 -> ETag 不变 -> 浏览器带 If-None-Match 来
-       -> 服务端 304 -> 浏览器继续用**含旧内联 CSS 的整页缓存**. 表现是改了 CSS
-       但设置页布局纹丝不动, 而 /app.css 单独访问却是新的 (那条路径的 ETag 正确),
-       于是很容易误判成"CSS 没改干净". 2026-12-10 的"共享文件夹两侧留白"就是这么
-       被误报的: 源码里 --grid-max 已删干净, 用户看到的却是旧 CSS 的 9 列布局.
-     cssRec 为空(读不到 app.css)时退回原口径, 不额外制造一个会变的 ETag. */
+  try { cssRec = readStaticCached(path.join(PUBLIC_DIR, 'app.css')); } catch (_) { cssRec = null; }
   const cssTag = cssRec ? '-' + cssRec.etag.replace(/^"|"$/g, '') : '';
   const etag = rec.etag.replace(/"$/, cssTag + '-set-' + t.pref + '-'
     + (t.light === null ? 'x' : (t.light ? 'l' : 'd')) + '"');
-  /* 2026-12-14 静态资源 gzip: 同 serveIndex, 按 ETag 缓存压缩结果. */
-  const gz = derivedGzOf(etag, buf);
+  const key = 's|' + t.src + '|' + etag;
+  let drec = derivedDocGet(key);
+  if (!drec) {
+    const tpl = rec.buf.toString('utf8');
+    const themeJs = tpl.slice(tpl.indexOf('<script>'), tpl.indexOf('</script>') + 9);
+    /* 2026-12-10: 样式表抽到 public/app.css 之后, 这里不再从 index.html 里切 <style>,
+       改成读那个文件再包一层 <style>. 设置页要的是**内联**样式 (它是独立文档,
+       多一次 /app.css 请求等于多一次首屏阻塞), 所以这里必须内联, 不能改成 <link>.
+       !!! 读不到 app.css 就走下面那条 500: 设置页没有样式等于不可用, 不能静默降级. */
+    let styleCss = '';
+    try {
+      if (cssRec && cssRec.buf) styleCss = '<style>\n' + cssRec.buf.toString('utf8') + '\n</style>';
+    } catch (_) { styleCss = ''; }
+    // 从 SP:SETDOM 标记注释**之后**开始切(2026-11-03 用户报"设置页 [🔳 查看] 失效"的修法):
+    // 标记契约是"标记到结束标记之间的内容原样搬走", 不能从 <div id="setPage" 切 --
+    // 否则将来任何放在标记内, setPage 子树外的元素(现在: #spViewMenu)都会被静默丢掉.
+    const markA = tpl.indexOf('<!-- SP:SETDOM');
+    const domA = markA >= 0 ? tpl.indexOf('-->', markA) + 3 : tpl.indexOf('<div id="setPage"');
+    const domB = tpl.indexOf('<!-- /SP:SETDOM');
+    if (!themeJs || !styleCss || domA < 3 || domB < 0 || domB <= domA) {
+      log('警告:public/index.html 组装设置页失败(标记/样式块缺失), 请检查 SP:SETDOM 标记');
+      return sendError(res, 500, '设置页模板损坏');
+    }
+    const setDom = tpl.slice(domA, domB);
+    const mainJs = tpl.slice(tpl.lastIndexOf('<script>'), tpl.lastIndexOf('</script>') + 9);
+    const pick = (re) => { const m = tpl.match(re); return m ? m[0] : ''; };
+    const doc = '<!doctype html>\n'
+      // <html> 标签同样带占位符, 与 serveIndex 同一替换逻辑(见上面那条"只换标签里"的注释)
+      + '<html lang="zh-CN" ' + THEME_ATTRS_SLOT + '>\n<head>\n'
+      + pick(/<meta[^>]+charset[^>]*>/i) + '\n'
+      + pick(/<meta[^>]+viewport[^>]*>/i) + '\n'
+      + pick(/<meta[^>]+theme-color[^>]*>/i) + '\n'
+      + '<title>设置 - Lan Shelf</title>\n'
+      + pick(/<link rel="icon"[^>]*>/i) + '\n'
+      + themeJs + '\n'
+      + styleCss + '\n'
+      + '</head>\n<body data-page="settings">\n'
+      + setDom + '\n'
+      // 双击返回守卫第一击要给"再按一次返回"的提示: toast() 找的是 #toast, 而它不在
+      // SP:SETDOM 标记内(属于主页外壳). 独立文档少了这个容器时, 提示会静默不显示,
+      // 用户只看到"按了没反应". 这里把模板里那个容器原样搬一份, 样式 styleCss 已含 .toast.
+      + pick(/<div id="toast"[^>]*><\/div>/i) + '\n'
+      + mainJs + '\n</body>\n</html>\n';
+    // 主题注入: 与 serveIndex 相同的占位符替换 + 亮暗可确定时改 theme-color
+    const tagRe = /<html\b[^>]*__FB_THEME_ATTRS__[^>]*>/i;
+    let body = doc.replace(tagRe, (tag) => tag.replace(THEME_ATTRS_SLOT, t.attrs.trim()));
+    if (t.light !== null) {
+      body = body.replace(/(<meta name="theme-color"[^>]*content=")[^"]*(")/i,
+        '$1' + (t.light ? '#f4f6fa' : '#0e1116') + '$2');
+    }
+    const buf = Buffer.from(body, 'utf8');
+    /* ETag 在上面的缓存查询前已算好: 含模板指纹 + app.css 指纹 + 主题变体.
+       2026-12-15 A-1b: 组装结果连同 gz 一次写入正文缓存, 后续命中只查表. */
+    drec = derivedDocPut(key, buf);
+  }
+  const { buf, gz } = drec;
   const vary = gz ? { 'Vary': 'Accept-Encoding' } : {};
   if (String(req.headers['if-none-match'] || '').split(',').some((v) => v.trim() === etag)) {
     res.writeHead(304, { 'ETag': etag, 'Cache-Control': 'no-cache', ...vary });

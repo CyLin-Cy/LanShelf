@@ -108,6 +108,7 @@ LanShelf 的版本与决策目录.
 
 - `test/定案-请求路径同步IO方案A-2026-12-15.md`: MKV/WebM 两段式读取 (64KB 头 + SeekHead), 修正 4 个大文件时长; 方案 B/C 评估后不做.
 - `test/定案-优雅关闭与健康检查-2026-12-15.md`: `/api/stats` 请求统计 + 异常计数主动退出 + 托盘探活 + `/api/shutdown` 优雅关闭 + SSE 停止帧.
+- `test/定案-派生文档正文缓存-2026-12-15.md`: 3.1+3.2 的 A-1b -- `derivedDocs` 正文缓存 (`{buf, gz}`, 键 ETag + t.src, 上限 12 FIFO) 取代 `derivedGz`, 命中路径 p50 0.10 到 0.16ms.
 - `test/定案-版本历史与文档台账-2026-12-15.md`: 3.7 落码 -- 本文件 (根 `CHANGELOG.md`) 与 `test/changeloglint.mjs` (漏链 / 未提及与覆盖率 / 版本小节对应注释段).
 
 ## 基线之前

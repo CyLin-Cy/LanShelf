@@ -190,6 +190,18 @@ const CASES = [
     expect: { changeloglint: 'red' },
     note: 'changeloglint 期望红: 版本对不上 1.10.9',
   },
+  {
+    id: 'docacheck-key',
+    why: '把派生文档缓存键里的 t.src 去掉 (key = \'i|\' + etag), 模拟"缓存键漏了决定字节的字段". '
+      + '验 docacheck 能发现: 默认主题(src=default)与 cookie auto(src=cookie) 字节不同但 ETag 相同, '
+      + '共用一条缓存就会把 data-theme-src 发错.',
+    file: 'server.js',
+    find: "  const key = 'i|' + t.src + '|' + etag;",
+    replace: "  const key = 'i|' + etag;   /* FAULT-INJECT */",
+    suites: ['docacheck'],
+    expect: { docacheck: 'red' },
+    note: 'docacheck 期望红: 主题变体/属性断言 (schema 类失败)',
+  },
 ];
 
 /* --------------------------------------------------------------------------- */

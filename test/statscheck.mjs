@@ -97,7 +97,7 @@ try {
   ok(j.requestsPerMin && typeof j.requestsPerMin === 'object', 'requestsPerMin 是对象');
   ok(j.caches && typeof j.caches === 'object', 'caches 是对象');
   ok(j.caches && typeof j.caches.listCache === 'number' && typeof j.caches.staticCache === 'number'
-    && typeof j.caches.derivedGz === 'number', 'caches 含 listCache / staticCache / derivedGz 数值');
+    && typeof j.caches.derivedDoc === 'number', 'caches 含 listCache / staticCache / derivedDoc 数值');
   ok(j.syncClients === 0, '未连 SSE 时 syncClients 为 0', j.syncClients);
   ok(j.playQueue && typeof j.playQueue.queued === 'number' && typeof j.playQueue.active === 'number'
     && Object.keys(j.playQueue).join(',') === 'queued,active', 'playQueue 是 { queued, active }', JSON.stringify(j.playQueue));

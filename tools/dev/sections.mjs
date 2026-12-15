@@ -58,7 +58,7 @@ const SECTIONS = [
   { name: 'raw files: 时长探测', match: /^(riffDuration|asfDuration|flvDuration|probeHeaderOnly|probeFile)$/ },
 
   { name: 'raw files: 直链签名', match: /^(fileTokenSecret|fileTokenTag|fileToken|fileTokenOk)$/ },
-  { name: 'raw files: 静态文件', match: /^(readStaticCached|serveIndex|serveSettings|serveStatic|acceptGzip|staticGz|derivedGzOf)$/ },
+  { name: 'raw files: 静态文件', match: /^(readStaticCached|serveIndex|serveSettings|serveStatic|acceptGzip|staticGz|derivedDocGet|derivedDocPut)$/ },
 
   { name: '路由', match: /^(handle|handleContentLogin|beginShutdown)$/ },
   { name: '初始化', match: /^(consoleSupportsUtf8|main)$/ },
