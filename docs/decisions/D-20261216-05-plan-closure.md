@@ -68,8 +68,8 @@ C-18 记录 README / test/README 部分说明与实现不一致且不能只靠�
 
 ### 4.2 残余事项 (不阻断收口, 留后续任务)
 
-1. 默认全量整组复跑未执行: `runall` 默认 `BASE=http://127.0.0.1:8787/` 指向真实运行中服务 (PID 10724 持有 8787), 隔离临时实例无法绑定 8787 (启动即退出, 实测); 已在本会话中单独或分组复跑的套件记录见 T-20261216-27 与本任务报告 (未在一次性整组中重跑全部 67 条); `setcheck` 的历史隔离复跑为 651 通过 / 7 条既有环境相关失败 (T-20261216-20 记录; 不同轮次 430/4 与 652/6 见 T-12/T-20 verdict, 属环境/夹具差异), 不在本轮. 后续如需整组全量, 应以 `--base=` 指向隔离实例并逐项核对各套件端口与日志隔离.
-2. `test/setcheck.mjs` 既有失败 (T-20261216-20 隔离复跑记录 651/7: 审计 cwd 时间命中 0/0, 手机 joined 夹具 4 条 no-row, 存量静态 2 条 "双空格间隔号" 与 "兜底/回退术语"; 本任务未复跑 setcheck), 需另立任务修夹具或统一审计日志路径.
+1. 默认全量整组复跑: 原收口时未执行 (runall 默认 BASE 8787 指向真实运行中服务). **T-20261216-31 已解决**: `test/runall.mjs --iso` 自起临时实例 (数据/缓存/日志/令牌全在 %TEMP%\lanshelf-iso-*, 默认端口 8790, e2e 另用 8791 带共享根夹具), 实测 2026-12-16 `node test/runall.mjs --iso` 默认全量 **55/55 通过** (15m50s, exit 0), 真实 8787 / config / logs 未变. 默认集 = SUITES 67 条中未标 groupOnly 的 55 条 (12 条 groupOnly 仍按需 --only= 选跑). 详见 `docs/work/T-20261216-31/report.md`.
+2. `test/setcheck.mjs` 既有失败已全部关闭: 静态 2 条随 T-20261216-29 改查 sp-util.js 修好 (653/5); 环境夹具 5 条随 T-20261216-30 适配 (审计时间读 LANSHELF_LOG_DIR, joined 夹具客户端补种复原), 隔离复跑 **658/0**; T-20261216-31 起 --iso 默认全量中 setcheck 658/0.
 3. `commentlint` 既有 5 处违规 (基线 32) 已在 T-20261216-30 清零 (0 违规, runall baseline 改为 0).
 4. `isProgramFilesDir` (`server.js`, 零调用但为未启用更严策略实现) 与 `fb-sp-logbig` / `fb-sp-auditbig` 旧键清理,`permVer` / `STRICT_NEW_KEYS`,`syncJobs` / `coverFallback` 均按 D-04 评估保留.
 5. git 工作区保留全部累计未提交改动 (`git status --short` 默认口径 148 项; `-uall` 口径见当次运行), 未 commit / push.
