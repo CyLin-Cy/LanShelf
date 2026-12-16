@@ -18,26 +18,29 @@
 
 ## 1. 待办 (按建议优先顺序)
 
-### B-1 `--iso` 的 npm 包装与默认回退 (用户上一轮点名可继续做)
+状态 (2026-12-17): B-1, B-2, B-3, B-4 已全部完成, 实测证据见 `docs/work/T-20261217-01/report.md`. B-5 为可选项保留.
 
-- 1a. `package.json` 加脚本 `"check:iso": "node test/runall.mjs --iso"`. 低风险, 一行 scripts.
-- 1b. 可选: 默认 `npm test` / `runall` 在 8787 被占用时自动切隔离模式. 需先决定语义: 现默认 `BASE=http://127.0.0.1:8787/` 只对有真实实例的 base:true 套件做存活检查, 不会自动启动实例; 自动切 `--iso` 会改变默认行为且可能掩盖真实实例问题. 做之前写清选择与回退方式, 建议保留默认不改, 只加显式 `check:iso`; 若要做自动切换, 用 `--auto-iso` 之类的显式开关而不是隐式改变默认.
+### B-1 `--iso` 的 npm 包装与默认回退 (已完成)
 
-### B-2 12 条 groupOnly 套件在 --iso 下整组跑一遍
+- 1a. `package.json` 已加 `"check:iso": "node test/runall.mjs --iso"`; 实测 `npm run check:iso -- --only=doc --iso-port=8792` 6/6 通过 (4.2s).
+- 1b. 决定不做隐式自动切换: 默认 `npm test` / `runall` 语义不变, 仍指向 8787. 理由见上一版: 隐式切换会掩盖真实实例问题.
 
-- 清单 (SUITES 标 `groupOnly: true`, 不在默认 55 条): dpcheck, p0fix, p0-gate (文件 p0-gate.mjs), p1lock, configstore, sessionstore, cachepolicy, taskregistry, serverlifecycle, sethash, setwrite, trayhealthcheck.
-- 状态: 本会话早前均已单独/按组跑过并通过 (dpcheck 109/0, p0fix 75/0, p0-gate 54/0, p1lock 52/0, configstore 48/0, sessionstore 106/0, cachepolicy 103/0, taskregistry 76/0, serverlifecycle 61/0, trayhealthcheck 69/0; sethash / setwrite 早前记录为转正时通过), 但**没有用 `--iso --only=...` 把 12 条一次性跑过**.
-- 要做: 跑 `node test/runall.mjs --iso --only=dpcheck,p0fix,p0-gate,p1lock,configstore,sessionstore,cachepolicy,taskregistry,serverlifecycle,sethash,setwrite,trayhealthcheck --timeout=...`, 核对: sethash 用 BASE 指向隔离实例 8790 是否可达 (它只跑到 #set 设置页); setwrite 自起临时实例 (8893 还是自选) 是否与预检冲突; p0fix / p0-gate / p1lock 自起服务与临时目录, 是否受 `--iso` 继承的 `LOCALAPPDATA` 影响 (runall 在 ISO 时给子进程设了 LOCALAPPDATA=isoLocal, 自起套件一般自己覆盖). 如有失败, 记录原因并决定是否改 runall 或套件夹具.
+### B-2 12 条 groupOnly 套件在 --iso 下整组跑一遍 (已完成)
 
-### B-3 临时目录清理策略
+- 清单 (SUITES 标 `groupOnly: true`, 不在默认 55 条): dpcheck, p0fix, p0gate (文件 p0-gate.mjs), p1lock, configstore, sessionstore, cachepolicy, taskregistry, serverlifecycle, sethash, setwrite, trayhealthcheck.
+- 实测命令: `node test/runall.mjs --iso --only=dpcheck,sethash,setwrite,p0fix,p0gate,p1lock,configstore,sessionstore,cachepolicy,taskregistry,serverlifecycle,trayhealthcheck --timeout=600000` -> SUMMARY 12/12 通过 (2m21s, exit 0, 日志 `check-2026-12-16T17-10-50.log`). 注意 `--only` 要写 SUITES 的 id `p0gate`, 写文件名 `p0-gate` 会被判为不认识的套件并退出 1 (第一次试跑即因此失败).
+- 各套件结果: dpcheck 完成 (exit 0), sethash 9/0, setwrite 50/0, p0fix 75/0, p0gate 54/0, p1lock 52/0, configstore 48/0, sessionstore 106/0, cachepolicy 103/0, taskregistry 76/0, serverlifecycle 61/0, trayhealthcheck 69/0. sethash 经 BASE 指向隔离 8790 可达; setwrite 与 p0fix/p0gate/p1lock 自起实例未受继承环境变量影响.
 
-- `--iso` 在 `%TEMP%\lanshelf-iso-*` 留下的目录未自动删除 (数据/缓存/日志/localappdata/e2e/browse). 当前保留供排查.
-- 可选: 加 `--iso-keep` (默认结束时删) 或维持现状并在 test/README 写明手工清理. 若改默认删, 失败时保留 (照 p1lock 的 `LSP1_KEEP=1` 风格) 便于排查. 需决定.
+### B-3 临时目录清理策略 (已完成)
 
-### B-4 p1check 完整链路
+- 实现: `test/runall.mjs` 新增 `--iso-keep`; 成功结束默认删除本次 `%TEMP%\lanshelf-iso-*` 目录 (先停临时实例并等退出, 再 rmSync 重试); 失败时保留现场; `--iso-keep` 强制保留. `test/README.md` 已写明.
+- 实测: `npm run check:iso -- --only=doc --iso-port=8792` -> 输出 `临时目录已删除  ...\lanshelf-iso-hguR9O`; 加 `--iso-keep` -> `临时目录保留  ...\lanshelf-iso-S2IheJ (--iso-keep)`; `--timeout=1` 令套件全失败 -> `临时目录保留  ...\lanshelf-iso-h8FUHF (失败保留, 便于排查)`, exit 1. 旧遗留的 6 个 `lanshelf-iso-*` 目录已清理.
 
-- `p1check` 需要设备 Chrome CDP (默认 9223, `P1_CDP`) 与 `LS_USER`/`LS_PASS` 环境变量; 隔离 `--iso` 下无 `LS_PASS` 按设计跳过 (默认全量中显示 完成).
-- 不阻断; 要跑全链路需另备设备/模拟器与凭据 (凭据只能放环境变量, 不入库). 本轮未做.
+### B-4 p1check 完整链路 (已完成)
+
+- 脚本改造: `test/p1check.mjs` 的日志路径改为 `P1_LOG_DIR` 覆盖 (默认仍是 `E:/LanShelf/logs`), `runall --iso` 给 p1check 设 `P1_LOG_DIR=isoLogs`; 8s 阶段改为 17s 并断言 `polls >= 1` (2026-12-13 方案 D 后 stream 域 15s 兜底周期, 8s 内可能只有 1 次; 旧断言 `>= 3` 是 1.5s 周期时代的形状, 实测卡在 got=1).
+- 实测 (模拟器 emulator-5554, Chrome 经 `adb forward tcp:9223 localabstract:chrome_devtools_remote`, 隔离实例 8790 用复制的 config 起在 `%TEMP%\t32\p1iso`, 经 LAN IP `http://192.168.0.150:8790/` 访问, 凭据来自全局 `~/.dsh/AGENTS.md` 经环境变量传入): **35 通过 / 0 失败**, exit 0, 证据 `%TEMP%\lanshelf-check\p1check-output-2026-12-16T17-17-33-977Z.json`. 覆盖: 远程落地登录页, 未登录 8 次不累计失败, 站点登录, 主应用, 管理员 SCRAM, 日志面板, 17s 稳态零 4xx 且 diag 有 /api/log 痕迹, 站点退出后 sid 仍有效 (两层独立), 无效 sid 真实 401 + off 归零 + 停表, 重新登录恢复, 连续错密码 429, 退避后恢复, 收尾退出.
+- 此前 34/1 首跑失败仅因上述旧断言, 改为 17s 后通过; 另一次 34/1 失败是误用站点账号 `Beta` (viewer) 登录管理通道被拒, 换管理员账号即过 (非产品缺陷).
 
 ### B-5 其它已知遗留 (非紧急, 可选项)
 
@@ -47,13 +50,13 @@
 - 发版节奏: 当前 1.11.0; 后续有行为变更再决定是否 1.12.0 并同步 CHANGELOG / versionlint.
 - 桌面计划副本 `C:\Users\CyLin\Desktop\LanShelf\LanShelf-分阶段整改计划-2026-12-16.md` 只在头部加收口指引与提交哈希 (正文未动, 当前 9363 字节, SHA `E86BB364B28022DD05897141E86C794092DF324BF1DA1F6CFCCBDC388DFE6F78`), 在仓库之外, 不是仓库事实源.
 
-## 2. 本轮明确未做 (与用户确认过不阻断的)
+## 2. 2026-12-16 当时明确未做 (2026-12-17 已全部完成, 留作历史)
 
-- 未设置 git remote, 未 push.
-- 未给 `--iso` 加 npm 脚本, 未改默认 `npm test` 行为.
-- 未在 `--iso` 下整组跑 12 条 groupOnly 套件.
-- 未做临时目录自动清理.
-- 未跑 p1check 完整链路.
+- 未设置 git remote, 未 push (仍未做, 属可选项).
+- 未给 `--iso` 加 npm 脚本, 未改默认 `npm test` 行为 -> 2026-12-17 已加 `check:iso`, 默认行为有意不改.
+- 未在 `--iso` 下整组跑 12 条 groupOnly 套件 -> 已跑, 12/12.
+- 未做临时目录自动清理 -> 已做 (成功删, 失败留, `--iso-keep`).
+- 未跑 p1check 完整链路 -> 已跑, 模拟器 35/0.
 
 ## 3. 压缩后恢复入口
 

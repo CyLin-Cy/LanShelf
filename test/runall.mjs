@@ -569,6 +569,7 @@ const run = (s) => new Promise((resolve) => {
     env.P1_BASE = suiteBase;
   }
   if (ISO && s.id === 'setcheck') env.LANSHELF_LOG_DIR = isoLogs;
+  if (ISO && s.id === 'p1check') env.P1_LOG_DIR = isoLogs;
   if (ISO) env.LOCALAPPDATA = (s.id === 'e2e') ? isoLocal2 : isoLocal;   // 子套件读本机令牌也用隔离实例的临时目录, 不碰真实的
   say('\n--- ' + s.id + ' (' + s.note + ') ' + '-'.repeat(Math.max(4, 46 - s.id.length - s.note.length)));
   let buf = '';

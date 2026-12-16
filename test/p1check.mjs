@@ -16,6 +16,7 @@
 
    用法: LS_USER=<账号> LS_PASS=<密码> node test/p1check.mjs
    可选: P1_CDP (默认 9223) / P1_BASE (默认 http://192.168.0.150:8787/)
+         P1_LOG_DIR (默认 E:/LanShelf/logs; 针对隔离实例跑时指向该实例的日志目录)
    凭据只从环境变量读, 不写死: 缺 LS_USER 或 LS_PASS 时跳过 (exit 0), 不去猜默认账号.
    无密码或 CDP 不通时**跳过**并 exit 0 (runall 里不会红), 真跑才断言.
 */
@@ -43,11 +44,15 @@ if (PASS && !USER) {
   console.error('缺 LS_USER: 给了 LS_PASS 就必须同时给账号');
   process.exit(2);
 }
-const LOG = 'E:/LanShelf/logs/server.out.log';
+/* 2026-12-17 (B-4): 日志目录可由 P1_LOG_DIR 覆盖, 默认仍是本机仓库 logs/.
+   针对隔离实例 (--iso 或手工起的临时 server.js) 跑时, 传该实例的 LANSHELF_LOG_DIR,
+   否则读的是真实服务日志, 断言结论无效. */
+const LOG_DIR = process.env.P1_LOG_DIR || 'E:/LanShelf/logs';
+const LOG = path.join(LOG_DIR, 'server.out.log');
 /* 2026-12-14 分通道: 成功读 /api/log 的请求行改落 server.diag.log (见
    test/定案-日志通道分文件-2026-12-14.md). 所以"服务端自引用 = 0"要成对验:
    out 里 0 行 + diag 里 >= 1 行. 只验前者等于把"整行删掉"也判成通过. */
-const DIAG = 'E:/LanShelf/logs/server.diag.log';
+const DIAG = path.join(LOG_DIR, 'server.diag.log');
 const OUT = path.join(os.tmpdir(), 'lanshelf-check',
   `p1check-output-${new Date().toISOString().replace(/[:.]/g, '-')}.json`);
 fs.mkdirSync(path.dirname(OUT), { recursive: true });   // os.tmpdir()/lanshelf-check 可能不存在
@@ -246,26 +251,31 @@ try {
   ok(ready.admin === true, '设备 Chrome 上 SP.admin = true', ready.admin);
   ok(ready.preLen !== null && ready.preLen > 0, '日志面板有真实文本 (不是只读提示)', ready.preLen);
 
-  /* ---------- 4. 零注入阶段: 只等 8 秒 ---------- */
+  /* ---------- 4. 零注入阶段: 等一个完整兜底周期 (2026-12-17 改) ----------
+     原来是只等 8 秒并断言 /api/log >= 3 次: 那是 1.5s 周期轮询时代的形状.
+     2026-12-13 方案 D 之后 stream 域改为推送为主, interval 15000 只作断线兜底,
+     8 秒内可能一次周期拉取都没有 (实测只剩 1 次, 由推送或首拉触发). 这里把等待
+     拉长到 17 秒 (> 15s 兜底周期), 断言放宽为 >= 1: 静默服务端上兜底轮询必然发生,
+     有推送时则更早发生, 两种路径都能防"面板假绿". */
   c.net.length = 0; c.bad.length = 0;
   const off0 = fs.statSync(LOG).size;
   const diagAt0 = countSelf(diagLines());
-  await sleep(8000);
+  await sleep(17000);
   const lines = tailFrom(off0);
   const diagSelf = countSelf(diagLines()) - diagAt0;
   const s1 = {
-    seconds: 8, polls: c.net.length,
+    seconds: 17, polls: c.net.length,
     byStatus: c.net.reduce((a, x) => { a[x.status] = (a[x.status] || 0) + 1; return a; }, {}),
     serviceNew: lines.length, serviceSelf: countSelf(lines), diagSelf,
     badUrls: [...new Set(c.bad.map((x) => x.status + ' ' + x.url))].slice(0, 10),
     state: JSON.parse(await c.ev(STATE)),
   };
   report.steps.stage = s1;
-  console.log('[6] 8s 阶段: ' + JSON.stringify({
+  console.log('[6] 17s 阶段: ' + JSON.stringify({
     polls: s1.polls, byStatus: s1.byStatus, serviceNew: s1.serviceNew,
     serviceSelf: s1.serviceSelf, diagSelf: s1.diagSelf, badUrls: s1.badUrls,
     off: s1.state.logOff, textLen: s1.state.logTextLen, timer: s1.state.logTimer }));
-  ok(s1.polls >= 3, '8s 内 /api/log 轮询确实发生 (防假绿)', s1.polls);
+  ok(s1.polls >= 1, '17s 内 /api/log 至少拉取 1 次 (15s 兜底周期必到, 防假绿)', s1.polls);
   ok(Object.keys(s1.byStatus).join(',') === '200', '轮询全 200', JSON.stringify(s1.byStatus));
   ok(s1.serviceSelf === 0, '同期 out.log 新增行里 /api/log 自引用 = 0 (面板不会自激)', s1.serviceSelf);
   /* 成对断言 (2026-12-14 分通道): 上面那条只证明"没写进 out", 单独存在等于

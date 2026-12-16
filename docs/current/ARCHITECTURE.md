@@ -114,6 +114,7 @@ LanShelf 是 Windows 单机局域网文件浏览与播放服务. 默认由 `tray
 - SSE 只广播失效域 key, 数据仍由客户端通过 REST 读取.
 - 主题由首屏引导脚本先决定, 主脚本复用其解析结果.
 - 当前仍是单脚本内的双宿主模式; 后续结构治理要围绕显式初始化和状态归属展开, 不要先按函数数量机械拆文件.
+- 收口后待办收尾 (T-20261217-01, 2026-12-17): 用户授权写入 `AGENTS.md` (2026-12-17 测试环境与文件处置); `package.json` 加 `check:iso` 脚本; `test/runall.mjs` 加 `--iso-keep`, 成功结束默认删除本次 `%TEMP%\lanshelf-iso-*` (失败保留, `--iso-keep` 强制保留); 12 条 `groupOnly` 套件在 `--iso` 下整组 12/12 通过 (2m21s, `--only` 用 SUITES id `p0gate`, 写文件名 `p0-gate` 会被拒); `test/p1check.mjs` 日志目录改为 `P1_LOG_DIR` 覆盖 (`runall --iso` 给 p1check 设隔离日志目录), 稳态阶段 8s 改 17s 且断言 `polls >= 1` (2026-12-13 方案 D 后 stream 域 15s 兜底周期, 旧 `>= 3` 断言失效); 模拟器 emulator-5554 经 LAN IP 跑完整认证链路 35/0 (登录页 -> 站点登录 -> SCRAM -> 日志 -> 退出 -> 真实 401 -> 恢复 -> 限流). 详见 `docs/current/BACKLOG.md` 与 `docs/work/T-20261217-01/report.md`.
 - 收口后收尾 (T-20261216-31, 2026-12-16): `test/runall.mjs` 新增 `--iso` 隔离全量模式 (`--iso-port=` 默认 8790): 在 `%TEMP%\lanshelf-iso-*` 建临时 data/cache/logs/localappdata 并自起 `server.js`, `BASE`/`SB_BASE`/`P1_BASE` 指向它, 预检放宽真实 8787, 结束停掉临时实例; `e2e` 另起第二个临时实例 (iso-port+1, `BROWSE_ROOT` 指向临时共享根夹具), 主实例保持空根. 实测 `node test/runall.mjs --iso` 默认全量 **55/55 通过** (15m50s, exit 0), 真实 8787 / config / logs 未变; `test/README.md` 补 `--iso` 用法.
 - 收口后收尾 (T-20261216-30, 2026-12-16): `commentlint` 5 处存量清零 (`public/index.html` 两处注释的间隔号改为加号/去掉, `test/setcheck.mjs` 注释间隔号, `test/measure-q1.mjs` 注释本机盘符改为占位 X:\ 并注明产物为运行时文件); `test/runall.mjs` 的 commentlint `baseline` 32 -> 0; `setcheck` 夹具隔离适配 (审计时间改读 `LANSHELF_LOG_DIR` 下的审计日志; 添加浮层已加入夹具只在客户端临时补一个盘符根, 量完复原; 隔离 8799 复跑 658/0); 发版 1.11.0 (`server.js` APP_VERSION / `package.json` version 同步, `CHANGELOG.md` 新增 1.11.0 节).
 - 批次 D 第三批清理 (T-20261216-27, 按 D-20261216-04 第 7 节 T-27): 整链删除 2026-10-17 起已无实际作用的 `background` 历史字段与 `POST /api/play/background` 路由. `server.js` 删路由块 (本体 25 行, 含尾空行共 26 行) 与 `AUDIT_ACT` 的 `play/background` 标签, 删 `/api/play/status` 两处回包的 `background` 字段; `src/task-registry.js` `playJobsSnapshot` 条目去掉 `background` (键序 `rel,forced,audioIdx,tier,stage,pct,speed,seconds,idleSec,watching`, 10 键); `public/index.html` bgchip gate 去掉 `some((j) => j.background)` 半句, 保留 `jobsByRel.size > 0 || Date.now() < jobsExpectUntil`, 并修正 6 处过时注释 (节头 3318; jobsByRel 3327; bgNow 3375; renderBgChip 3394; goBackground 4895; 状态处理 5245). 测试同步: `taskregistry.mjs` 夹具与断言, `syncgatecheck.mjs` gate 正则, `dpcheck.mjs` 结构-18 改为钉住 background 零残留, `syncaliascheck.mjs` CRLF 21616 -> 21612. 函数数 658 / 8 轮不变, `PROJECT-MAP.md` 路由 44 -> 43. 行为面变化: 该路由不再存在, status/jobs 回包不再带 `background` 键; 前端与测试无消费者, 真实审计日志 149 行无 `play/background` 记录. 回滚快照 `backup/rollback-T-20261216-27/`.
@@ -154,6 +155,6 @@ LanShelf 是 Windows 单机局域网文件浏览与播放服务. 默认由 `tray
 - 任务包模板: `docs/work/README.md`
 - 历史资料索引: `docs/archive/README.md`
 - 分阶段整改计划收口记录: `docs/decisions/D-20261216-05-plan-closure.md` (阶段与任务映射, 最终度量, 残余事项)
-- 收口后待办清单: `docs/current/BACKLOG.md` (--iso 收尾 / groupOnly 套件 / 临时目录清理等, 2026-12-16 写入)
+- 收口后待办清单: `docs/current/BACKLOG.md` (B-1..B-4 已于 2026-12-17 完成, B-5 为可选项)
 
 当前契约只描述已经确认的架构边界和稳定入口. 任何与当前源码, 测试或运行结果不一致的条款, 都先进入冲突台账, 不在本文件里用旧注释补成事实.

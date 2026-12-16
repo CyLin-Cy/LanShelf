@@ -147,7 +147,7 @@ grep SUMMARY /tmp/check.out
 | `logpoll.mjs` | 运行日志/管理审计两支轮询: 服务端不写自引用行到 `server.out.log`(2026-12-14 起改落 `server.diag.log`, 套件成对断言: out 里 0 行 + diag 里 >= 1 行),只读态不启轮询,403 后归零停表且可恢复,rotated 成功路径不回归. 自起实例 + 临时日志目录 | Chrome |
 | `logboundcheck.mjs` | 运行日志边界: 900000 字符裁剪(面板与缓冲必须一致),off>size 的 rotated 回退,5MB 档的 maxKB 上限与单次 256KB. 自起实例 + 临时日志目录, **不碰真实 logs/** | Chrome |
 | `admui.mjs` | 远程管理员在真浏览器里的整条路: 从局域网 IP 打开(只读) -> 页面登录 SCRAM -> 各分区解锁 -> **服务端 403 矩阵在 UI 上的镜像**(哪些键该灰/该放行) -> 踢自己 -> 退出 -> 四档布局. 含一条元断言钉"远程置灰走 aria-disabled" | Chrome + 一个非 loopback 的局域网 IPv4 (没有则跳过, 可用 `ADMUI_LAN_IP` 指定) |
-| `p1check.mjs` | 设备 Chrome 完整链路: 站点登录页 -> `/api/login` -> 主应用 -> 管理员 SCRAM -> 日志轮询 -> 站点退出 -> 无效 sid 的真实 401 -> 恢复; 兼钉限流两侧(未登录浏览不累计 / 连续错误密码仍 429) | 设备 Chrome + `LS_PASS`, 缺任一项自动跳过 |
+| `p1check.mjs` | 设备 Chrome 完整链路: 站点登录页 -> `/api/login` -> 主应用 -> 管理员 SCRAM -> 日志轮询 -> 站点退出 -> 无效 sid 的真实 401 -> 恢复; 兼钉限流两侧(未登录浏览不累计 / 连续错误密码仍 429). 2026-12-17 起日志目录可由 `P1_LOG_DIR` 覆盖; 8s 阶段改 17s 以覆盖 15s 推送兜底周期 | 设备 Chrome + `LS_PASS`, 缺任一项自动跳过 |
 | `logstreamcheck.mjs` | **取证工具, 不进 runall**: 两端(桌面 Chrome + 移动端)分机/并发/登出/轮转四阶段的原始数字, 用来做整改前后对照 | 双 CDP + `LS_PASS` |
 | `tmodel.mjs` | 卡片尺寸模型 T(2026-12-11 起). 钉住改造后的不变量: 桌面段(>=1000px)卡宽恒定 / 中间段(561~999)连续无阶跃 / 全程无 >10px 卡宽跳变 / 无横向溢出 / 卡片 1:1 / 余量居中(左右留白相等) / 手机段仍 1fr 铺满(offsetX=0) / 共享文件夹卡宽恒定. 自起实例 + 临时数据目录 | Chrome |
 | `tmodel-phone.mjs` | **取证工具, 不进 runall**: 真机(emulator-5554, 361 CSS 视口)截图取证, 验证手机段 4 列 / 无横向溢出. 需要 adb 与已 boot 的模拟器 | adb + 模拟器 |
@@ -235,7 +235,8 @@ BASE=http://127.0.0.1:8799/ node test/setcheck.mjs
 | `BASE` | `mobilecheck.mjs` | 被测服务地址 |
 | `ADMUI_LAN_IP` | `admui.mjs` | 强制指定造"远程"用的局域网地址. 不指定时按私网段打分取最优(192.168 > 10 > 172.16-31), 排除 CGNAT 与 link-local; 只剩 loopback/VPN 时脚本自己跳过 |
 | `LS_USER` / `LS_PASS` | `p1check.mjs` / `logstreamcheck.mjs` | 站点账号密码. `p1check` 没有 `LS_PASS` 就跳过 |
-| `P1_CDP` / `P1_BASE` | `p1check.mjs` | 设备 Chrome 的调试端口(默认 9223)与被测地址. 真机可 `adb forward tcp:9224 ...` 后传 `P1_CDP=9224` |
+| `P1_CDP` / `P1_BASE` | `p1check.mjs` | 设备 Chrome 的调试端口(默认 9223)与被测地址. 模拟器可先 `adb forward tcp:9223 localabstract:chrome_devtools_remote`; 被测地址必须是设备可达的非回环地址 (局域网或 Tailscale IP), 回环 127.0.0.1 会免密, 测不出登录墙 |
+| `P1_LOG_DIR` | `p1check.mjs` | 被测实例的日志目录(默认 `E:/LanShelf/logs`). 针对隔离实例跑时指向该实例的 `LANSHELF_LOG_DIR`, 否则读到的是真实服务日志; `runall --iso` 已自动设为隔离日志目录 |
 | `MOB_CDP` / `MOB_BASE` / `DESK_CDP` | `logstreamcheck.mjs` | 移动端与桌面端的调试端口与地址 |
 | `SB_BASE` / `SB_PORT` | `e2e.mjs` / `cssvar.mjs` / `themedark.mjs` / `sbrealtime.mjs` / `sbdeskfull.mjs` / `sbrepaint.mjs` | `SB_BASE` 是被测服务地址, 默认 `http://127.0.0.1:8787`; 这 6 支的 `SB_PORT` (9506 / 9502 / 9504 / 9508 / 9495 / 9501) 是它们自起 Chrome 的调试端口, 不是服务端口 |
 | `LB_PORT` / `LB_CDP_PORT` | `logboundcheck.mjs` | 自起实例端口(默认 8902)与无头 Chrome 调试端口(默认 9361) |
