@@ -1,5 +1,6 @@
 /* ============================== 一键回归 (runall) ==============================
    跑法:  node test/runall.mjs
+          node test/runall.mjs --iso            # 隔离全量: 自起临时实例, 不碰真实 8787 / config / logs
           node test/runall.mjs --only=doc
           node test/runall.mjs --only=setcheck,mobmenu
           node test/runall.mjs --base=http://127.0.0.1:8787/ --timeout=900000
@@ -49,7 +50,13 @@ const opt = (k, d) => {
   return hit ? hit.slice(k.length + 3) : d;
 };
 
-const BASE = opt('base', process.env.BASE || 'http://127.0.0.1:8787/');
+const ISO = argv.includes('--iso');
+const ISO_PORT = Number(opt('iso-port', '8790'));
+const ISO_BASE = 'http://127.0.0.1:' + ISO_PORT + '/';
+/* e2e 需要一个有共享根的实例 (主页卡片断言); 单独起第二个临时实例, 与主隔离实例分开数据目录 (锁不能共用). */
+const ISO_E2E_PORT = ISO_PORT + 1;
+const ISO_E2E_BASE = 'http://127.0.0.1:' + ISO_E2E_PORT + '/';
+const BASE = opt('base', process.env.BASE || (ISO ? ISO_BASE : 'http://127.0.0.1:8787/'));
 const TIMEOUT = Number(opt('timeout', '900000'));
 const ONLY = String(opt('only', '')).split(',').map((s) => s.trim()).filter(Boolean);
 
@@ -393,7 +400,7 @@ say('实例      ' + BASE);
 say('套件      ' + picked.map((s) => s.id).join(' > '));
 say('日志      ' + logPath);
 
-if (picked.some((s) => s.base)) {
+if (!ISO && picked.some((s) => s.base)) {
   let alive = false;
   try {
     const r = await fetch(BASE, { method: 'HEAD', signal: AbortSignal.timeout(5000) });
@@ -437,6 +444,10 @@ for (const s of picked) {
   }
 }
 
+/* ISO 隔离全量: 没有套件会连真实 8787 (BASE/SB_BASE/P1_BASE 都指向隔离实例), 所以把 8787 从预检要求里去掉;
+   同时要求隔离端口本身空闲. */
+if (ISO) { need.delete(8787); need.set(ISO_PORT, ['iso-server']); need.set(ISO_E2E_PORT, ['iso-e2e-server']); }
+
 function listening(port) {
   return new Promise((resolve) => {
     const s = net.connect({ port, host: '127.0.0.1' });
@@ -462,10 +473,77 @@ if (busyPorts.length) {
 }
 say('端口预检  全部空闲 (' + need.size + ' 个)');
 
+/* ---------- ISO 隔离全量: 自起一份临时服务 (数据/缓存/日志/令牌目录全在临时目录) ---------- */
+let isoProc = null;
+let isoProc2 = null;
+let isoDir = null;
+let isoLogs = null;
+let isoLocal = null;
+let isoLocal2 = null;
+let isoBrowse = null;
+const stopIso = () => {
+  for (const p of [isoProc, isoProc2]) { if (p) { try { p.kill(); } catch (_) {} } }
+  isoProc = null; isoProc2 = null;
+};
+process.on('exit', stopIso);
+if (ISO) {
+  isoDir = fs.mkdtempSync(path.join(os.tmpdir(), 'lanshelf-iso-'));
+  const isoData = path.join(isoDir, 'data');
+  const isoCache = path.join(isoDir, 'cache');
+  isoLogs = path.join(isoDir, 'logs');
+  isoLocal = path.join(isoDir, 'localappdata');
+  for (const d of [isoData, isoCache, isoLogs, isoLocal]) fs.mkdirSync(d, { recursive: true });
+  /* 给隔离实例一个临时共享根 (两个示例条目): 空实例下 e2e 的主页卡片断言会得 0, 之前它跑在已有共享根的真实实例上. */
+  isoBrowse = path.join(isoDir, 'browse');
+  fs.mkdirSync(path.join(isoBrowse, '示例文件夹'), { recursive: true });
+  fs.writeFileSync(path.join(isoBrowse, '示例.txt'), 'lanshelf iso fixture\n', 'utf8');
+  const outFd = fs.openSync(path.join(isoLogs, 'server.out.log'), 'a');
+  const errFd = fs.openSync(path.join(isoLogs, 'server.err.log'), 'a');
+  isoProc = spawn(process.execPath, [path.join(ROOT, 'server.js')], {
+    cwd: ROOT,
+    env: { ...process.env, PORT: String(ISO_PORT), LANSHELF_DATA: isoData, LANSHELF_CACHE: isoCache,
+      LANSHELF_LOG_DIR: isoLogs, LOCALAPPDATA: isoLocal, SEARCH_ENGINE: 'index', SHARP_DISABLE: '1' },
+    stdio: ['ignore', outFd, errFd],
+  });
+  let up = false;
+  for (let i = 0; i < 60 && !up; i++) {
+    await new Promise((r) => setTimeout(r, 250));
+    try { const r = await fetch(ISO_BASE, { method: 'HEAD', signal: AbortSignal.timeout(1000) }); up = r.status < 500; } catch (_) { up = false; }
+  }
+  if (!up) { say('\n!! 隔离实例没起来: ' + ISO_BASE + ' (看 ' + path.join(isoLogs, 'server.out.log') + ')'); stopIso(); log.end(); process.exit(1); }
+  say('隔离实例  ' + ISO_BASE + ' (临时目录 ' + isoDir + ')');
+  /* e2e 专用: 带共享根夹具的第二个临时实例 */
+  const e2eRoot = path.join(isoDir, 'e2e');
+  for (const d of [path.join(e2eRoot, 'data'), path.join(e2eRoot, 'cache'), path.join(e2eRoot, 'logs'), path.join(e2eRoot, 'localappdata')]) fs.mkdirSync(d, { recursive: true });
+  isoLocal2 = path.join(e2eRoot, 'localappdata');
+  const out2Fd = fs.openSync(path.join(e2eRoot, 'logs', 'server.out.log'), 'a');
+  const err2Fd = fs.openSync(path.join(e2eRoot, 'logs', 'server.err.log'), 'a');
+  isoProc2 = spawn(process.execPath, [path.join(ROOT, 'server.js')], {
+    cwd: ROOT,
+    env: { ...process.env, PORT: String(ISO_E2E_PORT), LANSHELF_DATA: path.join(e2eRoot, 'data'), LANSHELF_CACHE: path.join(e2eRoot, 'cache'),
+      LANSHELF_LOG_DIR: path.join(e2eRoot, 'logs'), LOCALAPPDATA: isoLocal2, BROWSE_ROOT: isoBrowse, SEARCH_ENGINE: 'index', SHARP_DISABLE: '1' },
+    stdio: ['ignore', out2Fd, err2Fd],
+  });
+  let up2 = false;
+  for (let i = 0; i < 60 && !up2; i++) {
+    await new Promise((r) => setTimeout(r, 250));
+    try { const r = await fetch(ISO_E2E_BASE, { method: 'HEAD', signal: AbortSignal.timeout(1000) }); up2 = r.status < 500; } catch (_) { up2 = false; }
+  }
+  if (!up2) { say('\n!! 隔离 e2e 实例没起来: ' + ISO_E2E_BASE); stopIso(); log.end(); process.exit(1); }
+  say('隔离 e2e 实例  ' + ISO_E2E_BASE + ' (带共享根夹具)');
+}
+
 const run = (s) => new Promise((resolve) => {
   const t0 = Date.now();
   const env = { ...process.env };
-  if (s.base) env.BASE = BASE;
+  const suiteBase = (ISO && s.id === 'e2e') ? ISO_E2E_BASE : BASE;
+  if (s.base || ISO) {
+    env.BASE = suiteBase;
+    env.SB_BASE = suiteBase.replace(/\/$/, '');
+    env.P1_BASE = suiteBase;
+  }
+  if (ISO && s.id === 'setcheck') env.LANSHELF_LOG_DIR = isoLogs;
+  if (ISO) env.LOCALAPPDATA = (s.id === 'e2e') ? isoLocal2 : isoLocal;   // 子套件读本机令牌也用隔离实例的临时目录, 不碰真实的
   say('\n--- ' + s.id + ' (' + s.note + ') ' + '-'.repeat(Math.max(4, 46 - s.id.length - s.note.length)));
   let buf = '';
   // 闸 2: stdio 显式写 'pipe'. 原来靠 spawn 的默认值(也是 pipe), 意图不明确 --
@@ -548,5 +626,6 @@ say('SUMMARY ' + (results.length - failed.length) + '/' + results.length + ' 通
   + ', 总耗时 ' + dur(total));
 say('日志 ' + logPath);
 
+stopIso();
 log.end();
 process.exit(failed.length ? 1 : 0);

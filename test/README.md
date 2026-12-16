@@ -52,6 +52,11 @@ npm test              # = node test/runall.mjs
 npm run check -- --only=doc
 npm run check -- --only=setcheck,mobmenu
 
+# 隔离全量: 自起一份临时实例 (临时 data/cache/logs/LOCALAPPDATA, 默认端口 8790, 可 --iso-port= 改),
+# BASE/SB_BASE/P1_BASE 都指向它, 不碰真实 8787 / config / logs; 结束后停掉临时实例.
+npm run check -- --iso
+npm run check -- --iso --iso-port=8791 --only=setcheck,mobmenu
+
 # 想连 transcodecheck (ffmpeg 现造 9 个短片, 很慢) 就单独跑
 node test/transcodecheck.mjs
 ```
