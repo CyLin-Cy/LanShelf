@@ -7,10 +7,10 @@
    为什么要有它: 这些套件都要打同一个在跑的服务, 一支一支手敲 BASE=... node 容易漏,
    而漏掉的那支往往正是会被改坏的那支. 这里按固定顺序串行跑完, 最后打一行 SUMMARY.
 
-   ⚠ 别默认全量. 全量约 5 分钟, 其中 setcheck 85 秒 + selftest 92 秒是大头;
-     只删一段注释却跑全量, 四分钟买不到任何信息 (本次就是). --only 有四个常用分组,
-     见下面 GROUPS: doc 4 秒 / ui 30 秒 / phone 57 秒 / settings 2 分半.
-     攒一批改动再跑一次全量, 比每改一句跑一次划算.
+   ⚠ 别默认全量. 全量耗时随套件清单, Chrome 启动快慢与环境波动, 不写固定分钟数;
+     只删一段注释却跑全量不划算. --only 有多个常用分组 (doc / ui / phone / folders /
+     overlay / settings / sec / legacy), 见下面 GROUPS; 攒一批改动再跑一次全量,
+     比每改一句跑一次划算.
 
    为什么是"能丢后台"的形态: 全量一轮要几分钟到十几分钟, 前台终端被占住.
    - 全部输出同时落一份日志到系统临时目录, 前台断了也不丢;
@@ -54,9 +54,9 @@ const TIMEOUT = Number(opt('timeout', '900000'));
 const ONLY = String(opt('only', '')).split(',').map((s) => s.trim()).filter(Boolean);
 
 /* 常用组合: 按"这次动了什么"选, 不必记住十几个 id.
-   doc      -- 只动注释 / 文档 / 界面文案的说明部分, 行为零变化, 跑一次体检就够 (约 4 秒)
+   doc      -- 只动注释 / 文档 / 界面文案的说明部分, 行为零变化, 跑一次体检就够 (秒级)
    ui       -- 动了 public/app.css 或任何排版: 凡是**读那个文件**的套件都在这一组
-               (约 8 分钟, 含 setcheck 153.6 秒 -- 它那 42 处 CSS 字面钉子是主力)
+               (全组里最重的一档, 含 setcheck 的 CSS 字面钉子)
    phone    -- 动了手机那一档 (媒体查询 / 触屏闸 / 手势)
    folders  -- 只动共享文件夹的分区 (列表 / 网格 / 目录层 / 角标), 不碰添加浮层
    overlay  -- 只动添加浮层与目录独立名单
@@ -75,15 +75,14 @@ const GROUPS = {
      错在分组维度 -- 界面区块与文件读取是两个正交的划分.
      所以把"读 app.css / 读 index.html 的字面钉子"这几支一并纳入 ui.
 
-     ⚠ setcheck 是这一组最贵的一支(实测 153.6s, 657 条), 纳入后 ui 从约 5 分 18 秒
-       涨到约 8 分. 这是有意的: 它那 42 处 CSS_SRC 断言正是"改了 CSS 却没人验"的那批.
+     ⚠ setcheck 是这一组最贵的一支 (耗时与断言条数随环境与版本变化, 不写固定数字), 纳入后 ui
+       是耗时最长的一档. 这是有意的: 它那批读 CSS_SRC 的断言正是"改了 CSS 却没人验"的那批.
      ⚠ admui / tierlint / dpcheck 也读 app.css, 但它们测的是权限矩阵与档位一致性,
-       不是"某条样式规则还在不在". 纳入 ui 会让"改一行 CSS 去跑权限矩阵"白花 49 秒,
-       所以不并进来; 它们仍在默认全量里. 判据是"这条套件里有没有 CSS 字面钉子":
-         setcheck 42 处 CSS_SRC  -> 纳入
-         admui     7 处 CSS_SRC  -> 只查置灰那三条规则, 归 settings 的权限语境
-         tierlint  拼 HTML+CSS 做档位对拍 -> 归 legacy
-         dpcheck   拼 HTML+CSS 查"定义恰好一套" -> 归 legacy */
+       不是"某条样式规则还在不在", 所以不并进来; 它们仍在默认全量里. 判据是"这条套件里有没有 CSS 字面钉子":
+         setcheck 的 CSS_SRC 断言 -> 纳入
+         admui 的三条置灰规则 -> 归 settings 的权限语境
+         tierlint 拼 HTML+CSS 做档位对拍 -> 归 legacy
+         dpcheck 拼 HTML+CSS 查"定义恰好一套" -> 归 legacy */
   ui: ['mobilecheck', 'widecheck', 'landscapecheck', 'p1check', 'tmodel', 'sbprobe2', 'sbdeskfull', 'sbrepaint', 'cssvar', 'themedark', 'e2e', 'sbrealtime', 'bomlint', 'setcheck', 'logpoll', 'gzipcheck', 'docacheck', 'commentlint', 'fwlint'],
   phone: ['mobilecheck', 'mobmenu', 'landscapecheck', 'commentlint'],
   folders: ['setcheck', 'commentlint'],
@@ -210,7 +209,7 @@ const SUITES = [
   { id: 'trayhealthcheck', file: 'trayhealthcheck.mjs', base: false, groupOnly: true, note: '托盘健康探活: 默认值/状态机/挂死->3次失败->真重启' },
   /* 优雅关闭 (2026-12-15 纳入, 第 4 步). 钉住: /api/shutdown 授权黑盒 (无令牌/错令牌/本机同源页面/短令牌全 403 同字节, cookie 不行, GET 405) / 正确令牌 200 后 <2.5s 进程退出码 0, 端口释放, out.log 有开始与 drained 结束行, diag.log 有 shutdown begin / draining: 同一条活跃连接上管线化的第二个请求 503 Connection: close code=draining (新 TCP 连接被拒) / 半截请求头连接由硬上限 closeAllConnections 断开, out.log 记 timeout / 异常过多走 beginShutdown 仍退出码 3 且 drained / SSE 连接被服务端断开. 自起 4 个临时实例, 不碰 8787. 实测 46/0 (约 6s). */
   { id: 'shutdowncheck', file: 'shutdowncheck.mjs', base: false, note: '优雅关闭: 授权/drain 503/硬上限/退出码/SSE 断开' },
-  /* 优雅关闭收尾 (2026-12-15 纳入, 第 5 步). 钉住: SSE 最后一帧 {reason:'shutdown'} 且之后无其它帧 / 非关闭断开不带该帧 / 真 headless Chrome 里收到帧后 SP.sync.stopped=true, connState=shutdown, retryTimer=0, toast 显示 服务已停止, 4.2s 内不再发起 /api/sync/events / 不落 localStorage/sessionStorage / 关闭时精确删 .tmp: 本进程 pid 的缩略图与 play .tmp 删除, 别的 pid 的,正式缓存,.meta,用户 other.tmp,subs 里未登记的半成品都不动; out.log/diag.log 有计数. 自起临时实例 (端口 8813) + headless Chrome (CDP 9361), 不碰 8787. 实测 33/0 (约 15s). */
+  /* 优雅关闭收尾 (2026-12-15 纳入, 第 5 步). 钉住: SSE 最后一帧 {reason:'shutdown'} 且之后无其它帧 / 非关闭断开不带该帧 / 真 headless Chrome 里收到帧后 SyncBus.stopped=true, connState=shutdown, retryTimer=0, toast 显示 服务已停止, 4.2s 内不再发起 /api/sync/events / 不落 localStorage/sessionStorage / 关闭时精确删 .tmp: 本进程 pid 的缩略图与 play .tmp 删除, 别的 pid 的,正式缓存,.meta,用户 other.tmp,subs 里未登记的半成品都不动; out.log/diag.log 有计数. 自起临时实例 (端口 8813) + headless Chrome (CDP 9361), 不碰 8787. 实测 33/0 (约 15s). */
   { id: 'gracetailcheck', file: 'gracetailcheck.mjs', base: false, note: '优雅关闭收尾: SSE 最后一帧/前端 服务已停止/精确删 .tmp' },
   /* 卡片尺寸模型 T (2026-12-11 纳入). 背景: 用户报"拉窗口时卡片一直跳", 根因是
      .grid 用 minmax(--card-min,1fr), 列数阶跃时 1fr 把余量摊给列 -> 卡片暴涨.
@@ -301,18 +300,10 @@ const SUITES = [
      这类"只在 :root 定义过"的变空 -> 红底胶囊变白框; 暗色主题则全空,
      body 背景直接透明(实测 --bg 返回 "") -- 那个更严重, 只是没人切暗色.
      ⚠ 这类错误所有既有套件都看不出来: 它们不读 CSS 字节, 也不比对变量值. */
-  { id: 'bomlint', file: 'bomlint.mjs', base: false, note: 'BOM 体检: 文本文件不得以 UTF-8 BOM 开头 (tray.ps1 例外)' },
-  /* ---- 已知未绿, 只在 sec 分组里跑 (2026-12-10 登记) ----
-     admsec 实测 210 通过 / 2 失败, 两条都是"远程权限迁移"的断言:
-       XX 老配置无 cache 字段 -> 继承旧 look 的值
-       XX 老配置无 play 字段  -> 继承 cache=false
-     实际返回里 cache/play 都是 true. 这可能指向**真实的权限迁移 bug**
-     (2026-11-16 那次"远程权限扩充与按账号"改过迁移逻辑), 也可能只是测试过期.
-     两者都还没定案, 所以它**不进默认全量** -- 挂进去会把 18/18 变成 19/20,
-     而那条红的原因尚未查清, 等于给回归加了一条"看惯了就不管"的噪声.
-     定案方式见桌面文档 计划-LanShelf-六项整改-2026-12-10-v2.md 的 P1-3:
-     读 server.js:1857 的 normAdminPerms 迁移分支, 对照 admsec 构造的老配置, 判明是
-     "源码行为正确" 还是 "源码行为错了". 结论出来后再决定是修断言还是修代码. */
+  { id: 'bomlint', file: 'bomlint.mjs', base: false, note: 'BOM 体检: 文本文件不得以 UTF-8 BOM 开头 (tray.ps1 与 tray-supervisor.ps1 例外)' },
+  /* admsec: 2026-12-10 登记时曾 210 通过 / 2 失败 (远程权限迁移两条断言), 当时视为已知未绿;
+     后续 P0 会话撤销与远程权限整改后复测 212 通过 / 0 失败, 2026-12-16 更新本注释.
+     该条目未标 groupOnly, 属于默认全量; 也可经 --only=sec 与 admcheck / admcrypto 一起选中. */
   { id: 'admsec', file: 'admsec.mjs', base: false, note: '远程管理员安全面 / CSRF / 枚举 / 限速' },
   { id: 'commentlint', file: 'commentlint.mjs', base: false, note: '注释体检', baseline: 32 },
   { id: 'fwlint', file: 'fwlint.mjs', base: false, note: '全角符号(零容忍)' },
@@ -349,6 +340,29 @@ const SUITES = [
   { id: 'dpcheck', file: 'dpcheck.mjs', base: false, groupOnly: true, note: '容器解析纯函数 + 详情面板沙箱(静态)' },
   { id: 'sethash', file: 'sethash.mjs', base: true, groupOnly: true, note: '托盘 #set 入口 -> 设置页(需现成实例)' },
   { id: 'setwrite', file: 'setwrite.mjs', base: false, groupOnly: true, note: '设置页写操作(自起实例 + 临时数据目录)' },
+  /* P0 回归: 只起临时实例和临时数据目录, 无浏览器依赖; 显式按需运行. */
+  { id: 'p0fix', file: 'p0fix.mjs', base: false, groupOnly: true, note: 'P0: 网页上限清理/写失败回滚/内容会话撤销/启动清理互斥' },
+  { id: 'p0gate', file: 'p0-gate.mjs', base: false, groupOnly: true, note: 'P0 复核: 直接播放准入/清理失败重验/全部显式踢出入口' },
+  /* P1-1 回归: 真实临时目录 + 真实 HTTP, 无浏览器依赖; 显式按需运行. */
+  { id: 'p1lock', file: 'p1lock.mjs', base: false, groupOnly: true, note: 'P1-1: 同一解析数据目录单实例独占锁 (异端口拒绝/路径归一/退出与强杀释放/并发/锁异常)' },
+  /* T-20261216-03 config-store 模块回归: 纯单元 + 临时目录, 无浏览器依赖; 显式按需运行. */
+  { id: 'configstore', file: 'configstore.mjs', base: false, groupOnly: true, note: 'config-store: 原子写/广播失败不影响写盘/持久化错误包装/保存错误响应' },
+  /* T-20261216-04 session-store 模块回归: 纯单元 (注入时钟/用户/审计), 无浏览器依赖; 显式按需运行. */
+  { id: 'sessionstore', file: 'sessionstore.mjs', base: false, groupOnly: true, note: 'session-store: 管理会话/内容会话/挑战记录 TTL 上限淘汰 IP 角色 keyEpoch 审计日志' },
+  /* T-20261216-05 cache-policy 模块回归: 纯单元 + 临时目录, 无浏览器依赖; 显式按需运行. */
+  { id: 'cachepolicy', file: 'cachepolicy.mjs', base: false, groupOnly: true, note: 'cache-policy: 生效上限/清理计划/执行/准入四结论/组合清理日志/拒绝错误' },
+  /* T-20261216-07 task-registry 模块回归: 纯单元 (注入桩), 无浏览器依赖; 显式按需运行. */
+  { id: 'taskregistry', file: 'taskregistry.mjs', base: false, groupOnly: true, note: 'task-registry: 两类队列并发上限与拒绝文案/inFlight 共享/playJobs 取消快照/完成事件上限' },
+  /* T-20261216-08 server-lifecycle 模块回归: 纯单元 (注入桩), 无浏览器依赖; 显式按需运行. */
+  { id: 'serverlifecycle', file: 'serverlifecycle.mjs', base: false, groupOnly: true, note: 'server-lifecycle: 优雅关闭顺序/幂等/退出码归一/硬上限 timeout/清理与日志异常不拦退出' },
+  /* T-20261216-16 批次 A 第 1 片: 前端纯工具函数迁到 public/sp-util.js, 无服务无浏览器, 秒级. */
+  { id: 'sputilcheck', file: 'sputilcheck.mjs', base: false, note: 'sp-util: 57 个顶层名字 (50 function + spEsc 箭头 + NAME_JUNK + 3 表 + 2 正则; 第 1 片 7 + 第 2 片 30 + 第 3 片 6 + 第 4 片 14)/输出基线对拍/纯度/接线/parts.json 658' },
+  /* T-20261216-18 (5.2 第 3 步): SEC_RENDER/SEC_CONTAINERS 合并为 SyncWiring 单一接线对象, 无服务无浏览器, 秒级. */
+  { id: 'syncwiringcheck', file: 'syncwiringcheck.mjs', base: false, note: 'SyncWiring: 旧表零残留/8+7 键与基线一致/渲染委托序列/总线函数体引用/658 函数' },
+  /* T-20261216-19 (5.2 第 4 步): 总线 gate 判读收口为 SyncGate.isAdmin(), 无服务无浏览器, 秒级. */
+  { id: 'syncgatecheck', file: 'syncgatecheck.mjs', base: false, note: 'SyncGate: 17 gate + 2 guard 改写/写点 6 不变/行为对拍 68 组合/658 函数' },
+  /* T-20261216-20 (5.2 第 5 步): SP 上的 sync 别名已删, 源码与测试统一经 SyncBus, 无服务无浏览器, 秒级. */
+  { id: 'syncaliascheck', file: 'syncaliascheck.mjs', base: false, note: 'SyncBus: SP 无 sync 键 (22 键)/14 子字段键序与初值同 T-19 基线/源码与测试旧名零残留/658 函数' },
 ];
 
 const miss = ONLY.filter((id) => !SUITES.some((s) => s.id === id) && !GROUPS[id]);

@@ -43,6 +43,13 @@ try {
   srcCss = fs.readFileSync(new URL('./app.css', HTML_SRC), 'utf8');
 } catch (_) { srcCss = ''; }
 const src = srcHtml + '\n' + srcCss;
+/* T-20261216-16: 纯工具函数 spFsBar / spMoreIcon 已迁到 public/sp-util.js (与 index.html 同目录).
+   spFsBar 的元检查要在新文件里找函数体; 旧备份自测 (TIERLINT_SRC 指向不存在此文件的目录) 时 utilSrc 为空,
+   自动退回 srcHtml 里找. 不把 utilSrc 拼进 src, 避免影响 A-F 各段的行号与按钮扫描口径. */
+let utilSrc = '';
+try {
+  utilSrc = fs.readFileSync(new URL('./sp-util.js', HTML_SRC), 'utf8');
+} catch (_) { utilSrc = ''; }
 const lines = src.split('\n');
 let n = 0, fail = 0;
 const ok = (c, msg, detail) => {
@@ -222,6 +229,12 @@ for (const id of Object.keys(PRI_ID)) {
    这里正面钉住约束: spFsBar 只许产出中性按钮; 要加红键必须像 clearBtn 那样在调用方
    以字面量传进来, 否则会绕过"按钮档位 == 弹窗档位"的对账. */
 const fsBarBody = (() => {
+  /* T-20261216-16: spFsBar 已迁到 sp-util.js; 优先在新文件找, 找不到再退回 index.html (旧备份自测). */
+  const fromUtil = utilSrc.indexOf('function spFsBar(');
+  if (fromUtil >= 0) {
+    const j = utilSrc.indexOf('\nfunction spMoreIcon', fromUtil);
+    return utilSrc.slice(fromUtil, j > fromUtil ? j : fromUtil + 4000);
+  }
   const i = src.indexOf('function spFsBar(');
   if (i < 0) return null;
   const j = src.indexOf('\nfunction spRenderLog', i);

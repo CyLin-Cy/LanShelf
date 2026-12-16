@@ -42,10 +42,11 @@ const SKIP_DIRS = new Set([
 const EXTS = new Set(['.js', '.mjs', '.cjs', '.css', '.html', '.json', '.md', '.txt', '.ps1', '.vbs', '.bat']);
 
 /* ⚠ .ps1 例外: Windows PowerShell 5.1 在没有 BOM 时按系统 ANSI 代码页读脚本,
-   中文注释与字符串会变乱码(甚至语法错). 托盘脚本 tray.ps1 必须带 BOM 才能
-   在 PS 5.1 上正确运行, 所以它不参与本检查.
+   中文注释与字符串会变乱码(甚至语法错). 托盘脚本 tray.ps1 与它载入的
+   tray-supervisor.ps1 (T-20261216-09) 都必须带 BOM 才能在 PS 5.1 上正确运行,
+   所以它们不参与本检查.
    这不是"忘了清", 是刻意的. 若将来整体迁到 PowerShell 7(默认 UTF-8)才可去掉. */
-const BOM_OK = new Set(['tray.ps1']);
+const BOM_OK = new Set(['tray.ps1', 'tray-supervisor.ps1']);
 
 const BOM = [0xEF, 0xBB, 0xBF];
 

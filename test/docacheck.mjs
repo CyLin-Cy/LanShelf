@@ -104,6 +104,8 @@ fs.writeFileSync(path.join(appDir, 'server.js'), srvSrc, 'utf8');
 /* public/ 复制一份而不是 junction 指回仓库: 第 5/6 节要改 index.html 与 app.css 的 mtime
    制造新 ETag, 在副本上做不碰仓库文件; 也避免 rmSync 撞上 junction. */
 fs.cpSync(path.join(ROOT, 'public'), path.join(appDir, 'public'), { recursive: true });
+/* T-20261216-03: server.js 现在 require ./src/config-store; 临时 app 目录也要带上 src/, 否则副本起不来. */
+fs.cpSync(path.join(ROOT, 'src'), path.join(appDir, 'src'), { recursive: true });
 
 const child = spawn(process.execPath, [path.join(appDir, 'server.js')], {
   cwd: appDir,

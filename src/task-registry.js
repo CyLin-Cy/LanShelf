@@ -1,0 +1,235 @@
+'use strict';
+
+/**
+ * 任务注册与调度 (task-registry).
+ *
+ * 从 server.js 提取的第四项模块边界 (T-20261216-07): 两类后台任务的排队调度与
+ * 转封装任务的登记表. 只负责状态与规则, 不读取 server.js 的私有全局:
+ * 日志, 任务键计算 (playTarget), 相对路径 (toRel) 与并发数由 createTaskRegistry 注入.
+ *
+ * 承载:
+ *   - 缩略图生成队列: genQueue / genActive / GEN_QUEUE_MAX / GEN_CONCURRENCY / withGenSlot / pump
+ *   - 转封装队列:     playQueue / playActive / PLAY_QUEUE_MAX / PLAY_CONCURRENCY / withPlaySlot / pumpPlay
+ *   - 在途任务共享表: inFlight (缩略图与转封装按各自 key 共享同一个 Promise)
+ *   - 转封装任务表:   playJobs / playProg / playLoss / playDone / playAbort
+ *   - 规则:           playJobsSnapshot / notePlayDone / playQueueInfo / runningBlocking /
+ *                     findPlayJob / cancelPlayJob / countActiveConversions
+ *
+ * 行为与提取前逐语句等价: 队列上限与拒绝文案, 并发, FIFO, 完成回减后继续泵送,
+ * 任务记录字段, 取消/负缓存 TTL, 完成事件上限, 日志文案均未改变.
+ */
+
+const path = require('path');
+
+const GEN_QUEUE_MAX = 200;         // 排太多说明后面那堆也不会等出结果,早点失败算了
+const PLAY_QUEUE_MAX = 20;
+const PLAY_JOB_TTL_MS = 5 * 60 * 1000;
+/** 失败记录当"负缓存"用多久(见 playStatus 的 error 分支). 轮询间隔 1.5 秒, 20 秒足够挡住轮询把 ffmpeg 反复拉起来. */
+const PLAY_ERR_TTL_MS = 20 * 1000;
+const PLAY_DONE_MAX = 20;          // 只留最近 20 条完成事件, 免得常驻服务里越攒越多
+
+/**
+ * @param {object} deps
+ * @param {function} deps.log            (...args) => void 业务日志
+ * @param {function} deps.playTarget     (abs, st, audioIdx, force) => { key, out, ... } 任务键计算
+ * @param {function} deps.toRel          (abs) => 相对路径
+ * @param {number}   deps.genConcurrency 缩略图并发生成数
+ * @param {number}   deps.playConcurrency 转封装并发数
+ */
+function createTaskRegistry(deps) {
+  const d = deps || {};
+  const log = d.log;
+  const playTarget = d.playTarget;
+  const toRel = d.toRel;
+  const GEN_CONCURRENCY = d.genConcurrency;
+  const PLAY_CONCURRENCY = d.playConcurrency;
+  for (const [name, fn] of Object.entries({ log, playTarget, toRel })) {
+    if (typeof fn !== 'function') throw new TypeError(`createTaskRegistry: 缺少依赖 ${name}`);
+  }
+  if (!Number.isFinite(GEN_CONCURRENCY) || !Number.isFinite(PLAY_CONCURRENCY)) throw new TypeError('createTaskRegistry: 缺少并发数');
+
+  /* ---------------- 缩略图生成队列 ---------------- */
+  const genQueue = [];
+  let genActive = 0;
+  /* 在途任务共享表: 缩略图 (ensureThumb) 与转封装 (ensurePlayable) 共用这一张表,
+     键分别是各自的 inKey / t.key, 形态不同互不冲突. 同键再次请求共享同一个 Promise. */
+  const inFlight = new Map();
+
+  function withGenSlot(fn) {
+    return new Promise((resolve, reject) => {
+      if (genQueue.length >= GEN_QUEUE_MAX) { reject(new Error('缩略图任务排队过多,请稍后再试')); return; }
+      genQueue.push({ fn, resolve, reject });
+      pump();
+    });
+  }
+
+  function pump() {
+    while (genActive < GEN_CONCURRENCY && genQueue.length) {
+      const job = genQueue.shift();
+      genActive++;
+      Promise.resolve()
+        .then(job.fn)
+        .then(job.resolve, job.reject)
+        .finally(() => { genActive--; pump(); });
+    }
+  }
+
+  /* ---------------- 转封装队列 ----------------
+     转封装用的是**另一套**队列(默认只跑 1 个): 把一个几百 MB 的 MKV 重编码可能几十分钟,
+     跟缩略图抢那 3 个槽位会让整个页面(包括图片封面)全部卡住排队. */
+  const playQueue = [];
+  let playActive = 0;
+
+  function withPlaySlot(fn, key) {
+    return new Promise((resolve, reject) => {
+      if (playQueue.length >= PLAY_QUEUE_MAX) { reject(new Error('转封装任务排队过多,请稍后再试')); return; }
+      playQueue.push({ fn, resolve, reject, key });   // key: 让 playQueueInfo(key) 能回答"**这条**排第几"
+      pumpPlay();
+    });
+  }
+
+  function pumpPlay() {
+    while (playActive < PLAY_CONCURRENCY && playQueue.length) {
+      const job = playQueue.shift();
+      playActive++;
+      Promise.resolve()
+        .then(job.fn)
+        .then(job.resolve, job.reject)
+        .finally(() => { playActive--; pumpPlay(); });
+    }
+  }
+
+  /* ---------------- 转封装任务登记表 ---------------- */
+  const playJobs = new Map();     // key -> { startedAt, lastSeen, error, cancelled, rel, abs, audioIdx, force, ... }
+  // 转封装的实时进度: key -> { tier, stage, pct, speed } (由 ensurePlayable 传进去的回调写, 转完就删).
+  const playProg = new Map();
+  // 转出来的产物路径 -> { tier, stage, lossy, lossKind }: 第 1 档 -c copy 无损, 第 2 档只有音频有损, 第 3 档视频也重编码.
+  const playLoss = new Map();
+  // 最近的完成事件: 页面下次打开时补一条 toast (见 /api/play/done)
+  const playDone = [];
+  // key -> runChild 给的句柄 (见 ensurePlayable); 显式取消与关闭时靠它 abort 正在跑的那一次 ffmpeg.
+  const playAbort = new Map();
+
+  /** 记一条"转好了"事件. 带 rel(页面据此知道是哪部片)与后缀(源文件的, 按用户要求). */
+  function notePlayDone(abs, tier, stage, size) {
+    playDone.push({
+      rel: toRel(abs), name: path.basename(abs), ext: path.extname(abs).toLowerCase(),
+      tier, stage: stage || '', size: Number(size) || 0, at: Date.now(),
+    });
+    while (playDone.length > PLAY_DONE_MAX) playDone.shift();
+  }
+
+  /** 当前还在转的任务清单(列表角标 / 页面状态条 / 后端轮询都吃这一份).
+   *  ⚠ 只报"还活着的": 转完/取消/失败的记录会在 playJobs 里留到 TTL, 但界面不该再看它们. */
+  function playJobsSnapshot() {
+    const q = playQueueInfo();
+    const out = [];
+    for (const [key, rec] of playJobs) {
+      if (rec.cancelled || rec.error) continue;
+      const pr = playProg.get(key) || {};
+      out.push({
+        rel: rec.rel || '', forced: !!rec.force,
+        // audioIdx 一起给出去: 状态条那颗"取消"要按 (rel, audio) 找到同一个任务(键里含音轨, 见 playTarget)
+        audioIdx: Number(rec.audioIdx) || 0,
+        tier: (typeof pr.tier === 'number' ? pr.tier : null),
+        stage: pr.stage || '',
+        pct: (typeof pr.pct === 'number' ? pr.pct : null),
+        speed: pr.speed || '',
+        seconds: Math.round((Date.now() - (rec.startedAt || Date.now())) / 1000),
+        // "有没有人正在等它" -- 状态条那颗[取消任务]要按这个挑. 只有 /api/play/status 的轮询与
+        // 阻塞式 /api/play 的心跳会刷 lastSeen; /api/play/jobs 自己不碰它, 所以这个信号是干净的.
+        idleSec: Math.round((Date.now() - (rec.lastSeen || rec.startedAt || Date.now())) / 1000),
+        watching: (Date.now() - (rec.lastSeen || 0)) < 5000,
+      });
+    }
+    return { jobs: out, queue: q.queue, active: q.active, max: q.max };
+  }
+
+  /** 队列/并发快照. 传 key 时额外回答"**这条**任务是不是还在排队". */
+  function playQueueInfo(key) {
+    const pos = key ? playQueue.findIndex((x) => x && x.key === key) : -1;
+    const info = {
+      queue: playQueue.length,        // 还在排队等槽位的
+      active: playActive,             // 正在跑的(PLAY_CONCURRENCY)
+      max: PLAY_QUEUE_MAX,            // 满了是**直接拒绝**(不是继续排), 前端要把这句话说准
+      ...(key ? { waiting: pos >= 0, ahead: pos >= 0 ? pos : 0 } : {}),
+    };
+    // 排队时"前面挡着谁": 并发=1 时正在跑的那一条就是唯一的阻塞者 -- 它不在 playQueue 里, 但有进度(playProg).
+    if (pos >= 0) info.blocking = runningBlocking();
+    return info;
+  }
+
+  /** 现在"正在跑"的那一条(并发 1 = 唯一). 排队那一屏要写"前面: 片名 45%"靠的就是它. */
+  function runningBlocking() {
+    const queued = new Set(playQueue.map((x) => x && x.key));
+    for (const [k, p] of playProg) {
+      if (queued.has(k)) continue;                      // 还在排队的没有进度
+      const rec = playJobs.get(k);
+      return {
+        rel: rec ? rec.rel : "",
+        tier: (typeof p.tier === "number" ? p.tier : null),
+        stage: p.stage || "",
+        pct: (typeof p.pct === "number" ? p.pct : null),
+        speed: p.speed || "",
+        seconds: rec ? Math.round((Date.now() - (rec.startedAt || Date.now())) / 1000) : 0,
+      };
+    }
+    return null;
+  }
+
+  /** 找这个文件在 playJobs 里的记录: **强制键与普通键都试**.
+   *  force 的那一份产物有独立键(见 playTarget), 而取消/转后台这两条请求不一定带着 force 参数. */
+  function findPlayJob(abs, st, audioIdx, force) {
+    const a = playTarget(abs, st, audioIdx, force);
+    if (playJobs.has(a.key)) return { t: a, rec: playJobs.get(a.key) };
+    const b = playTarget(abs, st, audioIdx, !force);
+    if (playJobs.has(b.key)) return { t: b, rec: playJobs.get(b.key) };
+    return { t: a, rec: null };
+  }
+
+  /** 停掉一个正在转的任务. 返回 true 表示确实停了一个; false 表示它本来就不在转(已转完/已失败/没这个任务).
+   *  at 是给用户看的原因; from = 谁取消的(page / nav / chip / tray / gone / grace / auto). */
+  function cancelPlayJob(abs, st, audioIdx, at, force = false, from = 'auto') {
+    const { t, rec } = findPlayJob(abs, st, audioIdx, force);
+    if (!rec) return false;
+    // 已经失败过的记录不许被"取消"改写: 否则真实原因被掩盖, cancelledAt 还会把记录多锁一段.
+    if (rec.error) return false;
+    rec.cancelled = at || '已取消转封装';
+    rec.cancelFrom = from;              // 谁取消的: 回包会给出去(见 playStatus 的 cancelled 分支)
+    rec.cancelledAt = Date.now();
+    rec.lastSeen = Date.now();
+    // 正在跑的那一档: 句柄挂在 playAbort, 这里把它杀掉. 光 abort 不够: convertPlayable 读的是 token.cancelled.
+    const tok = playAbort.get(t.key);
+    if (tok) {
+      tok.cancelled = rec.cancelled;
+      if (tok.abort) { try { tok.abort(rec.cancelled); } catch (_) { /* 已经收尾 */ } }
+    }
+    log(`取消转封装:${path.basename(abs)}(${rec.cancelled})`);
+    return true;
+  }
+
+  /* ---------------- 计数/查询 (供路由, 状态与统计使用) ---------------- */
+  /** 仍在转(未取消/未失败)的转封装任务数, 供 cacheStat 判断本进程写的半成品是否仍在写. */
+  function countActiveConversions() {
+    let n = 0;
+    for (const [, rec] of playJobs) { if (!rec.cancelled && !rec.error) n++; }
+    return n;
+  }
+  function getGenActive() { return genActive; }
+  function getGenWaiting() { return genQueue.length; }
+  function getPlayActive() { return playActive; }
+  function getPlayWaiting() { return playQueue.length; }
+  /** 两个队列的现状(诊断用). */
+  function queueCounts() {
+    return { thumbActive: genActive, thumbWaiting: genQueue.length, playActive, playWaiting: playQueue.length };
+  }
+
+  return {
+    GEN_QUEUE_MAX, PLAY_QUEUE_MAX, PLAY_JOB_TTL_MS, PLAY_ERR_TTL_MS, PLAY_DONE_MAX, GEN_CONCURRENCY, PLAY_CONCURRENCY,
+    withGenSlot, withPlaySlot, playQueueInfo, runningBlocking, findPlayJob, cancelPlayJob, notePlayDone,
+    playJobsSnapshot, countActiveConversions, getGenActive, getGenWaiting, getPlayActive, getPlayWaiting, queueCounts,
+    inFlight, playJobs, playProg, playLoss, playDone, playAbort,
+  };
+}
+
+module.exports = { createTaskRegistry, GEN_QUEUE_MAX, PLAY_QUEUE_MAX, PLAY_JOB_TTL_MS, PLAY_ERR_TTL_MS, PLAY_DONE_MAX };

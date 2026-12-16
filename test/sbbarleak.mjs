@@ -2,8 +2,8 @@
 
    背景: spRenderAdmin 每 10 秒整块换 #spAdminBody 的 innerHTML, 里面的
    #spAuditText 一起被删, 再建一个新的. spBarAttach 每次给新 pre 挂一个
-   ResizeObserver 存进 pre.__sbRO, 但 spBarDetach **从来没有调用点**
-   (grep 全项目只有定义那一处).
+   ResizeObserver 存进 pre.__sbRO; 解绑函数在 2026-12-16 前**从来没有调用点**
+   (grep 全项目只有定义那一处), 该函数已在 T-20261216-25 删除 (本探针为历史取证资料).
 
    若 ResizeObserver 对被观察元素持强引用, 旧 pre 就永远回收不掉:
    每次重画留下一个带 15KB 文本的 <pre> + 一个 observer.
@@ -12,7 +12,7 @@
    本探针不猜: 用 WeakRef 拿住第一个 pre, 跑过几轮重画后强制 GC, 看它还在不在.
    判据:
      旧 pre 已被回收 -> 没有泄漏, 本条可以不管
-     旧 pre 仍存活   -> 确认泄漏, 该在换 DOM 之前调 spBarDetach
+     旧 pre 仍存活   -> 确认泄漏, 该在换 DOM 之前解绑 observer (解绑函数已于 T-25 删除, 探针保留作历史取证)
 
    用法: node test/sbbarleak.mjs
    前置: 服务在 127.0.0.1:8787 跑着

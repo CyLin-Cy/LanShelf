@@ -1,0 +1,369 @@
+﻿# ===============================================================
+#  Lan Shelf - 托盘监督器 (服务进程启停与健康探活)
+#  本文件以 UTF-8(带 BOM)保存: Windows PowerShell 5.1 读无 BOM 的 .ps1 会按系统
+#  ANSI 代码页解码, 中文注释与文案在非 65001 的机器上会变乱码.
+#
+#  职责 (T-20261216-09 从 tray.ps1 抽出): 只管"服务进程"这一层 --
+#    1) 定位 node, 日志轮转, 拉起 node server.js, 确认端口真的通了;
+#    2) 协作关闭 (POST /api/shutdown, 只认托盘令牌) 与 taskkill 兜底;
+#    3) 健康探活: 定时打 /api/stats, 连续失败到阈值自动重启, 先留痕再动手;
+#    4) 菜单"重启服务"的落地动作.
+#
+#  不做什么: 不建窗口, 不画图标, 不弹气泡, 不碰 WinForms. 需要告诉用户什么时,
+#  一律经 $script:SupUi 里的注入点, 由 tray.ps1 提供真实实现.
+#
+#  加载方式: 由 tray.ps1 以 dot-source 载入同一脚本作用域, 所以 $script: 下的
+#  Port / Root / ServerJs / LogDir / OutLog / ErrLog / Proc / Owned 与本文件的
+#  函数共享同一份状态, 与抽出前完全一致. 宿主必须提供:
+#    $script:SupUi        UI 注入点, 见下
+#    Write-TrayLog        日志 (tray.ps1)
+#    Get-ErrText          错误文案提取 (tray.ps1)
+#    Invoke-LocalApiAsync 后台请求 (tray.ps1)
+#
+#  $script:SupUi 的五个注入点 (缺一个就在调用处抛错, 不静默降级):
+#    Balloon        (ms, title, text, icon)  弹系统托盘气泡; 内部自带"图标还没建好"的判断
+#    Alert          (title, text)            模态消息框, 用于"我没法重启它"这类需要用户读的话
+#    NewTimer       (ms, tickScriptBlock)     建一个周期定时器并 Start, 返回句柄
+#    RestartBalloon ()                       重启成功后的气泡 (正文要等 /api/config 回来)
+#    OnRestartOk    ()                       重启成功后收尾: 清待重启标记 + 刷新菜单文案 + 弹气泡
+# ===============================================================
+# UI 注入点. tray.ps1 在 dot-source 本文件之前赋值; 单测可直接换成桩.
+# 未赋值时这里保持 $null, 调用处会抛 "不能对 Null 值表达式调用方法", 属预期失败, 不静默跳过.
+if (-not (Get-Variable -Name SupUi -Scope Script -ErrorAction SilentlyContinue)) {
+  $script:SupUi = $null
+}
+# --------------------------------------------------------------- 端口 / 日志
+function Test-PortBusy([int]$p) {  $client = New-Object System.Net.Sockets.TcpClient
+  try {
+    $iar = $client.BeginConnect('127.0.0.1', $p, $null, $null)
+    if ($iar.AsyncWaitHandle.WaitOne(400)) { $client.EndConnect($iar); return $true }
+    return $false
+  } catch { return $false }
+  finally { $client.Close() }
+}
+
+# server.err.log 最后几行,启动失败时用来告诉用户到底为什么
+function Get-ErrLogTail([int]$lines = 8) {
+  try {
+    if (Test-Path -LiteralPath $script:ErrLog) {
+      $tail = @(Get-Content -LiteralPath $script:ErrLog -Tail $lines -ErrorAction Stop)
+      if ($tail.Count) { return ($tail -join ' / ') }
+    }
+  } catch { }
+  return ''
+}
+
+# --------------------------------------------------------------- 服务进程
+function Start-Server {
+  if (Test-PortBusy $script:Port) {
+    Write-TrayLog "端口 $($script:Port) 已被占用,接管现有服务,不再另起进程"
+    $script:Owned = $false
+    return $true
+  }
+  if (-not (Test-Path -LiteralPath $script:LogDir)) { New-Item -ItemType Directory -Force -Path $script:LogDir | Out-Null }
+
+  # 日志轮转:server.out.log 无限长下去迟早几个 GB(每行一个请求).
+  # 趁 node 还没起来(文件没被占用)超过 5MB 就改名成 server.out.1.log 覆盖上一份.
+  try {
+    $maxLog = 5MB
+    foreach ($pair in @(@($script:OutLog, 'server.out.1.log'), @($script:ErrLog, 'server.err.1.log'))) {
+      if (-not (Test-Path -LiteralPath $pair[0])) { continue }
+      $len = (Get-Item -LiteralPath $pair[0] -ErrorAction Stop).Length
+      if ($len -le $maxLog) { continue }
+      $old = Join-Path $script:LogDir $pair[1]
+      Move-Item -LiteralPath $pair[0] -Destination $old -Force
+      Write-TrayLog ("{0} 已超过 {1:N0} MB,轮转为 {2}" -f (Split-Path -Leaf $pair[0]), ($len / 1MB), $pair[1])
+    }
+  } catch { Write-TrayLog "日志轮转失败(不影响启动): $(Get-ErrText $_)" }
+
+  # ── 定位 node ─────────────────────────────────────────────────────────
+  # 两级: LANSHELF_NODE 显式覆盖 -> 跟随 PATH.
+  # 为什么要有第一级: 便携版自带 node, 或者机器上装了好几份想钉死其中一份时,
+  # 只有"跟随 PATH"就没法指定了. 本项目所有可调项都是环境变量优先, 这条照办.
+  # 为什么反过来(把 "系统全局 C:\Program Files\nodejs" 提到 PATH 前面)不做:
+  #   1) "系统全局"在 nvm-windows / scoop / volta / 绿色 zip 的机器上根本没有
+  #      可靠定义 -- nvm 的 Program Files\nodejs 是指向 %APPDATA%\nvm\vXX 的
+  #      junction, scoop 之类干脆没写注册表键, 硬钉死会漏;
+  #   2) 跟随 PATH 时, 托盘用的 node 和用户在 CMD 里 `node -v` 看到的是同一个,
+  #      排查时不会出现"手动跑正常, 托盘跑就挂"这种分裂.
+  $nodePath = $null
+  $nodeFrom = 'PATH'
+  if ($env:LANSHELF_NODE) {
+    # 允许带引号(从资源管理器"复制文件地址"粘过来常带), 允许 %VAR% 形式
+    $cand = [Environment]::ExpandEnvironmentVariables($env:LANSHELF_NODE.Trim().Trim('"'))
+    if (-not (Test-Path -LiteralPath $cand -PathType Leaf)) {
+      # 给了却不存在就**明确失败**, 不静默退回 PATH:
+      # 静默退回会让人以为覆盖生效了, 实际跑的还是别的那份, 排查更费时间.
+      throw "LANSHELF_NODE 指向的文件不存在: $cand"
+    }
+    $nodePath = (Get-Item -LiteralPath $cand).FullName
+    $nodeFrom = 'LANSHELF_NODE'
+  } else {
+    $node = (Get-Command node.exe -ErrorAction SilentlyContinue)
+    if (-not $node) { $node = (Get-Command node -ErrorAction SilentlyContinue) }
+    if (-not $node) { throw '未找到 node,请先安装 Node.js 并加入 PATH(或用环境变量 LANSHELF_NODE 指定 node.exe 的完整路径).' }
+    $nodePath = $node.Source
+  }
+
+  # 把"这次到底用了哪个 node"写进日志.
+  # 同一份 tray.ps1 从桌面双击(经 wscript, 继承**系统级** PATH)和从终端手工跑
+  # (继承**当前会话** PATH)可能解析到不同版本 -- 2026-10-21 实测这台机器上分别是
+  # v24.21.0 和 v22.22.2. 出问题时第一件要确认的就是跑的是哪份, 现在不用猜.
+  # 探版本要起一个短命 node 进程(约 50ms), 只在启动时一次; 失败只记"版本未知",
+  # 绝不因为探版本失败而影响启动.
+  $nodeVer = '版本未知'
+  try {
+    $v = (& $nodePath -v 2>&1 | Out-String).Trim()
+    if ($v) { $nodeVer = $v }
+  } catch { }
+  Write-TrayLog "node ($nodeFrom): $nodePath [$nodeVer]"
+
+  # 网页"运行日志"分区要读这两个日志文件,但它们是**这里**用 -RedirectStandardOutput 写出来的,
+  # node 自己并不知道路径.用环境变量告诉它(Start-Process 的子进程继承父进程环境变量),
+  # 否则装到 Program Files / 只读 U 盘上时日志会跑到 %LOCALAPPDATA%,而 server.js 还去
+  # 程序目录的 logs\ 找,页面上就是"日志一直是空的".
+  # (文件顶部已经设过一次,这里再设是为了防止 LogDir 在中途被改动过)
+  $env:LANSHELF_LOG_DIR = $script:LogDir
+
+  $script:Proc = Start-Process -FilePath $nodePath `
+    -ArgumentList ('"{0}"' -f $script:ServerJs) `
+    -WorkingDirectory $script:Root `
+    -WindowStyle Hidden `
+    -RedirectStandardOutput $script:OutLog `
+    -RedirectStandardError $script:ErrLog `
+    -PassThru
+  # 光看"进程起来了"不算数:端口没通就说明 node 自己退出了(比如 8787 被占),
+  # 这时候不能报成功,否则用户打开网页只会看到空白.
+  $deadline = (Get-Date).AddSeconds(6)
+  while ((Get-Date) -lt $deadline) {
+    if ($script:Proc.HasExited) { break }
+    if (Test-PortBusy $script:Port) {
+      $script:Owned = $true
+      Write-TrayLog "已启动 node (PID $($script:Proc.Id)),端口 $($script:Port)"
+      return $true
+    }
+    Start-Sleep -Milliseconds 200
+  }
+  $tail = Get-ErrLogTail
+  $code = ''
+  try { if ($script:Proc.HasExited) { $code = "(退出码 $($script:Proc.ExitCode))" } } catch { }
+  try { if (-not $script:Proc.HasExited) { $script:Proc.Kill() } } catch { }
+  $script:Proc = $null
+  $script:Owned = $false
+  throw "node 启动了但端口 $($script:Port) 一直没通$code.$tail"
+}
+
+function Stop-Server {
+  if ($script:Owned -and $script:Proc -and -not $script:Proc.HasExited) {
+    $pidToKill = $script:Proc.Id
+    $closed = $false
+    # 2026-12-15 第 4 步: 先试协作关闭 -- POST /api/shutdown, 只认托盘令牌 x-local-token.
+    # 服务正常应答后最多等 3 秒让它自己 (drain 后) 退出; 不应答/超时/拒绝走 taskkill 兜底.
+    # 用同步 Invoke-RestMethod: Stop-Server 会在消息循环退出后的 finally 里被调,
+    # 那时不能依赖 WinForms 定时器回调 (Invoke-LocalApiAsync 是给 UI 线程用的).
+    try {
+      $tok = Get-LocalToken
+      if ($tok) {
+        $t0 = Get-Date
+        try {
+          $null = Invoke-RestMethod -Uri "http://127.0.0.1:$($script:Port)/api/shutdown" -Method Post -Headers @{ 'X-Local-Token' = $tok } -TimeoutSec 2 -ErrorAction Stop
+        } catch {
+          Write-TrayLog "优雅关闭请求未成功: $(Get-ErrText $_)"
+        }
+        while (((Get-Date) - $t0).TotalMilliseconds -lt 3000) {
+          if ($script:Proc.HasExited) { $closed = $true; break }
+          Start-Sleep -Milliseconds 100
+        }
+        if ($script:Proc.HasExited) { $closed = $true }
+      }
+    } catch { }
+    if ($closed) {
+      Write-TrayLog "已优雅关闭 node (PID $pidToKill)"
+    } else {
+      try {
+        Write-TrayLog "优雅关闭未在 3 秒内完成, 改为强制结束 node (PID $pidToKill)"
+        # /T 连整棵进程树一起收:node 可能正拉着 ffmpeg / PowerShell 生成缩略图,
+        # 只杀 node 会留下它们占着缓存文件
+        & taskkill.exe /PID $pidToKill /T /F 2>&1 | Out-Null
+        if (-not $script:Proc.WaitForExit(3000)) { $script:Proc.Kill(); $script:Proc.WaitForExit(2000) | Out-Null }
+        Write-TrayLog "已结束 node (PID $pidToKill)"
+      } catch {
+        try { $script:Proc.Kill(); $script:Proc.WaitForExit(2000) | Out-Null; Write-TrayLog "已强制结束 node (PID $($script:Proc.Id))" }
+        catch { Write-TrayLog "结束 node 失败: $(Get-ErrText $_)" }
+      }
+    }
+  }
+  $script:Proc = $null
+  $script:Owned = $false
+}
+
+function Restart-Server {
+  Stop-Server
+  Start-Sleep -Milliseconds 600
+  return (Start-Server)
+}
+
+<# ---------------- 健康探活 (2026-12-15 第 3 步) ----------------
+   背景: Start-Server 只在启动时探一次端口, 之后再也不检查. 而 server.js 的
+   uncaughtException 处理是"记日志继续跑", 所以服务卡死时托盘一无所知.
+   这里每 HEALTH_INTERVAL_MS (默认 30s) 打一次 /api/stats (短超时 3s),
+   连续 HEALTH_FAIL_MAX (默认 3) 次失败 -> 自动重启并留日志.
+   四条约束 (草案 3.2):
+     1) 只在端口通且 HTTP 不通时才累计失败 -- 端口都不通是另一回事 (可能用户手动停了), 不计数.
+     2) 请求要短超时 (HEALTH_TIMEOUT_SEC=3), 不让检测周期被拖长.
+     3) 先写 tray.log 再重启, 否则自动重启看起来像无缘无故.
+     4) 仅在 $script:Owned 为真时重启 (服务不是本托盘拉起的, 不去动它).
+   为了可测: 状态机 Health-Decide 与 Health-OnProbeResult 是纯函数 (可 dot-source 后
+   注入桩测); 网络入口是 Health-ProbeOnce (发一次请求, 回调里进状态机).
+   环境变量: LANSHELF_HEALTH=0 关闭探活; HEALTH_INTERVAL_MS / HEALTH_TIMEOUT_SEC /
+   HEALTH_FAIL_MAX 可覆盖 (验收用). #>
+$script:HealthFailCount = 0
+$script:HealthTimer = $null
+$script:HealthBusy = $false
+$script:HealthRestarting = $false
+$script:HealthWasFailing = $false
+
+function Get-HealthIntervalMs {
+  $v = 0
+  if ($env:HEALTH_INTERVAL_MS -and [int]::TryParse($env:HEALTH_INTERVAL_MS, [ref]$v) -and $v -ge 200) { return $v }
+  return 30000
+}
+function Get-HealthTimeoutSec {
+  $v = 0
+  if ($env:HEALTH_TIMEOUT_SEC -and [int]::TryParse($env:HEALTH_TIMEOUT_SEC, [ref]$v) -and $v -ge 1) { return $v }
+  return 3
+}
+function Get-HealthFailMax {
+  $v = 0
+  if ($env:HEALTH_FAIL_MAX -and [int]::TryParse($env:HEALTH_FAIL_MAX, [ref]$v) -and $v -ge 1) { return $v }
+  return 3
+}
+
+<# 纯状态机: 吃一次探活结果, 回下一步动作.
+   入参 ok = 这次请求成功与否; portBusy = 端口通不通; owned = 是否本托盘拉起的.
+   返回 'ok' (清零继续) | 'ignore' (端口不通或不是本托盘的服务, 不动计数) | 'fail' (计数+1 未到阈值)
+        | 'restart' (到阈值, 该重启了). 不碰网络/进程, 方便单测. #>
+function Health-Decide([bool]$ok, [bool]$portBusy, [bool]$owned) {
+  if ($ok) {
+    $script:HealthFailCount = 0
+    return 'ok'
+  }
+  if (-not $portBusy) {
+    # 端口都不通: 可能是用户手动停了, 不记为"卡死"失败; 计数保持原样
+    return 'ignore'
+  }
+  if (-not $owned) { return 'ignore' }
+  $script:HealthFailCount++
+  if ($script:HealthFailCount -ge (Get-HealthFailMax)) {
+    return 'restart'
+  }
+  return 'fail'
+}
+
+<# 把一次探活的结果落到托盘动作上.
+   默认走 Restart-Server; 单测时可先设 $script:HealthRestartHook = { param($n) ... } 接管. #>
+function Health-OnProbeResult([bool]$ok, [string]$errText) {
+  $busy = Test-PortBusy $script:Port
+  $act = Health-Decide $ok $busy ([bool]$script:Owned)
+  if ($act -eq 'ok') {
+    if ($script:HealthFailCount -eq 0 -and $script:HealthWasFailing) {
+      Write-TrayLog '探活恢复: /api/stats 重新应答, 失败计数清零'
+    }
+    $script:HealthWasFailing = $false
+    return 'ok'
+  }
+  if ($act -eq 'ignore') { return 'ignore' }
+  $script:HealthWasFailing = $true
+  $max = Get-HealthFailMax
+  if ($act -eq 'fail') {
+    Write-TrayLog "探活失败 $($script:HealthFailCount)/$max (端口通但 /api/stats 未应答: $errText)"
+    return 'fail'
+  }
+  # restart: 到阈值. 先留痕再动手 (约束 3)
+  Write-TrayLog "探活连续 $($script:HealthFailCount) 次失败 (端口通但 /api/stats 未应答: $errText): 自动重启服务"
+  if ($script:HealthRestarting) { return 'restart' }
+  $script:HealthRestarting = $true
+  try {
+    $fresh = $false
+    if ($script:HealthRestartHook) {
+      $fresh = & $script:HealthRestartHook $script:HealthFailCount
+    } else {
+      $fresh = Restart-Server
+    }
+    if ($fresh -and $script:Owned) {
+      Write-TrayLog '探活触发的自动重启成功'
+      $script:HealthFailCount = 0
+      $script:HealthWasFailing = $false
+      if (-not $script:HealthRestartHook) { try { & $script:SupUi.RestartBalloon } catch { Write-TrayLog "重启后气泡失败: $(Get-ErrText $_)" } }
+    } else {
+      Write-TrayLog '探活触发的自动重启失败: 服务没有起来'
+      try { & $script:SupUi.Balloon 4000 'Lan Shelf - 服务没有响应' "连续 $max 次探活失败, 自动重启没有成功. 详情见 logs\tray.log." 'Warning' } catch { }
+    }
+  } catch {
+    Write-TrayLog "探活触发的自动重启异常: $(Get-ErrText $_)"
+  } finally {
+    $script:HealthRestarting = $false
+  }
+  return 'restart'
+}
+
+<# 发一次探活请求. 用 Invoke-LocalApiAsync 的短超时 (约束 2).
+   不阻塞 UI: 结果在回调里进状态机. 同一时刻最多一个在飞 ($script:HealthBusy). #>
+function Health-ProbeOnce {
+  if ($script:HealthBusy -or $script:HealthRestarting) { return }
+  $script:HealthBusy = $true
+  $tsec = Get-HealthTimeoutSec
+  Invoke-LocalApiAsync -Path '/api/stats' -TimeoutSec $tsec -OnDone {
+    param($tag, $res)
+    $script:HealthBusy = $false
+    $ok = [bool]($res -and $res.ok)
+    $errTxt = if ($ok) { '' } else { if ($res -and $res.error) { [string]$res.error } else { '无响应' } }
+    $null = Health-OnProbeResult $ok $errTxt
+  }
+}
+
+function Start-HealthWatch {
+  if ($env:LANSHELF_HEALTH -eq '0') { Write-TrayLog '健康探活已关闭 (LANSHELF_HEALTH=0)'; return }
+  if ($script:HealthTimer) { return }
+  $ms = Get-HealthIntervalMs
+  $tm = & $script:SupUi.NewTimer $ms {
+    try { Health-ProbeOnce } catch { Write-TrayLog "探活调度异常: $(Get-ErrText $_)" }
+  }
+  $script:HealthTimer = $tm
+  Write-TrayLog "健康探活已启动: 每 $ms ms 一次 /api/stats, 超时 $(Get-HealthTimeoutSec)s, 连续 $(Get-HealthFailMax) 次失败自动重启"
+}
+
+# 菜单里"重启服务"的落地动作.
+# ⚠ Start-Server 在"端口已被占用"时**返回 $true**(接管现有服务),所以不能拿返回值
+#   判断成败;要看 $script:Owned -- 重启完还是 false 就说明服务不是本托盘拉起来的,
+#   那种情况如实说明(以前那条 else 分支永远走不到,会弹"已重启"骗人).
+function Start-RestartNow {
+  if (-not $script:Owned -and (Test-PortBusy $script:Port)) {
+    Write-TrayLog '重启请求被拒:端口上的服务不是本托盘拉起的'
+    & $script:SupUi.Alert '需要重启服务' (
+      "端口 $($script:Port) 上的服务不是本托盘拉起来的,我没法重启它.`n`n" +
+      "请手动结束那个进程再启动,或者退出本托盘后用 启动托盘.vbs 重开一次.")
+    return
+  }
+  # 这里**不弹**"正在重启服务"的气球:重启实测就 1~2 秒,弹一个马上又被"已重启"顶掉
+  # 的气球纯属累赘.只留"已重启"那个.
+  try {
+    $fresh = Restart-Server
+  } catch {
+    Write-TrayLog "重启服务失败: $(Get-ErrText $_)"
+    & $script:SupUi.Alert '需要重启服务' "重启失败:`n`n$(Get-ErrText $_)"
+    return
+  }
+  if ($fresh -and $script:Owned) {
+    & $script:SupUi.OnRestartOk
+    # 2026-11-12 删掉悬空调用 Queue-LegacyCacheBalloon: 全项目无此函数定义,
+    # 托盘菜单[重启服务]每次都抛 CommandNotFoundException 并写一条"重启失败".
+    # Show-RestartBalloon 的 320-321 行已把 Missing / Notes(含旧缓存提醒)拼进正文,
+    # 这里不需要再排队弹一次. 见 test/定案-真机运行日志专项-2026-11-12.md 3 节.
+  } elseif ($fresh) {
+    Write-TrayLog '重启后端口被别的进程接管了(不是本托盘启动的),设置留到它下次启动时生效'
+    try { & $script:SupUi.Balloon 3000 'Lan Shelf - 服务不是本托盘拉起的' "端口 $($script:Port) 上已有别的进程在提供服务,本托盘没有重启它." 'Warning' } catch { }
+  } else {
+    try { & $script:SupUi.Balloon 3000 'Lan Shelf - 重启失败' '服务没有起来,详情见 logs\tray.log.' 'Error' } catch { }
+  }
+}

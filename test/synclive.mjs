@@ -1,6 +1,6 @@
 /* 跨管理员失效信号通道专项 (2026-11-19).
    这条链只有真浏览器能验: 服务端推 key, 前端 fetch + ReadableStream 收流,
-   再走 SP.sync 的取号 / fetch / 验号 / apply / sig / render.
+   再走 SyncBus 的取号 / fetch / 验号 / apply / sig / render.
    测试覆盖三件事:
      1. SSE 原始 payload 只有 keys, 没有任何配置数据.
      2. A 管理员写操作后, B 管理员页在约 1 秒内重画到新值.
@@ -203,7 +203,7 @@ async function loginAdmin(page, user, pwd, sec) {
   const raw = await page.EV(expr);
   const st = JSON.parse(raw || '{}');
   ok(st.admin === true && st.sid === true && st.user === user, '正式 SCRAM 登录为 ' + user, raw);
-  const ms = await waitFor(() => page.EV("SP.sync.connState === 'open'"), 'SSE open ' + user, 4000);
+  const ms = await waitFor(() => page.EV("SyncBus.connState === 'open'"), 'SSE open ' + user, 4000);
   ok(ms >= 0, user + ' 的失效信号长连接已打开', ms);
 }
 
@@ -281,7 +281,7 @@ try {
 
     // 6) everything gate 不再读 wanted, 软闸只在 tick 执行.
     const evBlock = (html.match(/spSyncReg\('everything'[\s\S]*?\n    \}\);/) || [''])[0];
-    ok(evBlock.includes("gate: () => !!SP.admin,") && !evBlock.includes('wanted !== false'),
+    ok(evBlock.includes("gate: () => SyncGate.isAdmin(),") && !evBlock.includes('wanted !== false'),
       'everything gate 解自锁, wanted 不参与 gate', evBlock.slice(0, 320));
     const runBlock = (html.match(/function spSyncRun\(spec, opt\) \{[\s\S]*?\n  return task;\n\}/) || [''])[0];
     ok(/spec\.softGate\(\)/.test(html) && !runBlock.includes('spec.softGate()'),
@@ -558,11 +558,11 @@ try {
 
   console.log('\n== 6. 权限边界: 只读 B 收到高权限域信号仍按自己权限取数 ==');
   await pageB.EV("spShowSec('admin')");
-  const sessActive = await waitFor(() => pageB.EV("SP.sync.specs.sess.active === true"), 'B sess 域激活', 2500);
+  const sessActive = await waitFor(() => pageB.EV("SyncBus.specs.sess.active === true"), 'B sess 域激活', 2500);
   ok(sessActive >= 0, 'B 的管理员页激活 sess 域', sessActive);
-  const before = Number(await pageB.EV('SP.sync.specs.sess.lastRun')) || 0;
+  const before = Number(await pageB.EV('SyncBus.specs.sess.lastRun')) || 0;
   await pageA.EV(`(async function(){await spFetch('/api/admin/config',{method:'POST',json:{idleMinutes:31}});return true;})()`);
-  const rerun = await waitFor(() => pageB.EV(`SP.sync.specs.sess.lastRun > ${before}`), 'B sess 重新取数', 3000);
+  const rerun = await waitFor(() => pageB.EV(`SyncBus.specs.sess.lastRun > ${before}`), 'B sess 重新取数', 3000);
   ok(rerun >= 0, 'A 改管理员配置后 B 的 sess 域重新 GET', rerun);
   const bSess = await pageB.EV(`JSON.stringify((SP.sess||[]).map(function(s){return s.user;}))`);
   const names = JSON.parse(bSess || '[]');
@@ -575,7 +575,7 @@ try {
 
   console.log('\n== 7. 收尾新域跨管理员同步 ==');
   await pageB.EV("spShowSec('thumb')");
-  const coverReady = await waitFor(() => pageB.EV("SP.sync.specs.covercfg.active === true"), 'B covercfg 域激活', 2500);
+  const coverReady = await waitFor(() => pageB.EV("SyncBus.specs.covercfg.active === true"), 'B covercfg 域激活', 2500);
   ok(coverReady >= 0, 'B 的封面页激活 covercfg 域', coverReady);
   r = await postAs(pageA, '/api/covers', { covers: ['1', '02'], auto: true });
   ok(r && r.ok !== false, 'A 改封面名单与自动寻找封面', JSON.stringify(r).slice(0, 120));
@@ -587,7 +587,7 @@ try {
 
   console.log('\n== 8. 播放页转码器与专用签名槽 ==');
   await pageB.EV("spShowSec('play')");
-  const playReady = await waitFor(() => pageB.EV("SP.sync.specs.playcfg.active === true"), 'B playcfg 域激活', 2500);
+  const playReady = await waitFor(() => pageB.EV("SyncBus.specs.playcfg.active === true"), 'B playcfg 域激活', 2500);
   ok(playReady >= 0, 'B 的播放页激活 playcfg 域', playReady);
   const playKeys = String(await pageB.EV("JSON.stringify(Object.keys(SP.playcfg||{}).sort())") || '[]');
   ok(playKeys.includes('ffmpeg') && playKeys.includes('transcoder') && playKeys.includes('lastTranscode'),
@@ -667,17 +667,17 @@ try {
     'B 处于 wanted=false', 3000);
   ok(ms >= 0, 'B 本地 everything 状态为 wanted=false', ms);
   await pageB.EV("(function(){var s=spSearchSlot();s.status=s.status||{};s.status.everything=s.status.everything||{};s.status.everything.wanted=false;return true;})()");
-  const evBefore = Number(await pageB.EV('SP.sync.specs.everything.lastRun')) || 0;
+  const evBefore = Number(await pageB.EV('SyncBus.specs.everything.lastRun')) || 0;
   r = await postAs(pageA, '/api/searchcfg', { action: 'set', cfg: { engine: 'auto' } });
   ok(r && r.ok !== false, 'A 写组合索引配置', JSON.stringify(r).slice(0, 120));
   ms = await waitFor(async () => pageB.EV(`(function(){
-    return Number(SP.sync.specs.everything.lastRun) > ${evBefore}
+    return Number(SyncBus.specs.everything.lastRun) > ${evBefore}
       && !!(SP.searchCfgSig && SP.searchCfgSig.cfg && SP.searchCfgSig.cfg.engine === 'auto');
   })()`), 'B 的 everything 域绕过软闸复活', 3000);
   const evAfter = await pageB.EV(`(function(){
     var ev = (SP.search && SP.search.status && SP.search.status.everything) || {};
-    return JSON.stringify({wanted:ev.wanted,lastRun:SP.sync.specs.everything.lastRun,
-      active:SP.sync.specs.everything.active,gate:SP.sync.specs.everything.gate&&SP.sync.specs.everything.gate(),
+    return JSON.stringify({wanted:ev.wanted,lastRun:SyncBus.specs.everything.lastRun,
+      active:SyncBus.specs.everything.active,gate:SyncBus.specs.everything.gate&&SyncBus.specs.everything.gate(),
       cfgEngine:(SP.search&&SP.search.cfg&&SP.search.cfg.engine)||''});
   })()`);
   ok(ms >= 0, 'wanted=false 时 B 的 gate 不再自锁', ms + ' ' + evAfter);
@@ -716,7 +716,7 @@ try {
   })()`), 'B 焦点离开后补画保存周期', 3000);
   const focusAfter = await pageB.EV(`(function(){
     var el = document.getElementById('spKeep-thumb');
-    var q = SP.sync.renderQ.cache || {};
+    var q = SyncBus.renderQ.cache || {};
     return JSON.stringify({val:el?el.value:'gone',dirty:el?el.getAttribute('data-sync-dirty'):'gone',
       activeTag:document.activeElement?document.activeElement.tagName:'',
       activeId:document.activeElement?document.activeElement.id:'',

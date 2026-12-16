@@ -208,7 +208,7 @@ try {
   await EV("SP.admin=false; spShowSec('log'); 1");
   await sleep(400);
   const n2 = net.length;
-  const roLog = await EV('({active:SP.sync.specs.log.active, hasPre:!!document.getElementById("spLogText")})');
+  const roLog = await EV('({active:SyncBus.specs.log.active, hasPre:!!document.getElementById("spLogText")})');
   await sleep(4200);
   ok(roLog.active === false, '只读态 log 域 inactive', roLog.active);
   ok(roLog.hasPre === false, '只读态没有 #spLogText (确实是只读重画)', roLog.hasPre);
@@ -217,7 +217,7 @@ try {
   await EV("SP.admin=false; spShowSec('admin'); 1");
   await sleep(1200);
   const n3 = net.length;
-  const roAudit = await EV('SP.sync.specs.audit.active');
+  const roAudit = await EV('SyncBus.specs.audit.active');
   await sleep(5600);
   ok(roAudit === false, '只读态 audit 域 inactive (审计同构缺陷已修)', roAudit);
   ok(polls(net.slice(n3), /admin\/audit/) === 0, '只读态 5.6s 内零 /api/admin/audit 请求', polls(net.slice(n3), /admin\/audit/));
@@ -225,11 +225,11 @@ try {
   console.log('\n[5] 恢复管理员态: 两支都能重新启表');
   await EV("SP.admin=true; spShowSec('log'); 1");
   await sleep(400);
-  ok((await EV('SP.sync.specs.log.active')) === true, 'log 分区恢复后重新激活 log 域');
+  ok((await EV('SyncBus.specs.log.active')) === true, 'log 分区恢复后重新激活 log 域');
   await EV('spLogStop()');
   await EV("SP.admin=true; spShowSec('admin'); 1");
   await sleep(1200);
-  ok((await EV('SP.sync.specs.audit.active')) === true, 'admin 分区恢复后重新激活 audit 域');
+  ok((await EV('SyncBus.specs.audit.active')) === true, 'admin 分区恢复后重新激活 audit 域');
   await EV('spAuditStop()');
 
   console.log('\n[6] 审计请求行也不写日志 (服务端过滤覆盖第二支)');
@@ -251,9 +251,9 @@ try {
     + 'return Promise.resolve(new Response(JSON.stringify({error:"mock 403"}),'
     + '{status:403,headers:{"Content-Type":"application/json"}}));'
     + 'return window.__lpFetch.apply(this,arguments)};return 1})()');
-  const denied = await EV('(async function(){SP.sync.specs.log.active=true;'
+  const denied = await EV('(async function(){SyncBus.specs.log.active=true;'
     + 'SP.log.off=99999999;SP.log.text="stale";await spLogPull(false);'
-    + 'return {off:SP.log.off,text:SP.log.text,active:SP.sync.specs.log.active}})()');
+    + 'return {off:SP.log.off,text:SP.log.text,active:SyncBus.specs.log.active}})()');
   ok(denied.off === 0, '403 后 off 归零 (不再粘滞在 99999999)', denied.off);
   ok(denied.text === '', '403 后本地缓冲清空', JSON.stringify(denied.text));
   ok(denied.active === false, '403 后 log 域被 pause', denied.active);

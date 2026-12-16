@@ -40,6 +40,9 @@ const INDEX = path.join(ROOT, 'public', 'index.html');
 /* 样式表 (2026-12-10 从 index.html 抽出来). 桩服务必须原样提供它,
    否则页面无样式, 所有几何断言都会量到默认值. */
 const APP_CSS = path.join(ROOT, 'public', 'app.css');
+/* T-20261216-16: 纯工具函数抽到 public/sp-util.js, 页面经 <script src="/sp-util.js"> 载入.
+   桩服务必须一并提供, 否则页面里 prettyName/extSubLabels/spFsBar 等调用全部 ReferenceError. */
+const SP_UTIL = path.join(ROOT, 'public', 'sp-util.js');
 const CHROME = process.env.CHROME_PATH || 'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe';
 const DBG = Number(process.env.SELFTEST_CDP_PORT || 9361);
 const MOBILE_UA = 'Mozilla/5.0 (Linux; Android 14; PJD110) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Mobile Safari/537.36';
@@ -145,6 +148,9 @@ const waitBox = { on: false };
            第一版以为只要改等待时间就能修, 实际是桩服务根本没回这个文件. */
       if (u.pathname === '/app.css') {
         return send(200, 'text/css; charset=utf-8', fs.readFileSync(APP_CSS));
+      }
+      if (u.pathname === '/sp-util.js') {
+        return send(200, 'text/javascript; charset=utf-8', fs.readFileSync(SP_UTIL));
       }
       if (u.pathname === '/' || u.pathname === '/index.html') {
         return send(200, 'text/html; charset=utf-8', fs.readFileSync(INDEX));
@@ -1086,7 +1092,7 @@ const BG_PROBE = `(async function(){
   syncJobs({ jobs: [] });
   out.chipAfter = !!(chip && chip.classList.contains('show'));
   // ④b ★ 状态条收起(2026-10-16):服务端那边取消了, 页面最晚 2 秒内要收掉
-  //     (scheduleBgPoll:有后台任务时 1500ms 一轮, 以前是 2000/4000 才出现"取消了还挂 4 秒").
+  //     (bgchip spec 有后台任务时 1500ms 一轮, 以前是 2000/4000 才出现"取消了还挂 4 秒").
   //     先让**桩服务**说"有任务", 免得中途某一轮迟到的空响应把状态条先收掉(那样量出来的是假象);
   //     再让桩服务说"没了", 然后掐表看到底多久收起来.
   await fetch('/api/__test/playjobs?bg=1', { method: 'POST' });

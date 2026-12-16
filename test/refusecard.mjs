@@ -84,6 +84,9 @@ const CAP = 1 * MB;
 const env = {
   ...process.env,
   LANSHELF_DATA: CFG, LANSHELF_CACHE: CACHE, PORT: String(PORT),
+  /* T-20261216-06: 日志/审计与本机令牌目录也指到临时目录, 不写真实 logs/ 或读真实令牌. */
+  LANSHELF_LOG_DIR: path.join(OUT, 'logs'),
+  LOCALAPPDATA: path.join(OUT, 'localappdata'),
   PLAY_CACHE_MAX: String(CAP),
 };
 const srv = spawn(process.execPath, ['server.js'], { cwd: ROOT, env, stdio: 'pipe' });

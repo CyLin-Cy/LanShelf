@@ -32,11 +32,19 @@ import { fileURLToPath } from 'node:url';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const CODE_FILES = [
-  'server.js', 'tray.ps1', 'tools/thumb.ps1', 'public/index.html',
+  'server.js', 'tray.ps1', 'tray-supervisor.ps1', 'tools/thumb.ps1', 'public/index.html',
+  /* T-20261216-16: 从 index.html 迁出的前端纯工具函数 (批次 A 第 1 片). */
+  'public/sp-util.js',
 ];
 for (const f of fs.readdirSync(path.join(ROOT, 'test'))) {
   if (/\.(mjs|js)$/.test(f) && f !== 'commentlint.mjs') CODE_FILES.push('test/' + f);
 }
+/* T-20261216-03: src/ 下提取出的服务端模块也纳入注释检查. */
+try {
+  for (const f of fs.readdirSync(path.join(ROOT, 'src'))) {
+    if (/\.(mjs|js)$/.test(f)) CODE_FILES.push('src/' + f);
+  }
+} catch { /* 还没有 src/ 时跳过 */ }
 
 /* ---------------------------------- 词法 ---------------------------------- */
 

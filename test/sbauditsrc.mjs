@@ -75,7 +75,7 @@ const PREP = `(async function(){
   if (!document.getElementById('spAuditText')) return 'no-pre';
   /* 记基线 sig */
   ['adm', 'sess', 'log'].forEach(function(k){
-    var sp = SP.sync.specs[k];
+    var sp = SyncBus.specs[k];
     window.__q[k] = sp ? sp.lastSig : 'nospec';
   });
   window.__q.diff = [];
@@ -84,7 +84,7 @@ const PREP = `(async function(){
   if (window.__q.timer) clearInterval(window.__q.timer);
   window.__q.timer = setInterval(function(){
     ['adm', 'sess', 'log'].forEach(function(k){
-      var sp = SP.sync.specs[k];
+      var sp = SyncBus.specs[k];
       if (!sp) return;
       if (sp.lastSig !== window.__q[k]) {
         window.__q.diff.push({ t: Date.now(), k: k });
@@ -95,7 +95,7 @@ const PREP = `(async function(){
       }
     });
   }, 250);
-  return 'ok|specs=' + Object.keys(SP.sync.specs).join(',');
+  return 'ok|specs=' + Object.keys(SyncBus.specs).join(',');
 })()`;
 
 const DUMP = `JSON.stringify({

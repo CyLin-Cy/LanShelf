@@ -37,17 +37,20 @@ const ok = (c, label, extra) => {
 };
 
 const SRC = fs.readFileSync(path.join(ROOT, 'server.js'), 'utf8');
+/* T-20261216-05: admitPlay 已提取到 src/cache-policy.js (模块内缩进 2 格), 从这里切;
+   沙箱注入的 effectiveCapLimit / cacheFreeBytes / planTrim 与模块内引用的自由变量同名. */
+const POLICY_SRC = fs.readFileSync(path.join(ROOT, 'src', 'cache-policy.js'), 'utf8');
 function sliceFn(name) {
-  const re = new RegExp(`^async function ${name}\\(`, 'm');
-  const m = re.exec(SRC);
-  if (!m) throw new Error(`找不到 async function ${name}`);
-  let i = SRC.indexOf('{', m.index);
+  const re = new RegExp(`^\\s*async function ${name}\\(`, 'm');
+  const m = re.exec(POLICY_SRC);
+  if (!m) throw new Error(`在 src/cache-policy.js 里找不到 async function ${name}`);
+  let i = POLICY_SRC.indexOf('{', m.index);
   let depth = 0, j = i;
-  for (; j < SRC.length; j++) {
-    if (SRC[j] === '{') depth++;
-    else if (SRC[j] === '}') { depth--; if (!depth) break; }
+  for (; j < POLICY_SRC.length; j++) {
+    if (POLICY_SRC[j] === '{') depth++;
+    else if (POLICY_SRC[j] === '}') { depth--; if (!depth) break; }
   }
-  return SRC.slice(m.index, j + 1);
+  return POLICY_SRC.slice(m.index, j + 1);
 }
 const FN_ADMIT = sliceFn('admitPlay');
 
@@ -178,6 +181,9 @@ const CAP = 1 * MB;
 const env = {
   ...process.env,
   LANSHELF_DATA: CFG, LANSHELF_CACHE: CACHE, PORT: String(PORT),
+  /* T-20261216-06: 日志/审计与本机令牌目录也指到临时目录, 不写真实 logs/ 或读真实令牌. */
+  LANSHELF_LOG_DIR: path.join(OUT, 'logs'),
+  LOCALAPPDATA: path.join(OUT, 'localappdata'),
   PLAY_CACHE_MAX: String(CAP),
 };
 const srv = spawn(process.execPath, ['server.js'], { cwd: ROOT, env, stdio: 'pipe' });

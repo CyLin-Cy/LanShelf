@@ -77,6 +77,10 @@ try {
   if (cut < 0) throw new Error('tray.ps1 找不到主流程标记');
   const headPath = path.join(tmp, 'tray-funcs.ps1');
   fs.writeFileSync(headPath, traySrc.slice(0, cut), 'utf8');
+  /* T-20261216-09: 监督器已抽到 tray-supervisor.ps1, tray.ps1 的函数区用
+     . (Join-Path $script:Root 'tray-supervisor.ps1') 载入它. 截出来的 head 落在 tmp,
+     所以 $script:Root 就是 tmp, 必须把监督器文件一并放到 tmp 才能载入. */
+  fs.copyFileSync(path.join(ROOT, 'tray-supervisor.ps1'), path.join(tmp, 'tray-supervisor.ps1'));
   const psTest = path.join(tmp, 'unit.ps1');
   const unit = [
     "$ErrorActionPreference = 'Stop'",
@@ -87,6 +91,16 @@ try {
     "$script:TrayLog = Join-Path $script:LogDir 'tray.log'",
     "$script:Port = " + PORT,
     "function ok($c,$label){ if($c){ Write-Host ('OK ' + $label) } else { Write-Host ('XX ' + $label); exit 1 } }",
+    /* 监督器段: 抽离后由 SupUi 注入 UI. 默认实现由 tray.ps1 的 head 给出, 这里换成记录桩,
+       用来逐字核对气泡与消息框的参数, 以及探活定时器的创建参数. */
+    "$script:UiCalls = New-Object System.Collections.ArrayList",
+    "$script:SupUi = @{",
+    "  Balloon = { param($ms,$title,$text,$icon) [void]$script:UiCalls.Add(@{ kind='balloon'; ms=$ms; title=$title; text=$text; icon=$icon }) }",
+    "  Alert = { param($title,$text) [void]$script:UiCalls.Add(@{ kind='alert'; title=$title; text=$text }) }",
+    "  NewTimer = { param($ms,$onTick) [void]$script:UiCalls.Add(@{ kind='timer'; ms=$ms; tick=[bool]$onTick }); return [pscustomobject]@{ Interval=$ms; Started=$true; Stopped=$false; Disposed=$false } }",
+    "  RestartBalloon = { [void]$script:UiCalls.Add(@{ kind='restartBalloon' }) }",
+    "  OnRestartOk = { [void]$script:UiCalls.Add(@{ kind='onRestartOk' }) }",
+    "}",
     "Remove-Item Env:HEALTH_INTERVAL_MS,Env:HEALTH_TIMEOUT_SEC,Env:HEALTH_FAIL_MAX -ErrorAction SilentlyContinue",
     "ok ((Get-HealthIntervalMs) -eq 30000) 'default interval 30000'",
     "ok ((Get-HealthTimeoutSec) -eq 3) 'default timeout 3'",
@@ -112,6 +126,49 @@ try {
     "$a = Health-OnProbeResult $false 'x'; $a2 = Health-OnProbeResult $true ''; ok ($a2 -eq 'ok' -and $script:HealthFailCount -eq 0) 'recovery ok resets count'",
     "$script:HealthFailCount = 2; $script:HealthRestartHook = { param($n) return $false }",
     "$a = Health-OnProbeResult $false 'timeout'; ok ($a -eq 'restart' -and $script:HealthFailCount -eq 3) 'restart failure keeps count'",
+    /* ---- 1b. UI 注入点: 参数逐字核对 (T-20261216-09) ---- */
+    "$script:UiCalls.Clear()",
+    "$script:HealthFailCount = 2; $script:HealthRestartHook = { param($n) return $false }",
+    "$script:Owned = $true; $script:TestBusy = $true; $null = Health-OnProbeResult $false 'timeout'",
+    "$b = @($script:UiCalls | Where-Object { $_.kind -eq 'balloon' })",
+    "ok ($b.Count -eq 1) 'restart 失败弹一次气泡'",
+    "ok ($b[0].ms -eq 4000) 'restart 失败气泡时长 4000'",
+    "ok ($b[0].title -eq 'Lan Shelf - 服务没有响应') 'restart 失败气泡标题逐字'",
+    "ok ($b[0].text -eq ('连续 3 次探活失败, 自动重启没有成功. 详情见 logs\\tray.log.')) 'restart 失败气泡正文逐字 (含阈值与日志路径)'",
+    "ok ($b[0].icon -eq 'Warning') 'restart 失败气泡图标 Warning'",
+    "$script:UiCalls.Clear()",
+    /* RestartBalloon 只在没有注入测试钩子时才走 (原代码就是 if (-not $script:HealthRestartHook)), 所以这里清掉钩子. */
+    "$script:HealthRestartHook = $null; $script:Owned = $true; $script:TestBusy = $true; $script:HealthFailCount = 2",
+    "function Restart-Server { return $true }",
+    "$null = Health-OnProbeResult $false 'timeout'",
+    "ok (@($script:UiCalls | Where-Object { $_.kind -eq 'restartBalloon' }).Count -eq 1) '自动重启成功走注入的 RestartBalloon (不是直接调 Show-RestartBalloon)'",
+    "ok (@($script:UiCalls | Where-Object { $_.kind -eq 'balloon' }).Count -eq 0) '自动重启成功不弹失败气泡'",
+    "$script:HealthRestartHook = { param($n) return $false }",
+    /* ---- 1c. 定时器工厂: 探活调度经注入创建 ---- */
+    "$script:UiCalls.Clear(); $script:HealthTimer = $null; $env:HEALTH_INTERVAL_MS = '700'",
+    "$script:Owned = $true",
+    "Start-HealthWatch",
+    "$tm = @($script:UiCalls | Where-Object { $_.kind -eq 'timer' })",
+    "ok ($tm.Count -eq 1) 'Start-HealthWatch 经注入的 NewTimer 建一次定时器'",
+    "ok ($tm[0].ms -eq 700) '定时器周期取 Get-HealthIntervalMs 的结果 700'",
+    "ok ($tm[0].tick) '定时器拿到了 Tick 回调'",
+    "ok ($script:HealthTimer -ne $null) '定时器句柄落进 $script:HealthTimer (幂等判据靠它)'",
+    "$script:UiCalls.Clear(); Start-HealthWatch",
+    "ok (@($script:UiCalls | Where-Object { $_.kind -eq 'timer' }).Count -eq 0) '已有定时器时再调 Start-HealthWatch 不再建第二个'",
+    "$script:HealthTimer = $null; Remove-Item Env:HEALTH_INTERVAL_MS",
+    /* ---- 1d. Start-RestartNow 的 UI 触达 ---- */
+    "$script:UiCalls.Clear(); $script:Owned = $false; $script:TestBusy = $true",
+    "Start-RestartNow",
+    "$al = @($script:UiCalls | Where-Object { $_.kind -eq 'alert' })",
+    "ok ($al.Count -eq 1) '非本托盘拉起时弹一次消息框'",
+    "ok ($al[0].title -eq '需要重启服务') '消息框标题逐字'",
+    "ok ($al[0].text -like ('端口 ' + $script:Port + ' 上的服务不是本托盘拉起来的,我没法重启它.*')) '消息框正文以端口说明开头'",
+    "ok ($al[0].text -like '*请手动结束那个进程再启动,或者退出本托盘后用 启动托盘.vbs 重开一次.') '消息框正文含操作指引且逐字'",
+    "$script:UiCalls.Clear(); $script:Owned = $true; $script:TestBusy = $true",
+    "$script:EnginePending = $true",
+    "Start-RestartNow",
+    "ok (@($script:UiCalls | Where-Object { $_.kind -eq 'onRestartOk' }).Count -eq 1) '重启成功走注入的 OnRestartOk (清标记 + 刷菜单 + 气泡)'",
+    "ok (@($script:UiCalls | Where-Object { $_.kind -eq 'alert' }).Count -eq 0) '重启成功不弹消息框'",
     "Write-Host 'UNIT_DONE'",
   ].join('\n');
   fs.writeFileSync(psTest, unit, 'utf8');
@@ -125,11 +182,46 @@ try {
   // 单元段 dot-source 的是 tray.ps1 的函数区, Write-TrayLog 会写进 logs/tray.log; 清掉它给真机段一个干净起点
   try { fs.rmSync(path.join(logs, 'tray.log'), { force: true }); } catch {}
 
+  /* ---------- 1e. 静态: 监督器层与 UI 的边界 (T-20261216-09) ---------- */
+  console.log('\n边界 (静态文本)');
+  const supSrc = fs.readFileSync(path.join(ROOT, 'tray-supervisor.ps1'), 'utf8');
+  const traySrc2 = fs.readFileSync(path.join(ROOT, 'tray.ps1'), 'utf8');
+  ok(!/System\.Windows\.Forms/.test(supSrc), '监督器层不含 System.Windows.Forms (WinForms 只在宿主里)');
+  ok(!/System\.Drawing/.test(supSrc), '监督器层不含 System.Drawing');
+  ok(!/ShowBalloonTip/.test(supSrc), '监督器层不直接调 ShowBalloonTip');
+  ok(!/MessageBox/.test(supSrc), '监督器层不直接调 MessageBox');
+  ok(!/New-Object\s+System\.Windows\.Forms\.Timer/.test(supSrc), '监督器层不直接 new WinForms Timer');
+  ok(!/Add-Type/.test(supSrc), '监督器层不加载任何程序集 (Add-Type 只在宿主)');
+  ok(!/Application\]::Run|ApplicationContext/.test(supSrc), '监督器层不含消息循环 (无主流程)');
+  ok(!/^\s*# =+ 主流程/m.test(supSrc), '监督器层不含主流程标记');
+  ok(/\$script:SupUi/.test(supSrc) && /SupUi\.Balloon/.test(supSrc) && /SupUi\.Alert/.test(supSrc) && /SupUi\.NewTimer/.test(supSrc), '监督器层的三处 UI 触达都走 $script:SupUi 注入点');
+  ok(/\$script:SupUi\s*=\s*@\{/.test(traySrc2) && /Balloon\s*=/.test(traySrc2) && /NewTimer\s*=/.test(traySrc2), 'tray.ps1 提供 SupUi 的真实实现');
+  /* 五键齐全 (verifier-11 建议 2): 只查 Balloon/NewTimer 会漏 Alert/RestartBalloon/OnRestartOk. */
+  const fiveKeys = ['Balloon', 'Alert', 'NewTimer', 'RestartBalloon', 'OnRestartOk'];
+  const uiBlock = (/if \(-not \$script:SupUi\) \{([\s\S]*?)\n\}/.exec(traySrc2) || ['', ''])[1];
+  const missingKeys = fiveKeys.filter((k) => !new RegExp('^\\s*' + k + '\\s*=', 'm').test(uiBlock));
+  ok(missingKeys.length === 0, 'tray.ps1 的 SupUi 五个键齐全', missingKeys.join(','));
+  /* Alert 的形参序 (title, text) 与 MessageBox::Show 的 (text, title, 'OK', 'Warning') 相反 (verifier-11 建议 1):
+     这里用正则在 tray.ps1 的 Alert 体内钉住这个对调顺序, 否则写成 Show($title, $text, ...) 时 67 条全绿. */
+  ok(/Alert\s*=\s*\{[\s\S]*?param\(\$title,\s*\$text\)[\s\S]*?MessageBox\]::Show\(\$text,\s*\$title,\s*'OK',\s*'Warning'\)/.test(traySrc2),
+    'tray.ps1 的 Alert 体把 Show 的实参对调回 (正文, 标题): Show(text, title, OK, Warning)');
+  ok(/\.\s*\(Join-Path \$script:Root 'tray-supervisor\.ps1'\)/.test(traySrc2), 'tray.ps1 以 dot-source 载入监督器 (同一脚本作用域, $script: 状态共享)');
+  const supNames = ['Test-PortBusy', 'Get-ErrLogTail', 'Start-Server', 'Stop-Server', 'Restart-Server',
+    'Get-HealthIntervalMs', 'Get-HealthTimeoutSec', 'Get-HealthFailMax', 'Health-Decide',
+    'Health-OnProbeResult', 'Health-ProbeOnce', 'Start-HealthWatch', 'Start-RestartNow'];
+  const missingInSup = supNames.filter((n) => !new RegExp('^function\\s+' + n + '\\b', 'm').test(supSrc));
+  ok(missingInSup.length === 0, '13 个监督器函数全部在 tray-supervisor.ps1 内定义', missingInSup.join(','));
+  const dupInTray = supNames.filter((n) => new RegExp('^function\\s+' + n + '\\b', 'm').test(traySrc2));
+  ok(dupInTray.length === 0, 'tray.ps1 不再重复定义这 13 个函数 (无二义性)', dupInTray.join(','));
 
   /* ---------- 2. 真机: 临时目录里的 tray.ps1 + server.js ---------- */
   console.log('\n真托盘 (端口 ' + PORT + ', 临时目录)');
   fs.copyFileSync(path.join(ROOT, 'tray.ps1'), path.join(app, 'tray.ps1'));
+  /* T-20261216-09: tray.ps1 用 $PSScriptRoot 找 tray-supervisor.ps1, 副本目录必须带上它. */
+  fs.copyFileSync(path.join(ROOT, 'tray-supervisor.ps1'), path.join(app, 'tray-supervisor.ps1'));
   fs.copyFileSync(path.join(ROOT, 'server.js'), path.join(app, 'server.js'));
+  /* T-20261216-03: server.js 现在 require ./src/config-store; 临时 app 目录也要带上 src/, 否则副本起不来. */
+  fs.cpSync(path.join(ROOT, 'src'), path.join(app, 'src'), { recursive: true });
   fs.writeFileSync(preload, [
     "const fs = require('fs');",
     "const trig = process.env.HEALTH_TEST_HANG_TRIGGER;",

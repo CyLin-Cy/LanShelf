@@ -124,7 +124,7 @@ const PREP = (sec) => `(async function(){
   var el = sec === 'log' ? 'spLogText' : 'spAuditText';
   var pre = document.getElementById(el);
   if (!pre) return 'no-pre';
-  var spec = SP.sync.specs[key] || {};
+  var spec = SyncBus.specs[key] || {};
   return JSON.stringify({ ok: true, interval: spec.interval, textLen: (pre.textContent || '').length });
 })()`;
 
@@ -535,8 +535,8 @@ try {
   try { ip = JSON.parse(idlePrep); } catch (_) {}
   const idleStateRaw = await EV(`JSON.stringify({
     sec: SP.sec,
-    logActive: !!SP.sync.specs.log.active,
-    auditActive: !!SP.sync.specs.audit.active,
+    logActive: !!SyncBus.specs.log.active,
+    auditActive: !!SyncBus.specs.audit.active,
     admin: !!SP.admin
   })`);
   let idleState = null;

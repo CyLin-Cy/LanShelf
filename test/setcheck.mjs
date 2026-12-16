@@ -195,9 +195,9 @@ try {
      调 freezeSync 冻结总线 (spSyncRun 入口 gate 后早退, 不发请求不写回); 断言段结束
      成对 unfreezeSync 解冻. 冻结只停总线调度, 不影响手动 render / 注入 / 事件驱动. */
   const freezeSync = () => EV(
-    'if(typeof SP!=="undefined" && SP.sync){SP.sync.testFreeze=false;for(var k in SP.sync.specs){var s=SP.sync.specs[k];if(s.mode!=="stream")s.frozen=true;}}1');
+    'if(typeof SP!=="undefined" && SyncBus){SyncBus.testFreeze=false;for(var k in SyncBus.specs){var s=SyncBus.specs[k];if(s.mode!=="stream")s.frozen=true;}}1');
   const unfreezeSync = () => EV(
-    'if(typeof SP!=="undefined" && SP.sync){SP.sync.testFreeze=false;for(var k in SP.sync.specs)SP.sync.specs[k].frozen=false;}1');
+    'if(typeof SP!=="undefined" && SyncBus){SyncBus.testFreeze=false;for(var k in SyncBus.specs)SyncBus.specs[k].frozen=false;}1');
   const shot = async (name) => {
     const r = await cmd('Page.captureScreenshot', { format: 'png' });
     const p = path.join(OUT, name + '.png');
@@ -1750,12 +1750,12 @@ try {
     //    注入的假任务必须被清掉, 证明卡不再停在旧任务上)
     SP.jobs = [{ rel: 'a/b/假任务.mkv', pct: 10, stage: '', tier: 1, audioIdx: 0, forced: false }];
     spRenderPlay();
-    if(typeof SP!=="undefined"&&SP.sync){SP.sync.testFreeze=false;for(var k in SP.sync.specs)SP.sync.specs[k].frozen=false;}
+    if(typeof SP!=="undefined"&&SyncBus){SyncBus.testFreeze=false;for(var k in SyncBus.specs)SyncBus.specs[k].frozen=false;}
     await spLoadJobs();
-    if(typeof SP!=="undefined"&&SP.sync){SP.sync.testFreeze=false;for(var k in SP.sync.specs){var s=SP.sync.specs[k];if(s.mode!=="stream")s.frozen=true;}}
+    if(typeof SP!=="undefined"&&SyncBus){SyncBus.testFreeze=false;for(var k in SyncBus.specs){var s=SyncBus.specs[k];if(s.mode!=="stream")s.frozen=true;}}
     out.refreshRows = b.querySelectorAll('.sp-item.job').length;
     out.refreshLine = document.getElementById('spJobLine').textContent;
-    var jd = SP.sync.specs.jobs;
+    var jd = SyncBus.specs.jobs;
     out.jobsDebug = JSON.stringify({ admin: !!SP.admin, frozen: !!jd.frozen, active: !!jd.active,
       seq: jd.seq, busy: !!jd.busy, n: (SP.jobs || []).length, lastRun: jd.lastRun });
 
@@ -2086,8 +2086,8 @@ try {
     /* 1g) 切引擎后自动重探: 统一总线用 evwait once 域推进. 桩 spec.fetch 两轮后就绪,
            断言 pending 真的被 done 清掉, 不再依赖 spAwaitEvReady 的私有 300ms 链.
            这段要真跑总线, 先解冻, 结束再冻回去. */
-    if(typeof SP!=="undefined"&&SP.sync){SP.sync.testFreeze=false;for(var k in SP.sync.specs)SP.sync.specs[k].frozen=false;}
-    var evSpec = SP.sync.specs.evwait;
+    if(typeof SP!=="undefined"&&SyncBus){SyncBus.testFreeze=false;for(var k in SyncBus.specs)SyncBus.specs[k].frozen=false;}
+    var evSpec = SyncBus.specs.evwait;
     var realEvFetch = evSpec.fetch;
     var polls = 0;
     evSpec.fetch = function(){
@@ -2119,7 +2119,7 @@ try {
     await wait(150);
     out.wiredWait = wiredWait;
     spFetch = wFetch; spSyncKick = wKick;
-    if(typeof SP!=="undefined"&&SP.sync){SP.sync.testFreeze=false;for(var k in SP.sync.specs){var s=SP.sync.specs[k];if(s.mode!=="stream")s.frozen=true;}}
+    if(typeof SP!=="undefined"&&SyncBus){SyncBus.testFreeze=false;for(var k in SyncBus.specs){var s=SyncBus.specs[k];if(s.mode!=="stream")s.frozen=true;}}
 
     // 2) 组合模式没连上: 兜底文案在 [搜索引擎] 当前引擎(中性), 组件面板故障原文走警示色
     SP.search = mk({ status: { everything: { ready: false, db: false, version: '',
@@ -6656,9 +6656,9 @@ ok(!/title="重置本分区/.test(HTML_SRC)
   && !/title="恢复本分区默认: 清空多选, 回到清单"/.test(HTML_SRC),
   '计划B 顺位1: title 去掉重置禁词(恢复本分区默认那条已移除)', '');
 ok(/okText: okText \|\| '确认'/.test(HTML_SRC)
-  && (HTML_SRC.match(/okText: okText \|\| '确定'/g) || []).length === 2
+  && (HTML_SRC.match(/okText: okText \|\| '确定'/g) || []).length === 1
   && /id="spAskOk"[^>]*>确定</.test(HTML_SRC),
-  '计划B 顺位1: 保留 07:17 定案(spPermAsk 确认 / spConfirm+spAsk 确定)', '');
+  '计划B 顺位1: 保留 07:17 定案(spPermAsk 确认 / spAsk 确定)', '');
 ok(/folders\.json 损坏, 文件夹列表已停用\. 请在设置页的"共享文件夹"中保存一次以修复/.test(HTML_SRC)
   && /users\.json 损坏, 已拒绝所有访问\. 请在设置页的"用户与账号"中重新保存/.test(HTML_SRC),
   '计划B 顺位1: 前端兜底黄条文案已与 server.js 同步', '');
@@ -7266,9 +7266,9 @@ await sleep(500);
    这一组钉架构契约本身, 不重复上面的行为断言. 用源码事实加少量运行时探针,
    防止后续增量修补把总线拆回多套 timer / 多套作废号. */
 {
-  ok((HTML_SRC.match(/SP\.sync\.timer = setInterval\(spSyncTick, SP\.sync\.tickMs\)/g) || []).length === 1,
-    '7a 单心跳: 全文件只有一处创建 SP.sync.timer');
-  ok(/function spSyncStart\(\)\s*\{\s*if \(SP\.sync\.timer\) return;/.test(HTML_SRC),
+  ok((HTML_SRC.match(/SyncBus\.timer = setInterval\(spSyncTick, SyncBus\.tickMs\)/g) || []).length === 1,
+    '7a 单心跳: 全文件只有一处创建 SyncBus.timer');
+  ok(/function spSyncStart\(\)\s*\{\s*if \(SyncBus\.timer\) return;/.test(HTML_SRC),
     '7a 幂等启动: spSyncStart 已有 timer 时早退');
   ok(/function spSyncRun\(spec, opt\)/.test(HTML_SRC)
     && /opt\.force/.test(HTML_SRC)
@@ -7276,11 +7276,11 @@ await sleep(500);
     '7t restart 越过 busy: spSyncRun 的 busy 判重带 force 例外');
   ok(/if \(spSyncFrozen\(spec\)\) return Promise\.resolve\(\);/.test(HTML_SRC),
     '7s-2 冻结挡入口: spSyncRun 在 fetch 前早退');
-  ok((HTML_SRC.match(/if \(spSyncFrozen\(spec\) \|\| g !== SP\.sync\.gen \|\| s !== spec\.seq\) return;/g) || []).length >= 2,
+  ok((HTML_SRC.match(/if \(spSyncFrozen\(spec\) \|\| g !== SyncBus\.gen \|\| s !== spec\.seq\) return;/g) || []).length >= 2,
     '7n render 受作废保护: apply 前后两个验号点都在');
   ok(/function spSyncMerge\(slot, patch\)[\s\S]{0,400}Object\.keys\(patch\)/.test(HTML_SRC),
     '7j 字段级写回: spSyncMerge 只遍历 patch 自有键');
-  ok(/SP\.sync\.dedup = \{\}/.test(HTML_SRC) && /Object\.prototype\.hasOwnProperty\.call\(cache, url\)/.test(HTML_SRC),
+  ok(/SyncBus\.dedup = \{\}/.test(HTML_SRC) && /Object\.prototype\.hasOwnProperty\.call\(cache, url\)/.test(HTML_SRC),
     '7o 请求级去重: 每入口建表且缓存 Promise 按 URL 查');
   ok(/function spSyncCatchUp\(\)[\s\S]{0,500}spSyncRun\(spec\)/.test(HTML_SRC),
     '7h 回前台补拉: 批量入口直接进统一 run, 不另开请求路径');

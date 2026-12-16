@@ -109,6 +109,9 @@ const child = spawn(process.execPath, [path.join(ROOT, 'server.js')], {
     // 数据目录/缓存根都指到临时目录:不碰用户真实的 folders.json 与缩略图缓存
     LANSHELF_DATA: path.join(tmp, 'data'),
     LANSHELF_CACHE: path.join(tmp, 'cache'),
+    // 2026-12-16 (T-20261216-02): 日志目录与本机令牌目录也指到临时目录, 避免向真实 logs/ 写审计行或读真实令牌.
+    LANSHELF_LOG_DIR: path.join(tmp, 'logs'),
+    LOCALAPPDATA: path.join(tmp, 'localappdata'),
     BROWSE_ROOT: tmp,
   },
   stdio: ['ignore', 'pipe', 'pipe'],
@@ -263,13 +266,40 @@ try {
   await postJson('/api/thumbcache', { action: 'setDir', dir: target });
   const c5 = await jget('/api/thumbcache');
   ok(c5.prevDir === before && c5.prevFiles === seedFiles, '再离开一次又记上旧位置', c5.prevDir + '/' + c5.prevFiles);
+  /* P0-4 启动全量清理会删掉启动前写入的半成品 .tmp: 这里先确认种子 .tmp 已被清理, 证明该行为在生效. */
+  ok(!fs.existsSync(path.join(tmp, 'cache', '.thumbcache', 'play', 'a1', hex40('7') + '.mp4.999.888.tmp')),
+    '启动阶段遗留的半成品 .tmp 已被 P0-4 启动清理删除');
+  /* freed 的口径比 prevBytes **大**: 它把配对 .meta(10x3) 和 play 的半成品 .tmp 也算进去了 --
+     那些字节确实从盘上消失了, 只是不算"可用缓存", 所以不进 prevBytes/prevFiles.
+     照 prevBytes 比会多出 .meta 与 .tmp, 看着像 bug, 其实是两个字段各说各的.
+     2026-12-16 (T-20261216-02): 种子里的 .tmp 若在服务启动前写入, 会被 P0-4 的启动全量清理删掉,
+     到 prevClear 时已不在盘上; 所以这里在 prevClear 前重新写入一个 play 半成品, 验证 prevClear 的
+     白名单会把它计入 freed 而不计入 prevFiles/prevBytes. */
+  const lateTmp = path.join(tmp, 'cache', '.thumbcache', 'play', 'a1', hex40('8') + '.mp4.777.666.tmp');
+  fs.writeFileSync(lateTmp, Buffer.alloc(999, 7));
+  /* 注意: 服务端 prevStatCached 有 30 秒记忆, c5 的 GET 已把 prevFiles/prevBytes 记住, 直接再 GET 会拿到旧值,
+     测不到 lateTmp 是否被错误计入. 这里做一次可观测判别证明 c5b 是现算而非记忆值:
+     先临时删掉 7,000,000 字节的种子 play mp4, setDir 往返使记忆失效, GET 应现算出 6 个 / 15500 字节;
+     再恢复该文件, 再次 setDir 往返失效后 GET 应回到 7 个 / 7015500 字节 (lateTmp 仍未计入). */
+  const seedPlay = path.join(tmp, 'cache', '.thumbcache', 'play', 'a1', hex40('6') + '.mp4');
+  const seedPlayBytes = fs.readFileSync(seedPlay);
+  fs.rmSync(seedPlay);
+  await postJson('/api/thumbcache', { action: 'setDir', dir: '' });
+  await postJson('/api/thumbcache', { action: 'setDir', dir: target });
+  const c5probe = await jget('/api/thumbcache');
+  ok(c5probe.prevDir === before && c5probe.prevFiles === seedFiles - 1 && c5probe.prevBytes === seedBytes - 7000000,
+    '判别: 删去大 play 文件并失效记忆后 prevFiles/prevBytes 现算变小 (非记忆值)', c5probe.prevDir + ' ' + c5probe.prevFiles + '/' + c5probe.prevBytes);
+  fs.writeFileSync(seedPlay, seedPlayBytes);
+  await postJson('/api/thumbcache', { action: 'setDir', dir: '' });
+  await postJson('/api/thumbcache', { action: 'setDir', dir: target });
+  const c5b = await jget('/api/thumbcache');
+  ok(c5b.prevDir === before && c5b.prevFiles === seedFiles && c5b.prevBytes === seedBytes,
+    'prevClear 前的半成品 .tmp 不计入 prevFiles/prevBytes (记忆失效后现算)', c5b.prevDir + ' ' + c5b.prevFiles + '/' + c5b.prevBytes);
   const s3 = await postJson('/api/thumbcache', { action: 'prevClear' });
   ok(s3.status === 200 && s3.j && s3.j.removed === seedFiles, 'prevClear 删掉 ' + seedFiles + ' 个', s3.raw.slice(0, 100));
-  /* freed 的口径比 prevBytes **大**: 它把配对 .meta(10x3) 和 play 的半成品 .tmp(999)
-     也算进去了 -- 那些字节确实从盘上消失了, 只是不算"可用缓存", 所以不进 prevBytes/prevFiles.
-     照 prevBytes 比会差 1029, 看着像 bug, 其实是两个字段各说各的. */
   const freedAll = seedBytes + 30 + 999;
   ok(s3.j && s3.j.freed === freedAll, 'prevClear 报出腾出的字节(含 .meta 与 .tmp)', s3.j && s3.j.freed);
+  ok(!fs.existsSync(lateTmp), 'prevClear 把 prevClear 前写入的半成品 .tmp 一并删掉');
   ok(s3.j && s3.j.prevDir === '', 'prevClear 之后登记也清了', s3.j && s3.j.prevDir);
   ok(!fs.existsSync(path.join(tmp, 'cache', '.thumbcache', 'play', 'a1', hex40('6') + '.mp4')),
     '旧位置的文件真的没了');

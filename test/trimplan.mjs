@@ -38,25 +38,29 @@ const ok = (c, label, extra) => {
    不 import(server.js 一执行就起服务). 用正则切出三个函数体, 在沙箱里 eval.
    切的时候断言"恰好切到一个", 切不到就报错 -- 否则测试会静默变成空跑. */
 const SRC = fs.readFileSync(path.join(import.meta.dirname, '..', 'server.js'), 'utf8');
+/* T-20261216-05: 三个策略函数已提取到 src/cache-policy.js (模块内缩进 2 格), 从这里切.
+   沙箱注入的依赖名与模块内引用的自由变量名一致 (PLAY_CACHE_MAX / CACHE_PLAY_RE / fsp /
+   fmtBytes / log / invalidateCacheStat / eachCacheFile / effectiveCapLimit). */
+const POLICY_SRC = fs.readFileSync(path.join(import.meta.dirname, '..', 'src', 'cache-policy.js'), 'utf8');
 
 function sliceFn(name) {
-  const re = new RegExp(`^async function ${name}\\(`, 'm');
-  const m = re.exec(SRC);
-  if (!m) throw new Error(`在 server.js 里找不到 async function ${name}`);
+  const re = new RegExp(`^\\s*async function ${name}\\(`, 'm');
+  const m = re.exec(POLICY_SRC);
+  if (!m) throw new Error(`在 src/cache-policy.js 里找不到 async function ${name}`);
   // 从函数头开始, 按大括号配平找到结尾
-  let i = SRC.indexOf('{', m.index);
+  let i = POLICY_SRC.indexOf('{', m.index);
   let depth = 0, j = i;
-  for (; j < SRC.length; j++) {
-    if (SRC[j] === '{') depth++;
-    else if (SRC[j] === '}') { depth--; if (!depth) break; }
+  for (; j < POLICY_SRC.length; j++) {
+    if (POLICY_SRC[j] === '{') depth++;
+    else if (POLICY_SRC[j] === '}') { depth--; if (!depth) break; }
   }
-  return SRC.slice(m.index, j + 1);
+  return POLICY_SRC.slice(m.index, j + 1);
 }
 
 const FN_PLAN = sliceFn('planTrim');
 const FN_APPLY = sliceFn('applyTrim');
 const FN_TRIM = sliceFn('trimPlayCache');
-ok(Boolean(FN_PLAN && FN_APPLY && FN_TRIM), '三个函数都从 server.js 里切出来了');
+ok(Boolean(FN_PLAN && FN_APPLY && FN_TRIM), '三个函数都从 src/cache-policy.js 里切出来了');
 
 /* 沙箱: 注入被测实现需要的全部外部符号.
    PLAY_CACHE_MAX 用可变闭包, 每个用例自己设. */
@@ -65,6 +69,7 @@ function makeSandbox(playCacheMax) {
   const mod = { PLAY_CACHE_MAX: playCacheMax };
   const ctx = {
     PLAY_CACHE_MAX: playCacheMax,
+    effectiveCapLimit: () => playCacheMax > 0 ? playCacheMax : null,
     CACHE_PLAY_RE: /\.mp4$/i,
     fsp: fs.promises,
     fmtBytes: (n) => `${(n / 1048576).toFixed(1)}MB`,
@@ -83,7 +88,7 @@ function makeSandbox(playCacheMax) {
     __mod: mod,
   };
   const names = Object.keys(ctx);
-  const body = `${FN_PLAN}\n${FN_APPLY}\n${FN_TRIM}\nreturn { planTrim, applyTrim, trimPlayCache };`;
+  const body = `const effectiveCapMode = () => PLAY_CACHE_MAX > 0 ? 'manual' : 'unlimited';\n${FN_PLAN}\n${FN_APPLY}\n${FN_TRIM}\nreturn { planTrim, applyTrim, trimPlayCache };`;
   // eslint-disable-next-line no-new-func
   const factory = new Function(...names, body);
   return { api: factory(...names.map((n) => ctx[n])), logs, ctx };

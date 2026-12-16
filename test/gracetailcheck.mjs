@@ -5,10 +5,10 @@
       data: {"reason":"shutdown"} (且是最后一个事件, 之后才是 EOF);
       非 shutdown 的断开 (例如连接自己断 / 心跳失败) 不带这一帧.
    2  前端 (真浏览器 + CDP): 打开设置页建起 sync 长连接, 发 /api/shutdown ->
-      页面显示"服务已停止" toast (#toast 文本), SP.sync.stopped === true,
+      页面显示"服务已停止" toast (#toast 文本), SyncBus.stopped === true,
       connState === 'shutdown', retryTimer === 0; 之后 4 秒内不再发起新的
       /api/sync/events 请求 (CDP Network 计数不涨, 即不再重连);
-      页面刷新 (新文档) -> SP.sync.stopped 回到 false, 可以重新建连 (服务若已回来).
+      页面刷新 (新文档) -> SyncBus.stopped 回到 false, 可以重新建连 (服务若已回来).
    3  精确删 .tmp: 关闭时只删本次进程写的半成品 --
       人为在缓存目录放假文件:
         a) .thumbcache/<分片>/<40hex>.jpg.<本进程pid>.<ts>.tmp         -> 应删
@@ -204,14 +204,14 @@ try {
     await cmd('Page.enable');
     await cmd('Page.navigate', { url: 'http://127.0.0.1:' + PORT + '/settings' });
     await sleep(3500);
-    const st0raw = await EV('JSON.stringify({ admin: !!(window.SP && SP.admin), connState: SP.sync.connState, stopped: SP.sync.stopped, token: (window.SP && SP.auth && SP.auth.sid) ? 1 : 0 })');
+    const st0raw = await EV('JSON.stringify({ admin: !!(window.SP && SP.admin), connState: SyncBus.connState, stopped: SyncBus.stopped, token: (window.SP && SP.auth && SP.auth.sid) ? 1 : 0 })');
     const st0 = JSON.parse(String(st0raw));
-    // 注: 本机页面进 /settings 后长连接会先 open (SP.sync.connState='open'), 而 SP.admin 是
+    // 注: 本机页面进 /settings 后长连接会先 open (SyncBus.connState='open'), 而 SP.admin 是
     // 由 /api/config?full=1 回来后才置真的; 两者先后不定, 所以不在这里断言 SP.admin.
-    ok(st0.stopped === false, '初始 SP.sync.stopped 为 false', JSON.stringify(st0));
+    ok(st0.stopped === false, '初始 SyncBus.stopped 为 false', JSON.stringify(st0));
     let connected = false;
     for (let i = 0; i < 30; i++) {
-      const s = await EV('SP.sync.connState');
+      const s = await EV('SyncBus.connState');
       if (s === 'open') { connected = true; break; }
       await sleep(200);
     }
@@ -224,11 +224,11 @@ try {
     let ui = null;
     for (let i = 0; i < 30; i++) {
       await sleep(150);
-      const raw = await EV('JSON.stringify({ stopped: SP.sync.stopped, connState: SP.sync.connState, retryTimer: SP.sync.retryTimer, conn: !!SP.sync.conn, toast: (document.getElementById("toast") || {}).textContent || "", toastHidden: (document.getElementById("toast") || {}).hidden })');
+      const raw = await EV('JSON.stringify({ stopped: SyncBus.stopped, connState: SyncBus.connState, retryTimer: SyncBus.retryTimer, conn: !!SyncBus.conn, toast: (document.getElementById("toast") || {}).textContent || "", toastHidden: (document.getElementById("toast") || {}).hidden })');
       try { ui = JSON.parse(String(raw)); } catch {}
       if (ui && ui.stopped) break;
     }
-    ok(ui && ui.stopped === true, '页面 SP.sync.stopped 变为 true (认出了关闭帧)', JSON.stringify(ui));
+    ok(ui && ui.stopped === true, '页面 SyncBus.stopped 变为 true (认出了关闭帧)', JSON.stringify(ui));
     ok(ui && ui.connState === 'shutdown', 'connState 为 shutdown', ui && ui.connState);
     ok(ui && ui.retryTimer === 0 && ui.conn === false, 'retryTimer=0 且 conn=null (不再排重连)', JSON.stringify(ui));
     ok(ui && ui.toast === '服务已停止' && ui.toastHidden === false, '页面显示 toast "服务已停止"', ui && JSON.stringify({ t: ui.toast, hidden: ui.toastHidden }));
@@ -238,7 +238,7 @@ try {
     ok(syncAfter === syncAtShutdown, '之后 4.2 秒内没有再发起 /api/sync/events (没有重连)', syncAtShutdown + ' -> ' + syncAfter);
     ok(await waitExit(C, 2500) && C.code === 0, 'C 进程退出码 0', C.code);
     // 刷新页面 (新文档): stopped 是内存态, 新文档应回到 false (此处服务已停, 页面会加载失败; 只验内存态在 reload 后语义上不持久)
-    // 不再启动服务; 只确认 SP.sync.stopped 不是存到 localStorage/sessionStorage 的:
+    // 不再启动服务; 只确认 SyncBus.stopped 不是存到 localStorage/sessionStorage 的:
     const stored = await EV('JSON.stringify({ ls: Object.keys(localStorage || {}).filter((k) => /stop|shutdown/i.test(k)), ss: Object.keys(sessionStorage || {}).filter((k) => /stop|shutdown/i.test(k)) })');
     ok(stored === '{"ls":[],"ss":[]}', 'stopped 没有落到 localStorage/sessionStorage (刷新/新标签可恢复)', stored);
     try { ws.close(); } catch {}

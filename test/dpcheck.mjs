@@ -778,20 +778,20 @@ ok('字幕-12 expiredCache: mtime 严格小于 cutoff 才算过期',
     '取消=' + /'取消' \+ w/.test(html) + ' convertWord=' + /function convertWord\(kind\)/.test(html)
     + ' flex-wrap=' + /#vConvert\{[^}]*flex-wrap:wrap/.test(cssSrc));
 
-  /* 结构-18: "任务不随页面消失"这条约定的**当前**形态.
-     2026-10-17 之前靠"用户点过[后台转封装]就豁免清扫"; 现在改成根本不清扫 -- 任务由用户点
-     [使用转封装/转码]显式开始, 之后页面关掉也不取消, 所以 background 已不是豁免开关,
-     只作为历史字段留在任务快照里. 钉住: 三个接口还在 + 没有任何代码拿 background 决定去留. */
-  ok('结构-18 后台任务: background 只剩历史字段(不再豁免/取消), jobs/done 接口仍在',
-    /p === '\/api\/play\/background' && req\.method === 'POST'/.test(csSrc)
-    && /p === '\/api\/play\/jobs'/.test(csSrc)
-    && /p === '\/api\/play\/done'/.test(csSrc)
+  /* 结构-18: "任务不随页面消失"这条约定的当前形态 (T-20261216-27 起).
+     2026-10-17 起任务不再按"没人查看"清扫 -- 任务由用户点 [使用转封装/转码] 显式开始,
+     之后页面关掉也不取消; background 字段与 /api/play/background 路由在 T-20261216-27
+     整链删除. 钉住: jobs/done 接口仍在 + 无 background 路由/字段读写. */
+  ok('结构-18 后台任务: jobs/done 接口仍在, background 路由与字段已删 (T-20261216-27)',
+    csSrc.indexOf('play/background') < 0
+    && csSrc.indexOf('.background') < 0
+    && csSrc.indexOf("p === '/api/play/jobs'") >= 0
+    && csSrc.indexOf("p === '/api/play/done'") >= 0
     && /function playJobsSnapshot\(\)/.test(csSrc)
-    && /function notePlayDone\(/.test(csSrc)
-    && !/(rec|job|oj)\.background\s*\)\s*(continue|return)/.test(csSrc),
-    'background 接口=' + /api\/play\/background/.test(csSrc)
-    + ' jobs=' + /api\/play\/jobs/.test(csSrc) + ' done=' + /api\/play\/done/.test(csSrc)
-    + ' 仍据 background 豁免=' + /(rec|job|oj)\.background\s*\)\s*(continue|return)/.test(csSrc));
+    && /function notePlayDone\(/.test(csSrc),
+    'background 残留=' + (csSrc.indexOf('play/background') >= 0 || csSrc.indexOf('.background') >= 0)
+    + ' jobs=' + (csSrc.indexOf("p === '/api/play/jobs'") >= 0)
+    + ' done=' + (csSrc.indexOf("p === '/api/play/done'") >= 0));
   ok('结构-18b /api/list 的 jobs 是**发出去时**追加的(缓存体里不许有, 否则进度会卡住)',
     (csSrc.match(/\{ \.\.\.(cachedBody|body), \.\.\.playJobsSnapshot\(\) \}/g) || []).length === 2
     && !/listCachePut\(ckey, dirMtimeMs, \{ \.\.\.body/.test(csSrc),

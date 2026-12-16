@@ -45,6 +45,7 @@ const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'fb-transcode-'));
 const MEDIA = path.join(tmp, 'media');
 const CACHE = path.join(tmp, 'cache');
 const DATA = path.join(tmp, 'data');
+const LOGS = path.join(tmp, 'logs');
 const LAPPDATA = path.join(tmp, 'localappdata');
 const PLAY_DIR = path.join(CACHE, '.thumbcache', 'play');
 const TOKEN_FILE = path.join(LAPPDATA, 'LanShelf', 'local.token');
@@ -258,6 +259,7 @@ function startServer(port, extraEnv) {
       LOCALAPPDATA: LAPPDATA,                 // 令牌/兜底缓存都关进临时目录, 不碰用户真实位置
       LANSHELF_DATA: DATA,
       LANSHELF_CACHE: CACHE,
+      LANSHELF_LOG_DIR: LOGS,                 // T-20261216-06: 日志与审计写入临时目录, 不写真实 logs/
       BROWSE_ROOT: MEDIA,
       ...(extraEnv || {}),
     },
@@ -574,6 +576,12 @@ try {
   /* ============================ 9. 没装 ffmpeg 的机器 ============================ */
   console.log('\n9. 没装 ffmpeg: 说清原因, 不许起任务');
   const PORT2 = PORT + 1;
+  /* T-20261216-06: P1-1 起同一解析 DATA 目录只允许一个服务实例; 本节的"无 ffmpeg"第二实例
+     不能与首个实例共用 DATA (否则被锁拒绝启动, 测不到无 ffmpeg 行为). 给它独立的临时数据目录:
+     复制 thumbs.json (保留 transcoder:software 等夹具设置), folders 由 BROWSE_ROOT 生成. */
+  const DATA2 = path.join(tmp, 'data-bare');
+  fs.mkdirSync(DATA2, { recursive: true });
+  try { fs.copyFileSync(path.join(DATA, 'thumbs.json'), path.join(DATA2, 'thumbs.json')); } catch { /* 没有就用默认 */ }
   const bare = spawn(process.execPath, [path.join(ROOT, 'server.js')], {
     env: {
       ...process.env,
@@ -581,8 +589,9 @@ try {
       // PATH 只留 node 目录 + System32: 本机没有自带的那份 ffmpeg(候选表里其它位置也都为空)
       PATH: path.dirname(process.execPath) + ';' + (process.env.SystemRoot || 'C:\\Windows') + '\\System32',
       LOCALAPPDATA: LAPPDATA,
-      LANSHELF_DATA: DATA,
+      LANSHELF_DATA: DATA2,
       LANSHELF_CACHE: CACHE,
+      LANSHELF_LOG_DIR: LOGS,
       BROWSE_ROOT: MEDIA,
     },
     stdio: ['ignore', 'pipe', 'pipe'],
