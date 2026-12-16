@@ -79,6 +79,13 @@ const chrome = spawn(CHROME, [
    读不到 app.css 时 `CSS_SRC` 为空串, 那 16 条样式断言会明确失败 --
    这正是要的效果: 载体文件缺失是必须修的, 不该静默通过. */
 const HTML_SRC = fs.readFileSync(new URL('../public/index.html', import.meta.url), 'utf8');
+/* T-20261216-29: 纯工具函数迁到 public/sp-util.js 后, 下面两条静态字面断言的目标串只在新文件里.
+   单独读 UTIL_SRC, 不拼进 HTML_SRC (文件头 76-78 行的理由同样适用: 拼接会让 1 类断言在别处误命中).
+   判定口径: 旧串在两源中都不能出现; 目标串至少在任一源出现一次. */
+let UTIL_SRC = '';
+try {
+  UTIL_SRC = fs.readFileSync(new URL('../public/sp-util.js', import.meta.url), 'utf8');
+} catch (_) { UTIL_SRC = ''; }
 let CSS_SRC = '';
 try {
   CSS_SRC = fs.readFileSync(new URL('../public/app.css', import.meta.url), 'utf8');
@@ -6648,9 +6655,9 @@ ok(/id="spMissing"/.test(HTML_SRC)
     JSON.stringify({ missing: NEW_TEXT.filter((x) => HTML_SRC.indexOf(x) < 0),
       left: OLD_TEXT.filter((x) => HTML_SRC.indexOf(x) >= 0) }));
 }
-ok(HTML_SRC.indexOf("'  ·  '") < 0
+ok(HTML_SRC.indexOf("'  ·  '") < 0 && UTIL_SRC.indexOf("'  ·  '") < 0
   && HTML_SRC.indexOf("' · 点这里可取消'") >= 0
-  && HTML_SRC.indexOf("' · 共 '") >= 0,
+  && (HTML_SRC.indexOf("' · 共 '") >= 0 || UTIL_SRC.indexOf("' · 共 '") >= 0),
   '计划B 顺位1: 双空格间隔号 2 处归一为单空格', '');
 ok(!/title="重置本分区/.test(HTML_SRC)
   && !/title="恢复本分区默认: 清空多选, 回到清单"/.test(HTML_SRC),
@@ -6674,8 +6681,8 @@ ok(HTML_SRC.indexOf('浏览器也解不了这个 TS 视频') < 0
   '计划B 顺位3: 解不了 已改 无法播放 / 不支持(界面串, 注释不动)', '');
 ok(HTML_SRC.indexOf('(兜底: 未找到 sharp)') < 0
   && HTML_SRC.indexOf('(回退: 未找到 sharp)') >= 0
-  && HTML_SRC.indexOf("'程序目录(兜底)'") < 0
-  && HTML_SRC.indexOf("'程序目录(回退)'") >= 0
+  && HTML_SRC.indexOf("'程序目录(兜底)'") < 0 && UTIL_SRC.indexOf("'程序目录(兜底)'") < 0
+  && (HTML_SRC.indexOf("'程序目录(回退)'") >= 0 || UTIL_SRC.indexOf("'程序目录(回退)'") >= 0)
   && !/系统自带或兜底期间不可选/.test(HTML_SRC)
   && !/就没有内置索引兜底/.test(HTML_SRC),
   '计划B 顺位3: 兜底 已按术语表改 回退 / 可用', '');
