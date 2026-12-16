@@ -461,7 +461,12 @@ const PLAY_CONCURRENCY = Number(process.env.PLAY_CONCURRENCY || 1);
 //   requireLocalAdmin, CJS 顶层以后者为准, 结果"换成 requireAdmin"没生效, 远程管理员碰配置
 //   一律 403. 现在只留 requireAdmin 一个入口; /api/browse 这种"列服务器磁盘目录"的接口
 //   单独走 requireLocalPage(远程 403).
-const APP_VERSION = '1.10.1';
+// 1.11.0 (2026-12-16): 分阶段整改收口 -- P0-1..P0-5 修复, P1-1 数据目录单实例独占锁, 服务端模块边界提取 (config-store /
+//   session-store / cache-policy / task-registry / server-lifecycle), 托盘监督器抽离 (tray-supervisor.ps1), 前端 boot 显式化与
+//   同步总线脱离 SP (SyncDom / SyncBus / SyncWiring / SyncGate 四个注入适配器), 纯工具函数迁入 public/sp-util.js, 批次 D 清理
+//   死代码与旧兼容 (零调用薄包装, 旧 id 判断, 确认壳与后台字段历史路由; 细节见 docs/decisions/D-20261216-04-dead-code-cleanup-assessment.md),
+//   以及测试夹具与注释体检清零 (commentlint 0 违规, setcheck 隔离 658/0).
+const APP_VERSION = '1.11.0';
 // 列目录时并发做 stat / realpath 的上限,避免几千个条目同时打出去触发 EMFILE
 const ENTRY_CONCURRENCY = 32;
 

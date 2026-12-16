@@ -3709,7 +3709,10 @@ try {
   const auTz = (function () {
     let rows = [];
     try {
-      rows = fs.readFileSync(path.join(process.cwd(), 'logs', 'admin-audit.log'), 'utf8').split('\n');
+      /* T-20261216-30: 审计日志位置跟服务端一致 -- 设了 LANSHELF_LOG_DIR 就读那里 (隔离实例的日志),
+         否则退回 工作目录/logs. 之前固定读 工作目录/logs, 对隔离实例会拿真实日志的时间去对页面上别的实例的记录. */
+      const auditDir = process.env.LANSHELF_LOG_DIR ? path.resolve(process.env.LANSHELF_LOG_DIR) : path.join(process.cwd(), 'logs');
+      rows = fs.readFileSync(path.join(auditDir, 'admin-audit.log'), 'utf8').split('\n');
     } catch { return null; }
     const p = (n) => (n < 10 ? '0' + n : String(n));
     const fmt = (d, utc) => (utc ? d.getUTCFullYear() : d.getFullYear()) + '-'
@@ -4367,7 +4370,7 @@ try {
 
   /* 2026-11-20 三条新断言 (T10/T11/T12), 全部客户端注入, 服务端一个字节不写, 跑完复原.
      T10: 角标 [data-a=ovmenu] 双击不得穿透换层; T11: 自己被根 hidden 的红圈格点开面板有
-     "已隐藏 · 1" 行且无空标语; T12: 桌面操作列三档文案 (只有规则/只有隐藏/隐藏+规则).
+     "已隐藏 - 1" 行且无空标语; T12: 桌面操作列三档文案 (只有规则/只有隐藏/隐藏+规则).
      2026-11-21 修正: x.hidden 来自服务端 browse node, 改 root.hidden 不影响它; 故 T12 改为
      直接调 spBrowseRows([构造 node]) 读 HTML, T11 改为直接调 spOvMenu 的 path 分支. */
   const tri = JSON.parse(await EV(`(async function(){
@@ -5990,6 +5993,18 @@ try {
   await sleep(1300);
   await EV(`SP.viewHost='add'; spViewApply('list', 'l')`);
   await sleep(500);
+  /* T-20261216-30: 隔离实例的 folders 没有盘符根, 浮层盘符层就没有 .joined 行 -> 下面 4 条量 '已加入' 样式的断言全报 no-row.
+     这里只在客户端往 SP.cfg.folders 临时塞一个等于可见盘符路径的根 (服务端一个字节不写), 量完复原. */
+  const addRootDrv = JSON.parse(await EV(`(function(){
+    var d = (SP.add && SP.add.last && SP.add.last.dirs) || [];
+    var pick = d.filter(function(x){ return x && x.drive; })[0];
+    if (!pick) return JSON.stringify({ err: 'no-drive' });
+    SP.__addSavedRoots = (SP.cfg.folders || []).slice();
+    SP.cfg.folders = (SP.cfg.folders || []).concat([{ name: '(测试加入项) 系统盘', path: pick.path }]);
+    spAddRender();
+    return JSON.stringify({ path: pick.path });
+  })()`));
+  await sleep(300);
   const mAdd = await EV(`(function(){
     var r = document.querySelector('#spAddBody .sp-flist.pk .sp-frow');
     var rj = document.querySelector('#spAddBody .sp-flist.pk .sp-frow.joined');
@@ -6081,6 +6096,7 @@ try {
     && mP.gridJoinedPick === false && mP.gridPlainPick === true && mP.gridJoinedOp === 0.65,
     '多选态: 已加入的格子在列表与网格里都摘圈并压到 .65(未选中的格子保持 1)',
     'row ' + mP.joinedOp + '/' + mP.plainOp + '  grid ' + mP.gridJoinedOp);
+  await EV(`(function(){ if (SP.__addSavedRoots) { SP.cfg.folders = SP.__addSavedRoots; SP.__addSavedRoots = null; spRenderFolders(); } spAddRender(); })()`);
   await EV(`document.querySelector('#spAddOvl [data-aa="cancel"]').click()`);
   await sleep(400);
   ok(await EV('document.getElementById("spAddOvl").hidden'), '手机: 添加浮层量完已关(不挡后面的选择器段)');

@@ -13,9 +13,9 @@
  * 用法:
  *   node test/measure-q1.mjs                  # 只跑第 1 问
  *   node test/measure-q1.mjs --ratio          # 加跑第 2 问 (要 ffmpeg, 慢)
- *   node test/measure-q1.mjs --roots "G:\,H:\"
+ *   node test/measure-q1.mjs --roots "X:\"        # 占位盘符, 按本机实测库替换为真实根目录
  *
- * 产物: test/measure-q1-result.json (逐文件) + 终端汇总.
+ * 产物: 工作目录 test/ 下的 measure-q1-result.json (逐文件, 运行时产物, 不入库) + 终端汇总.
  * 可重复跑: 结果文件整体覆盖, 不追加.
  */
 import { execFileSync } from 'node:child_process';

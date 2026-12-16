@@ -36,6 +36,8 @@
 | 既有测试夹具修复 (cachecheck / transcodecheck 隔离) | T-20261216-02, T-20261216-06 | PASS | `cachecheck` 夹具与 P0-4 启动清理对齐, 日志隔离; `transcodecheck` 第 9 节单实例锁适配 |
 | 收口汇总 + 隔离全量复跑 | T-20261216-28 | 见 status / verdict | 本文 + 任务包 |
 
+后续 (T-20261216-30, 提交后): `commentlint` 5 处存量清零 (index 两处注释的间隔号改为加号/去掉, setcheck 注释间隔号, measure-q1 注释的本机盘符改为占位 X:\ 并注明产物是运行时文件); setcheck 隔离复跑 658/0 (审计时间读 LANSHELF_LOG_DIR 指定的审计日志, 浮层已加入夹具仅在客户端补一个盘符根并在量完复原); 发版 1.11.0 (`server.js` APP_VERSION 与 `package.json` version 同步, `CHANGELOG.md` 新增 1.11.0 一节, versionlint / changeloglint 通过).
+
 ## 2. 最终度量 ([实测], 2026-12-16 18:2x +08:00)
 
 | 对象 | 数值 |
@@ -50,7 +52,7 @@
 | 任务包 | `docs/work/` 30 个任务目录 (T-20261215-01..02, T-20261216-01..28): 29 个实施任务 status `passed` 且各有 `verdict.md`; 另有 T-20261216-28 收口任务 (当前 review, 验收结论见其 verdict.md) |
 | 回滚快照 | `backup/rollback-T-*` 共 25 个目录 (rollback-T-20261216-01 及 03..28 中除 10, 13 共 25 个; 含本任务 T-20261216-28). 无快照的任务: T-20261215-01, T-20261215-02, T-20261216-02, T-20261216-10, T-20261216-13 (纯文档/设计或测试夹具任务) |
 | 治理台账 | `CONFLICTS.md` C-01..C-22: 20 条 fixed, C-13 verified, C-18 本轮改 verified (见第 4 节); open 0 |
-| 版本 / HEAD | 1.10.1 / `31a868ac8de8fe072814944dac3ad7edd1f47d76`; 未 git add/commit/push (工作区累计未提交改动按用户要求保留) |
+| 版本 / HEAD | 收口时 1.10.1; 随后提交 542f8e3 / 3188d06 / 7f2fcdc (T-29 setcheck 断言), T-30 发版 1.11.0 (见下) |
 
 ## 3. 逐任务独立验收统计 ([读码] 自各 verdict.md 首段)
 
@@ -68,7 +70,7 @@ C-18 记录 README / test/README 部分说明与实现不一致且不能只靠�
 
 1. 默认全量整组复跑未执行: `runall` 默认 `BASE=http://127.0.0.1:8787/` 指向真实运行中服务 (PID 10724 持有 8787), 隔离临时实例无法绑定 8787 (启动即退出, 实测); 已在本会话中单独或分组复跑的套件记录见 T-20261216-27 与本任务报告 (未在一次性整组中重跑全部 67 条); `setcheck` 的历史隔离复跑为 651 通过 / 7 条既有环境相关失败 (T-20261216-20 记录; 不同轮次 430/4 与 652/6 见 T-12/T-20 verdict, 属环境/夹具差异), 不在本轮. 后续如需整组全量, 应以 `--base=` 指向隔离实例并逐项核对各套件端口与日志隔离.
 2. `test/setcheck.mjs` 既有失败 (T-20261216-20 隔离复跑记录 651/7: 审计 cwd 时间命中 0/0, 手机 joined 夹具 4 条 no-row, 存量静态 2 条 "双空格间隔号" 与 "兜底/回退术语"; 本任务未复跑 setcheck), 需另立任务修夹具或统一审计日志路径.
-3. `commentlint` 既有 5 处违规 (基线 32), 未新增.
+3. `commentlint` 既有 5 处违规 (基线 32) 已在 T-20261216-30 清零 (0 违规, runall baseline 改为 0).
 4. `isProgramFilesDir` (`server.js`, 零调用但为未启用更严策略实现) 与 `fb-sp-logbig` / `fb-sp-auditbig` 旧键清理,`permVer` / `STRICT_NEW_KEYS`,`syncJobs` / `coverFallback` 均按 D-04 评估保留.
 5. git 工作区保留全部累计未提交改动 (`git status --short` 默认口径 148 项; `-uall` 口径见当次运行), 未 commit / push.
 6. 新建的文档同步未回到桌面计划副本 (计划原件保持只读工作副本).

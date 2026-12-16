@@ -1,6 +1,6 @@
 {
   "name": "lanshelf",
-  "version": "1.10.1",
+  "version": "1.11.0",
   "description": "自托管的局域网文件浏览与播放服务, 配 Windows 托盘宿主 (配置在网页设置页)",
   "main": "server.js",
   "type": "commonjs",

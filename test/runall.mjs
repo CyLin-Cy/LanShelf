@@ -305,7 +305,7 @@ const SUITES = [
      后续 P0 会话撤销与远程权限整改后复测 212 通过 / 0 失败, 2026-12-16 更新本注释.
      该条目未标 groupOnly, 属于默认全量; 也可经 --only=sec 与 admcheck / admcrypto 一起选中. */
   { id: 'admsec', file: 'admsec.mjs', base: false, note: '远程管理员安全面 / CSRF / 枚举 / 限速' },
-  { id: 'commentlint', file: 'commentlint.mjs', base: false, note: '注释体检', baseline: 32 },
+  { id: 'commentlint', file: 'commentlint.mjs', base: false, note: '注释体检 (2026-12-16 T-30 起 0 违规, 基线改为 0)', baseline: 0 },
   { id: 'fwlint', file: 'fwlint.mjs', base: false, note: '全角符号(零容忍)' },
   { id: 'tierlint', file: 'tierlint.mjs', base: false, note: '按钮档位 == 弹窗档位(静态)' },
   /* 版本号一致性 (2026-12-10 纳入). server.js 的 APP_VERSION 与 package.json 的 version

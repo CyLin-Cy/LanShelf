@@ -11920,8 +11920,8 @@ function spBrowseRows(node) {
          所以列表这边退回绝对路径; 网格卡仍是相对路径, 代价是同一批格子两视图措辞不同. */
       const relTxt = e.path;
       /* 操作列快捷控件三档化(2026-11-20 T12, 跟移动端 12.10 走): 只有规则=[N 条规则],
-         只有隐藏=[已隐藏], 隐藏+规则=[隐藏·规则]. 一颗 button 承载, 可点进 spOvMenu;
-         [隐藏·规则] 不带 N, 隐藏在前反映 hidden 优先, 与移动端 [N·规则] 形态对齐.
+         只有隐藏=[已隐藏], 隐藏+规则=[隐藏+规则]. 一颗 button 承载, 可点进 spOvMenu;
+         [隐藏+规则] 不带 N, 隐藏在前反映 hidden 优先, 与移动端 [N+规则] 形态对齐.
          .sp-exc 让位(13.5 缺口封闭): 被藏格的隐藏态由这颗 deskExc 唯一接管, 不再让
          spWhoExc 另出 [已隐藏] span -- 否则小号档两颗隐藏签打架. 规则格/系统格/仅本机格
          仍走 spWhoExc, 保持现状; 可见用户列 spWhoTag 不动(13.4). 三颗里桌面只亮这一颗,
@@ -12397,9 +12397,9 @@ function spMobExc(users, sys, hidden, nRule, path, idx, hidN) {
     : ' data-i="' + idx + '"';
   /* hidden 优先吞数是有意取舍(2026-11-20 12.9 契约): 一颗签放不下两颗, 隐藏态优先,
      完整信息(规则明细 + 隐藏状态)由红圈点开的面板承载, 不在控件层塞数字 N.
-     12.10 有限修订: hidden 且 nRule>0 时升级为双状态签 [隐藏·规则], 点名还有规则;
-     只隐藏无规则仍是 [已隐藏], 只有规则仍走下面 nRule 分支的 [N·规则]. 双状态签不带 N,
-     隐藏在前反映优先, 分隔符 · 与 [N·规则] 统一, 颜色沿用 warn 红色系. */
+     12.10 有限修订: hidden 且 nRule>0 时升级为双状态签 [隐藏+规则], 点名还有规则;
+     只隐藏无规则仍是 [已隐藏], 只有规则仍走下面 nRule 分支的 [N+规则]. 双状态签不带 N,
+     隐藏在前反映优先, 分隔符用加号与 [N+规则] 统一, 颜色沿用 warn 红色系. */
   if (hidden) return '<button type="button" class="tag sp-mtag warn" data-a="ovmenu"'
     + loc + '>' + (nRule ? EXC_WORD.both : EXC_WORD.hidden) + '</button>';
   if (sys) return '<span class="tag sp-mtag sys">系统</span>';

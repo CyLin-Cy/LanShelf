@@ -22,6 +22,18 @@ LanShelf 的版本与决策目录.
 
 - 修 1.10.0 的一个静默失效: 文件里同时存在新旧两份同名 `requireLocalAdmin`, CJS 顶层以后者为准, "换成 `requireAdmin`" 没有生效, 远程管理员碰配置一律 403. 现在只留 `requireAdmin` 一个入口; `/api/browse` 这类列服务器磁盘目录的接口单独走 `requireLocalPage` (远程 403).
 
+## 1.11.0 (2026-12-16)
+
+分阶段整改计划收口版本 (T-20261215-01 .. T-20261216-30, 30 个任务全部通过独立验收). 收口记录见 `docs/decisions/D-20261216-05-plan-closure.md`, 提交 `542f8e3` (代码) / `3188d06` (文档) / 本版本后的 T-29, T-30 提交.
+
+- P0-1..P0-5: 缓存上限统一执行, 配置写失败回滚与 500 语义, 内容会话撤销, 启动清理与自动清理并发竞争.
+- P1-1: 同一解析数据目录单实例独占锁 (命名管道 / 抽象套接字, 锁名 SHA-256 派生).
+- 服务端模块边界: `src/config-store.js`, `src/session-store.js`, `src/cache-policy.js`, `src/task-registry.js`, `src/server-lifecycle.js`.
+- 托盘监督器抽离 `tray-supervisor.ps1`; 前端 `init()` 显式化 `bootShared/bootSettings/bootHome`.
+- 同步总线脱离 SP: `SyncDom` / `SyncBus` / `SyncWiring` / `SyncGate`, 删 `SP.sync` 别名.
+- 纯工具函数迁入 `public/sp-util.js` (57 个顶层名字); 批次 D 清理 `scheduleBgPoll`, `bgPollTimer`, `spBarDetach`, `spAuditFollow` 旧 id, `spConfirm`, `/api/play/background` 与 `background` 字段全链.
+- 测试: `setcheck` 隔离复跑 658/0; `commentlint` 清零 (基线 32 -> 0); 新增 p0fix, p0-gate, p1lock, configstore, sessionstore, cachepolicy, taskregistry, serverlifecycle, sputilcheck, syncwiringcheck, syncgatecheck, syncaliascheck 等回归.
+
 ## 未发版 (1.10.1 之后, 2026-11-09 到 2026-12-15)
 
 以下条目来自 `test/` 下的定案文档, 日期是文档标注的定案日期. 2026-12-10 之前的是基线快照一并导入的原始决策记录.
