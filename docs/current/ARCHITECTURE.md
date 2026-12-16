@@ -154,5 +154,6 @@ LanShelf 是 Windows 单机局域网文件浏览与播放服务. 默认由 `tray
 - 任务包模板: `docs/work/README.md`
 - 历史资料索引: `docs/archive/README.md`
 - 分阶段整改计划收口记录: `docs/decisions/D-20261216-05-plan-closure.md` (阶段与任务映射, 最终度量, 残余事项)
+- 收口后待办清单: `docs/current/BACKLOG.md` (--iso 收尾 / groupOnly 套件 / 临时目录清理等, 2026-12-16 写入)
 
 当前契约只描述已经确认的架构边界和稳定入口. 任何与当前源码, 测试或运行结果不一致的条款, 都先进入冲突台账, 不在本文件里用旧注释补成事实.
