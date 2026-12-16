@@ -34,10 +34,10 @@
 
 按生命周期混在一处, 后果是清理时不敢删, 也不敢整体打包排除. 所以按 Node 官方约定拆出 `test/`.
 
-选 `test/` (单数) 而不是 `tests/` 或 `__tests__/`: `node --test` 的默认 glob 里包含
-`**/test/**/*.{cjs,mjs,js}`, 也就是这个目录下的**所有文件**都会被自动当测试执行,
-不限定文件名后缀, 也不要求用 `node:test` 模块写 - 只要进程退出码为 0 就算通过.
-本目录的脚本本来就是"退出码 0 = 全过, 1 = 有失败"的形态, 所以直接契合.
+选 `test/` (单数) 而不是 `tests/` 或 `__tests__/`: 按 Node 官方约定命名. 注意不能因此把
+`node --test` 当全量入口: 它的默认 glob 会扫到本目录及子目录下的全部脚本, 而大量需要
+外部资源 (Chrome / 真机 / 现成服务) 的脚本在 `NODE_TEST_CONTEXT` 下打印 `SKIP` 并退出 0,
+既漏跑回归又会把跳过当成通过. 全量回归只用 `npm test` (= `node test/runall.mjs`).
 
 ## 怎么跑
 
@@ -45,10 +45,10 @@
 # 单个跑 (推荐, 输出更完整)
 node test/dpcheck.mjs
 
-# 一把全跑 (串行, 约 5 分钟; 11 支套件), 可丢后台
+# 一把全跑 (串行; 默认跑 runall 静态清单里未标 groupOnly 的套件), 可丢后台
 npm test              # = node test/runall.mjs
 
-# 只跑某一组 (doc / ui / phone / folders / overlay / settings)
+# 只跑某一组 (doc / ui / phone / folders / overlay / settings / sec / legacy)
 npm run check -- --only=doc
 npm run check -- --only=setcheck,mobmenu
 
@@ -58,13 +58,14 @@ node test/transcodecheck.mjs
 
 ### 按改动选套件, 别默认全量
 
-全量一轮约 5 分钟, 大头是 setcheck 85 秒与 selftest 92 秒. 只删一段注释却跑全量,
-四分钟买不到任何信息. 照这张表挑:
+全量耗时随套件清单与环境波动 (Chrome 启动快慢, 端口是否被占都会影响), 不写固定秒数;
+套件数量以 `test/runall.mjs` 的 `SUITES` 与 `GROUPS` 为准. 只删一段注释却跑全量不划算,
+照这张表挑 (耗时列只是量级参考, 不是承诺):
 
 | 这次动了什么 | 命令 | 耗时 |
 | --- | --- | --- |
 | 只动注释 / 文档 / 说明性文案 | `npm run check:doc` | ~4 秒 |
-| 动了 `public/app.css` (任何排版 / 样式规则) | `npm run check:ui` | ~8 分钟 |
+| 动了 `public/app.css` (任何排版 / 样式规则) | `npm run check:ui` | 全组里最重的一档 |
 | 手机那一档 (媒体查询 / 触屏闸 / 手势) | `npm run check:phone` | ~1 分钟 |
 | 只动共享文件夹分区 (列表 / 网格 / 目录层 / 角标) | `npm run check:folders` | ~2 分半 |
 | 只动添加浮层与目录独立名单 | `npm run check:overlay` | ~1 分钟 |
@@ -74,10 +75,10 @@ node test/transcodecheck.mjs
 | 转封装缓存清理 (上限 / 腾地方 / 准入判据) | `node test/trimplan.mjs` | ~5 秒 |
 | 播放准入拒绝 (装不下时拦任务) | `node test/admit.mjs` | ~15 秒 |
 | 灯箱拒绝卡 (拒绝时的卡片文案与数字) | `node test/refusecard.mjs` | ~25 秒 |
-| 共享选择器 / 公共函数 / 一次攒了很多改动 | `npm run check` | ~5 分钟 |
+| 共享选择器 / 公共函数 / 一次攒了很多改动 | `npm run check` | 整组串行 |
 
 ⚠ **`ui` 是按"读了哪个文件"划的, 不是按"动了哪块界面"** (2026-12-13 改).
-`setcheck` 里有 42 处 `CSS_SRC` 字面钉子, 它原来只挂在 `folders` / `settings` 下,
+`setcheck` 里有一批读 `CSS_SRC` (样式字面钉子) 的断言, 它原来只挂在 `folders` / `settings` 下,
 于是"改 CSS 就跑 ui"会漏掉它. 这个漏法在 2026-12-13 查出过两次:
 
 ```
@@ -86,7 +87,7 @@ e81a1b4  改 index.html 的节拍   -> 跑 --only=ui 15/15 绿, logpoll 没跑 -
 ```
 
 两次执行者都照这张表做了, 错在分组维度: 界面区块与文件读取是两个正交的划分.
-现在 `ui` 把读 `app.css` / 钉 `index.html` 字面的那几支都收进来, 代价是 8 分钟.
+现在 `ui` 把读 `app.css` / 钉 `index.html` 字面的那几支都收进来, 代价是这一组运行时间最长.
 
 **分组不是"越小越快越好"**: 上面两次都是"跑得快 / 跑得绿 / 漏了真的".
 
@@ -129,12 +130,11 @@ grep SUMMARY /tmp/check.out
 | `partlint.mjs` | 函数归属清单对账 (2026-12-15 加, 架构评测 3.1+3.2 的 B-1): 用 `tools/dev/parts.mjs` 的 `analyze()` 现算 `public/index.html` 主脚本顶层函数, 对账 `public/parts.json`. 规则 1: 每个顶层函数必须有合法归属 `home` / `set` / `both` (漏标或非法值 = 红); 规则 2: `parts.json` 里的每个名字必须在代码里存在 (幽灵条目 = 红); 规则 3 (顶层 `let` 不许存在) 等方案 C 之后启用, 现在只报告数量 122. 另报 `counts` 与实际是否一致. 零依赖, 不进默认全量, 挂 doc 组. 判别力已由 `faultinject` 的 `part-missing` / `part-ghost` / `part-badvalue` 三项验过 | 无 |
 | `changeloglint.mjs` | CHANGELOG 对账 (2026-12-15 加, 架构评测 3.7): 规则 1 CHANGELOG 里提到的每份 `test/定案-*.md` 必须存在 (漏链 = 红; 通配写法 `test/定案-*.md` 不算链接); 规则 2 每份 `test/定案-*.md` 必须在 CHANGELOG 里被提到 (白名单 `WHITELIST` 目前为空, 可豁免), 且覆盖率 = 提到且存在 / 总数 >= 80%; 规则 3 CHANGELOG 的每个 `## x.y.z (日期)` 版本小节必须能在 `server.js` 带版本号的注释段找到对应, 现为 1.9.0 / 1.10.0 / 1.10.1. 另提示是否含 "基线之前" 小节. 零依赖, 不进默认全量, 挂 doc 组. 判别力由 `faultinject` 的 `changelog-deadlink` / `changelog-miss` / `changelog-version` 三项钉住 | 无 |
 | `docacheck.mjs` | 派生文档正文缓存 (2026-12-15 加, 架构评测 3.1+3.2 的 A-1b): 对 `/` 与 `/settings` 钉住命中内容 (gzip 解压与不压逐字节一致, 同 ETag + Vary, 304), 三档主题 auto/light/dark 各自成条且 ETag 不同, 属性正确, 命中路径服务端函数内中位 < 0.2ms (临时副本里埋点到 res.writeHead 前), `caches.derivedDoc` 是真数字且 <= 12, 改 index.html mtime 两文档 ETag 都变, 改 app.css mtime 只有 `/settings` 变, 连造新 ETag 被 FIFO 淘汰后仍正确. 自起实例 (端口 8806, `DCPORT` 可覆盖), 复制 `public/` 到临时目录, 不碰 8787 与仓库文件. 挂 ui 组 (读了 index.html/app.css). 判别力由 `faultinject` 的 `docacheck-key` 钉住 | 无 |
-| `statscheck.mjs` | /api/stats ????? (2026-12-15 ?): ???? (uptime/rss/reqTotal/requestsPerMin/caches/syncClients/playQueue/diskFree) / ??????? 401 admin-required / reqTotal ??????? requestsPerMin (?sec= ?? key) / ?????? (??) ? key ?? / listCache ? staticCache ?? Map.size / syncClients ? SSE ??? 1 ??? 0 / POST 405. ???? + ?????? | ? |
+| `statscheck.mjs` | /api/stats 与请求计数体检 (2026-12-15 建): 字段齐 (uptime/rss/reqTotal/requestsPerMin/caches/syncClients/playQueue/diskFree) / 不带凭据或错令牌 401 admin-required / reqTotal 与 requestsPerMin (?sec= 不同 query 归并成同一 key) 上涨 / 不存在的路径并进 (其他), 不产生任意外来 key / listCache 与 staticCache 反映真实 Map.size / syncClients 连上 SSE 后为 1, 断开为 0 / POST 405. 自起实例 + 临时数据/缓存/令牌目录, 不碰 8787, 不写 logs/ | 无 |
 | `exccheck.mjs` | 异常计数与主动退出 (2026-12-15 加): 少量异常只记日志不退 / 5 分钟窗口内 uncaughtException + unhandledRejection 累计到 EXC_LIMIT (默认 10) 主动退出, 退出码 EXC_EXIT_CODE (默认 3) / 每 EXC_DECAY_EVERY (默认 100) 个 2xx-3xx 请求减 1 / 超过窗口的旧异常不计数 / out.log 有原异常行与"主动退出"一行, diag.log 有 exc 计数行. 用 `node --require` 预加载注入, 产品代码不改; 自起 4 个临时实例 | 无 |
 | `trayhealthcheck.mjs` | 托盘健康探活 (2026-12-15 加, 第 3 步): 默认间隔 30s / 短超时 3s / 连续失败阈值 3, 环境变量可覆盖 / 状态机 Health-Decide + Health-OnProbeResult (tray.ps1 原文 dot-source 注入桩): ok 清零, 端口通 + 本托盘拉起 + HTTP 失败才计数, 第 3 次失败走重启钩子, 端口不通或非本托盘不计数, 重启失败保留计数 / 真机: 复制 tray.ps1 + server.js 到临时目录, NODE_OPTIONS 预加载把 event loop 挂死 -> 端口仍通但 HTTP 不通 -> tray.log 先记"探活连续 3 次失败 ... 自动重启服务"再"已重启成功" -> 新 PID 的 /api/stats 200; 正常阶段无误报, 退出收走 node. 自起临时实例 (端口 8808) | Windows PowerShell 5.1 |
 | `shutdowncheck.mjs` | 优雅关闭 (2026-12-15 加, 第 4 步): `/api/shutdown` 授权黑盒 -- 无令牌 / 错令牌 / 短令牌 / 本机同源页面 / 仅 Cookie 全 403 且回包逐字节相同, GET 405 / 正确托盘令牌 200 后 <2.5s 进程退出码 0, out.log 有 开始优雅关闭 与 drained 结束行 / draining 时同一活跃连接上管线化的第二个请求 503 + Connection: close + code=draining, 新 TCP 连接被拒 / 半截请求头的连接由硬上限 closeAllConnections 断开, out.log 记 timeout / 异常过多走 beginShutdown 仍退出码 3 / SSE 连接被服务端断开. 自起 4 个临时实例 (端口 8809-8812) | 无 |
-| `gracetailcheck.mjs` | 优雅关闭收尾 (2026-12-15 加, 第 5 步): SSE 最后一帧 `{reason:"shutdown"}` 在 EOF 之前且是最后事件 / 客户端自行断开不带该帧 / 真 headless Chrome: 收到帧后 `SP.sync.stopped=true`, `connState=shutdown`, `retryTimer=0`, toast 显示"服务已停止", 4.2s 内不再发起 `/api/sync/events` / 关闭时精确删 `.tmp`: 本进程 pid 的缩略图与 play 半成品删除, 别的 pid 的,正式缓存,`.meta`,用户 `other.tmp`,`subs` 里未登记的半成品都不动; `out.log` 与 `diag.log` 有计数. 自起临时实例 (端口 8813) + headless Chrome (CDP 9361) | Chrome |
-| `trayhealthcheck.mjs` | 托盘健康探活 (2026-12-15 加, 第 3 步): 默认间隔 30s / 短超时 3s / 连续失败阈值 3, 环境变量可覆盖 / 状态机 Health-Decide + Health-OnProbeResult (tray.ps1 原文 dot-source 注入桩): ok 清零, 端口通 + 本托盘拉起 + HTTP 失败才计数, 第 3 次失败走重启钩子, 端口不通或非本托盘不计数, 重启失败保留计数 / 真机: 复制 tray.ps1 + server.js 到临时目录, NODE_OPTIONS 预加载把 event loop 挂死 -> 端口仍通但 HTTP 不通 -> tray.log 先记"探活连续 3 次失败 ... 自动重启服务"再"已重启成功" -> 新 PID 的 /api/stats 200; 正常阶段无误报, 退出收走 node. 自起临时实例 (端口 8808) | Windows PowerShell 5.1 |
+| `gracetailcheck.mjs` | 优雅关闭收尾 (2026-12-15 加, 第 5 步): SSE 最后一帧 `{reason:"shutdown"}` 在 EOF 之前且是最后事件 / 客户端自行断开不带该帧 / 真 headless Chrome: 收到帧后 `SyncBus.stopped=true`, `connState=shutdown`, `retryTimer=0`, toast 显示"服务已停止", 4.2s 内不再发起 `/api/sync/events` / 关闭时精确删 `.tmp`: 本进程 pid 的缩略图与 play 半成品删除, 别的 pid 的,正式缓存,`.meta`,用户 `other.tmp`,`subs` 里未登记的半成品都不动; `out.log` 与 `diag.log` 有计数. 自起临时实例 (端口 8813) + headless Chrome (CDP 9361) | Chrome |
 | `dlgback.mjs` | 提示弹窗的返回键消费. 真 Chrome 用 `Page.navigateToHistoryEntry` 做浏览器级历史 traverse, 验弹窗开着按返回只关弹窗, 留在高级设置页; 兼钉点[取消]/Esc, 刷新, 目录层内弹窗, 真实按钮, 工具栏前进回放 | Chrome + 一个在跑的服务 |
 | `guardback.mjs` | 三处双击返回守卫(高级设置页 / 添加浮层 / 目录选择器). 同样用浏览器级历史 traverse, 验第一击留在原界面, 第二击才退出; 目录选择器先逐级退回 🏠 此电脑 才轮到守卫; 兼钉两种设置页形态, 页面内按钮不受守卫影响, 弹窗叠加, 前进回放自愈, 刷新后守卫条目复用仍是两次退出 | Chrome + 一个在跑的服务 |
 | `logpoll.mjs` | 运行日志/管理审计两支轮询: 服务端不写自引用行到 `server.out.log`(2026-12-14 起改落 `server.diag.log`, 套件成对断言: out 里 0 行 + diag 里 >= 1 行),只读态不启轮询,403 后归零停表且可恢复,rotated 成功路径不回归. 自起实例 + 临时日志目录 | Chrome |
@@ -171,16 +171,16 @@ grep SUMMARY /tmp/check.out
 
 ## 隔离性
 
-除 `mobilecheck.mjs` 外, 全部脚本都不碰正在跑的 8787 服务:
+套件的隔离性要按源码实际读的环境变量核对, 不能一概而论:
 
-- 自己起临时端口 + 临时数据/缓存/令牌目录拉起一份 `server.js`
-- 不写 `logs/`
-- `LOCALAPPDATA` 也指到临时目录, 所以连 `local.token` 都不动用户那一份
+- **自起实例** (大多数 `base: false` 套件): 自己起临时端口 + 临时数据/缓存/令牌/日志目录拉起一份 `server.js`, 不碰正在跑的 8787 实例, 也不写真实 `logs/` 与 `LOCALAPPDATA`. 各支具体端口和环境变量见源码与 `runall.mjs` 的端口预检.
+- **需要现成服务的套件**: `runall` 对 `base: true` 条目会设 `BASE=<--base 或默认 8787>`, 但各支实际读的变量不同: `setcheck` / `dlgback` / `guardback` / `sethash` / `mobilecheck` 默认读 `BASE` (其中 `mobilecheck` 默认 8787); `setovroot` / `mobmenu` / `widecheck` 只读各自的 `OPORT` / `MPORT` / `WPORT` 并自起 `server.js`, 不读 `BASE`; `sbdeskfull` / `sbrepaint` / `cssvar` / `themedark` / `e2e` / `sbrealtime` 读 `SB_BASE` 默认直连 `http://127.0.0.1:8787`; `p1check` 默认读 `P1_BASE` (`http://192.168.0.150:8787/`) 且写死本机日志路径, 需显式传隔离实例地址; `sbprobe2` 的 `base: false` 但读 `BASE` 默认 8787. 直接对真实 8787 跑这些套件前先确认它只读, 或改用 `--base=` / 对应环境变量指到临时实例.
+- **真机/取证类** (`p1check` / `logstreamcheck` / `sbrealtime` 等) 需要设备 Chrome 或已运行且日志重定向的实例, 见各行"额外前提".
 
-`mobilecheck.mjs` 是唯一需要现成服务的, 默认打 `http://127.0.0.1:8787/`, 可用 `BASE=` 换地址:
+`setcheck` 单独隔离运行的例子 (临时实例监听 8799, 数据/缓存/日志都在 `%TEMP%` 下):
 
 ```bash
-BASE=http://127.0.0.1:8799/ node test/mobilecheck.mjs
+BASE=http://127.0.0.1:8799/ node test/setcheck.mjs
 ```
 
 ## 并行污染 (2026-12-10)
@@ -230,6 +230,7 @@ BASE=http://127.0.0.1:8799/ node test/mobilecheck.mjs
 | `LS_USER` / `LS_PASS` | `p1check.mjs` / `logstreamcheck.mjs` | 站点账号密码. `p1check` 没有 `LS_PASS` 就跳过 |
 | `P1_CDP` / `P1_BASE` | `p1check.mjs` | 设备 Chrome 的调试端口(默认 9223)与被测地址. 真机可 `adb forward tcp:9224 ...` 后传 `P1_CDP=9224` |
 | `MOB_CDP` / `MOB_BASE` / `DESK_CDP` | `logstreamcheck.mjs` | 移动端与桌面端的调试端口与地址 |
+| `SB_BASE` / `SB_PORT` | `e2e.mjs` / `cssvar.mjs` / `themedark.mjs` / `sbrealtime.mjs` / `sbdeskfull.mjs` / `sbrepaint.mjs` | `SB_BASE` 是被测服务地址, 默认 `http://127.0.0.1:8787`; 这 6 支的 `SB_PORT` (9506 / 9502 / 9504 / 9508 / 9495 / 9501) 是它们自起 Chrome 的调试端口, 不是服务端口 |
 | `LB_PORT` / `LB_CDP_PORT` | `logboundcheck.mjs` | 自起实例端口(默认 8902)与无头 Chrome 调试端口(默认 9361) |
 | `DIR` | `mobilecheck.mjs` | 选择界面档位 |
 | `TC_FFMPEG` / `TC_FFPROBE` | `transcodecheck.mjs` | 指定 ffmpeg / ffprobe |
@@ -240,8 +241,8 @@ BASE=http://127.0.0.1:8799/ node test/mobilecheck.mjs
 
 - 每个脚本都自带一段头部注释, 说明**为什么需要它** (通常是某次用户报的 bug) 和**要钉住的不变量**.
   改这块代码前先读那段, 比读断言更快理解意图.
-- 新增脚本请沿用"退出码 0 = 过, 非 0 = 挂"的形态, 这样 `runall` 能直接按退出码判定,
-  换环境用 `node --test` 也能统一收集结果.
+- 新增脚本请沿用"退出码 0 = 过, 非 0 = 挂"的形态, 这样 `runall` 能直接按退出码判定.
+  不要承诺 `node --test` 入口: 需要外部资源的脚本在 `NODE_TEST_CONTEXT` 下会打印 `SKIP` 并退出 0.
 - 路径一律从脚本自身位置推 (`import.meta.dirname` 或 `__dirname`), 不要写死绝对路径,
   否则从别的目录跑会 ENOENT, 或者静默去校验另一份安装目录里的旧源码 (假阳性).
 - **产物默认不写桌面**, 落 `test/` 或 `test-manual/` (过程存档区); 需要给人看就用预览面板打开.
