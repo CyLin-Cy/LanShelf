@@ -13,6 +13,7 @@
     "test": "node test/runall.mjs",
     "test:all": "node test/runall.mjs",
     "check": "node test/runall.mjs",
+    "check:iso": "node test/runall.mjs --iso",
     "check:doc": "node test/runall.mjs --only=doc",
     "check:fast": "node test/runall.mjs --only=ui",
     "check:ui": "node test/runall.mjs --only=ui",

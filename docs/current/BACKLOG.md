@@ -8,7 +8,7 @@
 
 ## 0. 当前基线 (写入时, [实测])
 
-- 仓库: `E:\LanShelf`, 分支 `main`, HEAD `8cabb7f20ffba929a47645e046868d5a9d8c9fd1`, 工作区干净, 无 remote (未 push).
+- 仓库: `E:\LanShelf`, 分支 `main`, HEAD `9fc0ae6ed0bc99695dca3deb70902fc2795a8af6`, 工作区干净, 无 remote (未 push).
 - 版本: `1.11.0` (`server.js` APP_VERSION 与 `package.json` version 一致).
 - 计划状态: `LanShelf 分阶段整改计划` 已收口; `docs/work/` 30 个任务目录全部 passed (T-20261215-01..02, T-20261216-01..28), 另有收口后任务 T-20261216-29 (setcheck 两条静态断言), T-20261216-30 (commentlint 清零 + 夹具隔离 + 发版 1.11.0), T-20261216-31 (runall --iso 隔离全量模式), 共 33 个任务包.
 - 本地提交 (自 31a868a 起): 542f8e3 代码, 3188d06 文档, 7f2fcdc T-29, c92367d T-30, af93170 T-30 状态, a1ff4c3 T-31, 8cabb7f T-31 补记.
@@ -72,10 +72,10 @@
 
 ## 4. 纪律提醒 (压缩后别丢)
 
-- 修改文档/注释/新增代码一律 ASCII 标点, 写完立即 `node test/fwlint.mjs` 与 `node test/runall.mjs --only=doc`; doc 6/6 必须过.
+- 用户 2026-12-17 授权: 模拟器与真机可直接用 (移动端人工/界面优先 Via, 桌面 Chrome); 项目配置, 数据, 日志, 缓存, 快照, 桌面副本可自行改删; 服务可停可重启; 用户资料目录可新建我们创建的文件, 原有文件只读. 旧约束 "不要碰真实 8787 / 不要杀 PID 10724/16420 / 不要写真实 config/logs" 已被该授权取代 (完整声明见 `AGENTS.md` 用户授权一节). 历史任务包里的旧记录保留原样作历史快照.
+- 仍保留: 调试凭据只在全局 `~/.dsh/AGENTS.md`, 不写进仓库/脚本/文档; 测试脚本从环境变量读取.
+- 新增代码/文档一律 ASCII 标点, 写完立即 `node test/fwlint.mjs` 与 `node test/runall.mjs --only=doc`; doc 6/6 必须过.
 - 改 `public/index.html` 后检查 CRLF 全量 / 裸 LF 0 / 无 BOM; 跑 `node test/sputilcheck.mjs`, `node test/syncaliascheck.mjs`, `node test/syncgatecheck.mjs`, `node test/syncwiringcheck.mjs`, `node test/dpcheck.mjs`, `node test/partlint.mjs`, 与浏览器相关套件.
 - 任务包 / 报告 / 结论落盘 `docs/work/<TASK_ID>/`; 证据标 `[实测]`/`[读码]`/`[推断]`/`[文档]`; 返工写 `verdict-r2.md` 不覆盖原件.
-- 不要运行无参数的 `node test/runall.mjs` (默认打真实 8787); 要整组跑用 `node test/runall.mjs --iso` (自起 8790/8791 临时实例, 不碰真实服务).
-- 不要杀/重启真实 PID 10724,16420; 不要写真实 `config/`,`logs/`,`backup/`,`test-manual/`.
-- 调试凭据只允许在全局 `~/.dsh/AGENTS.md`; 不写进仓库/脚本/文档.
+- 整组测试优先 `node test/runall.mjs --iso` (自起临时实例); 默认无参 runall 仍指向 8787, 若真实服务在跑会打真实实例, 混用前先确认.
 - 临时脚本放 `%TEMP%\tNN\`; 提交只用显式路径 `git add -- <files>`, 不 `git add -A`.

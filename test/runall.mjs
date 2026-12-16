@@ -1,6 +1,8 @@
 /* ============================== 一键回归 (runall) ==============================
    跑法:  node test/runall.mjs
           node test/runall.mjs --iso            # 隔离全量: 自起临时实例, 不碰真实 8787 / config / logs
+          npm run check:iso                     # 等价于上面一行 (2026-12-17 加)
+          node test/runall.mjs --iso --iso-keep # 成功结束也保留本次临时目录
           node test/runall.mjs --only=doc
           node test/runall.mjs --only=setcheck,mobmenu
           node test/runall.mjs --base=http://127.0.0.1:8787/ --timeout=900000
@@ -51,6 +53,7 @@ const opt = (k, d) => {
 };
 
 const ISO = argv.includes('--iso');
+const ISO_KEEP = argv.includes('--iso-keep');
 const ISO_PORT = Number(opt('iso-port', '8790'));
 const ISO_BASE = 'http://127.0.0.1:' + ISO_PORT + '/';
 /* e2e 需要一个有共享根的实例 (主页卡片断言); 单独起第二个临时实例, 与主隔离实例分开数据目录 (锁不能共用). */
@@ -486,6 +489,29 @@ const stopIso = () => {
   isoProc = null; isoProc2 = null;
 };
 process.on('exit', stopIso);
+/* 临时目录清理策略 (B-3, 2026-12-17): 成功结束默认删除本次目录; 失败保留现场, 便于排查;
+   --iso-keep 强制保留. 先等临时实例退出再删, 避免 Windows 文件句柄占用. */
+async function stopIsoAndCleanup(ok) {
+  const procs = [isoProc, isoProc2].filter(Boolean);
+  stopIso();
+  await Promise.all(procs.map((p) => new Promise((res) => {
+    if (p.exitCode !== null || p.signalCode !== null) return res();
+    p.once('exit', res);
+    const t = setTimeout(res, 5000);
+    if (t.unref) t.unref();
+  })));
+  if (!isoDir) return;
+  if (ISO_KEEP || !ok) {
+    say('临时目录保留  ' + isoDir + (ISO_KEEP ? ' (--iso-keep)' : ' (失败保留, 便于排查)'));
+    return;
+  }
+  try {
+    fs.rmSync(isoDir, { recursive: true, force: true, maxRetries: 10, retryDelay: 300 });
+    say('临时目录已删除  ' + isoDir);
+  } catch (e) {
+    say('临时目录删除失败, 保留  ' + isoDir + ': ' + e.message);
+  }
+}
 if (ISO) {
   isoDir = fs.mkdtempSync(path.join(os.tmpdir(), 'lanshelf-iso-'));
   const isoData = path.join(isoDir, 'data');
@@ -626,6 +652,6 @@ say('SUMMARY ' + (results.length - failed.length) + '/' + results.length + ' 通
   + ', 总耗时 ' + dur(total));
 say('日志 ' + logPath);
 
-stopIso();
+await stopIsoAndCleanup(failed.length === 0);
 log.end();
 process.exit(failed.length ? 1 : 0);
