@@ -8,7 +8,7 @@ T-20261217-03
 
 ## 目标
 
-完整实施 2026-12-17 已定口径的 [视频缓存上限整改计划](C:/Users/CyLin/Desktop/12.17/LanShelf-视频缓存上限整改计划-2026-12-17.md): 默认模式 unlimited, 最大值默认 0 且 0 表示不设最大值上限, 范围与单位换算统一, statfs 读不到时不设上限并给出界面告警, 修复 0 被当假值与小数值静默取整, 补齐对应单元与浏览器回归, 同步当前契约与决策记录.
+完整实施 2026-12-17 已定口径的 [视频缓存上限整改计划](plan.md): 默认模式 unlimited, 最大值默认 0 且 0 表示不设最大值上限, 范围与单位换算统一, statfs 读不到时不设上限并给出界面告警, 修复 0 被当假值与小数值静默取整, 补齐对应单元与浏览器回归, 同步当前契约与决策记录.
 
 ## 背景摘要
 
@@ -33,7 +33,7 @@ T-20261217-03
 
 ## 只读范围
 
-`public/sp-util.js`, `src/config-store.js` 及其他 `src/*`, `config/`, 历史任务包, 桌面计划原文. 如回归暴露其他套件的旧断言, 先记录证据再决定是否扩围, 不静默改无关文件.
+`public/sp-util.js`, `src/config-store.js` 及其他 `src/*`, `config/`, 历史任务包, `docs/work/T-20261217-03/plan.md` 原文 (实施时以桌面计划为源, 收尾时迁入并删桌面副本). 如回归暴露其他套件的旧断言, 先记录证据再决定是否扩围, 不静默改无关文件.
 
 ## 明确排除的事项
 
@@ -42,7 +42,7 @@ T-20261217-03
 - 不新增路由, 不改 `PLAY_CACHE_MAX` 优先于网页配置的既有语义, 不改 `planTrim` / `admitPlay` 的 null 语义.
 - 不修 `spCapFlush` 回写列表 `capEnvLocked` 与 POST `envLocked` 的既有键名差异.
 - 不新增 `public/index.html` 顶层 function, 不新增顶层可变状态污染同步签名; 单位偏好每次读 localStorage 或放函数局部.
-- 不执行 `git commit` / `git push` (用户未明确要求提交); 不跑无参数 `node test/runall.mjs`.
+- 实施期间不执行 `git commit` / `git push`; 甲方 2026-12-17 收尾时已明确要求提交与迁移归档, 由 `status.md` 与 `manager-close.md` 记录; 不跑无参数 `node test/runall.mjs`.
 
 ## 已知候选事实
 
@@ -83,4 +83,4 @@ T-20261217-03
 
 ## 基线提交或基线哈希
 
-HEAD `6d9a3b8`, 工作区干净; `public/index.html` 21616 行 CRLF, `public/app.css` 4801 行 LF. 设计依据: 桌面计划 2026-12-17 全文 (审核基线 `daac63a`).
+基线 HEAD `6d9a3b8`, 当时工作区干净; `public/index.html` 21616 行 CRLF, `public/app.css` 4801 行 LF. 设计依据: `plan.md` 2026-12-17 全文 (审核基线 `daac63a`, 原桌面副本已迁移归档并删除).

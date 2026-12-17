@@ -6,7 +6,7 @@
 
 独立验收: verifier-cap, 结论 [PASS] 接受, 详见 `verdict.md`
 
-提交: 实施提交由本任务收尾补记; 本地 main, 仓库无 remote 未 push
+提交: 实施提交 `a11ba8f`; 计划归档提交 `91a014a`; 归档补记另行本地提交; 本地 main, 仓库无 remote 未 push
 
 ## 1. 验收核对
 
@@ -50,6 +50,6 @@
 
 ## 4. 计划文档迁移归档
 
-- 甲方 2026-12-17 指示将桌面临时副本 `C:\Users\CyLin\Desktop\12.17\LanShelf-视频缓存上限整改计划-2026-12-17.md` 迁入仓库; 全文归档为 `docs/work/T-20261217-03/plan.md`, 仅做 ASCII 标点归一, 更新关联计划路径说明与存档/实施状态, 末尾补实施与验收记录. 原桌面副本删除. `[待补记实测]`
-- 归档后复核: `fwlint` 零全角, `bomlint` 无 BOM, doc 组 6/6. `[待补记实测]`
-- 提交哈希: 实施提交与归档提交由补记提交写入. `[待补记实测]`
+- 甲方 2026-12-17 指示将桌面临时副本 `C:\Users\CyLin\Desktop\12.17\LanShelf-视频缓存上限整改计划-2026-12-17.md` 迁入仓库; 原副本 SHA-256 `86AC9B00A2B932B77DE43967215A1963E7900805F782F19BC8D4FC80655117FA`, 40627 字节. 全文归档为 `docs/work/T-20261217-03/plan.md`, 仅做 ASCII 标点归一, 更新关联计划说明与存档/实施状态, 末尾补第六节实施与验收记录; 计划口径未改. 原桌面副本已删除, 桌面仅保留未归档的 toast 统一计划. `[实测]`
+- 归档后复核: `node test/runall.mjs --only=doc` 6/6 通过, `node test/bomlint.mjs` 无 BOM, `git -c core.whitespace=cr-at-eol diff --check` 通过. `[实测]`
+- 提交哈希: 实施提交 `a11ba8f`; 计划归档提交 `91a014a`; 归档后文档补记另行本地提交. `[实测]`

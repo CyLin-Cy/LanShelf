@@ -14,7 +14,7 @@
 - `test/README.md`: capcheck 套件说明.
 - `docs/current/ARCHITECTURE.md`: 当前上限常量, 默认, statfs null 语义, 接口字段与前端边界.
 - `docs/decisions/D-20261217-01-video-cache-cap-units.md`: 新决策记录.
-- `docs/work/T-20261217-03/brief.md`, `status.md`, `report.md`: 任务包事实源.
+- `docs/work/T-20261217-03/plan.md`, `brief.md`, `status.md`, `report.md`, `verdict.md`, `manager-close.md`: 计划全文归档与任务包事实源.
 
 对应任务要求:
 
@@ -61,8 +61,16 @@
 
 - 不实施高级设置全部17个数值框的 toast 统一计划.
 - 不改真实 `config/thumbs.json`; 不迁移已存配置.
-- 不提交 git, 不推送 (工作区保留改动, 用户可按需提交).
+- 实施期间未提交; 甲方 2026-12-17 收尾明确指示后已本地提交与归档, 不推送 (仓库无 remote). 详见第7节.
 - 不新增路由, 不新增 `public/index.html` 顶层 function, 不改 `public/sp-util.js`.
 - CHANGELOG 顶部标 historical, 本次未发版, 未写入新版本条目.
 
-最后更新: 2026-12-17 10:20 +08:00
+## 7. 提交与计划迁移归档 (2026-12-17)
+
+- 实施提交 `a11ba8f`: `T-20261217-03: 完成视频缓存上限整改并补回归`; 含产品4文件, 测试6文件, ARCHITECTURE, 决策记录与任务包 brief/status/report/verdict/manager-close, 本地 main, 未 push. `[实测]`
+- 归档提交 `91a014a`: `T-20261217-03: 迁入视频缓存上限整改计划全文归档`; 桌面临时副本 `C:\Users\CyLin\Desktop\12.17\LanShelf-视频缓存上限整改计划-2026-12-17.md` (SHA-256 `86AC9B00A2B932B77DE43967215A1963E7900805F782F19BC8D4FC80655117FA`, 40627 字节) 迁入为 `docs/work/T-20261217-03/plan.md`. `[实测]`
+- 迁移处理: 以先前已归一的同源计划文本为基础, 仅做 ASCII 标点归一, 关联计划说明更新为仍在桌面的未归档文档名, 更新存档/实施状态, 末尾追加第六节实施与验收记录; 计划口径未改. 原桌面副本已删除, 桌面 `12.17` 仅保留待实施的高级设置数值框校验与 toast 统一计划. `[实测]`
+- 归档后复核: `node test/runall.mjs --only=doc` 6/6, `node test/bomlint.mjs` 无 BOM, `git -c core.whitespace=cr-at-eol diff --check` 通过, 最终 lint 文件数由工具按落盘文件数输出. `[实测]`
+- 提交说明: 归档后工作区改动仅为任务包文档补记与状态更新; 本补记提交哈希以 `git log` 为准. `[实测]`
+
+最后更新: 2026-12-17 13:22 +08:00
