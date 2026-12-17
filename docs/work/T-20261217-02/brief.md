@@ -12,7 +12,7 @@ T-20261217-02
 
 ## 背景摘要
 
-用户 2026-12-17 报告: 管理审计进入 [全屏 文本区], 在标题 "管理审计" 上按住左键向窗口外拖动后松开, 退出全屏, 页面权限清单等无关文字整段变蓝. 根因两层: `.lg-bar` 未设 `user-select:none`; `spAuditFullscreen` / `spLogFullscreen` 重画 `innerHTML` 前未调用现有 `spKillSelection()`, Chrome 将旧选区按文本偏移重挂到新 DOM. 运行日志共用 `spFsBar` 与 `.lg-bar`, 同源. 完整分析与方案见桌面存档 `LanShelf-全屏文本区退出残留选区修复计划-2026-12-17.md` 第七节; 该存档为计划来源, 本任务包为实施事实源.
+用户 2026-12-17 报告: 管理审计进入 [全屏 文本区], 在标题 "管理审计" 上按住左键向窗口外拖动后松开, 退出全屏, 页面权限清单等无关文字整段变蓝. 根因两层: `.lg-bar` 未设 `user-select:none`; `spAuditFullscreen` / `spLogFullscreen` 重画 `innerHTML` 前未调用现有 `spKillSelection()`, Chrome 将旧选区按文本偏移重挂到新 DOM. 运行日志共用 `spFsBar` 与 `.lg-bar`, 同源. 完整分析与方案见 `docs/work/T-20261217-02/plan.md` 第七节 (原桌面存档已迁入); 本任务包为实施事实源.
 
 ## 允许修改的文件
 
@@ -27,7 +27,7 @@ T-20261217-02
 
 ## 只读范围
 
-`public/sp-util.js` (不改输出), `server.js`, `src/`, `config/`, 历史任务包与桌面计划正文.
+`public/sp-util.js` (不改输出), `server.js`, `src/`, `config/`, 历史任务包与 `plan.md` 原文.
 
 ## 明确排除的事项
 

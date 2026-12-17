@@ -44,6 +44,11 @@
 - `test/syncaliascheck.mjs`
 - `docs/current/ARCHITECTURE.md`
 - `docs/work/T-20261217-01/manager-close.md` (仅去 BOM)
-- `docs/work/T-20261217-02/{brief,status,report,verdict,manager-close}.md`
+- `docs/work/T-20261217-02/{plan,brief,status,report,verdict,manager-close}.md`
 
 基线提交: `daac63a`. 本任务提交: `b0dd3de` (本地 main). 全量日志: `%TEMP%\lanshelf-check\check-2026-12-16T23-44-56.log` 与 `%TEMP%\T20261217-02-full-iso.log`.
+
+## 4. 计划文档迁移归档 (2026-12-17)
+
+- 甲方 2026-12-17 指示将全屏选区修复计划的桌面临时副本迁入仓库; 全文归档为 `docs/work/T-20261217-02/plan.md`, 仅做 ASCII 标点归一, 存档状态与事实源路径更新, 第八节补迁移记录. 原桌面副本已删除. `[实测]`
+- 任务包最终文件: `plan.md`, `brief.md`, `status.md`, `report.md`, `verdict.md`, `manager-close.md` 共 6 个. 产品代码与测试零改动. `[实测]`
