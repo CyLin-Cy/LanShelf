@@ -48,3 +48,4 @@
 - 甲方于 2026-12-18 03:29 +08:00 确认 "没问题,可以进行收尾工作"; admin-gate 据授权补充结案记录并执行本地提交, 不设置 remote, 不 push.
 - 提交内容仅含 `docs/current/BACKLOG.md` 与本任务目录文档; 未含产品, 测试, 配置或日志变更.
 - 提交前复核 `[实测 2026-12-18 03:29 +08:00]`: doc 6/6, 4.1s, `commentlint` 0 违规, `fwlint` 519 文件零全角; `bomlint` 507 文件无 BOM; `git diff --check` exit 0; `git status` 仅 BACKLOG 修改与本任务目录新增. `[实测]`
+- 主提交 `3882a4e9d2a151a19e6444617608adcdc9e62007` 已落本地 main (7 文件, +234/-16); 本补记提交为随后一次本地提交, 最终 HEAD 以 `git log` 为准.
