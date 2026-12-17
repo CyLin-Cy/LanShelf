@@ -1,20 +1,21 @@
-/* 视频缓存上限的三处验证 (2026-12-13).
+/* 视频缓存上限的浏览器与接口回归 (2026-12-13 起, 2026-12-17 随 T-20261217-03 扩展).
 
-   背景: Q1 落码之后有三条路径从来没有真跑过, 全靠读码判断"应该没问题":
-     1) 环境变量 PLAY_CACHE_MAX 接管时, 三档与数值框是否锁住, 存下的模式是否被改写;
-     2) 实际上限那颗 ? 的三个分支(最大值生效 / 比例生效 / 下限生效)算术是否自洽;
-     3) capCeil 与 capFixed 是否真的互相独立 -- 这是 Q1 6.8.1 的核心设计论点,
-        从来没测过. 两者共用一个字段的话, "手动填 2 GB 试一下再切回自动"会把
-        自动模式的最大值悄悄改成 2 GB.
+   覆盖:
+     1) 新建默认 unlimited / 最大值 0 / 比例 10 / 手动 20, 服务端归一化与旧存盘不迁移;
+     2) 三个可编辑数值框的原生属性, 空串 / 字母 / 小数 / 范围拒绝, 非法恢复不提交;
+     3) 最大值与手动值的独立 [GB|TB] 视图, 换算取整, localStorage 记忆与异常回退,
+        切换只改视图不写配置;
+     4) 自动只读实际上限的 GB 取整 / TB 两位小数 / 读不到时的文本态不限;
+     5) 公式五分支措辞, TB 舍入结论, 精确字节告警与 acc-warn 互斥;
+     6) GET / POST 的 capFreeMissing / capFreeGB, statfs 缺失真实实例, PLAY_CACHE_MAX 锁定;
+     7) 1280 / 560 / 420 宽度下数值框与单位分段不溢出.
 
-   为什么必须实测而不能读码: 前两处读码就能看出可疑, 但"可疑"与"用户会看到什么"
-   是两件事. 本套件的断言全部对着**渲染后的 DOM** 与服务端返回的**数字**, 不查源码字符串.
+   为什么必须实测而不能读码: 断言对着渲染后的 DOM 与服务端返回值, 不查源码字符串.
 
-   ⚠ 起两个实例: 一个不带环境变量(跑第 2 / 3 组), 一个带 PLAY_CACHE_MAX(跑第 1 组).
-     环境变量只能在启动时给, 同一个进程没法中途切换 -- 所以第 1 组必须另起一个.
+   ⚠ 起四个临时实例: plain / envLocked (PLAY_CACHE_MAX) / missing (不预建 .thumbcache)
+     / legacy (启动前写好旧 auto/100/20/20 配置). 环境变量只在启动时读, 旧配置也必须在
+     首次读取前落盘, 所以各自独立进程.
    ⚠ 全程临时数据目录(LANSHELF_DATA / LANSHELF_CACHE), 不碰用户的 thumbs.json.
-   ⚠ 第 1 组会点一次模式档, 目的是验"锁住的档点了会不会改写存下的模式". 那个点击发生在
-     临时实例上, 与真实配置无关.
 
    用法: node test/capcheck.mjs
    产物: %TEMP%\lanshelf-cap\*.png
@@ -37,6 +38,8 @@ import path from 'node:path';
 const ROOT = path.resolve(import.meta.dirname, '..');
 const PORT = Number(process.env.CAP_PORT || 8911);
 const ENV_PORT = Number(process.env.CAP_ENV_PORT || 8912);
+const MISSING_PORT = Number(process.env.CAP_MISSING_PORT || 8913);
+const LEGACY_PORT = Number(process.env.CAP_LEGACY_PORT || 8914);
 const CDP_PORT = Number(process.env.CDP_PORT || 9357);
 /* 环境变量那一档取 10 GB: 故意不等于 capFixed 的默认 20 GB, 这样"面板显示的是哪个数"
    才有区分度. 两者取同值时, 显示错了也看不出来. */
@@ -60,17 +63,21 @@ if (!CHROME) { console.log('找不到 Chrome, 可用 CHROME_PATH 指定'); proce
 fs.mkdirSync(OUT, { recursive: true });
 
 /* 起一个实例. 返回句柄: cfg() 现读它自己那份 thumbs.json, 用来判断"存下来的值变了没". */
-function mkServer(port, tag, extraEnv) {
+function mkServer(port, tag, extraEnv, opt) {
+  const o = opt || {};
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'ls-cap-' + tag + '-'));
   const dataDir = path.join(tmp, 'data');
   const cacheDir = path.join(tmp, 'cache');
   fs.mkdirSync(dataDir, { recursive: true });
+  fs.mkdirSync(cacheDir, { recursive: true });
   /* .thumbcache 必须**先建出来**: cacheDir() 返回的是缓存根下的 .thumbcache 子目录,
      而 cacheFreeBytes() 对不存在的路径 statfsSync 会抛 -> 返回 null. free 为 null 时
      effectiveCapLimit 走"退回最大值"那一支, 于是比例分支根本测不到, 而界面上的
      说明行还在按自己的算法报数 -- 两边对不上, 但原因是夹具没准备好, 不是产品缺陷.
      第一版就是这么跑的, 报出来的"比例 3 服务端算出 20 GB"是假红. */
-  fs.mkdirSync(path.join(cacheDir, '.thumbcache'), { recursive: true });
+  if (o.thumb !== false) fs.mkdirSync(path.join(cacheDir, '.thumbcache'), { recursive: true });
+  /* 旧存盘配置先写盘再启动, 用于验证默认值变化不迁移已有 auto / 20 等取值. */
+  if (o.seed) fs.writeFileSync(path.join(dataDir, 'thumbs.json'), JSON.stringify(o.seed, null, 2), 'utf8');
   const env = Object.assign({}, process.env, {
     PORT: String(port),
     LANSHELF_DATA: dataDir,
@@ -109,7 +116,10 @@ const getThumb = async (base) => (await fetch(base + 'api/thumbcache',
 try {
   const plain = mkServer(PORT, 'plain', null);
   const envLocked = mkServer(ENV_PORT, 'env', { PLAY_CACHE_MAX: String(ENV_CAP) });
-  servers.push(plain, envLocked);
+  const missing = mkServer(MISSING_PORT, 'missing', null, { thumb: false });
+  const legacy = mkServer(LEGACY_PORT, 'legacy', null,
+    { seed: { capMode: 'auto', capCeil: 100, capRatio: 20, capFixed: 20 } });
+  servers.push(plain, envLocked, missing, legacy);
 
   for (const s of servers) {
     let up = false;
@@ -180,22 +190,167 @@ try {
     var btns = [].slice.call(document.querySelectorAll('#spCacheBody [data-a="cap-mode"]'));
     var ids = ['spCapRatio','spCapCeil','spCapFixed','spCapLimit'];
     var ins = {};
-    ids.forEach(function(k){ var e=document.getElementById(k); if(e) ins[k]={v:e.value, dis:e.disabled===true, val:e.getAttribute('value')}; });
+    ids.forEach(function(k){
+      var e=document.getElementById(k);
+      if(e){
+        var unitEl=e.parentElement ? e.parentElement.querySelector('.capunit') : null;
+        var r=e.getBoundingClientRect();
+        ins[k]={v:e.value, type:e.type, dis:e.disabled===true, val:e.getAttribute('value'),
+          min:e.getAttribute('min'), max:e.getAttribute('max'), step:e.getAttribute('step'),
+          unit:unitEl ? unitEl.textContent : '', hasUnit:!!unitEl, w:r.width, h:r.height};
+      }
+    });
+    var segs = {};
+    ['cap-ceil-unit','cap-fixed-unit'].forEach(function(a){
+      var bs=[].slice.call(document.querySelectorAll('#spCacheBody [data-a="'+a+'"]'));
+      var r=bs.length ? bs[0].parentElement.getBoundingClientRect() : null;
+      segs[a]={count:bs.length,
+        pressed:bs.filter(function(b){return b.getAttribute('aria-pressed')==='true';}).map(function(b){return b.dataset.v;}),
+        adis:bs.map(function(b){return b.getAttribute('aria-disabled');}),
+        w:r ? r.width : 0, h:r ? r.height : 0};
+    });
     var q = document.getElementById('spCapLimitQ');
     var note = document.querySelector('#spCacheBody .capsec .sp-note');
     var warn = document.getElementById('spCapWarn');
     var acc = document.querySelector('#spCacheBody .acc[data-acc="cap"]');
+    var sec = document.querySelector('#spCacheBody .capsec');
     return JSON.stringify({
       mode: btns.filter(function(b){return b.getAttribute('aria-pressed')==='true';}).map(function(b){return b.dataset.v;}),
       modes: btns.map(function(b){return b.dataset.v;}),
       adis: btns.map(function(b){return b.getAttribute('aria-disabled');}),
       ins: ins,
+      segs: segs,
       q: q ? q.textContent : '',
       note: note ? note.textContent : '',
       warn: warn ? warn.textContent : '',
+      warnCount: document.querySelectorAll('#spCacheBody #spCapWarn').length,
       accWarn: !!(acc && /acc-warn/.test(acc.className)),
+      secW: sec ? sec.clientWidth : 0,
+      secScrollW: sec ? sec.scrollWidth : 0,
     });
   })()`));
+
+  const waitFor = async (fn, ms) => {
+    const end = Date.now() + (ms || 4000);
+    while (Date.now() < end) {
+      try { if (await fn()) return true; } catch (_) { /* 下一轮 */ }
+      await sleep(100);
+    }
+    return false;
+  };
+  const setField = async (id, val) => JSON.parse(await EV(`(function(){
+    var e=document.getElementById(${JSON.stringify(id)});
+    if(!e) return JSON.stringify({missing:true});
+    e.value=${JSON.stringify(val)};
+    e.dispatchEvent(new Event('change',{bubbles:true}));
+    var t=document.getElementById('toast');
+    return JSON.stringify({value:e.value, toast:t ? t.textContent : ''});
+  })()`));
+  const clickCap = async (act, val) => EV(`(function(){
+    var b=document.querySelector('#spCacheBody [data-a="${act}"][data-v="${val}"]');
+    if(!b) return false;
+    b.click();
+    return true;
+  })()`);
+  const cfgText = (s) => {
+    try { return fs.readFileSync(path.join(s.dataDir, 'thumbs.json'), 'utf8'); } catch (_) { return ''; }
+  };
+  const cfgMtime = (s) => {
+    try { return fs.statSync(path.join(s.dataDir, 'thumbs.json')).mtimeMs; } catch (_) { return 0; }
+  };
+  const capFields = ['capMode', 'capCeil', 'capRatio', 'capFixed', 'capLimit',
+    'capFreeGB', 'capFreeMissing', 'capEnvLocked', 'playBytes'];
+  const snapCap = async () => {
+    const raw = await EV(`(function(){
+      var p={}; ${JSON.stringify(capFields)}.forEach(function(k){p[k]=SP.thumb[k];});
+      return JSON.stringify(p);
+    })()`);
+    return JSON.parse(raw);
+  };
+  const restoreCap = async (orig) => {
+    await EV(`(function(p){
+      ${JSON.stringify(capFields)}.forEach(function(k){SP.thumb[k]=p[k];});
+      spRenderCache();
+    })(${JSON.stringify(orig)})`);
+  };
+  const expectBad = async (id, val, restored, msg, field) => {
+    const before = await getThumb(plain.base);
+    const stamp = cfgMtime(plain);
+    const r = await setField(id, val);
+    await sleep(180);
+    const after = await getThumb(plain.base);
+    const good = !r.missing && r.value === String(restored) && r.toast === msg
+      && after[field] === before[field] && cfgMtime(plain) === stamp;
+    ok(good, id + ' 拒绝 ' + JSON.stringify(val) + ', 恢复 ' + restored, JSON.stringify(r)
+      + ' field ' + before[field] + ' -> ' + after[field] + ' stamp ' + stamp + ' -> ' + cfgMtime(plain));
+  };
+  const expectSave = async (id, val, field, expected, shown, base) => {
+    const s = base || plain;
+    const r = await setField(id, val);
+    const saved = await waitFor(async () => (await getThumb(s.base))[field] === expected, 5000);
+    await sleep(350);
+    ok(saved && (shown === undefined || r.value === String(shown)),
+      id + ' 接受 ' + JSON.stringify(val) + ', ' + field + ' = ' + expected + (shown === undefined ? '' : ', 显示 ' + shown),
+      JSON.stringify(r) + ' saved=' + saved + ' actual=' + JSON.stringify((await getThumb(s.base))[field]));
+    return saved;
+  };
+
+  /* ============================================================ 第 0 组: 默认值, 归一化, 接口字段 */
+  console.log('\n== 0. 默认值, 归一化, 接口字段 ==');
+  const d0 = await getThumb(plain.base);
+  ok(d0.capMode === 'unlimited' && d0.capLimit === null && d0.capCeil === 0
+    && d0.capRatio === 10 && d0.capFixed === 20
+    && d0.capFreeMissing === false && typeof d0.capFreeGB === 'number',
+    '新建配置默认 unlimited / 最大值 0 / 比例 10 / 手动 20, 可读空间时 capFreeMissing=false',
+    JSON.stringify({ mode: d0.capMode, limit: d0.capLimit, ceil: d0.capCeil, ratio: d0.capRatio, fixed: d0.capFixed, miss: d0.capFreeMissing, freeGB: d0.capFreeGB }));
+
+  let nr = await post(plain.base, { capMode: 'manual', capFixed: 0 });
+  ok(nr.status === 200 && nr.data && nr.data.capFixed === 1 && nr.data.capMode === 'manual'
+    && nr.data.capLimit === GB && nr.data.capFreeMissing === false && typeof nr.data.capFreeGB === 'number',
+    '手动值 0 经服务端归一化为 1 GB, 不回落 20 GB; POST 回传 capFreeMissing / capFreeGB',
+    JSON.stringify(nr.data));
+  ok(plain.cfg() && plain.cfg().capFixed === 1, '归一化后的 capFixed=1 已落盘', JSON.stringify(plain.cfg() && plain.cfg().capFixed));
+
+  nr = await post(plain.base, { capMode: 'auto', capCeil: -5, capRatio: 200, capFixed: 1048577 });
+  ok(nr.status === 200 && nr.data && nr.data.capCeil === 0 && nr.data.capRatio === 99
+    && nr.data.capFixed === 1048576 && nr.data.capMode === 'auto'
+    && typeof nr.data.capLimit === 'number' && nr.data.capFreeMissing === false,
+    '服务端夹取: 最大值 -5 -> 0, 比例 200 -> 99, 手动值 1048577 -> 1048576, 最大值 0 不截断',
+    JSON.stringify(nr.data));
+  nr = await post(plain.base, { capCeil: 2000000 });
+  ok(nr.status === 200 && nr.data && nr.data.capCeil === 1048576 && nr.data.capRatio === 99
+    && nr.data.capFixed === 1048576,
+    '最大值上界夹取为 1048576 GB', JSON.stringify(nr.data));
+
+  nr = await post(plain.base, { capMode: 'auto', capCeil: 20, capRatio: 10, capFixed: 20 });
+  const savedAuto = plain.cfg();
+  ok(nr.status === 200 && nr.data && nr.data.capLimit === 20 * GB && nr.data.capFreeMissing === false
+    && typeof nr.data.capFreeGB === 'number',
+    '已显式保存的 auto / 20 / 10 / 20 保持原值, 回包带上限与读数', JSON.stringify(nr.data));
+  ok(savedAuto && savedAuto.capMode === 'auto' && savedAuto.capCeil === 20
+    && savedAuto.capRatio === 10 && savedAuto.capFixed === 20,
+    '显式保存的旧口径数值未被默认值迁移', JSON.stringify(savedAuto));
+
+  const lg = await getThumb(legacy.base);
+  const lgCfg = legacy.cfg();
+  ok(lg.capMode === 'auto' && lg.capCeil === 100 && lg.capRatio === 20 && lg.capFixed === 20
+    && typeof lg.capLimit === 'number' && lg.capLimit > 0,
+    '启动前已存盘的 auto / 100 / 20 / 20 原样生效', JSON.stringify({ mode: lg.capMode, ceil: lg.capCeil, ratio: lg.capRatio, fixed: lg.capFixed, limit: lg.capLimit / GB }));
+  ok(lgCfg && lgCfg.capMode === 'auto' && lgCfg.capCeil === 100
+    && lgCfg.capRatio === 20 && lgCfg.capFixed === 20,
+    '读取旧存盘配置不写回迁移', JSON.stringify(lgCfg));
+
+  const m0 = await getThumb(missing.base);
+  ok(m0.capMode === 'unlimited' && m0.capLimit === null && m0.capFreeGB === null
+    && m0.capFreeMissing === false,
+    '新建实例默认不限; 读不到可用空间且非自动模式时 capFreeMissing=false', JSON.stringify({ mode: m0.capMode, limit: m0.capLimit, freeGB: m0.capFreeGB, miss: m0.capFreeMissing }));
+  await openCache(missing.base);
+  const pDefault = await panel();
+  ok(pDefault.mode.length === 1 && pDefault.mode[0] === 'unlimited'
+    && !pDefault.ins.spCapRatio && !pDefault.ins.spCapCeil
+    && !pDefault.ins.spCapFixed && !pDefault.ins.spCapLimit
+    && pDefault.accWarn === false && pDefault.warnCount === 0,
+    '新建配置首屏: 模式选中不限, 不画数值框, 不误挂告警', JSON.stringify({ mode: pDefault.mode, ins: Object.keys(pDefault.ins), accWarn: pDefault.accWarn, warnCount: pDefault.warnCount }));
 
   /* ============================================================ 第 2 组: 说明行三个分支
      这一组先跑: 它只改 capMode / capRatio / capCeil, 不动 capFixed, 给第 3 组留干净起点. */
@@ -232,7 +387,7 @@ try {
   ok(nearFree,
     '说明行报的可用空间是服务端实测值 (' + freeGB + ' GB, 容差 0.3)',
     '实际: ' + p10.q + ' / 抽出的数: ' + JSON.stringify(freeNums(p10.q)));
-  ok(p10.q.indexOf('受最大值 20 GB 限制') >= 0 && /结果为 20 GB/.test(p10.q),
+  ok(p10.q.indexOf('受最大值 20 GB 限制') >= 0 && /实际上限为 20 GB/.test(p10.q),
     '默认档走"最大值生效"分支且算术自洽', p10.q);
   ok(p10.ins.spCapLimit && p10.ins.spCapLimit.v === '20',
     '默认档实际上限框显示 20', JSON.stringify(p10.ins.spCapLimit));
@@ -286,10 +441,10 @@ try {
   /* 说明行报的"结果"必须等于实际上限框里的数. 两个数由两处代码各算一遍, 一处用服务端
      下发的可用空间, 一处用自己兜底的常量 -- 只要两边取值不同, 就会出现"框里 11,
      说明行说 10.56"这种自相矛盾, 而单独看每一处都不算错. */
-  const said4 = (after4.q.match(/结果为\s*([0-9.]+)\s*GB/) || [])[1];
+  const said4 = (after4.q.match(/实际上限为\s*([0-9.]+)\s*GB/) || [])[1];
   ok(said4 !== undefined && after4.ins.spCapLimit
     && Math.abs(Number(said4) - Number(after4.ins.spCapLimit.v)) <= 1,
-    '说明行报的"结果"与实际上限框一致',
+    '说明行报的"实际上限"与实际上限框一致',
     '说明行 ' + said4 + ' / 框 ' + (after4.ins.spCapLimit || {}).v);
   await shot('2-formula');
 
@@ -324,6 +479,348 @@ try {
     '手动模式下手动值框可编辑', JSON.stringify(pMan.ins.spCapFixed));
   await shot('3-independent');
 
+  /* ============================================================ 第 4 组: 数值边界, 单位切换, 精度保护 */
+  console.log('\n== 4. 数值框: 原生约束, 拒绝规则, GB/TB 切换与换算 ==');
+  await EV(`localStorage.removeItem('fb-cap-ceil-unit'); localStorage.removeItem('fb-cap-fixed-unit');`);
+  await post(plain.base, { capMode: 'auto', capCeil: 20, capRatio: 10, capFixed: 20 });
+  await openCache(plain.base);
+  let pv = await panel();
+  let iR = pv.ins.spCapRatio || {};
+  let iC = pv.ins.spCapCeil || {};
+  let iL = pv.ins.spCapLimit || {};
+  ok(pv.mode.length === 1 && pv.mode[0] === 'auto'
+    && iR.type === 'number' && iR.min === '1' && iR.max === '99' && iR.step === '1' && iR.dis === false
+    && iC.type === 'number' && iC.min === '0' && iC.max === '1048576' && iC.step === '1' && iC.dis === false
+    && iL.type === 'number' && iL.v === '20' && iL.unit === 'GB' && iL.dis === true
+    && pv.segs['cap-ceil-unit'].count === 2 && pv.segs['cap-ceil-unit'].pressed[0] === 'gb'
+    && pv.segs['cap-fixed-unit'].count === 0,
+    '自动模式初始: 比例 1~99, 最大值 0~1048576 GB, 只读极限 GB, 最大值有独立 GB/TB, 手动单位不出现',
+    JSON.stringify({ R: iR, C: iC, L: iL, segs: pv.segs }));
+  ok(iR.w === 79 && iR.h === 32 && iC.w === 79 && iC.h === 32 && iL.w === 79 && iL.h === 32
+    && pv.segs['cap-ceil-unit'].w === 79,
+    '自动模式三个数值框均为 79x32, 单位分段 79 宽',
+    JSON.stringify({ r: [iR.w, iR.h], c: [iC.w, iC.h], l: [iL.w, iL.h], seg: [pv.segs['cap-ceil-unit'].w, pv.segs['cap-ceil-unit'].h] }));
+
+  const msgRatio = '请填 1~99 的整数(%), 已恢复原值';
+  for (const bad of ['', 'A', '12.7', '0', '100']) {
+    await expectBad('spCapRatio', bad, 10, msgRatio, 'capRatio');
+  }
+  await expectSave('spCapRatio', '99', 'capRatio', 99, '99');
+  await expectSave('spCapRatio', '1', 'capRatio', 1, '1');
+  await expectSave('spCapRatio', '10', 'capRatio', 10, '10');
+
+  const msgCeilGB = '请填 0~1048576 的整数(GB), 已恢复原值';
+  await post(plain.base, { capMode: 'auto', capCeil: 20, capRatio: 10, capFixed: 20 });
+  await openCache(plain.base);
+  for (const bad of ['', 'A', '-1', '12.5', '1048577']) {
+    await expectBad('spCapCeil', bad, 20, msgCeilGB, 'capCeil');
+  }
+  await expectSave('spCapCeil', '0', 'capCeil', 0, '0');
+  const pZero = await panel();
+  ok(pZero.ins.spCapCeil && pZero.ins.spCapCeil.v === '0'
+    && pZero.q.indexOf('未设最大值限制') >= 0 && pZero.q.indexOf('受最大值') < 0
+    && pZero.accWarn === false,
+    '最大值保存 0 后显示 0, 公式进入未设最大值限制分支', JSON.stringify({ v: pZero.ins.spCapCeil, q: pZero.q, accWarn: pZero.accWarn }));
+  await expectSave('spCapCeil', '1048576', 'capCeil', 1048576, '1048576');
+  await expectSave('spCapCeil', '20', 'capCeil', 20, '20');
+  await post(plain.base, { capMode: 'auto', capCeil: 20, capRatio: 10, capFixed: 20 });
+  await openCache(plain.base);
+
+  /* GB/TB 切换只改视图; 用非整 TB 的 64 GB 与显示 0.063 TB 验证切回不被舍入值覆盖. */
+  await expectSave('spCapCeil', '64', 'capCeil', 64, '64');
+  const cfgBeforeUnit = cfgText(plain);
+  const mtBeforeUnit = cfgMtime(plain);
+  let clicked = await clickCap('cap-ceil-unit', 'tb');
+  await sleep(350);
+  let pTb = await panel();
+  ok(clicked && pTb.ins.spCapCeil && pTb.ins.spCapCeil.v === '0.063'
+    && pTb.ins.spCapCeil.min === '0' && pTb.ins.spCapCeil.max === '1024' && pTb.ins.spCapCeil.step === 'any'
+    && pTb.segs['cap-ceil-unit'].pressed[0] === 'tb'
+    && (await EV(`localStorage.getItem('fb-cap-ceil-unit')`)) === 'tb'
+    && cfgText(plain) === cfgBeforeUnit && cfgMtime(plain) === mtBeforeUnit,
+    '最大值切 TB: 64 GB 显示 0.063, 属性 0~1024 step any, 只记偏好不写配置',
+    JSON.stringify({ inp: pTb.ins.spCapCeil, seg: pTb.segs['cap-ceil-unit'], sameCfg: cfgText(plain) === cfgBeforeUnit, mt: [mtBeforeUnit, cfgMtime(plain)] }));
+  ok(await EV(`localStorage.getItem('fb-cap-fixed-unit') === null`),
+    '切最大值单位不写手动值单位键', 'fixed=' + await EV(`localStorage.getItem('fb-cap-fixed-unit')`));
+  clicked = await clickCap('cap-ceil-unit', 'gb');
+  await sleep(350);
+  let pGb = await panel();
+  ok(clicked && pGb.ins.spCapCeil && pGb.ins.spCapCeil.v === '64'
+    && pGb.ins.spCapCeil.min === '0' && pGb.ins.spCapCeil.max === '1048576' && pGb.ins.spCapCeil.step === '1'
+    && pGb.segs['cap-ceil-unit'].pressed[0] === 'gb'
+    && (await EV(`localStorage.getItem('fb-cap-ceil-unit')`)) === 'gb'
+    && cfgText(plain) === cfgBeforeUnit && cfgMtime(plain) === mtBeforeUnit,
+    '最大值切回 GB: 64 GB 仍显示 64 且未写回 0.063 的舍入值', JSON.stringify({ inp: pGb.ins.spCapCeil, mt: [mtBeforeUnit, cfgMtime(plain)] }));
+  ok((await getThumb(plain.base)).capCeil === 64, '往返切换后服务端 capCeil 仍为 64 GB', String((await getThumb(plain.base)).capCeil));
+
+  await clickCap('cap-ceil-unit', 'tb');
+  await sleep(200);
+  await expectSave('spCapCeil', '0.123456', 'capCeil', 126, '0.123');
+  const msgCeilTB = '请填 0~1024 的数字(TB), 已恢复原值';
+  for (const bad of ['', 'A', '-0.001', '1024.1']) {
+    await expectBad('spCapCeil', bad, '0.123', msgCeilTB, 'capCeil');
+  }
+  await expectSave('spCapCeil', '0', 'capCeil', 0, '0');
+  await clickCap('cap-ceil-unit', 'gb');
+  await sleep(250);
+  pGb = await panel();
+  ok(pGb.ins.spCapCeil && pGb.ins.spCapCeil.v === '0', 'TB 档保存 0 后切回 GB 显示 0', JSON.stringify(pGb.ins.spCapCeil));
+  await expectSave('spCapCeil', '64', 'capCeil', 64, '64');
+  await clickCap('cap-ceil-unit', 'tb');
+  await sleep(250);
+
+  /* 手动模式: 独立单位键, 0 非法, 范围 1~1048576 GB 与 TB 任意位小数换算. */
+  await post(plain.base, { capMode: 'manual', capFixed: 20 });
+  await openCache(plain.base);
+  let pM = await panel();
+  let iF = pM.ins.spCapFixed || {};
+  ok(pM.mode[0] === 'manual' && pM.ins.spCapFixed && pM.ins.spCapFixed.v === '20'
+    && pM.ins.spCapFixed.unit === '' && pM.segs['cap-fixed-unit'].pressed[0] === 'gb'
+    && pM.segs['cap-fixed-unit'].count === 2 && pM.segs['cap-ceil-unit'].count === 0
+    && (await EV(`localStorage.getItem('fb-cap-ceil-unit')`)) === 'tb'
+    && iF.w === 79 && iF.h === 32 && pM.segs['cap-fixed-unit'].w === 79,
+    '手动模式只画可编辑实际上限与自己的单位分段: 未设置时默认 GB, 不受最大值 TB 偏好影响',
+    JSON.stringify({ mode: pM.mode, F: iF, segs: pM.segs, ceilPref: await EV(`localStorage.getItem('fb-cap-ceil-unit')`) }));
+  ok(iF.type === 'number' && iF.min === '1' && iF.max === '1048576' && iF.step === '1' && iF.dis === false,
+    '手动值 GB 属性为 1~1048576 step 1 且可编辑', JSON.stringify(iF));
+
+  const msgFixedGB = '请填 1~1048576 的整数(GB), 已恢复原值';
+  for (const bad of ['', 'A', '0', '-1', '12.5', '1048577']) {
+    await expectBad('spCapFixed', bad, 20, msgFixedGB, 'capFixed');
+  }
+  await expectSave('spCapFixed', '1', 'capFixed', 1, '1');
+  await expectSave('spCapFixed', '1048576', 'capFixed', 1048576, '1048576');
+  await expectSave('spCapFixed', '20', 'capFixed', 20, '20');
+  const cfgBeforeFixedUnit = cfgText(plain);
+  const mtBeforeFixedUnit = cfgMtime(plain);
+  clicked = await clickCap('cap-fixed-unit', 'tb');
+  await sleep(350);
+  pM = await panel();
+  iF = pM.ins.spCapFixed || {};
+  ok(clicked && iF.v === '0.02' && iF.min === '0.0009765625' && iF.max === '1024' && iF.step === 'any'
+    && pM.segs['cap-fixed-unit'].pressed[0] === 'tb'
+    && (await EV(`localStorage.getItem('fb-cap-fixed-unit')`)) === 'tb'
+    && (await EV(`localStorage.getItem('fb-cap-ceil-unit')`)) === 'tb'
+    && cfgText(plain) === cfgBeforeFixedUnit && cfgMtime(plain) === mtBeforeFixedUnit,
+    '手动值切 TB: 20 GB 显示 0.02, 两行偏好键独立保存, 不写配置',
+    JSON.stringify({ F: iF, seg: pM.segs['cap-fixed-unit'], keys: [await EV(`localStorage.getItem('fb-cap-ceil-unit')`), await EV(`localStorage.getItem('fb-cap-fixed-unit')`)], mt: [mtBeforeFixedUnit, cfgMtime(plain)] }));
+  await expectSave('spCapFixed', '0.123456', 'capFixed', 126, '0.123');
+  const cfgBeforeFixedRound = cfgText(plain);
+  const mtBeforeFixedRound = cfgMtime(plain);
+  await clickCap('cap-fixed-unit', 'gb');
+  await sleep(300);
+  pM = await panel();
+  ok(pM.ins.spCapFixed && pM.ins.spCapFixed.v === '126' && pM.segs['cap-fixed-unit'].pressed[0] === 'gb'
+    && (await EV(`localStorage.getItem('fb-cap-ceil-unit')`)) === 'tb'
+    && cfgText(plain) === cfgBeforeFixedRound && cfgMtime(plain) === mtBeforeFixedRound,
+    '手动值 126 GB 经 TB 显示 0.123 后切回仍为 126, 不改最大值偏好与配置',
+    JSON.stringify({ F: pM.ins.spCapFixed, keys: [await EV(`localStorage.getItem('fb-cap-ceil-unit')`), await EV(`localStorage.getItem('fb-cap-fixed-unit')`)], mt: [mtBeforeFixedRound, cfgMtime(plain)] }));
+  await clickCap('cap-fixed-unit', 'tb');
+  await sleep(250);
+  const msgFixedTB = '请填 0.001~1024 的数字(TB), 已恢复原值';
+  for (const bad of ['', 'A', '0', '0.0001', '-0.001', '1024.1']) {
+    await expectBad('spCapFixed', bad, '0.123', msgFixedTB, 'capFixed');
+  }
+  await expectSave('spCapFixed', '0.001', 'capFixed', 1, '0.001');
+  await clickCap('cap-fixed-unit', 'gb');
+  await sleep(250);
+  pM = await panel();
+  ok(pM.ins.spCapFixed && pM.ins.spCapFixed.v === '1', 'TB 档 0.001 保存为 1 GB, 切回 GB 显示 1', JSON.stringify(pM.ins.spCapFixed));
+  await expectSave('spCapFixed', '20', 'capFixed', 20, '20');
+
+  /* localStorage 异常值与不可用回退 GB; 切换不抛异常. */
+  await post(plain.base, { capMode: 'auto', capCeil: 20, capRatio: 10, capFixed: 20 });
+  await openCache(plain.base);
+  await EV(`localStorage.setItem('fb-cap-ceil-unit','xx'); localStorage.setItem('fb-cap-fixed-unit','xx'); spRenderCache();`);
+  await sleep(200);
+  pGb = await panel();
+  ok(pGb.ins.spCapCeil && pGb.ins.spCapCeil.v === '20' && pGb.ins.spCapCeil.hasUnit === false
+    && pGb.segs['cap-ceil-unit'].pressed[0] === 'gb',
+    '单位偏好为未知值时回退 GB', JSON.stringify({ C: pGb.ins.spCapCeil, seg: pGb.segs['cap-ceil-unit'] }));
+  await EV(`localStorage.setItem('fb-cap-ceil-unit','tb'); localStorage.setItem('fb-cap-fixed-unit','tb'); spRenderCache();`);
+  await sleep(150);
+  const storageOut = JSON.parse(await EV(`(function(){
+    var og=Storage.prototype.getItem, os=Storage.prototype.setItem;
+    var out={};
+    try {
+      Storage.prototype.getItem=function(){ throw new Error('blocked'); };
+      Storage.prototype.setItem=function(){ throw new Error('blocked'); };
+      spRenderCache();
+      var e=document.getElementById('spCapCeil');
+      var bs=[].slice.call(document.querySelectorAll('#spCacheBody [data-a="cap-ceil-unit"]'));
+      out.readValue=e ? e.value : null;
+      out.readPressed=bs.filter(function(b){return b.getAttribute('aria-pressed')==='true';}).map(function(b){return b.dataset.v;})[0] || null;
+      var tb=bs.filter(function(b){return b.dataset.v==='tb';})[0];
+      try { if (tb) tb.click(); out.clickThrew=false; } catch (_) { out.clickThrew=true; }
+      e=document.getElementById('spCapCeil');
+      out.afterValue=e ? e.value : null;
+      out.afterPressed=bs.filter(function(b){return b.getAttribute('aria-pressed')==='true';}).map(function(b){return b.dataset.v;})[0] || null;
+    } finally {
+      Storage.prototype.getItem=og; Storage.prototype.setItem=os;
+      spRenderCache();
+    }
+    return JSON.stringify(out);
+  })()`));
+  ok(storageOut.readValue === '20' && storageOut.readPressed === 'gb'
+    && storageOut.clickThrew === false && storageOut.afterValue === '0.02'
+    && storageOut.afterPressed === 'tb',
+    'localStorage 抛异常时渲染回退 GB, 点击切换仍就地生效且不抛异常',
+    JSON.stringify(storageOut));
+  await sleep(200);
+  pTb = await panel();
+  ok(pTb.ins.spCapCeil && pTb.ins.spCapCeil.v === '0.02', '存储异常解除后按原偏好显示 TB', JSON.stringify(pTb.ins.spCapCeil));
+  await EV(`localStorage.removeItem('fb-cap-ceil-unit'); localStorage.removeItem('fb-cap-fixed-unit');`);
+  await shot('4-units');
+
+  /* ============================================================ 第 5 组: 公式五分支, TB 结论, 精确字节告警 */
+  console.log('\n== 5. 说明行五分支, TB 舍入结论, 精确字节告警 ==');
+  await openCache(plain.base);
+  const origCap = await snapCap();
+  const cfgBeforeSyn = cfgText(plain);
+  const zeroPlay = { capEnvLocked: false, playBytes: 0 };
+  const renderSyn = async (patch) => {
+    await EV(`(function(p){ Object.assign(SP.thumb,p); spRenderCache(); })(${JSON.stringify(patch)})`);
+    await sleep(80);
+    return panel();
+  };
+  let ps = await renderSyn({ ...zeroPlay, capMode: 'auto', capFreeMissing: false, capFreeGB: 258.2,
+    capRatio: 20, capCeil: 0, capFixed: 20, capLimit: Math.round(51.64 * GB) });
+  let wantQ = '可用空间 258.2 GB 的 20% 为 51.64 GB; 未设最大值限制; 按四舍五入取整, 实际上限为 52 GB.';
+  ok(ps.q === wantQ && ps.ins.spCapLimit && ps.ins.spCapLimit.v === '52' && ps.ins.spCapLimit.unit === 'GB'
+    && ps.accWarn === false,
+    '分支 1: 最大值 0, 比例生效且 GB 取整', JSON.stringify({ q: ps.q, limit: ps.ins.spCapLimit, warn: ps.accWarn }));
+
+  ps = await renderSyn({ ...zeroPlay, capMode: 'auto', capFreeMissing: false, capFreeGB: 20,
+    capRatio: 20, capCeil: 0, capFixed: 20, capLimit: 8 * GB });
+  wantQ = '可用空间 20 GB 的 20% 为 4 GB; 未设最大值限制; 受下限 8 GB 限制, 实际上限为 8 GB.';
+  ok(ps.q === wantQ && ps.ins.spCapLimit && ps.ins.spCapLimit.v === '8' && ps.ins.spCapLimit.unit === 'GB',
+    '分支 2: 最大值 0, 8 GB 下限生效, 不写取整说明', JSON.stringify({ q: ps.q, limit: ps.ins.spCapLimit }));
+
+  ps = await renderSyn({ ...zeroPlay, capMode: 'auto', capFreeMissing: false, capFreeGB: 100,
+    capRatio: 10, capCeil: 20, capFixed: 20, capLimit: 10 * GB });
+  wantQ = '可用空间 100 GB 的 10% 为 10 GB; 实际上限为 10 GB.';
+  ok(ps.q === wantQ && ps.ins.spCapLimit && ps.ins.spCapLimit.v === '10' && ps.ins.spCapLimit.unit === 'GB',
+    '分支 3: 最大值存在但比例生效, 原始值恰为整数不写取整说明', JSON.stringify({ q: ps.q, limit: ps.ins.spCapLimit }));
+
+  ps = await renderSyn({ ...zeroPlay, capMode: 'auto', capFreeMissing: false, capFreeGB: 264,
+    capRatio: 10, capCeil: 20, capFixed: 20, capLimit: 20 * GB });
+  wantQ = '可用空间 264 GB 的 10% 为 26.4 GB; 受最大值 20 GB 限制, 实际上限为 20 GB.';
+  ok(ps.q === wantQ && ps.ins.spCapLimit && ps.ins.spCapLimit.v === '20' && ps.ins.spCapLimit.unit === 'GB',
+    '分支 4: 受最大值限制, 不写取整说明', JSON.stringify({ q: ps.q, limit: ps.ins.spCapLimit }));
+
+  ps = await renderSyn({ ...zeroPlay, capMode: 'auto', capFreeMissing: false, capFreeGB: 20,
+    capRatio: 10, capCeil: 20, capFixed: 20, capLimit: 8 * GB });
+  wantQ = '可用空间 20 GB 的 10% 为 2 GB; 受下限 8 GB 限制, 实际上限为 8 GB.';
+  ok(ps.q === wantQ && ps.ins.spCapLimit && ps.ins.spCapLimit.v === '8' && ps.ins.spCapLimit.unit === 'GB',
+    '分支 5: 有最大值但下限生效, 不写最大值限制', JSON.stringify({ q: ps.q, limit: ps.ins.spCapLimit }));
+
+  ps = await renderSyn({ ...zeroPlay, capMode: 'auto', capFreeMissing: false, capFreeGB: 32768,
+    capRatio: 99, capCeil: 0, capFixed: 20, capLimit: Math.round(32440.32 * GB) });
+  wantQ = '可用空间 32768 GB 的 99% 为 32440.32 GB; 未设最大值限制; 按四舍五入保留两位小数, 实际上限为 31.68 TB.';
+  ok(ps.q === wantQ && ps.ins.spCapLimit && ps.ins.spCapLimit.v === '31.68'
+    && ps.ins.spCapLimit.unit === 'TB' && ps.ins.spCapLimit.w === 79,
+    '比例生效且 >=1024 GB: 只读框显 31.68 TB, 结论句并入保留两位小数', JSON.stringify({ q: ps.q, limit: ps.ins.spCapLimit }));
+
+  ps = await renderSyn({ ...zeroPlay, capMode: 'auto', capFreeMissing: false, capFreeGB: 301.2,
+    capRatio: 10, capCeil: 0, capFixed: 20, capLimit: Math.round(30.12 * GB) });
+  wantQ = '可用空间 301.2 GB 的 10% 为 30.12 GB; 未设最大值限制; 按四舍五入取整, 实际上限为 30 GB.';
+  ok(ps.q === wantQ && ps.ins.spCapLimit && ps.ins.spCapLimit.v === '30' && ps.ins.spCapLimit.unit === 'GB',
+    '30.12 GB 按 GB 档取整显 30, 说明行保留原始算式并注明取整', JSON.stringify({ q: ps.q, limit: ps.ins.spCapLimit }));
+
+  ps = await renderSyn({ ...zeroPlay, capMode: 'auto', capFreeMissing: false, capFreeGB: 100000,
+    capRatio: 99, capCeil: 2048, capFixed: 20, capLimit: 2048 * GB });
+  wantQ = '可用空间 100000 GB 的 99% 为 99000 GB; 受最大值 2048 GB 限制, 实际上限为 2.00 TB.';
+  ok(ps.q === wantQ && ps.ins.spCapLimit && ps.ins.spCapLimit.v === '2.00'
+    && ps.ins.spCapLimit.unit === 'TB' && ps.q.indexOf('取整') < 0,
+    '最大值生效且结果 >=1024 GB: 只读框与结论用 TB, 限制分支不写取整说明', JSON.stringify({ q: ps.q, limit: ps.ins.spCapLimit }));
+
+  ps = await renderSyn({ capEnvLocked: false, capMode: 'auto', capFreeMissing: false, capFreeGB: 258.2,
+    capRatio: 20, capCeil: 0, capFixed: 20, capLimit: Math.round(51.64 * GB), playBytes: Math.round(51.8 * GB) });
+  ok(ps.ins.spCapLimit && ps.ins.spCapLimit.v === '52' && ps.accWarn === true && ps.warnCount === 1
+    && /^当前视频缓存 51\.8 GB, 已超出上限 0\.2 GB\.$/.test(ps.warn),
+    '显示 52 GB 但 51.8 GB 仍按精确 51.64 GB 字节判超限 (告警 0.2 GB)',
+    JSON.stringify({ limit: ps.ins.spCapLimit, warn: ps.warn, accWarn: ps.accWarn }));
+
+  ps = await renderSyn({ capEnvLocked: false, capMode: 'auto', capFreeMissing: true, capFreeGB: null,
+    capRatio: 10, capCeil: 0, capFixed: 20, capLimit: null, playBytes: 999 * GB });
+  ok(ps.mode[0] === 'auto' && ps.accWarn === true && ps.warnCount === 1
+    && ps.warn === '读不到可用空间, 当前不设上限.'
+    && ps.ins.spCapLimit && ps.ins.spCapLimit.type === 'text' && ps.ins.spCapLimit.v === '不限'
+    && ps.ins.spCapLimit.dis === true && ps.ins.spCapLimit.hasUnit === false
+    && ps.ins.spCapLimit.w === 79 && ps.ins.spCapLimit.h === 32
+    && ps.ins.spCapRatio && ps.ins.spCapRatio.dis === false
+    && ps.ins.spCapCeil && ps.ins.spCapCeil.dis === false
+    && ps.q === '读不到可用空间, 当前不设上限.' && ps.warn.indexOf('超出上限') < 0,
+    '自动模式读不到可用空间: 标题 acc-warn, 只读框文本态不限且无单位, 公式与正文各一条陈述, 不混超限告警',
+    JSON.stringify({ mode: ps.mode, warn: ps.warn, warnCount: ps.warnCount, accWarn: ps.accWarn, limit: ps.ins.spCapLimit, q: ps.q }));
+
+  ps = await renderSyn({ capEnvLocked: false, capMode: 'manual', capFreeMissing: true, capFreeGB: null,
+    capRatio: 10, capCeil: 0, capFixed: 20, capLimit: 20 * GB, playBytes: 0 });
+  ok(ps.mode[0] === 'manual' && ps.accWarn === false && ps.warnCount === 0
+    && ps.ins.spCapFixed && ps.ins.spCapFixed.v === '20' && !ps.ins.spCapLimit && ps.q === '',
+    '手动模式不依赖 statfs, capFreeMissing 不触发告警', JSON.stringify({ warn: ps.warn, accWarn: ps.accWarn, ins: Object.keys(ps.ins) }));
+
+  ps = await renderSyn({ capEnvLocked: false, capMode: 'unlimited', capFreeMissing: true, capFreeGB: null,
+    capRatio: 10, capCeil: 0, capFixed: 20, capLimit: null, playBytes: 999 * GB });
+  ok(ps.mode[0] === 'unlimited' && ps.accWarn === false && ps.warnCount === 0
+    && Object.keys(ps.ins).length === 0,
+    '不限模式不因 capFreeMissing 告警', JSON.stringify({ warn: ps.warn, accWarn: ps.accWarn, ins: Object.keys(ps.ins) }));
+
+  await restoreCap(origCap);
+  await sleep(150);
+  ok(cfgText(plain) === cfgBeforeSyn, '公式与告警的合成渲染不改写服务端配置', 'cfg changed=' + (cfgText(plain) !== cfgBeforeSyn));
+  await shot('5-formula-branches');
+
+  /* ============================================================ 第 6 组: statfs 读不到的真实实例 */
+  console.log('\n== 6. statfs 读不到: 自动模式不限, 字段, 只读框与告警互斥 ==');
+  let mr = await post(missing.base, { capMode: 'auto', capCeil: 0, capRatio: 20, capFixed: 20 });
+  ok(mr.status === 200 && mr.data && mr.data.capModeEffective === 'auto'
+    && mr.data.capCeil === 0 && mr.data.capRatio === 20
+    && mr.data.capLimit === null && mr.data.capFreeMissing === true && mr.data.capFreeGB === null,
+    'auto + statfs 失败: POST 返回 capLimit=null, capFreeMissing=true, capFreeGB=null',
+    JSON.stringify(mr.data));
+  let mg = await getThumb(missing.base);
+  ok(mg.capMode === 'auto' && mg.capLimit === null && mg.capFreeMissing === true
+    && mg.capFreeGB === null && mg.freeBytes === null,
+    'GET 同样返回 auto / null / capFreeMissing=true / freeBytes=null',
+    JSON.stringify({ mode: mg.capMode, limit: mg.capLimit, miss: mg.capFreeMissing, freeGB: mg.capFreeGB, freeBytes: mg.freeBytes }));
+  await getThumb(missing.base); await getThumb(missing.base);
+  await openCache(missing.base);
+  const pMiss = await panel();
+  ok(pMiss.mode[0] === 'auto' && pMiss.accWarn === true && pMiss.warnCount === 1
+    && pMiss.warn === '读不到可用空间, 当前不设上限.' && pMiss.warn.indexOf('超出上限') < 0
+    && pMiss.q === '读不到可用空间, 当前不设上限.'
+    && pMiss.ins.spCapLimit && pMiss.ins.spCapLimit.type === 'text' && pMiss.ins.spCapLimit.v === '不限'
+    && pMiss.ins.spCapLimit.dis === true && pMiss.ins.spCapLimit.hasUnit === false
+    && pMiss.ins.spCapLimit.w === 79 && pMiss.ins.spCapLimit.h === 32
+    && pMiss.ins.spCapRatio && pMiss.ins.spCapRatio.v === '20' && pMiss.ins.spCapRatio.dis === false
+    && pMiss.ins.spCapCeil && pMiss.ins.spCapCeil.v === '0' && pMiss.ins.spCapCeil.dis === false
+    && pMiss.segs['cap-ceil-unit'].pressed[0] === 'gb',
+    '真实失败实例: 自动模式标题告警, 只读框文本态不限无单位, 说明与正文告警一致, 可编辑框仍在',
+    JSON.stringify({ mode: pMiss.mode, warn: pMiss.warn, warnCount: pMiss.warnCount, accWarn: pMiss.accWarn, limit: pMiss.ins.spCapLimit, ratio: pMiss.ins.spCapRatio, ceil: pMiss.ins.spCapCeil, q: pMiss.q }));
+  await shot('6-statfs-missing');
+
+  mr = await post(missing.base, { capMode: 'manual', capFixed: 20 });
+  ok(mr.status === 200 && mr.data && mr.data.capLimit === 20 * GB
+    && mr.data.capFreeMissing === false && mr.data.capFreeGB === null,
+    '缺读数实例切手动: 上限 20 GB 生效, capFreeMissing=false, capFreeGB 仍为 null',
+    JSON.stringify(mr.data));
+  await openCache(missing.base);
+  let pMissMan = await panel();
+  ok(pMissMan.mode[0] === 'manual' && pMissMan.accWarn === false && pMissMan.warnCount === 0
+    && pMissMan.ins.spCapFixed && pMissMan.ins.spCapFixed.v === '20' && !pMissMan.ins.spCapLimit,
+    '手动模式不依赖 statfs, 缺读数不挂告警', JSON.stringify({ warn: pMissMan.warn, accWarn: pMissMan.accWarn, ins: Object.keys(pMissMan.ins) }));
+  mr = await post(missing.base, { capMode: 'unlimited' });
+  mg = await getThumb(missing.base);
+  ok(mr.status === 200 && mr.data.capLimit === null && mr.data.capFreeMissing === false
+    && mg.capMode === 'unlimited' && mg.capLimit === null && mg.capFreeMissing === false && mg.capFreeGB === null,
+    '缺读数实例切不限: capFreeMissing=false, 不留下自动模式告警', JSON.stringify({ post: mr.data, get: { mode: mg.capMode, miss: mg.capFreeMissing } }));
+  await openCache(missing.base);
+  pMissMan = await panel();
+  ok(pMissMan.mode[0] === 'unlimited' && pMissMan.accWarn === false && pMissMan.warnCount === 0
+    && Object.keys(pMissMan.ins).length === 0,
+    '缺读数实例的不限模式首屏无告警无输入框', JSON.stringify({ mode: pMissMan.mode, accWarn: pMissMan.accWarn, ins: Object.keys(pMissMan.ins) }));
+
   /* ============================================================ 第 1 组: 环境变量接管
      必须另起实例: PLAY_CACHE_MAX 只在启动时读. */
   console.log('\n== 1. PLAY_CACHE_MAX 接管时的锁定 ==');
@@ -350,6 +847,25 @@ try {
   ok(pe.ins.spCapFixed && Number(pe.ins.spCapFixed.v) === ENV_CAP / GB,
     '实际上限框显示环境变量的 ' + (ENV_CAP / GB) + ' GB(不是存下来的 20 GB)',
     JSON.stringify(pe.ins.spCapFixed));
+  const envCfgBefore = cfgText(envLocked);
+  const envMtBefore = cfgMtime(envLocked);
+  let envClick = await clickCap('cap-fixed-unit', 'tb');
+  await sleep(350);
+  let peTb = await panel();
+  ok(envClick && peTb.ins.spCapFixed && peTb.ins.spCapFixed.v === '0.01'
+    && peTb.ins.spCapFixed.min === '0.0009765625' && peTb.ins.spCapFixed.max === '1024'
+    && peTb.ins.spCapFixed.dis === true
+    && peTb.segs['cap-fixed-unit'].pressed[0] === 'tb'
+    && peTb.segs['cap-fixed-unit'].adis.every((v) => v === null)
+    && cfgText(envLocked) === envCfgBefore && cfgMtime(envLocked) === envMtBefore,
+    '环境变量锁定时可切换单位查看: 10 GB 预览为 0.01 TB, 输入仍 disabled, 不写配置',
+    JSON.stringify({ inp: peTb.ins.spCapFixed, seg: peTb.segs['cap-fixed-unit'], mt: [envMtBefore, cfgMtime(envLocked)] }));
+  await clickCap('cap-fixed-unit', 'gb');
+  await sleep(300);
+  peTb = await panel();
+  ok(peTb.ins.spCapFixed && peTb.ins.spCapFixed.v === '10' && peTb.segs['cap-fixed-unit'].pressed[0] === 'gb'
+    && cfgText(envLocked) === envCfgBefore && cfgMtime(envLocked) === envMtBefore,
+    '环境变量锁定切回 GB 仍显示生效值 10, 不触发保存', JSON.stringify({ inp: peTb.ins.spCapFixed }));
 
   /* 锁定态的点击不能改写存下来的模式: 否则用户去掉环境变量后, 模式变成他最后误点的那档. */
   const beforeClick = envLocked.cfg();
@@ -360,6 +876,49 @@ try {
     '锁定态点"不限"不改写存下来的模式',
     '点前 ' + (beforeClick && beforeClick.capMode) + ' / 点后 ' + (afterClick && afterClick.capMode));
   await shot('1-envlock');
+
+  /* ============================================================ 第 7 组: 桌面与窄屏布局 */
+  console.log('\n== 7. 数值框与单位分段在桌面和窄屏不溢出 ==');
+  const capFits = async () => JSON.parse(await EV(`(function(){
+    var sec=document.querySelector('#spCacheBody .capsec');
+    if(!sec) return JSON.stringify({missing:true});
+    var r=sec.getBoundingClientRect();
+    var els=[].slice.call(sec.querySelectorAll('.capnum, .sp-seg'));
+    var bad=[];
+    els.forEach(function(e){
+      var q=e.getBoundingClientRect();
+      if(q.width>0 && (q.left<r.left-1 || q.right>r.right+1)) bad.push({id:e.id||e.className, left:q.left, right:q.right});
+    });
+    return JSON.stringify({secW:sec.clientWidth, scrollW:sec.scrollWidth, count:els.length, bad:bad,
+      docW:document.documentElement.clientWidth, docScrollW:document.documentElement.scrollWidth});
+  })()`));
+  const widths = [1280, 560, 420];
+  await cmd('Emulation.setDeviceMetricsOverride', { width: 1280, height: 900, deviceScaleFactor: 1, mobile: false });
+  await post(plain.base, { capMode: 'auto', capCeil: 20, capRatio: 10, capFixed: 20 });
+  await openCache(plain.base);
+  for (const w of widths) {
+    await cmd('Emulation.setDeviceMetricsOverride', { width: w, height: 900, deviceScaleFactor: 1, mobile: false });
+    await sleep(350);
+    const fit = await capFits();
+    ok(fit.secW > 0 && fit.scrollW <= fit.secW + 1 && fit.count >= 5 && fit.bad.length === 0,
+      '自动模式 ' + w + ' 宽: 四个可见控件均在面板内且无横向溢出',
+      JSON.stringify(fit));
+  }
+  await cmd('Emulation.setDeviceMetricsOverride', { width: 1280, height: 900, deviceScaleFactor: 1, mobile: false });
+  await sleep(200);
+  await post(plain.base, { capMode: 'manual', capFixed: 20 });
+  await openCache(plain.base);
+  for (const w of widths) {
+    await cmd('Emulation.setDeviceMetricsOverride', { width: w, height: 900, deviceScaleFactor: 1, mobile: false });
+    await sleep(350);
+    const fit = await capFits();
+    ok(fit.secW > 0 && fit.scrollW <= fit.secW + 1 && fit.count >= 3 && fit.bad.length === 0,
+      '手动模式 ' + w + ' 宽: 实际上限与单位分段均在面板内且无横向溢出',
+      JSON.stringify(fit));
+  }
+  await cmd('Emulation.setDeviceMetricsOverride', { width: 1280, height: 900, deviceScaleFactor: 1, mobile: false });
+  await sleep(200);
+  await shot('7-narrow-restored');
 
   console.log('\n通过 ' + pass + ' / 失败 ' + fail);
   console.log('产物 ' + OUT);

@@ -19,18 +19,19 @@
 const nodeFsp = require('fs/promises');
 
 const CAP_MODES = new Set(['unlimited', 'auto', 'manual']);
-const DEFAULT_CAP_MODE = 'auto';
-const DEFAULT_CAP_CEIL_GB = 20;      // 最大值, 自动模式的公式上界
+const DEFAULT_CAP_MODE = 'unlimited';
+const DEFAULT_CAP_CEIL_GB = 0;       // 最大值, 0 表示不设最大值上限
 const DEFAULT_CAP_RATIO = 10;        // 可用空间比例, %
 const DEFAULT_CAP_FIXED_GB = 20;     // 手动值
 /* 公式下限(硬编码, 不给用户调): 可用空间极小时别让上限收缩到一部片都留不住.
    8 GB 的来由见 Q1 2.5.1 -- 12 GB 在 20 GB 磁盘上等于 60%, 是过度占用;
    8 GB 能装下真机最大的单部产物(2.85 GB). */
 const CAP_FLOOR_GB = 8;
-const CAP_CEIL_MIN_GB = 1;
-const CAP_CEIL_MAX_GB = 5000;
+const CAP_CEIL_MIN_GB = 0;
+const CAP_CEIL_MAX_GB = 1048576;
+const CAP_FIXED_MIN_GB = 1;
 const CAP_RATIO_MIN = 1;
-const CAP_RATIO_MAX = 50;
+const CAP_RATIO_MAX = 99;
 const GB = 1024 * 1024 * 1024;
 
 /** 转封装产物文件名 (40 位十六进制 + .mp4). 策略只认这个形状. */
@@ -60,6 +61,7 @@ function createCachePolicy(deps) {
   const PLAY_CACHE_MAX = Number.isFinite(Number(d.playCacheMax)) ? Number(d.playCacheMax) : 0;
   const fmtBytes = typeof d.fmtBytes === 'function' ? d.fmtBytes : defaultFmtBytes;
   const CACHE_PLAY_RE = d.playRe || DEFAULT_PLAY_RE;
+  let freeMissingLogged = false;
   for (const [name, fn] of Object.entries({ getThumbCfg, cacheFreeBytes, eachCacheFile, log, invalidateCacheStat })) {
     if (typeof fn !== 'function') throw new TypeError(`createCachePolicy: 缺少依赖 ${name}`);
   }
@@ -86,21 +88,31 @@ function createCachePolicy(deps) {
    *    最大值生效  可用空间 x 比例 > 最大值     -> 受最大值限制
    *    比例生效    下限 < 比例算出的值 < 最大值  -> 就是比例算出的值
    *    下限生效    比例算出的值 < 下限          -> 受下限限制 */
-  function effectiveCapLimit() {
+  function effectiveCapLimit(freeOverride) {
     const mode = effectiveCapMode();
     if (mode === 'unlimited') return null;
     if (PLAY_CACHE_MAX > 0) return PLAY_CACHE_MAX;
     const cfg = getThumbCfg();
     if (mode === 'manual') return (cfg.capFixed || DEFAULT_CAP_FIXED_GB) * GB;
     // auto
-    const free = cacheFreeBytes();
-    /* statfs 取不到(老 Node / 权限): 退回最大值. 不能当 0 算 -- 那会让上限变 0,
-       于是每次都判"放不下", 转封装全部被拒(比"不设上限"危险得多). */
-    if (free === null) return (cfg.capCeil || DEFAULT_CAP_CEIL_GB) * GB;
+    const free = arguments.length > 0 ? freeOverride : cacheFreeBytes();
+    /* statfs 取不到(老 Node / 权限): 按不限处理. 不能当 0 算 -- 那会让上限变 0,
+       于是每次都判"放不下", 转封装全部被拒. 读数失败只在可用变为不可用时记一次日志,
+       避免轮询与准入重复写入. */
+    if (free === null) {
+      if (!freeMissingLogged) {
+        freeMissingLogged = true;
+        log('视频缓存上限: 自动模式读不到缓存所在磁盘的可用空间, 当前不设上限');
+      }
+      return null;
+    }
+    freeMissingLogged = false;
     const byRatio = free * ((cfg.capRatio || DEFAULT_CAP_RATIO) / 100);
     const floor = CAP_FLOOR_GB * GB;
-    const ceil = (cfg.capCeil || DEFAULT_CAP_CEIL_GB) * GB;
-    return Math.min(ceil, Math.max(floor, byRatio));
+    const ceilGB = (typeof cfg.capCeil === 'number' && Number.isFinite(cfg.capCeil))
+      ? cfg.capCeil : DEFAULT_CAP_CEIL_GB;
+    const byFloor = Math.max(floor, byRatio);
+    return ceilGB > 0 ? Math.min(ceilGB * GB, byFloor) : byFloor;
   }
 
   /** 转封装缓存的清理**计划**: 只算, 不删一个文件 (2026-12-13).
@@ -233,7 +245,7 @@ function createCachePolicy(deps) {
 
   return {
     CAP_MODES, DEFAULT_CAP_MODE, DEFAULT_CAP_CEIL_GB, DEFAULT_CAP_RATIO, DEFAULT_CAP_FIXED_GB,
-    CAP_FLOOR_GB, CAP_CEIL_MIN_GB, CAP_CEIL_MAX_GB, CAP_RATIO_MIN, CAP_RATIO_MAX, GB, PLAY_CACHE_MAX,
+    CAP_FLOOR_GB, CAP_CEIL_MIN_GB, CAP_CEIL_MAX_GB, CAP_FIXED_MIN_GB, CAP_RATIO_MIN, CAP_RATIO_MAX, GB, PLAY_CACHE_MAX,
     effectiveCapMode, effectiveCapLimit, planTrim, applyTrim, admitPlay, trimPlayCache, playAdmissionError,
   };
 }
@@ -241,5 +253,5 @@ function createCachePolicy(deps) {
 module.exports = {
   createCachePolicy,
   CAP_MODES, DEFAULT_CAP_MODE, DEFAULT_CAP_CEIL_GB, DEFAULT_CAP_RATIO, DEFAULT_CAP_FIXED_GB,
-  CAP_FLOOR_GB, CAP_CEIL_MIN_GB, CAP_CEIL_MAX_GB, CAP_RATIO_MIN, CAP_RATIO_MAX, GB, DEFAULT_PLAY_RE,
+  CAP_FLOOR_GB, CAP_CEIL_MIN_GB, CAP_CEIL_MAX_GB, CAP_FIXED_MIN_GB, CAP_RATIO_MIN, CAP_RATIO_MAX, GB, DEFAULT_PLAY_RE,
 };

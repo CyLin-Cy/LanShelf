@@ -313,7 +313,7 @@ async function p02() {
       ok(res.status === 500 && res.json && /写入 /.test(res.json.error || ''), `${label} 写失败回 500`, `${res.status} ${res.text.slice(0, 200)}`);
       const after = await check();
       if (label === 'video') ok(after.videoSecond === 4, 'videoSecond 没有内存乐观提交', JSON.stringify({ videoSecond: after.videoSecond }));
-      if (label === 'cap') ok(after.capMode === 'auto' && after.capLimit === 20 * GB, 'cap 内存保持旧值', JSON.stringify({ mode: after.capMode, limit: after.capLimit }));
+      if (label === 'cap') ok(after.capMode === 'unlimited' && after.capLimit === null, 'cap 内存保持旧值 (默认不限)', JSON.stringify({ mode: after.capMode, limit: after.capLimit }));
       if (label === 'search') ok(after.cfg && after.cfg.resultMax === 500, 'resultMax 内存保持 500', JSON.stringify(after.cfg || {}));
       if (label === 'transcoder') ok(after.transcoder === 'software', 'transcoder 内存保持 software', after.transcoder);
       ok(Object.keys(files).every((k) => k === 'theme' || fs.readFileSync(files[k], 'utf8') === before[k]), `${label} 失败后磁盘原 JSON 未改变`, '');

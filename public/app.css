@@ -3496,11 +3496,10 @@
      ⚠ 样板实测过这个坑: 不脱钩时三档被压成 26px/格, 文字挤成一团. */
   #spCacheBody .sp-seg.capseg{width:auto}
   #spCacheBody .sp-seg.capseg button{flex:0 0 auto;padding:6px 13px;white-space:nowrap}
-  /* 视频缓存上限的三个数值框: 与 .segsize 同一像素口径(79x32), 三行的控件左右缘对齐.
-     比例框窄一点(52) -- 它最多两位数, 与"%"(6px) 加起来不会超过 79. */
+  /* 视频缓存上限的四个数值框: 与 .segsize 同一像素口径(79x32), 各行的控件左右缘对齐.
+     自动只读实际上限与手动可编辑实际上限也不再收窄, 最长显示可完整容纳. */
   .sp-linerow .grow > .sp-in.capnum{width:79px;height:32px;padding:0;text-align:center;
     font-size:12.5px}
-  .sp-linerow .grow > .sp-in.capnum.unit{width:52px}
   .capunit{font-size:11.5px;color:var(--fg3);flex:0 0 auto}
   /* 视频缓存上限面板的标签列要比产品的 88px 宽: "可用空间比例" 6 个字
      (6 x 12.5 = 75px) 再加 ? 圆点(13 + 4 = 17px) = 92px, 已经超了 88.

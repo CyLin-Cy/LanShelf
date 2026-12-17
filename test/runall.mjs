@@ -118,7 +118,7 @@ const SUITES = [
        statfsSync 会抛 -> 返回 null -> effectiveCapLimit 走"退回最大值"那一支,
        比例分支根本测不到, 而说明行还在按自己的算法报数. 第一版就是这么跑的,
        报出来的"比例 3 服务端算出 20 GB"是假红. 见文件里那段注释. */
-  { id: 'capcheck', file: 'capcheck.mjs', base: false, note: '视频缓存上限: 环境变量锁定 / 公式三分支 / 两值独立(双实例)' },
+  { id: 'capcheck', file: 'capcheck.mjs', base: false, note: '视频缓存上限: 默认与归一化 / 数值与单位 / 五分支公式 / statfs 缺失 / 环境变量锁定(四实例)' },
   /* MP4 音轨声道数 (2026-12-13 纳入). 背景: mp4Tracks 读 stsd.abs + 16 当 channelcount,
      那是 sample entry 负载 + 0 即 6 字节 reserved, 恒为 0. 后果不是少一个数字 --
      channels=0 -> convertPlayable 的 srcCh=0 -> 走 -ac 2 分支, 5.1/7.1 源被静默下混,

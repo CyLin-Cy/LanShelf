@@ -57,9 +57,10 @@ try {
 console.log('\n== 常量导出 ==');
 {
   ok(CAP_MODES instanceof Set && CAP_MODES.has('unlimited') && CAP_MODES.has('auto') && CAP_MODES.has('manual'), 'CAP_MODES 三档');
-  ok(DEFAULT_CAP_MODE === 'auto' && DEFAULT_CAP_CEIL_GB === 20 && DEFAULT_CAP_RATIO === 10 && DEFAULT_CAP_FIXED_GB === 20, '默认值未变');
+  ok(DEFAULT_CAP_MODE === 'unlimited' && DEFAULT_CAP_CEIL_GB === 0 && DEFAULT_CAP_RATIO === 10 && DEFAULT_CAP_FIXED_GB === 20, '默认模式不限, 最大值默认 0, 比例 10, 手动 20');
   ok(CAP_FLOOR_GB === 8 && GB === 1024 * 1024 * 1024, '地板 8GB 与 GB 换算未变');
-  ok(mod.CAP_CEIL_MIN_GB === 1 && mod.CAP_CEIL_MAX_GB === 5000 && mod.CAP_RATIO_MIN === 1 && mod.CAP_RATIO_MAX === 50, '夹取范围常量未变');
+  ok(mod.CAP_CEIL_MIN_GB === 0 && mod.CAP_CEIL_MAX_GB === 1048576 && mod.CAP_FIXED_MIN_GB === 1
+    && mod.CAP_RATIO_MIN === 1 && mod.CAP_RATIO_MAX === 99, '最大值 0~1048576, 手动下限独立为 1, 比例 1~99');
   ok(mod.DEFAULT_PLAY_RE.test(H('a') + '.mp4') && !mod.DEFAULT_PLAY_RE.test('x.mp4') && !mod.DEFAULT_PLAY_RE.test(H('A') + '.mp4'), '播放缓存文件名正则: 40 位小写十六进制 + .mp4');
 }
 
@@ -70,8 +71,8 @@ console.log('\n== effectiveCapMode ==');
   ok(make({ cfg: { capMode: 'manual' } }).p.effectiveCapMode() === 'manual', '网页 manual');
   ok(make({ cfg: { capMode: 'unlimited' } }).p.effectiveCapMode() === 'unlimited', '网页 unlimited');
   ok(make({ cfg: { capMode: 'unlimited' }, playCacheMax: 1 * GB }).p.effectiveCapMode() === 'manual', '环境变量优先: 网页 unlimited 仍报 manual');
-  ok(make({ cfg: { capMode: '' } }).p.effectiveCapMode() === 'auto', '空 capMode 回落 auto');
-  ok(make({ cfg: { capMode: undefined } }).p.effectiveCapMode() === 'auto', 'undefined capMode 回落 auto');
+  ok(make({ cfg: { capMode: '' } }).p.effectiveCapMode() === 'unlimited', '空 capMode 回落 unlimited');
+  ok(make({ cfg: { capMode: undefined } }).p.effectiveCapMode() === 'unlimited', 'undefined capMode 回落 unlimited');
   ok(make({ cfg: { capMode: 'bogus' } }).p.effectiveCapMode() === 'bogus', '未知值原样返回 (归一化在配置层, 策略层不另判)');
 }
 
@@ -88,11 +89,38 @@ console.log('\n== effectiveCapLimit ==');
   ok(make({ cfg: { capMode: 'auto', capCeil: 20, capRatio: 10 }, free: 500 * GB }).p.effectiveCapLimit() === 20 * GB, 'auto: 500GB*10%=50GB 被 ceil 20GB 截');
   ok(make({ cfg: { capMode: 'auto', capCeil: 20, capRatio: 10 }, free: 20 * GB }).p.effectiveCapLimit() === 8 * GB, 'auto: 20GB*10%=2GB 被 floor 8GB 抬');
   ok(make({ cfg: { capMode: 'auto', capCeil: 20, capRatio: 10 }, free: 80 * GB }).p.effectiveCapLimit() === 8 * GB, 'auto: 80GB*10%=8GB 恰好等于 floor');
-  ok(make({ cfg: { capMode: 'auto', capCeil: 20, capRatio: 10 }, free: null }).p.effectiveCapLimit() === 20 * GB, 'auto: statfs 取不到 (null) 退回 ceil 20GB');
+  ok(make({ cfg: { capMode: 'auto', capCeil: 20, capRatio: 10 }, free: null }).p.effectiveCapLimit() === null, 'auto: statfs 取不到 (null) 返回 null 表示不限');
   ok(make({ cfg: { capMode: 'auto', capCeil: 5, capRatio: 50 }, free: 100 * GB }).p.effectiveCapLimit() === 5 * GB, 'auto: ceil 5GB 截 50GB');
-  ok(make({ cfg: { capMode: 'auto', capCeil: 0, capRatio: 0 }, free: 300 * GB }).p.effectiveCapLimit() === 20 * GB, 'auto: capCeil 0 回落 20GB; capRatio 0 回落 10%');
+  ok(make({ cfg: { capMode: 'auto', capCeil: 0, capRatio: 0 }, free: 300 * GB }).p.effectiveCapLimit() === 30 * GB, 'auto: capCeil 0 不设最大值上限; capRatio 0 非法回落 10%');
   ok(make({ cfg: { capMode: 'auto', capCeil: 20, capRatio: 10 }, free: 0 }).p.effectiveCapLimit() === 8 * GB, 'auto: free 0 时 floor 8GB 仍生效');
   ok(make({ cfg: { capMode: 'auto', capCeil: 20, capRatio: 10 }, free: null, playCacheMax: 2 * GB }).p.effectiveCapLimit() === 2 * GB, '环境变量优先于 auto (含 statfs null)');
+  ok(make({ cfg: { capMode: 'auto', capCeil: 0, capRatio: 20 }, free: 100 * GB }).p.effectiveCapLimit() === 20 * GB, 'auto: 最大值 0 不截断, 100GB x 20% = 20GB');
+  ok(make({ cfg: { capMode: 'auto', capCeil: 0, capRatio: 20 }, free: 20 * GB }).p.effectiveCapLimit() === 8 * GB, 'auto: 最大值 0 时 8GB 下限仍生效');
+  ok(make({ cfg: { capMode: 'auto', capCeil: 0, capRatio: 99 }, free: 32768 * GB }).p.effectiveCapLimit() === 32440.32 * GB, 'auto: 32768GB x 99% = 32440.32GB');
+  ok(make({ cfg: { capMode: 'auto', capCeil: 1048576, capRatio: 99 }, free: 2000000 * GB }).p.effectiveCapLimit() === 1048576 * GB, 'auto: 最大值上限 1048576GB 生效');
+  ok(make({ cfg: { capMode: 'auto', capCeil: 0, capRatio: 1 }, free: 1000 * GB }).p.effectiveCapLimit() === 10 * GB, 'auto: 比例下限 1% 生效');
+  ok(make({ cfg: { capMode: 'auto', capCeil: 0, capRatio: 99 }, free: 100 * GB }).p.effectiveCapLimit() === 99 * GB, 'auto: 比例上限 99% 生效');
+  ok(make({ cfg: { capMode: 'auto', capCeil: undefined, capRatio: 10 }, free: 300 * GB }).p.effectiveCapLimit() === 30 * GB, 'auto: 缺失最大值回落 0, 不截断');
+  ok(make({ cfg: { capMode: 'auto', capCeil: '20', capRatio: 10 }, free: 300 * GB }).p.effectiveCapLimit() === 30 * GB, 'auto: 非数字最大值回落 0');
+  ok(make({ cfg: { capMode: 'auto', capCeil: NaN, capRatio: 10 }, free: 300 * GB }).p.effectiveCapLimit() === 30 * GB, 'auto: 非有限最大值回落 0');
+  ok(make({ cfg: { capMode: 'auto', capCeil: 0, capRatio: 10 }, free: null }).p.effectiveCapLimit() === null, 'auto: 最大值 0 且读不到可用空间仍返回 null');
+}
+
+/* ---------- 3b. statfs 读失败日志节流 ---------- */
+console.log('\n== 自动模式读数失败日志节流 ==');
+{
+  const st = make({ cfg: { capMode: 'auto', capCeil: 0, capRatio: 10 }, free: null });
+  ok(st.p.effectiveCapLimit() === null && st.logs.length === 1
+    && /读不到缓存所在磁盘的可用空间, 当前不设上限/.test(st.logs[0]), '首次失败返回 null 并记一行说明', st.logs.join(' | '));
+  ok(st.p.effectiveCapLimit() === null && st.logs.length === 1, '连续失败不重复记日志');
+  st.state.free = 300 * GB;
+  ok(st.p.effectiveCapLimit() === 30 * GB && st.logs.length === 1, '读数恢复后可计算且不记失败日志');
+  st.state.free = null;
+  ok(st.p.effectiveCapLimit() === null && st.logs.length === 2, '恢复后再次失败重新记一行');
+  const stU = make({ cfg: { capMode: 'unlimited' }, free: null });
+  ok(stU.p.effectiveCapLimit() === null && stU.logs.length === 0, '不限模式不记读数失败日志');
+  const stM = make({ cfg: { capMode: 'manual', capFixed: 3 }, free: null });
+  ok(stM.p.effectiveCapLimit() === 3 * GB && stM.logs.length === 0, '手动模式不依赖读数也不记失败日志');
 }
 
 /* ---------- 4. planTrim 纯计算 ---------- */
@@ -200,8 +228,8 @@ console.log('\n== admitPlay 准入判据 ==');
   r = await make({ cfg: { capMode: 'unlimited' }, free: 1 * GB }).p.admitPlay('root', 3 * GB, plan(100 * GB, 90 * GB, 0));
   ok(r.ok === false && r.reason === 'disk' && r.capLimit === null, '不限模式但物理不够仍 disk', JSON.stringify(r));
   // freeBytes null: 物理跳过
-  r = await make({ free: null }).p.admitPlay('root', 3 * GB, plan(5 * GB, 0, 0));
-  ok(r.ok === true && r.freeBytes === null && r.reason === '', 'freeBytes=null: 物理约束跳过', JSON.stringify(r));
+  r = await make({ cfg: { capMode: 'auto', capCeil: 20, capRatio: 10 }, free: null }).p.admitPlay('root', 3 * GB, plan(5 * GB, 0, 0));
+  ok(r.ok === true && r.freeBytes === null && r.capLimit === null && r.reason === '', '自动模式 freeBytes=null: 上限不限, 物理约束跳过', JSON.stringify(r));
   // 8GB 地板陷阱: 策略上限 8GB 够 (占用 1GB + 需求 6GB <= 8GB) 但盘只剩 5GB -> disk 先拒
   r = await make({ cfg: { capMode: 'auto', capCeil: 20, capRatio: 10 }, free: 5 * GB }).p.admitPlay('root', 6 * GB, plan(1 * GB, 0, 0));
   ok(r.ok === false && r.reason === 'disk' && r.capLimit === 8 * GB, '8GB 地板: 策略上限 8GB 够但盘只剩 5GB 装不下 6GB+边距 -> disk', JSON.stringify(r));
@@ -336,4 +364,6 @@ console.log('\n== 模块独立性 ==');
   }
 }
 console.log(`\n${pass} 通过 / ${fail} 失败`);
-process.exit(fail ? 1 : 0);
+/* 用退出码而不是 process.exit(): 后者在 Windows 管道上会等待 stdout 刷新,
+   本套件已把大体积临时文件同步清理完毕, 事件循环空后自然退出即可. */
+process.exitCode = fail ? 1 : 0;

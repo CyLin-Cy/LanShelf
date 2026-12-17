@@ -36,7 +36,7 @@ const { createConfigStore } = require('./src/config-store');
 const { createSessionStore } = require('./src/session-store');
 const { createTaskRegistry } = require('./src/task-registry');
 const { createServerLifecycle } = require('./src/server-lifecycle');
-const { createCachePolicy, CAP_MODES, DEFAULT_CAP_MODE, DEFAULT_CAP_CEIL_GB, DEFAULT_CAP_RATIO, DEFAULT_CAP_FIXED_GB, CAP_FLOOR_GB, CAP_CEIL_MIN_GB, CAP_CEIL_MAX_GB, CAP_RATIO_MIN, CAP_RATIO_MAX, GB } = require('./src/cache-policy');
+const { createCachePolicy, CAP_MODES, DEFAULT_CAP_MODE, DEFAULT_CAP_CEIL_GB, DEFAULT_CAP_RATIO, DEFAULT_CAP_FIXED_GB, CAP_FLOOR_GB, CAP_CEIL_MIN_GB, CAP_CEIL_MAX_GB, CAP_FIXED_MIN_GB, CAP_RATIO_MIN, CAP_RATIO_MAX, GB } = require('./src/cache-policy');
 /* 配置持久化基础设施 (config-store): 原子写, 错误包装, 保存错误响应.
    依赖在创建时注入: 写盘成功后的广播回调与日志输出仍由 server.js 提供. */
 const configStore = createConfigStore({
@@ -5050,7 +5050,7 @@ function normalizeThumbCfg(raw) {
     capMode: CAP_MODES.has(o.capMode) ? o.capMode : DEFAULT_CAP_MODE,
     capCeil: clampInt(o.capCeil, CAP_CEIL_MIN_GB, CAP_CEIL_MAX_GB, DEFAULT_CAP_CEIL_GB),
     capRatio: clampInt(o.capRatio, CAP_RATIO_MIN, CAP_RATIO_MAX, DEFAULT_CAP_RATIO),
-    capFixed: clampInt(o.capFixed, CAP_CEIL_MIN_GB, CAP_CEIL_MAX_GB, DEFAULT_CAP_FIXED_GB),
+    capFixed: clampInt(o.capFixed, CAP_FIXED_MIN_GB, CAP_CEIL_MAX_GB, DEFAULT_CAP_FIXED_GB),
   };
 }
 
@@ -5094,6 +5094,21 @@ function effectiveCapMode() {
 /** 此刻生效的缓存上限(字节), null = 不限. 实现已提取到 src/cache-policy.js, 仅转发. */
 function effectiveCapLimit() {
   return cachePolicy.effectiveCapLimit();
+}
+
+/** 一份响应内共用的上限读数: 只取一次 statfs, 让 capLimit / capFreeMissing / capFreeGB
+ *  来自同一份可用空间. 非自动模式不因读数失败标记 capFreeMissing. */
+function readCapState() {
+  const freeBytes = cacheFreeBytes();
+  const mode = effectiveCapMode();
+  const limit = cachePolicy.effectiveCapLimit(freeBytes);
+  return {
+    mode,
+    limit,
+    freeBytes,
+    freeMissing: mode === 'auto' && freeBytes === null,
+    freeGB: freeBytes === null ? null : Math.round(freeBytes / GB * 10) / 10,
+  };
 }
 
 /** 某个缓存根下有没有我们认得的缓存文件. 目前只有一个用途: 判断 setDir 之后
@@ -10709,8 +10724,9 @@ async function handle(req, res) {
       if (body && body.capFixed !== undefined) patch.capFixed = body.capFixed;
       const next = normalizeThumbCfg(patch);
       setThumbCfg(next);
-      const effMode = effectiveCapMode();
-      const effLimit = effectiveCapLimit();
+      const capNow = readCapState();
+      const effMode = capNow.mode;
+      const effLimit = capNow.limit;
       log(`视频缓存上限:模式 ${effMode}, 生效值 ${effLimit === null ? '不限' : fmtBytes(effLimit)}`
         + `(最大值 ${next.capCeil} GB / 比例 ${next.capRatio}% / 手动 ${next.capFixed} GB)`);
       /* 返回整份配置 + 算出来的结果: 前端提交后按服务端的实际值回填
@@ -10718,6 +10734,7 @@ async function handle(req, res) {
       return sendJson(res, 200, {
         capMode: next.capMode, capCeil: next.capCeil, capRatio: next.capRatio, capFixed: next.capFixed,
         capLimit: effLimit, capModeEffective: effMode,
+        capFreeMissing: capNow.freeMissing, capFreeGB: capNow.freeGB,
         envLocked: PLAY_CACHE_MAX > 0,
       });
     }
@@ -11486,6 +11503,7 @@ async function handle(req, res) {
         pv = '';
       } catch (e) { log('清理旧位置登记失败:', e && e.message ? e.message : e); }
     }
+    const capNow = readCapState();
     return sendJson(res, 200, {
       dir: cfg.dir,
       defaultDir: DEFAULT_CACHE_DIR,
@@ -11516,7 +11534,7 @@ async function handle(req, res) {
       } : null,
       /* 目标盘可用空间(2026-10-27): 搬运确认框的"目标盘当前可用 X"读这里.
          null = statfs 取不到(老 Node), 前端对 null 整行不画. */
-      freeBytes: cacheFreeBytes(),
+      freeBytes: capNow.freeBytes,
       auto: cfg.auto,
       videoSecond: cfg.videoSecond,
       lastClean: cfg.lastClean,
@@ -11542,18 +11560,18 @@ async function handle(req, res) {
          [WARN] 不要在这里下发 capCeil / capRatio / capFixed --
            那三个是原始配置, 属于 ?full=1 的范围(与本对象里 overrides / users 同档).
            capLimit 不敏感: 它就是一个数字, 局域网用户本来就看得到 playBytes. */
-      capLimit: effectiveCapLimit(),
-      capMode: effectiveCapMode(),
+      capLimit: capNow.limit,
+      capMode: capNow.mode,
       /* 自动模式公式里的两个输入, 供设置页"实际上限"那颗 ? 的说明行做算术展示
          (Q1 6.6.3.1). 不下发的话前端只能拿硬编码兜底值算, 于是说明行报的
          "可用空间 263.9 GB / 结果为 10 GB" 与框里服务端算出的数对不上 --
          2026-12-13 实测就是这个现象.
          与 capCeil / capRatio / capFixed 分开: 那两个是**可写配置**, 这两个是**当下读数**,
          读数不敏感(局域网用户本来就看得见 freeBytes), 不必等管理员. */
-      capFreeGB: (() => {
-        const fb = cacheFreeBytes();
-        return fb === null ? null : Math.round(fb / GB * 10) / 10;
-      })(),
+      capFreeGB: capNow.freeGB,
+      /* 自动模式且 statfs 读不到可用空间时为 true; 其它模式始终 false.
+         前端用它区分"不限模式"与"自动模式读不到读数". 只走接口响应, 不写盘. */
+      capFreeMissing: capNow.freeMissing,
       /* 环境变量是否接管了上限. 与 search 那边的 envLocked 同一语义(11505 行那段注释):
          被接管时设置页要把控件置灰并说明原因.
          [WARN] 叫 capEnvLocked 不叫 envLocked -- thumbs 对象里已经有别的 envLocked

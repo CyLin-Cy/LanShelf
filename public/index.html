@@ -14634,7 +14634,8 @@ async function spCapFlush(patch, rerender) {
   const d = r.data || {};
   /* 逐项写回. capLimit 是服务端算出来的(可能因环境变量或夹取而与提交值不同),
      必须用服务端返回的那个, 不能用前端自己算的. */
-  for (const k of ['capMode', 'capCeil', 'capRatio', 'capFixed', 'capLimit', 'capEnvLocked']) {
+  for (const k of ['capMode', 'capCeil', 'capRatio', 'capFixed', 'capLimit',
+    'capFreeGB', 'capFreeMissing', 'capEnvLocked']) {
     if (d[k] !== undefined) SP.thumb[k] = d[k];
   }
   if (d.capModeEffective !== undefined) SP.thumb.capMode = d.capModeEffective;
@@ -15113,22 +15114,27 @@ function spRenderCacheAutoOut() {
 function spCapPanel(t, cacheDeny) {
   const GB1 = 1073741824;
   const lock = cacheDeny ? spPermLock(LK_CACHE) : '';
-  const mode = t.capMode || 'auto';
-  const limit = (typeof t.capLimit === 'number') ? t.capLimit : null;
+  const mode = t.capMode || 'unlimited';
+  const limit = (typeof t.capLimit === 'number' && Number.isFinite(t.capLimit)) ? t.capLimit : null;
   const playBytes = t.playBytes || 0;
+  /* 只有自动模式会因 statfs 读不到而把上限判为不限. 该状态与超限告警互斥. */
+  const freeMissing = mode === 'auto' && t.capFreeMissing === true;
   /* 超限判据: 有上限(不限模式 limit 为 null)且当前占用超过它.
      [WARN] limit 为 null 时不能比较 -- null > 0 是 false, 但语义上"不限"根本没有
        "超出上限"这回事, 必须显式跳过, 否则将来有人改成 >= 就会误报. */
-  const over = limit !== null && playBytes > limit;
-  const warn = over;
+  const over = !freeMissing && limit !== null && playBytes > limit;
+  const warn = over || freeMissing;
+  const warnId = 'spCapWarn';
 
-  const warnHtml = over
-    /* 两个数用**同一个单位**表达: 2.8 GB 与 839.4 MB 混着读, 读者要在脑子里换算
-       才知道差多少. 上限是多少 GB 就用 GB 说超出量, 保留一位小数.
-       (spSize 按数值自动选单位, 那是给"占用面板各格"用的, 这里要的是同口径对比.) */
-    ? '<p class="sp-warn" id="spCapWarn">当前视频缓存 ' + spSize(playBytes)
-      + ', 已超出上限 ' + (Math.round((playBytes - limit) / GB1 * 10) / 10) + ' GB.</p>'
-    : '';
+  const warnHtml = freeMissing
+    ? '<p class="sp-warn" id="' + warnId + '">读不到可用空间, 当前不设上限.</p>'
+    : (over
+      /* 两个数用**同一个单位**表达: 2.8 GB 与 839.4 MB 混着读, 读者要在脑子里换算
+         才知道差多少. 上限是多少 GB 就用 GB 说超出量, 保留一位小数.
+         (spSize 按数值自动选单位, 那是给"占用面板各格"用的, 这里要的是同口径对比.) */
+      ? '<p class="sp-warn" id="' + warnId + '">当前视频缓存 ' + spSize(playBytes)
+        + ', 已超出上限 ' + (Math.round((playBytes - limit) / GB1 * 10) / 10) + ' GB.</p>'
+      : '');
 
   /* 环境变量接管. 必须在 segMode 与 num 之前声明: 那两个都用它(const 有 TDZ,
      声明前引用会抛 ReferenceError, 整块面板画不出来 -- 2026-12-13 第一版就是这个错). */
@@ -15145,51 +15151,80 @@ function spCapPanel(t, cacheDeny) {
       dis: envLocked ? ['unlimited', 'auto', 'manual'] : null,
       disWhy: '由环境变量指定, 无法在此处修改' });
 
-  /* 三个数值框. 自动模式显示比例与最大值; 手动模式只显示一个可编辑的实际上限.
+  /* 四个数值框. 自动模式显示比例, 最大值与只读实际上限; 手动模式显示可编辑的实际上限.
      不限模式两个都藏起来 -- 没有上限就没有可调的东西(与 Q1 §6.4.6 一致).
-     envLocked: 环境变量接管时三个框一律真 disabled. 这不是权限锁, 所以走自己的
+     envLocked: 环境变量接管时数值框一律真 disabled. 这不是权限锁, 所以走自己的
      disabled + title, 不经 spNeedNumDisabled -- 那一支的理由是"权限不足", 混进去会让
      admui 的 data-lock 白名单多出第四种字面(见 admui.mjs 第 1807 行的三条白名单). */
-  const num = (id, val, unit, dis) => '<input class="sp-in num capnum' + (unit ? ' unit' : '')
-    + '" id="' + id + '" type="number" value="' + val + '"'
+  const num = (id, val, dis, attrs) => '<input class="sp-in num capnum'
+    + '" id="' + id + '" type="number" value="' + val + '"' + (attrs || '')
     + ((dis || envLocked) ? ' disabled' : '')
     + (envLocked ? ' title="由环境变量指定, 无法在此处修改"' : '')
     + spNeedNumDisabled('cache', LK_CACHE) + '>';
+  const finiteOr = (v, dflt) => ((typeof v === 'number' && Number.isFinite(v)) ? v : dflt);
+  const readUnit = (key) => {
+    try { return window.localStorage.getItem(key) === 'tb' ? 'tb' : 'gb'; } catch (_) { return 'gb'; }
+  };
+  const tb3 = (gb) => String(Math.round(gb / 1024 * 1000) / 1000);
+  const ceilUnit = readUnit('fb-cap-ceil-unit');
+  const fixedUnit = readUnit('fb-cap-fixed-unit');
 
   const ratioRow = (mode === 'auto')
     ? '<div class="sp-linerow"><span class="lab">可用空间比例'
       + '<i class="sp-q" data-a="capq" role="button" tabindex="0" aria-expanded="false"'
       + ' aria-controls="spCapRatioQ" aria-label="可用空间比例说明">?</i></span>'
-      + '<div class="grow">' + num('spCapRatio', t.capRatio || 10, false) + '<span class="capunit">%</span></div></div>'
+      + '<div class="grow">' + num('spCapRatio', finiteOr(t.capRatio, 10), false,
+        ' min="1" max="99" step="1"') + '<span class="capunit">%</span></div></div>'
       + '<p class="sp-qnote" id="spCapRatioQ" hidden>按缓存所在磁盘的可用空间计算.</p>'
     : '';
 
+  const ceilGB = finiteOr(t.capCeil, 0);
+  const ceilVal = ceilUnit === 'tb' ? tb3(ceilGB) : String(ceilGB);
+  const ceilAttrs = ceilUnit === 'tb'
+    ? ' min="0" max="1024" step="any"' : ' min="0" max="1048576" step="1"';
+  const ceilSeg = spSeg([['gb', 'GB'], ['tb', 'TB']], ceilUnit, { act: 'cap-ceil-unit' });
   const ceilRow = (mode === 'auto')
     ? '<div class="sp-linerow"><span class="lab">最大值</span>'
-      + '<div class="grow">' + num('spCapCeil', t.capCeil || 20, false) + '<span class="capunit">GB</span></div></div>'
+      + '<div class="grow">' + num('spCapCeil', ceilVal, false, ceilAttrs) + ceilSeg + '</div></div>'
     : '';
 
   /* 实际上限: 自动模式只读(公式算出), 手动模式可编辑(存的是 capFixed), 不限模式不画.
      envLocked 时手动模式显示的必须是**环境变量那个值**, 不是存下来的 capFixed --
      两者可以不同(存 20, 环境变量给 10), 显示存下来的那个等于把生效值报错. */
-  const limitRow = (mode === 'unlimited') ? ''
-    : '<div class="sp-linerow"><span class="lab">实际上限'
-      + (mode === 'auto'
-        ? '<i class="sp-q" data-a="capq" role="button" tabindex="0" aria-expanded="false"'
-          + ' aria-controls="spCapLimitQ" aria-label="实际上限说明">?</i>'
-        : '')
-      + '</span><div class="grow">'
-      + num(mode === 'manual' ? 'spCapFixed' : 'spCapLimit',
-        mode === 'manual'
-          ? (envLocked ? Math.round((limit || 0) / GB1) : (t.capFixed || 20))
-          : Math.round((limit || 0) / GB1),
-        true, mode !== 'manual')
-      + '<span class="capunit">GB</span></div></div>'
-      + (mode === 'auto'
-        /* 传 GB, 不传字节: 函数签名是 limitGB(见它自己的注释), 第一版传了 limit(字节),
-           于是说明行把 21474836480 当 GB 念了出来. */
-        ? '<p class="sp-qnote" id="spCapLimitQ" hidden>' + spCapLimitFormula(Math.round((limit || 0) / GB1)) + '</p>'
-        : '');
+  let limitRow = '';
+  if (mode === 'auto') {
+    const q = '<i class="sp-q" data-a="capq" role="button" tabindex="0" aria-expanded="false"'
+      + ' aria-controls="spCapLimitQ" aria-label="实际上限说明">?</i>';
+    let shownInput = '';
+    if (freeMissing || limit === null) {
+      shownInput = '<input class="sp-in num capnum" id="spCapLimit" type="text" value="不限"'
+        + ' disabled'
+        + (envLocked ? ' title="由环境变量指定, 无法在此处修改"' : '')
+        + spNeedNumDisabled('cache', LK_CACHE) + '>';
+    } else {
+      const autoUnit = (limit / GB1) >= 1024 ? 'TB' : 'GB';
+      const shown = autoUnit === 'TB'
+        ? (limit / GB1 / 1024).toFixed(2)
+        : String(Math.round(limit / GB1));
+      shownInput = num('spCapLimit', shown, true, '')
+        + '<span class="capunit">' + autoUnit + '</span>';
+    }
+    limitRow = '<div class="sp-linerow"><span class="lab">实际上限' + q + '</span>'
+      + '<div class="grow">' + shownInput + '</div></div>'
+      + '<p class="sp-qnote" id="spCapLimitQ" hidden>' + spCapLimitFormula(limit) + '</p>';
+  } else if (mode === 'manual') {
+    const fixedGB = envLocked
+      ? (limit === null ? 0 : Math.round(limit / GB1))
+      : finiteOr(t.capFixed, 20);
+    const fixedVal = fixedUnit === 'tb' ? tb3(fixedGB) : String(fixedGB);
+    const fixedAttrs = fixedUnit === 'tb'
+      ? ' min="0.0009765625" max="1024" step="any"'
+      : ' min="1" max="1048576" step="1"';
+    const fixedSeg = spSeg([['gb', 'GB'], ['tb', 'TB']], fixedUnit, { act: 'cap-fixed-unit' });
+    limitRow = '<div class="sp-linerow"><span class="lab">实际上限</span>'
+      + '<div class="grow">' + num('spCapFixed', fixedVal, false, fixedAttrs)
+      + fixedSeg + '</div></div>';
+  }
 
   /* 环境变量接管: 三档与数值框都锁住. 按 Q1 6.5.1 的做法 --
      数值框真 disabled + title, 分段 aria-disabled + data-lock(见 spSeg 的 need/lock). */
@@ -15215,21 +15250,32 @@ function spCapPanel(t, cacheDeny) {
   };
 }
 
-/** 实际上限的说明文字: 三个分支各一句, 都算术自洽 (Q1 6.6.3.1).
- *  真机 269.7 GB 可用时走"最大值生效"那一支; 小磁盘上才会走到另外两支.
+/** 实际上限的说明文字: 最大值 0 时无最大值限制, 其余按最大值 / 下限 / 比例生效分支说明.
+ *  只读框 GB 档取整, TB 档保留两位小数; 算式与分支判断用 GB 口径的原始值.
  *  [WARN] 三个输入**全部**取服务端下发的读数, 一个都不许在本函数里写兜底常量.
  *    2026-12-13 实测的故障就是这么来的: 本函数用硬编码的 263.9 GB 与 10% 自己算一遍,
  *    而框里的数由服务端用真实可用空间算, 于是同一行里"结果为 10 GB"与框里的 11 并存 --
  *    单看每一处都不算错, 合起来是自相矛盾. 缺读数时**整句不画**, 不拿假数顶上.
- *  [WARN] 不要写 min()/max()/以 x 作乘号 -- 那是程序写法, 界面串里读者不认识. */
-function spCapLimitFormula(limitGB) {
+ *  [WARN] 不要写 min()/max()/以 x 作乘号 -- 那是程序写法, 界面串里读者不认识.
+ *  [WARN] 告警与准入始终用服务端精确字节, 显示舍入不回写到 capLimit. */
+function spCapLimitFormula(limitBytes) {
   const t = SP.thumb || {};
   const freeGB = (typeof t.capFreeGB === 'number') ? t.capFreeGB : null;
   const ratio = (typeof t.capRatio === 'number') ? t.capRatio : null;
   const ceil = (typeof t.capCeil === 'number') ? t.capCeil : null;
-  /* 读数缺一个就说不完整(取不到 statfs / 非管理员视角). 此时只报结果, 不装作算得出来. */
+  const GB1 = 1073741824;
+  const limitOK = typeof limitBytes === 'number' && Number.isFinite(limitBytes);
+  /* 自动模式读不到 statfs: 不画算式, 用一句陈述说明当前不设上限.
+     旧服务端缺字段时, 自动模式且没有可用的 capLimit 也按读不到处理. */
+  if (t.capFreeMissing === true || (t.capMode === 'auto' && !limitOK)) {
+    return '读不到可用空间, 当前不设上限.';
+  }
   if (freeGB === null || ratio === null || ceil === null) {
-    return '按缓存所在磁盘的可用空间计算, 结果为 ' + (limitGB || 0) + ' GB.';
+    const shown = limitOK
+      ? (limitBytes / GB1 >= 1024 ? (limitBytes / GB1 / 1024).toFixed(2) + ' TB'
+        : Math.round(limitBytes / GB1) + ' GB')
+      : '不限';
+    return '按缓存所在磁盘的可用空间计算, 实际上限为 ' + shown + '.';
   }
   /* 保留两位: 比例分支算出来的常常不是整数(8.09), 只留一位会把 8.09 说成 8.1,
      而框里显示的是四舍五入后的 8 -- 两个数又对不上了.
@@ -15241,16 +15287,27 @@ function spCapLimitFormula(limitGB) {
   const rawByRatio = freeGB * ratio / 100;
   const byRatio = Math.round(rawByRatio * 100) / 100;
   const floor = 8;
-  const tail = '; 结果为 ' + (limitGB || 0) + ' GB.';
-  if (rawByRatio > ceil) {
-    return '可用空间 ' + freeGB + ' GB 的 ' + ratio + '% 为 ' + byRatio + ' GB; 受最大值 '
-      + ceil + ' GB 限制' + tail;
+  const head = '可用空间 ' + freeGB + ' GB 的 ' + ratio + '% 为 ' + byRatio + ' GB; ';
+  const maxBinds = ceil > 0 && (rawByRatio > ceil || floor > ceil);
+  if (maxBinds) {
+    const shown = ceil >= 1024 ? (ceil / 1024).toFixed(2) + ' TB' : ceil + ' GB';
+    return head + '受最大值 ' + ceil + ' GB 限制, 实际上限为 ' + shown + '.';
   }
   if (rawByRatio < floor) {
-    return '可用空间 ' + freeGB + ' GB 的 ' + ratio + '% 为 ' + byRatio + ' GB; 受下限 '
-      + floor + ' GB 限制' + tail;
+    return head + (ceil > 0 ? '' : '未设最大值限制; ')
+      + '受下限 ' + floor + ' GB 限制, 实际上限为 ' + floor + ' GB.';
   }
-  return '可用空间 ' + freeGB + ' GB 的 ' + ratio + '% 为 ' + byRatio + ' GB' + tail;
+  /* 比例生效: 结论按只读框的实际显示口径. GB 档只在确实舍入到整数时说明;
+     TB 档保留两位小数, 结论句并入 "按四舍五入保留两位小数". */
+  const noMax = ceil === 0 ? '未设最大值限制; ' : '';
+  const exactGB = limitOK ? limitBytes / GB1 : rawByRatio;
+  if (exactGB >= 1024) {
+    return head + noMax + '按四舍五入保留两位小数, 实际上限为 '
+      + (exactGB / 1024).toFixed(2) + ' TB.';
+  }
+  const roundedGB = Math.round(exactGB);
+  const roundClause = Math.abs(exactGB - roundedGB) > 1e-9 ? '按四舍五入取整, ' : '';
+  return head + noMax + roundClause + '实际上限为 ' + roundedGB + ' GB.';
 }
 
 /* 缓存页(2026-10-25 从缩略图与缓存拆出): 缓存位置 + 清理, 不折叠, 纵向一屏内. */
@@ -15608,30 +15665,69 @@ function spRenderCache() {
     });
   }
 
-  /* 视频缓存上限的三个数值框: 失焦即存. 非法值回读旧值并提示, 不把半截值发出去.
-     与保留期那套同一写法(上面那段), 但上界各自不同:
-       比例 1~50   (CAP_RATIO_MIN / CAP_RATIO_MAX)
-       最大值 / 手动值 1~5000 GB (CAP_CEIL_MIN_GB / CAP_CEIL_MAX_GB)
-     [WARN] 不重画后渲染闭包的 t 停在首次渲染值, 所以一律现读 SP.thumb 重算. */
+  /* 视频缓存上限的三个可编辑数值框: 失焦即存. 非法值回读当前显示值并提示, 不提交.
+     比例始终是 GB 口径的整数百分比; 最大值与手动值按行内单位显示:
+       GB 档: 整数并直接校验 GB 范围.
+       TB 档: 任意位小数 x 1024 后四舍五入为 GB 整数, 再校验 0~1048576 或 1~1048576.
+     [WARN] 不重画后渲染闭包的 t 停在首次渲染值, 所以一律现读 SP.thumb 重算.
+     [WARN] 最大值 0 合法, 必须先判空串再 Number; 单位切换只改视图, 不触发这里保存. */
+  const capReadUnit = (key) => {
+    try { return window.localStorage.getItem(key) === 'tb' ? 'tb' : 'gb'; } catch (_) { return 'gb'; }
+  };
+  const capFinite = (v, dflt) => ((typeof v === 'number' && Number.isFinite(v)) ? v : dflt);
+  const capTb3 = (gb) => String(Math.round(gb / 1024 * 1000) / 1000);
   const capNums = [
-    ['spCapRatio', 'capRatio', 1, 50, '%'],
-    ['spCapCeil', 'capCeil', 1, 5000, 'GB'],
-    ['spCapFixed', 'capFixed', 1, 5000, 'GB'],
+    { id: 'spCapRatio', field: 'capRatio', min: 1, max: 99, kind: 'ratio', unitKey: '' },
+    { id: 'spCapCeil', field: 'capCeil', min: 0, max: 1048576, kind: 'ceil', unitKey: 'fb-cap-ceil-unit' },
+    { id: 'spCapFixed', field: 'capFixed', min: 1, max: 1048576, kind: 'fixed', unitKey: 'fb-cap-fixed-unit' },
   ];
-  for (const [id, field, min, max, unitTxt] of capNums) {
-    const inp = $(id);
+  for (const spec of capNums) {
+    const inp = $(spec.id);
     if (!inp) continue;
     inp.addEventListener('change', () => {
-      const cur = Math.round(Number(SP.thumb && SP.thumb[field]) || min);
-      const v = Math.round(Number(inp.value));
-      if (!Number.isFinite(v) || v < min || v > max) {
-        inp.value = String(cur);
-        toast('请填 ' + min + '~' + max + ' 的整数(' + unitTxt + '), 已恢复原值');
+      const unit = spec.unitKey ? capReadUnit(spec.unitKey) : 'gb';
+      const curRaw = spec.kind === 'ratio'
+        ? capFinite(SP.thumb && SP.thumb.capRatio, 10)
+        : capFinite(SP.thumb && SP.thumb[spec.field], spec.kind === 'ceil' ? 0 : 20);
+      const cur = Math.max(spec.min, Math.round(curRaw));
+      const showStored = (gb) => (unit === 'tb' ? capTb3(gb) : String(gb));
+      const badMsg = spec.kind === 'ratio'
+        ? '请填 1~99 的整数(%), 已恢复原值'
+        : (unit === 'tb'
+          ? (spec.kind === 'ceil'
+            ? '请填 0~1024 的数字(TB), 已恢复原值'
+            : '请填 0.001~1024 的数字(TB), 已恢复原值')
+          : '请填 ' + spec.min + '~' + spec.max + ' 的整数(GB), 已恢复原值');
+      const raw = String(inp.value == null ? '' : inp.value).trim();
+      let bad = !raw;
+      let n = NaN;
+      let v = NaN;
+      if (!bad) {
+        n = Number(raw);
+        if (!Number.isFinite(n) || n < 0) bad = true;
+      }
+      if (!bad) {
+        if (unit === 'tb') {
+          v = Math.round(n * 1024);
+          if (!Number.isFinite(v)) bad = true;
+        } else if (!Number.isInteger(n)) {
+          bad = true;
+        } else {
+          v = n;
+        }
+      }
+      if (!bad && (v < spec.min || v > spec.max)) bad = true;
+      if (bad) {
+        inp.value = showStored(cur);
+        toast(badMsg);
         return;
       }
-      if (v === cur) return;
-      inp.value = String(v);          // 半截值(12.7 这类)先规范化
-      spCapFlush({ [field]: v });
+      if (v === cur) {
+        inp.value = showStored(cur);
+        return;
+      }
+      inp.value = showStored(v);
+      spCapFlush({ [spec.field]: v });
     });
   }
   spAccSyncReset();   // 标题行那颗[全部展开/收起]跟着这次重画走(2026-11-12)
@@ -19716,6 +19812,37 @@ async function spOnCache(b) {
     return;
   }
 
+  if (a === 'cap-ceil-unit' || a === 'cap-fixed-unit') {
+    /* 最大值 / 手动实际上限的单位切换: 纯视图偏好. 只改 localStorage, 本行输入值与
+       min/max/step, 不调用 spCapFlush, 不写配置. 环境变量锁定或无 cache 权限时也可查看. */
+    const isCeil = a === 'cap-ceil-unit';
+    const to = b.dataset.v === 'tb' ? 'tb' : 'gb';
+    const key = isCeil ? 'fb-cap-ceil-unit' : 'fb-cap-fixed-unit';
+    try { window.localStorage.setItem(key, to); } catch (_) { /* 存储不可用时仅本行切换 */ }
+    spSegPress(b.parentNode, a, to);
+    const inp = $(isCeil ? 'spCapCeil' : 'spCapFixed');
+    if (!inp) return;
+    const GB1 = 1073741824;
+    const finite = (v, dflt) => ((typeof v === 'number' && Number.isFinite(v)) ? v : dflt);
+    const tb3 = (gb) => String(Math.round(gb / 1024 * 1000) / 1000);
+    let gb;
+    if (isCeil) gb = finite(SP.thumb && SP.thumb.capCeil, 0);
+    else if (t.capEnvLocked === true) {
+      gb = (typeof t.capLimit === 'number' && Number.isFinite(t.capLimit))
+        ? Math.round(t.capLimit / GB1) : 0;
+    } else gb = finite(SP.thumb && SP.thumb.capFixed, 20);
+    inp.value = to === 'tb' ? tb3(gb) : String(gb);
+    if (isCeil) {
+      inp.setAttribute('min', '0');
+      inp.setAttribute('max', to === 'tb' ? '1024' : '1048576');
+      inp.setAttribute('step', to === 'tb' ? 'any' : '1');
+    } else {
+      inp.setAttribute('min', to === 'tb' ? '0.0009765625' : '1');
+      inp.setAttribute('max', to === 'tb' ? '1024' : '1048576');
+      inp.setAttribute('step', to === 'tb' ? 'any' : '1');
+    }
+    return;
+  }
   if (a === 'cap-mode') {
     /* 环境变量接管时三档置灰(见 spCapPanel 的 dis). 置灰的档位点了必须不发请求 --
        spSeg 的 dis 只画 aria-disabled, 全局 capture 那层只拦带 data-lock 的元素,
