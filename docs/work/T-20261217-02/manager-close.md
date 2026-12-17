@@ -52,3 +52,4 @@
 
 - 甲方 2026-12-17 指示将全屏选区修复计划的桌面临时副本迁入仓库; 全文归档为 `docs/work/T-20261217-02/plan.md`, 仅做 ASCII 标点归一, 存档状态与事实源路径更新, 第八节补迁移记录. 原桌面副本已删除. `[实测]`
 - 任务包最终文件: `plan.md`, `brief.md`, `status.md`, `report.md`, `verdict.md`, `manager-close.md` 共 6 个. 产品代码与测试零改动. `[实测]`
+- 归档提交: `edba11c` (本地 main; 未 push). `[实测]`
