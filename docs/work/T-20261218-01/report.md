@@ -17,7 +17,7 @@
 - `test/README.md`: 增加 `numcheck` 运行入口与套件说明.
 - `docs/current/ARCHITECTURE.md`: 第 7 节新增数值框规格, 校验顺序, 模板, 批处理与兜底边界.
 - `docs/decisions/D-20261218-01-numeric-input-validation.md` (新增): 决策与取舍.
-- `docs/work/T-20261218-01/plan.md`: 桌面计划原创已迁入 (29670 字节, SHA-256 `46592B260C3254FCB958D8A2DF238DA447834232FF04065B62AE87A7F81E7A46`, 初始归一文本 29656 字节), 补齐归档状态与实施记录, 最终 34194 字节; 桌面副本已删.
+- `docs/work/T-20261218-01/plan.md`: 桌面计划原创已迁入 (29670 字节, SHA-256 `46592B260C3254FCB958D8A2DF238DA447834232FF04065B62AE87A7F81E7A46`, 初始归一文本 29656 字节), 补齐归档状态与实施记录; 归档补记后为 UTF-8 无 BOM LF; 桌面副本已删.
 - `docs/work/T-20261218-01/brief.md`, `status.md`, `report.md`, `verdict.md`, `manager-close.md`: 任务事实源.
 
 未改: `server.js`, `src/*`, `public/app.css`, `public/parts.json`, `config/*`, 其他产品文件.
@@ -69,6 +69,6 @@
 ## 6. 未做事项与提交入库
 
 - 未改 `server.js` / `src` / `app.css` / 真实 config; 未新增路由或服务端400拒绝; 未发版.
-- 甲方于 2026-12-18 03:05 明确要求进行提交与迁移入库归档收尾. 实施提交 `7943aaf` (完成高级设置数值框校验与toast统一, 11 文件) 已落盘到本地 main; 计划与任务包归档提交, 补记提交随后完成, 最终短哈希以 git log 为准. 仓库无 remote, 未 push.
+- 甲方于 2026-12-18 03:05 明确要求进行提交与迁移入库归档收尾. 实施提交 `7943aaf` (完成高级设置数值框校验与toast统一, 11 文件) 与归档提交 `db7e9e3` (计划全文, brief, status, report, verdict, manager-close 共 6 文件) 已落盘到本地 main; 本补记提交更新提交哈希与工作区状态, 完整哈希以 git log 为准. 仓库无 remote, 未 push.
 
 最后更新: 2026-12-18 03:06 +08:00
