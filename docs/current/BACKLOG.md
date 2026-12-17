@@ -48,7 +48,7 @@
 - `transcodecheck` 等未注册进 SUITES 的取证/工具脚本 (约 36 个 on-disk, 含 faultinject, logstreamcheck, sbdevice14, tmodel-phone, vresize 等) 按设计不进默认全量, 需要时单跑.
 - 仓库无 remote; 若将来加 remote 或公开仓库, 已复查 tracked 文本无调试账号/口令 (`Beta_Root`/`Beta_NoRoot` 0 处; `12345678` 命中均为十六进制串/字符表/二进制), 无需清理凭据字样. 之前对话里的 "历史文档含调试凭据" 是误报, 已作废.
 - 发版节奏: 当前 1.11.0; 后续有行为变更再决定是否 1.12.0 并同步 CHANGELOG / versionlint.
-- 桌面计划副本 `C:\Users\CyLin\Desktop\LanShelf\LanShelf-分阶段整改计划-2026-12-16.md` 只在头部加收口指引与提交哈希 (正文未动, 当前 9363 字节, SHA `E86BB364B28022DD05897141E86C794092DF324BF1DA1F6CFCCBDC388DFE6F78`), 在仓库之外, 不是仓库事实源.
+- 原桌面计划副本 `C:\Users\CyLin\Desktop\LanShelf\LanShelf-分阶段整改计划-2026-12-16.md` 只在头部加收口指引与提交哈希 (正文未动, 核对时 9363 字节, SHA-256 `E86BB364B28022DD05897141E86C794092DF324BF1DA1F6CFCCBDC388DFE6F78`); 2026-12-17 核对还原文件大小与 SHA-256 均与记录一致后, 按甲方指示归档为 `docs/archive/LanShelf-分阶段整改计划-2026-12-16.md` 并删除桌面副本. 归档版在首个标题前加 historical 标记, 全角标点归一为 ASCII 且换行统一为 LF, 正文语义未改; 归档后 8996 字节, SHA-256 `c3c7cbbd6391beb6aee340c9ea4497389578183486a62ecd542c3f3837d6d44d`. 只作历史追溯, 不是当前事实源.
 
 ## 2. 2026-12-16 当时明确未做 (2026-12-17 已全部完成, 留作历史)
 
