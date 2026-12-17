@@ -6,7 +6,8 @@
    SUB_CODEC_NAME / subCodecName / AUDIO_CODEC_NAME / audioCodecText / spEsc / spUsersBrief,
    第 4 片的语言/音频标签 (LANG_NAME / ZH_HANS_RE / ZH_HANT_RE 与 subLabel / unsupToastText /
    unsupTitleText / langName / subLangName / zhHintFromTitle / langHintOfLabel / audioLabelOf /
-   audioTrackParts / audioBadges / pickInitialAudio).
+   audioTrackParts / audioBadges / pickInitialAudio). T-20261218-01 新增数值框规格表
+   SP_NUM_SPECS 与纯解析/属性函数 spNumCheck / spNumAttrs.
    维护约定: 函数体与调用点契约不变; 改动须同步 public/index.html 调用方与 test/sputilcheck.mjs. */
 'use strict';
 
@@ -737,4 +738,75 @@ function pickInitialAudio(list) {
   const hit = arr.findIndex((t) => !!(t && t.def === true));
   if (hit >= 0 && arr[hit] && arr[hit].codec) return hit;
   return 0;
+}
+
+/* ===== T-20261218-01: 高级设置数值框规格与纯校验 ===== */
+
+/** 17 个可编辑数值框的规格单一来源 (按控件与单位变体共 19 项).
+ *  min / max 是存储口径闭区间; inputMin / inputMax 是可输入显示口径, 缺省同 min / max.
+ *  factor 把输入值换算为存储整数 (上限与手动值 TB 档 x1024 后四舍五入为 GB).
+ *  integer 表示输入是否要求整数, 模板的"整数/数字"与校验共用此字段.
+ *  step 只用于原生步进提示, 小数档不按 step 拒绝 (与既有输入连续, 见 D-20261218-01).
+ *  sayMin 仅用于把 1024 分之一 GB 的精确下限显示成既有人读口径 0.001. */
+const SP_NUM_SPECS = {
+  browseMB: { min: 1, max: 100, integer: true, unit: 'MB', step: '1' },
+  videoSec: { min: 0, max: 3600, integer: true, unit: '秒', step: '1' },
+  capRatio: { min: 1, max: 99, integer: true, unit: '%', step: '1' },
+  capCeilGB: { min: 0, max: 1048576, integer: true, unit: 'GB', step: '1' },
+  capFixedGB: { min: 1, max: 1048576, integer: true, unit: 'GB', step: '1' },
+  capCeilTB: {
+    min: 0, max: 1048576, inputMin: 0, inputMax: 1024, factor: 1024,
+    integer: false, unit: 'TB', step: 'any',
+  },
+  capFixedTB: {
+    min: 1, max: 1048576, inputMin: 0.0009765625, inputMax: 1024, factor: 1024,
+    integer: false, unit: 'TB', step: 'any', sayMin: 0.001,
+  },
+  keepMonth: { min: 1, max: 120, integer: true, unit: '月', step: '1' },
+  keepDay: { min: 1, max: 3600, integer: true, unit: '日', step: '1' },
+  scanLimit: { min: 0, max: 5000000, integer: true, unit: '个', step: '1' },
+  resultMax: { min: 10, max: 2000, integer: true, unit: '条', step: '1' },
+  staleHours: { min: 0, max: 720, integer: true, unit: '小时', step: '1' },
+  rebuildHours: { min: 0, max: 720, integer: true, unit: '小时', step: '1' },
+  evTimeoutMs: { min: 1, max: 60, integer: false, unit: '秒', step: '0.5' },
+  evCooldownMs: { min: 0, max: 600, integer: false, unit: '秒', step: '0.5' },
+  admIdleMinute: { min: 1, max: 720, integer: true, unit: '分钟', step: '1' },
+  admIdleHour: { min: 0.02, max: 12, integer: false, unit: '小时', step: '0.01' },
+  admMaxMinute: { min: 1, max: 10080, integer: true, unit: '分钟', step: '1' },
+  admMaxHour: { min: 0.02, max: 168, integer: false, unit: '小时', step: '0.01' },
+};
+
+/** 校验原始输入并生成统一提示. 顺序固定: trim 判空 -> Number -> finite -> integer -> 闭区间.
+ *  不接受先 Math.round 再判, 小数档不按 step 拒绝. 成功返回 { ok: true, value };
+ *  失败返回 { ok: false, msg }. 空串必须在 Number 之前拒绝, 避免 Number('') 被当作合法 0. */
+function spNumCheck(raw, spec) {
+  const text = String(raw === undefined || raw === null ? '' : raw);
+  const s = text.trim();
+  const low = spec.sayMin !== undefined ? spec.sayMin
+    : (spec.inputMin !== undefined ? spec.inputMin : spec.min);
+  const high = spec.inputMax !== undefined ? spec.inputMax : spec.max;
+  const msg = '请填 ' + low + '~' + high + ' 的' + (spec.integer ? '整数' : '数字')
+    + '(' + spec.unit + '), 已恢复原值';
+  if (s === '') return { ok: false, msg };
+  const n = Number(s);
+  if (!Number.isFinite(n)) return { ok: false, msg };
+  if (spec.integer && !Number.isInteger(n)) return { ok: false, msg };
+  const inMin = spec.inputMin !== undefined ? spec.inputMin : spec.min;
+  const inMax = spec.inputMax !== undefined ? spec.inputMax : spec.max;
+  if (n < inMin || n > inMax) return { ok: false, msg };
+  let value = n;
+  if (spec.factor !== undefined) {
+    value = Math.round(n * spec.factor);
+    if (!Number.isFinite(value)) return { ok: false, msg };
+  }
+  if (value < spec.min || value > spec.max) return { ok: false, msg };
+  if (value === 0) value = 0;
+  return { ok: true, value };
+}
+
+/** 从同一规格输出 input 类型 number 所需的 min / max / step 属性. */
+function spNumAttrs(spec) {
+  const min = spec.inputMin !== undefined ? spec.inputMin : spec.min;
+  const max = spec.inputMax !== undefined ? spec.inputMax : spec.max;
+  return ' min="' + min + '" max="' + max + '" step="' + spec.step + '"';
 }

@@ -14961,9 +14961,9 @@ function spRenderThumb() {
   const thrBody =
     '<span class="prew">图片超过</span>'
     + (mbDeny
-      ? '<input id="spBrowseMB" type="number" min="1" max="100" value="' + mbVal + '"'
+      ? '<input id="spBrowseMB" type="number"' + spNumAttrs(SP_NUM_SPECS.browseMB) + ' value="' + mbVal + '"'
         + ' data-need="cache"' + mbPermLock + '>'
-      : '<input class="sp-in num smnum" id="spBrowseMB" type="number" min="1" max="100" value="' + mbVal + '"'
+      : '<input class="sp-in num smnum" id="spBrowseMB" type="number"' + spNumAttrs(SP_NUM_SPECS.browseMB) + ' value="' + mbVal + '"'
         + ' data-need="cache"' + mbEnvLock + '>')
     + '<span class="suf">MB 生成缩略图</span>'
     + '<span class="thr2"><span class="prew">图片低于</span>'
@@ -15049,7 +15049,7 @@ function spRenderThumb() {
     + spAcc('vid', '视频封面',
       '<div class="sp-linerow"><div class="grow">'
       + '<span class="prew">取视频第</span>'
-      + '<input class="sp-in num smnum" id="spVideoSec" type="number" min="0" max="3600" value="' + spEsc(t.videoSecond || 0) + '"'
+      + '<input class="sp-in num smnum" id="spVideoSec" type="number"' + spNumAttrs(SP_NUM_SPECS.videoSec) + ' value="' + spEsc(t.videoSecond || 0) + '"'
       + spNeedNumDisabled('cache', LK_CACHE) + '>'
       + '<span class="suf">秒 · 作为视频封面图</span></div></div>');
   spAccSyncReset();   // 标题行那颗[全部展开/收起]跟着这次重画走(2026-11-12)
@@ -15174,14 +15174,13 @@ function spCapPanel(t, cacheDeny) {
       + '<i class="sp-q" data-a="capq" role="button" tabindex="0" aria-expanded="false"'
       + ' aria-controls="spCapRatioQ" aria-label="可用空间比例说明">?</i></span>'
       + '<div class="grow">' + num('spCapRatio', finiteOr(t.capRatio, 10), false,
-        ' min="1" max="99" step="1"') + '<span class="capunit">%</span></div></div>'
+        spNumAttrs(SP_NUM_SPECS.capRatio)) + '<span class="capunit">%</span></div></div>'
       + '<p class="sp-qnote" id="spCapRatioQ" hidden>按缓存所在磁盘的可用空间计算.</p>'
     : '';
 
   const ceilGB = finiteOr(t.capCeil, 0);
   const ceilVal = ceilUnit === 'tb' ? tb3(ceilGB) : String(ceilGB);
-  const ceilAttrs = ceilUnit === 'tb'
-    ? ' min="0" max="1024" step="any"' : ' min="0" max="1048576" step="1"';
+  const ceilAttrs = spNumAttrs(ceilUnit === 'tb' ? SP_NUM_SPECS.capCeilTB : SP_NUM_SPECS.capCeilGB);
   const ceilSeg = spSeg([['gb', 'GB'], ['tb', 'TB']], ceilUnit, { act: 'cap-ceil-unit' });
   const ceilRow = (mode === 'auto')
     ? '<div class="sp-linerow"><span class="lab">最大值</span>'
@@ -15217,9 +15216,7 @@ function spCapPanel(t, cacheDeny) {
       ? (limit === null ? 0 : Math.round(limit / GB1))
       : finiteOr(t.capFixed, 20);
     const fixedVal = fixedUnit === 'tb' ? tb3(fixedGB) : String(fixedGB);
-    const fixedAttrs = fixedUnit === 'tb'
-      ? ' min="0.0009765625" max="1024" step="any"'
-      : ' min="1" max="1048576" step="1"';
+    const fixedAttrs = spNumAttrs(fixedUnit === 'tb' ? SP_NUM_SPECS.capFixedTB : SP_NUM_SPECS.capFixedGB);
     const fixedSeg = spSeg([['gb', 'GB'], ['tb', 'TB']], fixedUnit, { act: 'cap-fixed-unit' });
     limitRow = '<div class="sp-linerow"><span class="lab">实际上限</span>'
       + '<div class="grow">' + num('spCapFixed', fixedVal, false, fixedAttrs)
@@ -15533,7 +15530,7 @@ function spRenderCache() {
     const on = it.on === true;
     const u = it.unit === 'day' ? 'day' : 'month';
     const v = Math.max(1, Math.round(Number(it.value) || 1));
-    const mx = u === 'day' ? 3600 : 120;
+    const spec = SP_NUM_SPECS[u === 'day' ? 'keepDay' : 'keepMonth'];
     return '<div class="q3cd' + (on ? '' : ' off') + '" data-auto="' + key + '">'
       + '<div class="q3cd-h"><span class="q3cd-n">' + AUTO_LABELS[key] + '</span>'
       + '<button type="button" class="sp-sw q3sw" data-a="auto-on" data-k="' + key + '"'
@@ -15554,7 +15551,7 @@ function spRenderCache() {
          为什么 type 要换: type=number 显示不了横杠. */
       + (on
         ? '<input class="sp-in num segsize q3num" id="spKeep-' + key + '" type="number"'
-          + ' data-k="' + key + '" min="1" max="' + mx + '" value="' + v + '"'
+          + spNumAttrs(spec) + ' data-k="' + key + '" value="' + v + '"'
           + ' aria-label="' + AUTO_LABELS[key] + ' 保留期"' + spNeedNumDisabled('cache', LK_CACHE) + '>'
         : '<input class="sp-in num segsize q3num sp-ttl-mask sp-numlock" id="spKeep-' + key + '"'
           + ' type="text" data-k="' + key + '" value="-" readonly aria-disabled="true"'
@@ -15641,7 +15638,8 @@ function spRenderCache() {
      Q3 四细分之后每张卡一颗数值框 (id=spKeep-<类>), 所以用**委托**而不是逐颗绑:
      卡片会随 spRenderCache 重画, 绑在节点上的监听每画一次就丢一次.
      上界与当前值一律现读 SP.thumb.auto[k] -- 不读渲染闭包, 那停在首次渲染值
-     (切到日档后输入 200 会被旧上界 120 判非法, 回退成旧值 -- 修正 K 的同一个坑). */
+     (切到日档后输入 200 会被旧上界 120 判非法, 回退成旧值 -- 修正 K 的同一个坑).
+     整数口径与文案来自 SP_NUM_SPECS.keepMonth / keepDay; 小数不再静默取整. */
   const cacheBody2 = $('spCacheBody');
   if (cacheBody2 && cacheBody2.dataset.keepwired !== '1') {
     cacheBody2.dataset.keepwired = '1';
@@ -15652,15 +15650,16 @@ function spRenderCache() {
       const it = (SP.thumb && SP.thumb.auto && SP.thumb.auto[k]) || { unit: 'month', value: 1 };
       const curUnit = it.unit === 'day' ? 'day' : 'month';
       const curValue = Math.max(1, Math.round(Number(it.value) || 1));
-      const curMax = curUnit === 'day' ? 3600 : 120;
-      const v = Math.round(Number(el.value));
-      if (!Number.isFinite(v) || v < 1 || v > curMax) {
+      const spec = SP_NUM_SPECS[curUnit === 'day' ? 'keepDay' : 'keepMonth'];
+      const checked = spNumCheck(el.value, spec);
+      if (!checked.ok) {
         el.value = String(curValue);
-        toast('请填 1~' + curMax + (curUnit === 'day' ? ' 日' : ' 月') + ' 的整数, 已恢复原值');
+        toast(checked.msg);
         return;
       }
+      const v = checked.value;
       if (v === curValue) return;
-      el.value = String(v);           // 半截值(12.7 这类)先规范化
+      el.value = String(v);
       spAutoFlush({ auto: { [k]: { value: v } } });
     });
   }
@@ -15677,51 +15676,29 @@ function spRenderCache() {
   const capFinite = (v, dflt) => ((typeof v === 'number' && Number.isFinite(v)) ? v : dflt);
   const capTb3 = (gb) => String(Math.round(gb / 1024 * 1000) / 1000);
   const capNums = [
-    { id: 'spCapRatio', field: 'capRatio', min: 1, max: 99, kind: 'ratio', unitKey: '' },
-    { id: 'spCapCeil', field: 'capCeil', min: 0, max: 1048576, kind: 'ceil', unitKey: 'fb-cap-ceil-unit' },
-    { id: 'spCapFixed', field: 'capFixed', min: 1, max: 1048576, kind: 'fixed', unitKey: 'fb-cap-fixed-unit' },
+    { id: 'spCapRatio', field: 'capRatio', kind: 'ratio', unitKey: '' },
+    { id: 'spCapCeil', field: 'capCeil', kind: 'ceil', unitKey: 'fb-cap-ceil-unit' },
+    { id: 'spCapFixed', field: 'capFixed', kind: 'fixed', unitKey: 'fb-cap-fixed-unit' },
   ];
   for (const spec of capNums) {
     const inp = $(spec.id);
     if (!inp) continue;
     inp.addEventListener('change', () => {
       const unit = spec.unitKey ? capReadUnit(spec.unitKey) : 'gb';
+      const numSpec = SP_NUM_SPECS[spec.kind === 'ratio' ? 'capRatio'
+        : spec.field + (unit === 'tb' ? 'TB' : 'GB')];
       const curRaw = spec.kind === 'ratio'
         ? capFinite(SP.thumb && SP.thumb.capRatio, 10)
         : capFinite(SP.thumb && SP.thumb[spec.field], spec.kind === 'ceil' ? 0 : 20);
-      const cur = Math.max(spec.min, Math.round(curRaw));
+      const cur = Math.max(numSpec.min, Math.round(curRaw));
       const showStored = (gb) => (unit === 'tb' ? capTb3(gb) : String(gb));
-      const badMsg = spec.kind === 'ratio'
-        ? '请填 1~99 的整数(%), 已恢复原值'
-        : (unit === 'tb'
-          ? (spec.kind === 'ceil'
-            ? '请填 0~1024 的数字(TB), 已恢复原值'
-            : '请填 0.001~1024 的数字(TB), 已恢复原值')
-          : '请填 ' + spec.min + '~' + spec.max + ' 的整数(GB), 已恢复原值');
-      const raw = String(inp.value == null ? '' : inp.value).trim();
-      let bad = !raw;
-      let n = NaN;
-      let v = NaN;
-      if (!bad) {
-        n = Number(raw);
-        if (!Number.isFinite(n) || n < 0) bad = true;
-      }
-      if (!bad) {
-        if (unit === 'tb') {
-          v = Math.round(n * 1024);
-          if (!Number.isFinite(v)) bad = true;
-        } else if (!Number.isInteger(n)) {
-          bad = true;
-        } else {
-          v = n;
-        }
-      }
-      if (!bad && (v < spec.min || v > spec.max)) bad = true;
-      if (bad) {
+      const checked = spNumCheck(inp.value, numSpec);
+      if (!checked.ok) {
         inp.value = showStored(cur);
-        toast(badMsg);
+        toast(checked.msg);
         return;
       }
+      const v = checked.value;
       if (v === cur) {
         inp.value = showStored(cur);
         return;
@@ -16014,18 +15991,27 @@ function srLimIsDefault() {
   return SR_LIM_KEYS.every((k) => def[k] !== undefined && cfg[k] === def[k]);
 }
 
-/** 从 DOM 现读六项, [全部保存] 专用; 失焦即存走 spSrUiToCfg 单项, 不经这里.
- *  ⚠ 两个"秒"字段界面是秒, 配置里是毫秒; 非有限值直接跳过(整批提交时 = 保持原值). */
+/** 从 DOM 现读六项, [全部保存] 专用; 失焦即存走 spNumCheck 单项, 不经这里.
+ *  ⚠ 两个"秒"字段界面是秒, 配置里是毫秒. 六项逐项走统一规格校验;
+ *  任一非法时把全部非法框回填为 SP.search.cfg 原值, 弹首个错误文案并返回 null,
+ *  调用方整批不发, 不再跳过非法字段后提交其余项. */
 function spSrCfgFromDom() {
   const out = {};
   const body = $('spSearchBody');
   if (!body) return out;
+  const cfg = (SP.search && SP.search.cfg) || {};
+  let badMsg = '';
   body.querySelectorAll('[data-sk]').forEach((el) => {
     const k = el.dataset.sk;
-    const n = Number(el.value);
-    if (!Number.isFinite(n)) return;
-    out[k] = (k === 'evTimeoutMs' || k === 'evCooldownMs') ? Math.round(n * 1000) : Math.round(n);
+    const checked = spNumCheck(el.value, SP_NUM_SPECS[k]);
+    if (!checked.ok) {
+      el.value = String(spSrCfgToUi(k, cfg[k]));
+      if (!badMsg) badMsg = checked.msg;
+      return;
+    }
+    out[k] = spSrUiToCfg(k, checked.value);
   });
+  if (badMsg) { toast(badMsg); return null; }
   return out;
 }
 
@@ -16034,7 +16020,7 @@ function spSrCfgToUi(k, v) {
   return (k === 'evTimeoutMs' || k === 'evCooldownMs') ? (Number(v) || 0) / 1000 : (Number(v) || 0);
 }
 
-/** 界面值 -> 配置值(与 spSrCfgFromDom 里那两行同口径). */
+/** 已通过校验的界面值 -> 配置值 (秒转毫秒; 整数档在这里不会发生取整). */
 function spSrUiToCfg(k, n) {
   return (k === 'evTimeoutMs' || k === 'evCooldownMs') ? Math.round(n * 1000) : Math.round(n);
 }
@@ -16079,7 +16065,8 @@ function spSrRefreshDefaultLock() {
 
 /** 失焦即存: 挂在 document 上做委托 -- 面板每次重画都会换节点, 逐个 addEventListener 会漏.
  *  用 change 不用 blur: 点进去再点出来而值没变时不该发请求(与保留期同款).
- *  值没变也不发; 空 / 非数字不发, 直接回填服务端真值并提示. */
+ *  值没变也不发; 空 / 非数字 / 越界 / 整数档小数由 spNumCheck 拒绝,
+ *  回填服务端真值并弹带单位的统一文案. */
 document.addEventListener('change', (ev) => {
   const el = ev.target;
   if (!el || !el.dataset || !el.dataset.sk) return;
@@ -16087,15 +16074,15 @@ document.addEventListener('change', (ev) => {
   if (el.disabled) return;                  // 被环境变量接管的字段不参与
   const k = el.dataset.sk;
   const cfg = (SP.search && SP.search.cfg) || {};
-  const raw = String(el.value).trim();
-  const n = Number(raw);
-  if (raw === '' || !Number.isFinite(n)) {
+  const checked = spNumCheck(el.value, SP_NUM_SPECS[k]);
+  if (!checked.ok) {
     el.value = String(spSrCfgToUi(k, cfg[k]));
-    toast('请填一个数字, 已恢复原值');
+    toast(checked.msg);
     return;
   }
-  if (spSrUiToCfg(k, n) === cfg[k]) return;   // 没变
-  spSrLimFlush(k, spSrUiToCfg(k, n), el);
+  const next = spSrUiToCfg(k, checked.value);
+  if (next === cfg[k]) return;   // 没变
+  spSrLimFlush(k, next, el);
 });
 
 /** 四块折叠面板(2026-11-13: 拆出 [Everything] 后由三块变四块).
@@ -16155,25 +16142,25 @@ function spRenderSearch() {
   const dirsTotal = dirsDone + (st.pendingDirs || 0);
   const scanPct = dirsTotal ? Math.min(100, Math.round((dirsDone / dirsTotal) * 100)) : 0;
 
-  /* minV(2026-11-13): 默认 0, 只有[结果条数]给 10. 服务端 normalizeSearchCfg 的下限就是 10,
-     框里留 0 会变成"填 0 反而变大"(存成 10), 前端先拦一道. 其余五项维持 0 -- 0 在它们
-     那儿是有语义的(不限 / 不按时间判断 / 不自动重建 / 不冷却), 不能一起改. */
+  /* T-20261218-01: 六框的 min / max / step 统一来自 SP_NUM_SPECS, 提示同源.
+     结果条数 10~2000; 其余整数项保持 0 下限的语义 (不限 / 不按时间判断 / 不自动重建);
+     问 Everything 的界面下限改为 1 秒 (服务端毫秒下限 1000), 冷却 0~600 秒. */
   /* 2026-11-13: 单位与提示拆成两个 .sp-note (用户点单: 去掉单位与提示之间的分隔点, 让提示段上下对齐).
      单位独立成定宽列 (CSS 见 3522 之后那条 .sp-note.sp-unit), 六行 hint 起点才一致 --
      旧版把单位与提示拼进同一个文本节点, '个'/'秒' 与 '小时' 差一个中文字宽, 提示永远两档错位.
      ⚠ 条件必须是 (hint || lock.has(k)): 旧版 hint 为空也照样渲染 (里面还有单位 + lock 后缀),
        照抄成 (hint ? ... : '') 会让 '结果条数' 被环境变量接管时丢掉那半句. */
-  const num = (k, label, unit, hint, minV) => '<div class="sp-linerow"><span class="lab">' + label + '</span><div class="grow">'
+  const num = (k, label, unit, hint) => '<div class="sp-linerow"><span class="lab">' + label + '</span><div class="grow">'
     /* 三锁优先级(2026-11-21): 环境变量锁(真 disabled) > 权限锁 srRO(方案一) > 按档遮挡(掩码态),
        同框只出一种锁. 遮挡态不带 data-sk, 不带 data-lock 与 title, 真值不写 DOM, 不进失焦即存与整批提交. */
     + (lock.has(k)
-      ? '<input class="sp-in num" type="number" min="' + (minV === undefined ? 0 : minV) + '" data-sk="' + k + '" value="' + spEsc(cfg[k]) + '" disabled>'
+      ? '<input class="sp-in num" type="number"' + spNumAttrs(SP_NUM_SPECS[k]) + ' data-sk="' + k + '" value="' + spEsc(cfg[k]) + '" disabled>'
       : srRO
-        ? '<input type="number" min="' + (minV === undefined ? 0 : minV) + '" data-sk="' + k + '" value="' + spEsc(cfg[k]) + '"'
+        ? '<input type="number"' + spNumAttrs(SP_NUM_SPECS[k]) + ' data-sk="' + k + '" value="' + spEsc(cfg[k]) + '"'
           + spNumLock(LOCK_DENIED, roWhy, 'sp-in num', false) + '>'
         : maskWhy(k)
           ? '<input type="text" value="-"' + spNumLock('', '', 'sp-in num sp-ttl-mask', true, true) + '>'
-          : '<input class="sp-in num" type="number" min="' + (minV === undefined ? 0 : minV) + '" data-sk="' + k + '" value="' + spEsc(cfg[k]) + '">')
+          : '<input class="sp-in num" type="number"' + spNumAttrs(SP_NUM_SPECS[k]) + ' data-sk="' + k + '" value="' + spEsc(cfg[k]) + '">')
     + '<span class="sp-note sp-unit">' + spEsc(unit) + '</span>'
     + ((hint || lock.has(k))
       ? '<span class="sp-note">' + spEsc(hint) + (lock.has(k) ? ' (由环境变量指定)' : '') + '</span>'
@@ -16182,13 +16169,13 @@ function spRenderSearch() {
   const sec = (k, label, hint) => '<div class="sp-linerow"><span class="lab">' + label + '</span><div class="grow">'
     /* 三锁优先级同 num(): 环境变量锁 > 权限锁 srRO > 按档遮挡; 遮挡态不带 data-sk / data-lock / title. */
     + (lock.has(k)
-      ? '<input class="sp-in num" type="number" min="0" step="0.5" data-sk="' + k + '" value="' + spEsc((Number(cfg[k]) || 0) / 1000) + '" disabled>'
+      ? '<input class="sp-in num" type="number"' + spNumAttrs(SP_NUM_SPECS[k]) + ' data-sk="' + k + '" value="' + spEsc((Number(cfg[k]) || 0) / 1000) + '" disabled>'
       : srRO
-        ? '<input type="number" min="0" step="0.5" data-sk="' + k + '" value="' + spEsc((Number(cfg[k]) || 0) / 1000) + '"'
+        ? '<input type="number"' + spNumAttrs(SP_NUM_SPECS[k]) + ' data-sk="' + k + '" value="' + spEsc((Number(cfg[k]) || 0) / 1000) + '"'
           + spNumLock(LOCK_DENIED, roWhy, 'sp-in num', false) + '>'
         : maskWhy(k)
           ? '<input type="text" value="-"' + spNumLock('', '', 'sp-in num sp-ttl-mask', true, true) + '>'
-          : '<input class="sp-in num" type="number" min="0" step="0.5" data-sk="' + k + '" value="' + spEsc((Number(cfg[k]) || 0) / 1000) + '">')
+          : '<input class="sp-in num" type="number"' + spNumAttrs(SP_NUM_SPECS[k]) + ' data-sk="' + k + '" value="' + spEsc((Number(cfg[k]) || 0) / 1000) + '">')
     /* sec 的单位是写死的 '秒' (没有 unit 参数), 别照抄 num 的 spEsc(unit) */
     + '<span class="sp-note sp-unit">秒</span>'
     + ((hint || lock.has(k))
@@ -16299,7 +16286,7 @@ function spRenderSearch() {
      "改完其实已经存了"(议题四 §10.4 第 6 条). 引擎 seg 仍是即点即存. */
   const lim =
     num('scanLimit', '文件上限', '个', '0 = 不限')
-    + num('resultMax', '结果条数', '条', '', 10)
+    + num('resultMax', '结果条数', '条', '')
     + num('staleHours', '偏旧阈值', '小时', '0 = 不按时间判断')
     + num('rebuildHours', '自动重建', '小时', '0 = 不自动重建')
     + sec('evTimeoutMs', '问 Everything', '超时就退回内置索引')
@@ -17801,10 +17788,6 @@ function panelChan() {
   /* 单位是跨管理员画面状态, 由 admin.json 的 uiUnits 持有. SP.admUnit 只作本轮渲染镜像,
      不写 localStorage. uiUnits 不并入 sessTtlCtl 闸, 点单位不会因会话时限权限不足而 403. */
   SP.admUnit = (SP.adm && SP.adm.uiUnits) || { idle: 'minute', max: 'minute' };
-  const BOUNDS = {
-    idle: { minute: [1, 720], hour: [0.02, 12] },
-    max: { minute: [1, 10080], hour: [0.02, 168] },
-  };
   /* 数值掩码(2026-11-16): 关掉[会话时限]时两颗框显示 [-] 而非真实数字, 免得用户以为时限还在生效.
      判据只用 !ttlOn, 不挂 lockTtl/readonly -- "远程没 sessTtlCtl 但时限开着"时数值正在生效,
      那种情况只读置灰即可, 不能遮成 [-]. 掩码用 type=text + value='-'(type=number 无法显示横杠);
@@ -17812,8 +17795,8 @@ function panelChan() {
   const masked = !ttlOn;
   const numRow = (key, id, label, minutes, qid, qtext) => {
     const unit = SP.admUnit[key] === 'hour' ? 'hour' : 'minute';
-    const b = BOUNDS[key][unit];
-    const step = unit === 'hour' ? '0.01' : '1';
+    const specKey = 'adm' + (key === 'idle' ? 'Idle' : 'Max') + (unit === 'hour' ? 'Hour' : 'Minute');
+    const attrs = spNumAttrs(SP_NUM_SPECS[specKey]);
     return '<div class="sp-linerow"><span class="lab">' + label
       + '<i class="sp-q" data-a="' + key + 'q" data-q="' + qid + '" role="button" tabindex="0"'
       + ' aria-expanded="false" aria-controls="' + qid + '" aria-label="' + label + '说明">?</i>'
@@ -17823,11 +17806,9 @@ function panelChan() {
         ? '<input type="text" id="' + id + '" value="-"' + ttlStateLock + '>'
         /* 生效态: 权限锁走 ttlPermLock(去 title, 带 data-lock 补 toast); 解锁则独立 class. */
         : (lockTtlDeny
-          ? '<input type="number" id="' + id + '"'
-            + ' min="' + b[0] + '" max="' + b[1] + '" step="' + step + '"'
+          ? '<input type="number" id="' + id + '"' + attrs
             + ' value="' + spUnitShow(minutes, unit) + '"' + ttlPermLock + '>'
-          : '<input class="sp-in num segsize" type="number" id="' + id + '"'
-            + ' min="' + b[0] + '" max="' + b[1] + '" step="' + step + '"'
+          : '<input class="sp-in num segsize" type="number" id="' + id + '"' + attrs
             + ' value="' + spUnitShow(minutes, unit) + '">'))
       + spSeg([['minute', '分钟'], ['hour', '小时']], unit,
           { act: key + '-unit', dis: lockTtl ? ['minute', 'hour'] : null, lock: lockTtl,
@@ -18016,15 +17997,14 @@ async function spOnAdmin(b) {
     return;
   }
   if (b.id === 'spAdmIdle' || b.id === 'spAdmMax') {
-    // 空值/非数直接还原不弹窗(2026-10-31 冒烟抓到): 清空失焦 Number('')=0,
-    // 原路走下去会静默存成下限 1 分钟, 确认窗里又看不到数值, 用户难以察觉.
-    // ⚠ 2026-11-16: 守卫不能再写死 n<1 -- 小时模式的下限是 0.02(≈1 分钟),
-    //   写死的话 0.05 小时(=3 分钟)会被判非法并静默还原.
+    /* T-20261218-01: 分钟档整数, 小时档小数; 上下界与文案统一读 SP_NUM_SPECS.
+       非法先重画还原再弹 toast, 不进入确认窗. 合法值仍由 spUnitMinutes 换算为整数分钟. */
     const key = b.id === 'spAdmIdle' ? 'idle' : 'max';
     const unit = (SP.admUnit && SP.admUnit[key] === 'hour') ? 'hour' : 'minute';
-    const minAllowed = unit === 'hour' ? 0.02 : 1;
-    const n = Number(b.value);
-    if (!Number.isFinite(n) || n < minAllowed) { spRenderAdmin(); return; }
+    const specKey = 'adm' + (key === 'idle' ? 'Idle' : 'Max') + (unit === 'hour' ? 'Hour' : 'Minute');
+    const checked = spNumCheck(b.value, SP_NUM_SPECS[specKey]);
+    if (!checked.ok) { spRenderAdmin(); toast(checked.msg); return; }
+    const n = checked.value;
     const minutes = spUnitMinutes(n, unit);
     if (!minutes) { spRenderAdmin(); return; }
     // 改时长 = 1 档提醒(收窄/无风险动作不拿红键吓人)
@@ -19440,8 +19420,15 @@ async function spOnCover(b) {
   // 数值输入: 失焦即存. 非法值回读旧值不存(防半截值), 没变化就不打扰服务器.
   if (b.id === 'spBrowseMB') {
     const old = (t.thumbs && t.thumbs.maxSourceMB !== undefined) ? t.thumbs.maxSourceMB : 2;
-    const n = Number(b.value);
-    if (!Number.isFinite(n) || n < 1 || n > 100) { b.value = old; toast('请填 1~100 的整数, 已恢复原值'); return; }
+    const checked = spNumCheck(b.value, SP_NUM_SPECS.browseMB);
+    if (!checked.ok) {
+      b.value = old;
+      const echo = $('spBrowseMBEcho');
+      if (echo) echo.value = String(old);
+      toast(checked.msg);
+      return;
+    }
+    const n = checked.value;
     if (n === old) return;
     const r = await spAct(null, () => spFetch('/api/thumbcache', { method: 'POST', json: { action: 'browse', maxSourceMB: n } }));
     if (r.ok) {
@@ -19458,8 +19445,9 @@ async function spOnCover(b) {
   }
   if (b.id === 'spVideoSec') {
     const old = (t.videoSecond !== undefined) ? t.videoSecond : 0;
-    const n = Number(b.value);
-    if (!Number.isFinite(n) || n < 0 || n > 3600) { b.value = old; toast('请填 0~3600 的整数, 已恢复原值'); return; }
+    const checked = spNumCheck(b.value, SP_NUM_SPECS.videoSec);
+    if (!checked.ok) { b.value = old; toast(checked.msg); return; }
+    const n = checked.value;
     if (n === old) return;
     const r = await spAct(null, () => spFetch('/api/thumbcache', { method: 'POST', json: { action: 'video', seconds: n } }));
     if (r.ok) {
@@ -19832,15 +19820,11 @@ async function spOnCache(b) {
         ? Math.round(t.capLimit / GB1) : 0;
     } else gb = finite(SP.thumb && SP.thumb.capFixed, 20);
     inp.value = to === 'tb' ? tb3(gb) : String(gb);
-    if (isCeil) {
-      inp.setAttribute('min', '0');
-      inp.setAttribute('max', to === 'tb' ? '1024' : '1048576');
-      inp.setAttribute('step', to === 'tb' ? 'any' : '1');
-    } else {
-      inp.setAttribute('min', to === 'tb' ? '0.0009765625' : '1');
-      inp.setAttribute('max', to === 'tb' ? '1024' : '1048576');
-      inp.setAttribute('step', to === 'tb' ? 'any' : '1');
-    }
+    const spec = SP_NUM_SPECS[isCeil ? (to === 'tb' ? 'capCeilTB' : 'capCeilGB')
+      : (to === 'tb' ? 'capFixedTB' : 'capFixedGB')];
+    inp.setAttribute('min', String(spec.inputMin !== undefined ? spec.inputMin : spec.min));
+    inp.setAttribute('max', String(spec.inputMax !== undefined ? spec.inputMax : spec.max));
+    inp.setAttribute('step', spec.step);
     return;
   }
   if (a === 'cap-mode') {
@@ -20059,7 +20043,9 @@ async function spOnSearch(b) {
   /* 2026-11-13: 原来这里有个局部 readCfg, 现在提到模块级 spSrCfgFromDom --
      失焦即存与 [全部保存] 必须读同一份 DOM 口径, 两套迟早对不上. */
   if (a === 'sr-save') {
-    const r = await spAct(b, () => spFetch('/api/searchcfg', { method: 'POST', json: { action: 'set', cfg: spSrCfgFromDom() } }));
+    const cfg = spSrCfgFromDom();
+    if (!cfg) return;
+    const r = await spAct(b, () => spFetch('/api/searchcfg', { method: 'POST', json: { action: 'set', cfg } }));
     if (r.ok) { await spLoadSearch(); spRenderSearch(); toast('已保存', 1800); }
     return;
   }

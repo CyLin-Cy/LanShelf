@@ -3,7 +3,7 @@
      1. 迁出的单元在 public/sp-util.js 中, 输出与迁移前基线的 SHA-256 对拍一致:
         第 1 片 6 函数 + NAME_JUNK; 第 2 片 30 个纯变换; 第 3 片 3 个函数 (subCodecName / audioCodecText / spUsersBrief) + 1 个 const 箭头 (spEsc) + 2 个 const 查找表 (SUB_CODEC_NAME / AUDIO_CODEC_NAME);
         第 4 片 11 个函数 (subLabel / unsupToastText / unsupTitleText / langName / subLangName / zhHintFromTitle / langHintOfLabel / audioLabelOf / audioTrackParts / audioBadges / pickInitialAudio) + 3 个 const (LANG_NAME / ZH_HANS_RE / ZH_HANT_RE);
-        sp-util.js 现有 50 个 function 声明 + 1 个 const 箭头 (spEsc) + 4 个 const 集合/查找表 (NAME_JUNK / SUB_CODEC_NAME / AUDIO_CODEC_NAME / LANG_NAME) + 2 个 const 正则 (ZH_HANS_RE / ZH_HANT_RE) = 57 个顶层名字 (前三片 43 个 + 第 4 片 14 个);
+        sp-util.js 现有 52 个 function 声明 + 1 个 const 箭头 (spEsc) + 5 个 const 集合/查找表 (NAME_JUNK / SUB_CODEC_NAME / AUDIO_CODEC_NAME / LANG_NAME / SP_NUM_SPECS) + 2 个 const 正则 (ZH_HANS_RE / ZH_HANT_RE) = 60 个顶层名字 (前三片 43 个 + 第 4 片 14 个 + T-20261218-01 的 2 函数与 1 规格表);
      2. public/index.html 不再定义这些名字, 主脚本前有 <script src="/sp-util.js"></script>;
      3. 结构不变量: sp-util.js 不触达 DOM / SP / 全局状态; analyze() 顶层函数 711 -> 705 -> 675 -> 672 -> 661 -> 659 -> 658, parts.json 同步.
    基线 SHA-256 由迁移前实现 (T-17 快照 public__index.html, SHA-256 E665CA71...563E2C) 在 vm 中算出并内嵌;
@@ -398,6 +398,102 @@ ok(vm.runInContext("JSON.stringify(audioBadges({def:true,copy:false},'direct'))"
   '抽样: audioBadges 两枚徽标');
 ok(vm.runInContext("pickInitialAudio([{codec:'a'},{codec:'',def:true}])", ctx) === 0
   && vm.runInContext("pickInitialAudio([{codec:'a'},{codec:'a',def:true}])", ctx) === 1, '抽样: pickInitialAudio 默认轨与不可用轨');
+
+/* ---------- 2e. T-20261218-01: 数值框规格表 / 纯校验 / 属性输出 ---------- */
+console.log('\n2e 数值框规格与纯校验 (T-20261218-01)');
+const SPEC = vm.runInContext('SP_NUM_SPECS', ctx);
+const SPEC_MSG = {
+  browseMB: '请填 1~100 的整数(MB), 已恢复原值',
+  videoSec: '请填 0~3600 的整数(秒), 已恢复原值',
+  capRatio: '请填 1~99 的整数(%), 已恢复原值',
+  capCeilGB: '请填 0~1048576 的整数(GB), 已恢复原值',
+  capFixedGB: '请填 1~1048576 的整数(GB), 已恢复原值',
+  capCeilTB: '请填 0~1024 的数字(TB), 已恢复原值',
+  capFixedTB: '请填 0.001~1024 的数字(TB), 已恢复原值',
+  keepMonth: '请填 1~120 的整数(月), 已恢复原值',
+  keepDay: '请填 1~3600 的整数(日), 已恢复原值',
+  scanLimit: '请填 0~5000000 的整数(个), 已恢复原值',
+  resultMax: '请填 10~2000 的整数(条), 已恢复原值',
+  staleHours: '请填 0~720 的整数(小时), 已恢复原值',
+  rebuildHours: '请填 0~720 的整数(小时), 已恢复原值',
+  evTimeoutMs: '请填 1~60 的数字(秒), 已恢复原值',
+  evCooldownMs: '请填 0~600 的数字(秒), 已恢复原值',
+  admIdleMinute: '请填 1~720 的整数(分钟), 已恢复原值',
+  admIdleHour: '请填 0.02~12 的数字(小时), 已恢复原值',
+  admMaxMinute: '请填 1~10080 的整数(分钟), 已恢复原值',
+  admMaxHour: '请填 0.02~168 的数字(小时), 已恢复原值',
+};
+const specKeys = Object.keys(SPEC);
+ok(specKeys.length === 19 && specKeys.every((k) => SPEC_MSG[k] !== undefined),
+  '规格表共 19 项 (17 个可编辑框的独立单位变体), 名称集合一致', specKeys.join(','));
+const chk = (raw, key) => ctx.spNumCheck(raw, SPEC[key]);
+let badMsgPass = 0, badMsgTotal = 0, badMsgMiss = [];
+for (const key of specKeys) {
+  const spec = SPEC[key];
+  const hi = spec.inputMax !== undefined ? spec.inputMax : spec.max;
+  for (const raw of ['', '   ', 'A', '-1', String(hi + 1), '1e999']) {
+    badMsgTotal++;
+    const r = chk(raw, key);
+    if (!r.ok && r.msg === SPEC_MSG[key]) badMsgPass++;
+    else badMsgMiss.push(key + ':' + JSON.stringify(raw) + '=' + JSON.stringify(r));
+  }
+}
+ok(badMsgPass === badMsgTotal && badMsgTotal === 114,
+  '19 项 x 6 类非法输入 (空, 空白, 字母, 负数, 超上界, 非有限) 全部拒绝且文案精确',
+  badMsgPass + '/' + badMsgTotal + ' ' + badMsgMiss.slice(0, 4).join(' | '));
+let boundsPass = 0, boundsTotal = 0;
+const boundsMiss = [];
+for (const key of specKeys) {
+  const spec = SPEC[key];
+  const lo = spec.inputMin !== undefined ? spec.inputMin : spec.min;
+  const hi = spec.inputMax !== undefined ? spec.inputMax : spec.max;
+  for (const [raw, want] of [[String(lo), spec.factor ? Math.round(lo * spec.factor) : lo],
+    [String(hi), spec.factor ? Math.round(hi * spec.factor) : hi]]) {
+    boundsTotal++;
+    const r = chk(raw, key);
+    if (r.ok && r.value === want) boundsPass++;
+    else boundsMiss.push(key + ':' + raw + '=' + JSON.stringify(r) + ' want ' + want);
+  }
+}
+ok(boundsPass === boundsTotal && boundsTotal === 38,
+  '19 项上下界本身均可接受, 返回数值符合显示/存储换算', boundsPass + '/' + boundsTotal + ' ' + boundsMiss.slice(0, 4).join(' | '));
+const intKeys = specKeys.filter((k) => SPEC[k].integer);
+let fracPass = 0, fracTotal = 0, fracMiss = [];
+for (const key of intKeys) {
+  const spec = SPEC[key];
+  for (const raw of [String(spec.min + 0.5), '3.5']) {
+    fracTotal++;
+    const r = chk(raw, key);
+    if (!r.ok && r.msg === SPEC_MSG[key]) fracPass++;
+    else fracMiss.push(key + ':' + raw + '=' + JSON.stringify(r));
+  }
+}
+ok(intKeys.length === 13 && fracPass === fracTotal && fracTotal === 26,
+  '13 个整数规格 (含两种保留期单位与管理员分钟档) 拒绝区间内小数并给出整数模板',
+  fracPass + '/' + fracTotal + ' ' + fracMiss.slice(0, 4).join(' | '));
+ok(intKeys.every((k) => SPEC_MSG[k].indexOf('整数(') >= 0)
+  && specKeys.filter((k) => !SPEC[k].integer).every((k) => SPEC_MSG[k].indexOf('数字(') >= 0),
+  '提示的整数/数字口径与规格 integer 字段同源');
+ok(chk('1.5', 'evTimeoutMs').ok && chk('1.5', 'evTimeoutMs').value === 1.5
+  && chk('1.3', 'evTimeoutMs').ok && chk('0.3', 'evCooldownMs').ok
+  && chk('0.025', 'admIdleHour').ok && chk('0.025', 'admIdleHour').value === 0.025
+  && chk('11.99', 'admMaxHour').ok && !chk('168.01', 'admMaxHour').ok,
+  '小数档允许不在 step 上但在闭区间内的值, 不校验步进');
+ok(chk('-0', 'capCeilGB').ok && Object.is(chk('-0', 'capCeilGB').value, 0)
+  && !chk('-0', 'capFixedGB').ok && !chk('0', 'capFixedGB').ok,
+  '最大值 0 与 -0 归零后合法; 手动值 0 与 -0 拒绝');
+ok(chk('0.123456', 'capCeilTB').ok && chk('0.123456', 'capCeilTB').value === 126
+  && chk('0', 'capCeilTB').ok && chk('0', 'capCeilTB').value === 0
+  && chk('0.0009765625', 'capFixedTB').ok && chk('0.0009765625', 'capFixedTB').value === 1
+  && !chk('0.0009', 'capFixedTB').ok && !chk('1024.0001', 'capCeilTB').ok,
+  'TB 档允许小数并换算取整为 GB; 手动值低于原生下限与两个上限之外拒绝',
+  JSON.stringify([chk('0.123456', 'capCeilTB'), chk('0.0009765625', 'capFixedTB'), chk('0.0009', 'capFixedTB'), chk('1024.0001', 'capCeilTB')]));
+ok(ctx.spNumAttrs(SPEC.browseMB) === ' min="1" max="100" step="1"'
+  && ctx.spNumAttrs(SPEC.capCeilTB) === ' min="0" max="1024" step="any"'
+  && ctx.spNumAttrs(SPEC.capFixedTB) === ' min="0.0009765625" max="1024" step="any"'
+  && ctx.spNumAttrs(SPEC.evTimeoutMs) === ' min="1" max="60" step="0.5"'
+  && ctx.spNumAttrs(SPEC.admIdleHour) === ' min="0.02" max="12" step="0.01"',
+  '原生属性 min / max / step 从同一规格生成 (封面, 上限 GB/TB, 秒, 管理员小时代表)');
 
 /* ---------- 3. 纯度: 不触达 DOM / SP / 外部状态 ---------- */
 console.log('\n3 纯度与边界');

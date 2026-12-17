@@ -119,6 +119,8 @@ const SUITES = [
        比例分支根本测不到, 而说明行还在按自己的算法报数. 第一版就是这么跑的,
        报出来的"比例 3 服务端算出 20 GB"是假红. 见文件里那段注释. */
   { id: 'capcheck', file: 'capcheck.mjs', base: false, note: '视频缓存上限: 默认与归一化 / 数值与单位 / 五分支公式 / statfs 缺失 / 环境变量锁定(四实例)' },
+  /* T-20261218-01: 17 个高级设置数值框的统一校验 / 恢复 / toast 浏览器回归(自起临时实例). */
+  { id: 'numcheck', file: 'numcheck.mjs', base: false, note: '数值框校验与toast统一: 五分区17框非法不提交/恢复/模板/边界保存(自起实例 + Chrome)' },
   /* MP4 音轨声道数 (2026-12-13 纳入). 背景: mp4Tracks 读 stsd.abs + 16 当 channelcount,
      那是 sample entry 负载 + 0 即 6 字节 reserved, 恒为 0. 后果不是少一个数字 --
      channels=0 -> convertPlayable 的 srcCh=0 -> 走 -ac 2 分支, 5.1/7.1 源被静默下混,
@@ -366,7 +368,7 @@ const SUITES = [
   /* T-20261216-08 server-lifecycle 模块回归: 纯单元 (注入桩), 无浏览器依赖; 显式按需运行. */
   { id: 'serverlifecycle', file: 'serverlifecycle.mjs', base: false, groupOnly: true, note: 'server-lifecycle: 优雅关闭顺序/幂等/退出码归一/硬上限 timeout/清理与日志异常不拦退出' },
   /* T-20261216-16 批次 A 第 1 片: 前端纯工具函数迁到 public/sp-util.js, 无服务无浏览器, 秒级. */
-  { id: 'sputilcheck', file: 'sputilcheck.mjs', base: false, note: 'sp-util: 57 个顶层名字 (50 function + spEsc 箭头 + NAME_JUNK + 3 表 + 2 正则; 第 1 片 7 + 第 2 片 30 + 第 3 片 6 + 第 4 片 14)/输出基线对拍/纯度/接线/parts.json 658' },
+  { id: 'sputilcheck', file: 'sputilcheck.mjs', base: false, note: 'sp-util: 60 个顶层名字 (52 function + spEsc 箭头 + NAME_JUNK/SUB_CODEC_NAME/AUDIO_CODEC_NAME/LANG_NAME/SP_NUM_SPECS + 2 正则; 第 1 片 7 + 第 2 片 30 + 第 3 片 6 + 第 4 片 14 + 数值规格 3)/输出基线对拍/纯度/接线/parts.json 658' },
   /* T-20261216-18 (5.2 第 3 步): SEC_RENDER/SEC_CONTAINERS 合并为 SyncWiring 单一接线对象, 无服务无浏览器, 秒级. */
   { id: 'syncwiringcheck', file: 'syncwiringcheck.mjs', base: false, note: 'SyncWiring: 旧表零残留/8+7 键与基线一致/渲染委托序列/总线函数体引用/658 函数' },
   /* T-20261216-19 (5.2 第 4 步): 总线 gate 判读收口为 SyncGate.isAdmin(), 无服务无浏览器, 秒级. */

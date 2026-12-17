@@ -1098,9 +1098,11 @@ try {
   await EV('var i=document.querySelector("#spAdmIdle");i.value="";'
     + 'i.dispatchEvent(new Event("change",{bubbles:true}));');
   await sleep(600);
+  const idleEmptyToast = await EV('(document.getElementById("toast") || {}).textContent || ""');
   ok(await EV('document.getElementById("spAsk").hidden')
-    && await EV('document.getElementById("spAdmIdle").value') === '10',
-    '管理员页: 空闲超时清空失焦=还原不弹窗');
+    && await EV('document.getElementById("spAdmIdle").value') === '10'
+    && idleEmptyToast === '请填 1~720 的整数(分钟), 已恢复原值',
+    '管理员页: 空闲超时清空失焦=还原不弹窗, 弹整数(分钟)统一文案', idleEmptyToast);
   /* 单位换算(2026-11-16): 落盘统一是分钟, 面板按 SP.admUnit 显示.
      小数是刻意的: 10 分钟 = 0.17 小时, 取整会变成 1 小时(静默放宽时限), 所以按两位小数保留并可无损回算. */
   const unitCalc = JSON.parse(await EV(`(function(){

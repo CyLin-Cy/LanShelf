@@ -2623,6 +2623,11 @@ try {
     out.rmMin = inpOf('resultMax').getAttribute('min');
     out.slMin = inpOf('scanLimit').getAttribute('min');
     out.toMin = inpOf('evTimeoutMs').getAttribute('min');
+    out.limAttrs = {};
+    ['scanLimit', 'resultMax', 'staleHours', 'rebuildHours', 'evTimeoutMs', 'evCooldownMs'].forEach(function(k){
+      var e = inpOf(k);
+      out.limAttrs[k] = e ? [e.getAttribute('min'), e.getAttribute('max'), e.getAttribute('step')] : null;
+    });
     var realFetch3 = window.fetch;
     var cfgState = Object.assign({}, (SP.search && SP.search.cfg) || {});
     var posts = [];
@@ -2653,18 +2658,24 @@ try {
       el.value = String(v);
       el.dispatchEvent(new Event('change', { bubbles: true }));
     };
-    /* a) 填 0 失焦: 立即发一笔, 服务端夹成 10, 重画后显示 10 */
+    /* a) 填 0 失焦: 小于结果条数下限 10, 不提交, 回填原值并弹带单位模板 */
+    out.rmBefore = cfgState.resultMax;
     fire('resultMax', 0);
     await wait(420);
     out.p1 = posts.length;
     out.p1Cfg = posts[0] ? posts[0].cfg.resultMax : null;
     out.rmAfter = inpOf('resultMax').value;
+    out.rmToast = (document.getElementById('toast') || {}).textContent || '';
     out.limSame = (b.querySelector('.acc[data-acc="srlim"]') === limNode);
-    /* b) 值没变再失焦: 不发 */
+    /* b) 填合法 10 发一笔并更新缓存; 再失焦同值不发 */
     fire('resultMax', 10);
     await wait(380);
     out.p2 = posts.length;
+    fire('resultMax', 10);
+    await wait(300);
+    out.p2again = posts.length;
     /* c) 空值: 不发, 回填服务端真值, 并给出提示 */
+    out.staleBefore = cfgState.staleHours;
     fire('staleHours', '');
     await wait(380);
     out.p3 = posts.length;
@@ -3005,7 +3016,7 @@ try {
       await wait(300);
       out.failToast = (document.getElementById('toast')||{}).textContent || '';
 
-      /* (6) 镜像框同步 (修正 AH): browse 回夹取整数, 两框同值 */
+      /* (6) 镜像框同步 (修正 AH): browse 合法整数 13 保存后两框同值; 12.7 拒绝另见 numcheck */
       window.fetch = function(u, o){
         if (String(u).indexOf('/api/thumbcache') >= 0 && o && o.method === 'POST'
             && JSON.parse(o.body).action === 'browse') {
@@ -3015,7 +3026,7 @@ try {
         return realFetch.apply(this, arguments);
       };
       var bm = document.getElementById('spBrowseMB');
-      if (bm) { bm.value = '12.7'; bm.dispatchEvent(new Event('change', { bubbles: true })); }
+      if (bm) { bm.value = '13'; bm.dispatchEvent(new Event('change', { bubbles: true })); }
       await wait(300);
       out.browseMB = (document.getElementById('spBrowseMB')||{}).value;
       out.echoMB = (document.getElementById('spBrowseMBEcho')||{}).value;
@@ -3091,7 +3102,7 @@ try {
     '失败文案: 保留原始错误并补"界面未保存", 不退化(修正 AE)',
     px.failToast || '');
   ok(px.browseMB === '13' && px.echoMB === '13',
-    '镜像框: browse回夹取整数后 spBrowseMB 与 Echo 同值(修正 AH)',
+    '镜像框: browse 合法提交 13 后 spBrowseMB 与 Echo 同值(修正 AH)',
     JSON.stringify([px.browseMB, px.echoMB]));
   ok(px.searchNoRefErr === true,
     '搜索六框成功路径无ReferenceError(修正 Z-b)', px.searchNoRefErr);
@@ -3318,18 +3329,25 @@ try {
     JSON.stringify([sr.staleCur, sr.refreshWarnGone, sr.refreshIcoHidden, sr.refreshCur]));
   /* 失焦即存: 六项数值改完失焦就落库, 不点[应用]. 四条一起看才完整 --
      发不发(去重) / 发什么 / 回写什么 / 重画. */
-  ok(sr.p1 === 1 && sr.p1Cfg === 0 && sr.rmAfter === '10' && sr.limSame === true,
-    '搜索与索引页: [结果条数]填0失焦 -> 发一笔, 服务端夹成10并回写, 面板不重画(节点未替换)',
-    JSON.stringify([sr.p1, sr.p1Cfg, sr.rmAfter, sr.limSame]));
-  ok(sr.p2 === 1 && sr.p3 === 1 && sr.staleBack === '12' && /数字/.test(sr.toastTxt || ''),
-    '搜索与索引页: 值没变不发; 空值不发并回填原值 + 提示',
-    JSON.stringify([sr.p2, sr.p3, sr.staleBack, sr.toastTxt]));
+  ok(sr.p1 === 0 && sr.p1Cfg === null && sr.rmAfter === String(sr.rmBefore) && sr.limSame === true
+    && sr.rmToast === '请填 10~2000 的整数(条), 已恢复原值',
+    '搜索与索引页: [结果条数]填0失焦 -> 小于下限不提交, 回填原值并弹整数(条)模板, 面板不重画',
+    JSON.stringify([sr.p1, sr.p1Cfg, sr.rmBefore, sr.rmAfter, sr.limSame, sr.rmToast]));
+  ok(sr.p2 === 1 && sr.p2again === 1 && sr.p3 === 1 && sr.staleBack === String(sr.staleBefore)
+    && sr.toastTxt === '请填 0~720 的整数(小时), 已恢复原值',
+    '搜索与索引页: 合法10发一笔, 同值不再发; 空值不发并回填原值 + 整数(小时)模板',
+    JSON.stringify([sr.p2, sr.p2again, sr.p3, sr.staleBefore, sr.staleBack, sr.toastTxt]));
   ok(sr.p4 === 3 && sr.p4Cfg[0] === true && sr.p4Cfg[1] === true,
     '搜索与索引页: 两个框各改一次各发一笔(立即提交), 两处改动都带到服务器(单项 patch 从多笔查)',
     JSON.stringify([sr.p4, sr.p4Cfg]));
-  ok(sr.rmMin === '10' && sr.slMin === '0' && sr.toMin === '0',
-    '搜索与索引页: [结果条数]的 min 对齐服务端下限 10, 其余五项仍是 0(0 有语义)',
-    JSON.stringify([sr.rmMin, sr.slMin, sr.toMin]));
+  ok(sr.rmMin === '10' && sr.slMin === '0' && sr.toMin === '1'
+    && JSON.stringify(sr.limAttrs) === JSON.stringify({
+      scanLimit: ['0', '5000000', '1'], resultMax: ['10', '2000', '1'],
+      staleHours: ['0', '720', '1'], rebuildHours: ['0', '720', '1'],
+      evTimeoutMs: ['1', '60', '0.5'], evCooldownMs: ['0', '600', '0.5'],
+    }),
+    '搜索与索引页: 六框原生 min/max/step 全部来自规格 (结果条数10~2000, 问Everything 1~60秒)',
+    JSON.stringify({ rmMin: sr.rmMin, slMin: sr.slMin, toMin: sr.toMin, attrs: sr.limAttrs }));
   /* 2026-11-21 第 3 节: 两字段分判遮挡. auto 不遮 ev 两项是硬口径 --
      旧判据拿 maintained 一刀切, setcheck 在 auto 档取不到 data-sk="evTimeoutMs" 直接异常. */
   const mkShapeOK = function(s, masked){
@@ -3369,8 +3387,8 @@ try {
      人工强设 value 后没有回填 handler (readonly 框用户根本输入不了), 所以这里只钉
      "不写 / 不提示", 不要求人工塞进去的假值被改回 '-'. */
   ok(!!sr.maskChange && sr.maskChange.posts === 0
-    && !/请填一个数字/.test(sr.maskChange.toast || ''),
-    '第 3 节: 遮挡态注入 change 不进失焦即存, 不发 POST, 不弹数字提示',
+    && !/请填/.test(sr.maskChange.toast || ''),
+    '第 3 节: 遮挡态注入 change 不进失焦即存, 不发 POST, 不弹请填提示',
     JSON.stringify(sr.maskChange));
   ok(!!sr.maskClick && sr.maskClick.text === '' && sr.maskClick.hidden === true,
     '批A 遮挡态静默: 真点 [-] 不弹 toast',
@@ -6709,11 +6727,11 @@ ok(/未找到与自定义封面名称匹配/.test(HTML_SRC)
 ok(/仅 sharp 引擎支持生成/.test(HTML_SRC)
   && HTML_SRC.indexOf('引擎能出') < 0
   && HTML_SRC.indexOf('只有 sharp 引擎能生成') < 0
-  /* 2026-11-15 议题四: 四套越界文案收成一套(请填 <下界>~<上界> 的整数, 已恢复原值),
-     这里跟着换成新串, 但守的仍是同一条: 说"数字"不说"MB 数". */
-  && /请填 1~100 的整数, 已恢复原值/.test(HTML_SRC)
-  && HTML_SRC.indexOf('MB 数') < 0,
-  '计划B 顺位3: 能出 改 生成 / MB 数 改 数字', '');
+  /* T-20261218-01: 越界文案统一由 SP_NUM_SPECS 生成; 此处钉旧硬编码退场且提醒文案仍不说 MB 数. */
+  && !/请填 1~100 的整数, 已恢复原值/.test(HTML_SRC)
+  && HTML_SRC.indexOf('MB 数') < 0
+  && /spNumCheck\(b\.value, SP_NUM_SPECS\.browseMB\)/.test(HTML_SRC),
+  '计划B 顺位3: 能出 改 生成 / MB 数 改 数字; browse 文案接入统一规格', '');
 /* 批D (2026-11-22) 输出格式状态锁文案纠正: 文案单点定义 + 权限锁优先 + 公共助手不扩散.
    静态扫源码, 与上面的运行时三态断言互补. */
 {
@@ -7366,4 +7384,3 @@ await sleep(500);
 
 console.log('\n通过 ' + pass + ' / 失败 ' + fail);
 process.exit(fail ? 1 : 0);
-
