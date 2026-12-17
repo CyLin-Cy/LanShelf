@@ -6,6 +6,8 @@
 
 独立验收: verifier, 结论 [PASS] 接受, 详见 `verdict.md`
 
+提交: `b0dd3de` (T-20261217-02: 修复全屏文本区退出残留选区并补回归断言; 本地 main; 无 remote 未 push)
+
 ## 1. 验收核对
 
 | 项 | 证据 | 结果 |
@@ -29,7 +31,7 @@
 3. `docs/work/T-20261217-01/manager-close.md` 的 BOM 为 HEAD 中已有文件格式问题, 本次验证 `bomlint` 时发现并仅去 BOM, 不改其内容; 已在 brief 与 report 记录.
 4. 全量 `--iso` 的 55 条默认套件全部通过; 12 条 `groupOnly` 不在默认全量内. 其中 dpcheck 已在定向实测 109/0; 其余与本任务前端改动无关, 未额外重跑. p1check 无 LS_PASS 自动跳过, 不计完整链路.
 5. headless 真实鼠标事件已覆盖顶栏与正文; "拖出浏览器窗口" 的物理指针越界无法在 headless 完全复刻, 如需可在桌面 Chrome 按计划第五节人工复验一次. 修复两层机制均有自动化判别.
-6. 改动未执行 `git commit` 或 `git push` (用户未明确要求提交). 工作区状态与改动文件见下.
+6. 甲方 2026-12-17 明确指示提交并归档; 主提交 `b0dd3de` 已落本地 main. 仓库无 remote, 未执行 push. 工作区状态与改动文件见下.
 7. 结案文档全部写入后的最终复核: `node test/fwlint.mjs` 496 文件零全角; `node test/bomlint.mjs` 484 文件无 BOM; `node test/runall.mjs --only=doc` 6/6 通过 (4.1s). 本任务失败运行遗留的 3 个临时隔离目录 (kKpcNo / MxHlGc / xK3bBP) 已清理, `%TEMP%\lanshelf-iso-*` 剩余 0 个. `[实测]`
 
 ## 3. 最终工作区改动
@@ -44,4 +46,4 @@
 - `docs/work/T-20261217-01/manager-close.md` (仅去 BOM)
 - `docs/work/T-20261217-02/{brief,status,report,verdict,manager-close}.md`
 
-基线提交: `daac63a`. 本任务未提交. 全量日志: `%TEMP%\lanshelf-check\check-2026-12-16T23-44-56.log` 与 `%TEMP%\T20261217-02-full-iso.log`.
+基线提交: `daac63a`. 本任务提交: `b0dd3de` (本地 main). 全量日志: `%TEMP%\lanshelf-check\check-2026-12-16T23-44-56.log` 与 `%TEMP%\T20261217-02-full-iso.log`.
