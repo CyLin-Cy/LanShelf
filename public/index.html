@@ -17881,6 +17881,8 @@ async function spSaveAdmin(btn, patch, label, permNote) {
 function spAuditFullscreen(on) {
   const want = !!on;
   if (SP.audit.big === want) return;
+  /* 2026-12-17: 重画前清掉旧选区, 避免 Chrome 把标题上的选区按文本偏移重挂到新 DOM. */
+  spKillSelection();
   /* 同 spLogFullscreen: 审计块变 fixed 后脱离 .sp-main 文档流, scrollHeight 变小会把
      scrollTop 夹下来(实测 1127 -> 733), 退出时必须退回原处 -- 用户滚到页底点开的,
      退出后还该停在页底, 否则看起来像"退出把我的位置弄丢了". */
@@ -19991,6 +19993,8 @@ async function spOnSearch(b) {
 function spLogFullscreen(on) {
   const want = !!on;
   if (SP.log.big === want) return;
+  /* 2026-12-17: 重画前清掉旧选区, 避免 Chrome 把旧选区按文本偏移重挂到新 DOM. */
+  spKillSelection();
   /* 进全屏前记 sp-main 的滚动位置: 日志块变 fixed 后脱离文档流, sp-main 的 scrollHeight
      随之变小, 浏览器会把 scrollTop 夹到新上限 -- 退出后用户会发现页面往上跳了一截
      (管理审计那边实测 1127 -> 733). 所以进出都要显式保存/恢复. */

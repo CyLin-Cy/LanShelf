@@ -21,6 +21,10 @@
    判据: 全屏态下 pre 的 clientHeight 应接近 #spLogBody 减去工具条(44px),
         明显小于就是塌了.
 
+   2026-12-17 追加全屏选区回归: 顶栏 .lg-bar 禁止文本选择; 日志与审计进入/退出全屏时
+   先清掉已有选区 (rangeCount === 0); 全屏标题上真实鼠标拖动不得产生选区;
+   正文 .sp-log 仍可用真实鼠标拖选复制; 通用重画函数 spRenderLog / spRenderAudit 不清理选区.
+
    用法: node test/sbdeskfull.mjs
    前置: 服务在 127.0.0.1:8787 跑着
 */
@@ -67,6 +71,28 @@ const EV = async (expr) => {
     return 'ERR ' + JSON.stringify(r.result.exceptionDetails).slice(0, 240);
   }
   return r.result && r.result.result ? r.result.result.value : undefined;
+};
+
+const selStatus = async () => {
+  const raw = await EV(`(function(){
+    var s = window.getSelection();
+    return JSON.stringify({ rangeCount: s ? s.rangeCount : 0, text: s ? s.toString() : '' });
+  })()`);
+  try { return JSON.parse(raw); } catch (_) { return { rangeCount: -1, text: 'ERR ' + raw }; }
+};
+const clearSel = async () => {
+  await EV(`(function(){ var s = window.getSelection(); if (s) s.removeAllRanges(); return 'ok'; })()`);
+};
+const mouseDrag = async (x1, y1, x2, y2) => {
+  await cmd('Input.dispatchMouseEvent', { type: 'mousePressed', x: x1, y: y1, button: 'left', buttons: 1, clickCount: 1 });
+  for (let i = 1; i <= 4; i++) {
+    const x = Math.round(x1 + (x2 - x1) * i / 4);
+    const y = Math.round(y1 + (y2 - y1) * i / 4);
+    await cmd('Input.dispatchMouseEvent', { type: 'mouseMoved', x, y, button: 'left', buttons: 1 });
+    await sleep(30);
+  }
+  await cmd('Input.dispatchMouseEvent', { type: 'mouseReleased', x: x2, y: y2, button: 'left', buttons: 0, clickCount: 1 });
+  await sleep(120);
 };
 
 try {
@@ -158,6 +184,22 @@ try {
     console.log(`            pre flex=${n.preFlex} overflowY=${n.preOverflowY} `
       + `scrollbarWidth=${n.preScrollbarWidth} 能滚=${n.canScroll}`);
 
+    /* 进入全屏: 常规态正文里已有选区时, 开关函数应先清掉旧选区再重画.
+       改前这里没有 spKillSelection, Chrome 会把旧选区按文本偏移重挂到新 DOM. */
+    await EV(`(async function(){
+      var p = document.getElementById(${JSON.stringify(cs.id)});
+      if (!p) return 'no-pre';
+      var s = window.getSelection();
+      if (s) {
+        s.removeAllRanges();
+        var r = document.createRange();
+        r.selectNodeContents(p);
+        s.addRange(r);
+      }
+      return s ? String(s.toString().length) : 'no-sel';
+    })()`);
+    await sleep(80);
+    const beforeEnter = await selStatus();
     /* 全屏态 */
     await EV(`(async function(){
       var b = document.querySelector('[data-a="${cs.big}"]');
@@ -165,6 +207,13 @@ try {
       await new Promise(function(r){ setTimeout(r, 2000); });
       return 'ok';
     })()`);
+    const afterEnter = await selStatus();
+    const enterOk = beforeEnter.rangeCount > 0 && beforeEnter.text.length > 0
+      && afterEnter.rangeCount === 0 && !afterEnter.text;
+    if (!enterOk) bad++;
+    console.log(`    进入全屏: 进入前选区 ${JSON.stringify({ rangeCount: beforeEnter.rangeCount, len: beforeEnter.text.length })}`
+      + ` -> 进入后 ${JSON.stringify({ rangeCount: afterEnter.rangeCount, len: afterEnter.text.length })}`
+      + ` 判定: ${enterOk ? '[OK]' : '[FAIL] 进入后残留选区'}`);
     let b2 = null;
     try { b2 = JSON.parse(await EV(measure(cs.id, cs.box, true))); } catch (_) {}
     if (!b2 || b2.err) { console.log('    全屏态: ' + JSON.stringify(b2)); bad++; continue; }
@@ -180,13 +229,123 @@ try {
     if (!ok) bad++;
     console.log(`            判定: ${ok ? '[OK]' : '[FAIL] 高度链断了, 条与滚轮都会失效'}`);
 
+    /* 顶栏禁选; 正文仍是可选中, 不能把 user-select:none 扩大到 .sp-log. */
+    let us = null;
+    try {
+      us = JSON.parse(await EV(`(function(){
+        var bar = document.querySelector('#${cs.box} .lg-bar');
+        var h = bar ? bar.querySelector('h2') : null;
+        var p = document.getElementById(${JSON.stringify(cs.id)});
+        return JSON.stringify({
+          bar: bar ? getComputedStyle(bar).userSelect : null,
+          h2: h ? getComputedStyle(h).userSelect : null,
+          log: p ? getComputedStyle(p).userSelect : null
+        });
+      })()`));
+    } catch (_) {}
+    const cssOk = !!us && us.bar === 'none' && us.h2 === 'none' && us.log !== 'none';
+    if (!cssOk) bad++;
+    console.log(`            顶栏禁选: bar=${us && us.bar} h2=${us && us.h2} 正文=${us && us.log}`
+      + ` 判定: ${cssOk ? '[OK]' : '[FAIL] 顶栏未禁选或正文被禁选'}`);
+
+    /* 真实鼠标在标题文字上按下并拖动: 改前会起原生选区, 改后应始终为空. */
+    await clearSel();
+    let hr = null;
+    try {
+      hr = JSON.parse(await EV(`(function(){
+        var h = document.querySelector('#${cs.box} .lg-bar h2');
+        if (!h) return JSON.stringify({ err: 'no-h2' });
+        var r = h.getBoundingClientRect();
+        return JSON.stringify({
+          x1: Math.round(r.left + 4),
+          x2: Math.round(r.left + Math.max(12, Math.min(r.width - 4, 40))),
+          y: Math.round(r.top + r.height / 2),
+          w: Math.round(r.width), h: Math.round(r.height)
+        });
+      })()`));
+    } catch (_) {}
+    let dragSel = { rangeCount: -1, text: 'ERR' };
+    if (hr && !hr.err && hr.w > 12) {
+      await mouseDrag(hr.x1, hr.y, hr.x2, hr.y);
+      dragSel = await selStatus();
+    }
+    const dragOk = dragSel.rangeCount === 0 && !dragSel.text;
+    if (!dragOk) bad++;
+    console.log(`            标题内鼠标拖动: ${JSON.stringify({ rangeCount: dragSel.rangeCount, text: dragSel.text })}`
+      + ` 判定: ${dragOk ? '[OK]' : '[FAIL] 标题产生了文本选区'}`);
+
+    /* 程序化在全屏正文上建立 Range, 再点 [退出全屏].
+       标题由上面的 CSS 与真实鼠标拖动覆盖; 这里验证 JS 在重画前清掉任意存活选区.
+       改前退出路径不清选区且重画 DOM, 旧选区会重挂到新页面文字上. */
+    await clearSel();
+    await EV(`(function(){
+      var p = document.getElementById(${JSON.stringify(cs.id)});
+      if (!p) return 'no-pre';
+      var s = window.getSelection();
+      if (!s) return 'no-sel';
+      s.removeAllRanges();
+      var r = document.createRange();
+      r.selectNodeContents(p);
+      s.addRange(r);
+      return String(s.toString().length);
+    })()`);
+    await sleep(80);
+    const beforeExit = await selStatus();
     /* 退出全屏, 别把状态留给下一个分区 */
     await EV(`(async function(){
-      var ex = document.querySelector('.lg-bar [data-a="${cs.big}"]') || document.querySelector('.lg-bar button[data-a$="big"]');
+      var ex = document.querySelector('#${cs.box} .lg-bar [data-a="${cs.big}"]') || document.querySelector('.lg-bar button[data-a$="big"]');
       if (ex) ex.click();
       await new Promise(function(r){ setTimeout(r, 1200); });
       return 'ok';
     })()`);
+    const afterExit = await selStatus();
+    const exitOk = beforeExit.rangeCount > 0 && beforeExit.text.length > 0
+      && afterExit.rangeCount === 0 && !afterExit.text;
+    if (!exitOk) bad++;
+    console.log(`            退出全屏: 退出前选区 ${JSON.stringify({ rangeCount: beforeExit.rangeCount, len: beforeExit.text.length })}`
+      + ` -> 退出后 ${JSON.stringify({ rangeCount: afterExit.rangeCount, len: afterExit.text.length })}`
+      + ` 判定: ${exitOk ? '[OK]' : '[FAIL] 退出后残留选区'}`);
+
+    /* 正文仍可用真实鼠标拖选复制; 同时钉住通用重画函数没有清选区. */
+    await clearSel();
+    let br = null;
+    try {
+      br = JSON.parse(await EV(`(function(){
+        var p = document.getElementById(${JSON.stringify(cs.id)});
+        if (!p) return JSON.stringify({ err: 'no-pre' });
+        p.scrollIntoView({ block: 'center' });
+        var r = p.getBoundingClientRect();
+        return JSON.stringify({
+          x1: Math.round(r.left + 18), x2: Math.round(r.left + 140),
+          y: Math.round(r.top + Math.min(r.height - 6, 18)),
+          w: Math.round(r.width), h: Math.round(r.height)
+        });
+      })()`));
+    } catch (_) {}
+    let bodySel = { rangeCount: -1, text: 'ERR' };
+    if (br && !br.err && br.w > 160) {
+      await sleep(250);
+      await mouseDrag(br.x1, br.y, br.x2, br.y);
+      bodySel = await selStatus();
+    }
+    const bodyOk = bodySel.rangeCount > 0 && bodySel.text.length > 0;
+    if (!bodyOk) bad++;
+    console.log(`            正文鼠标拖动: ${JSON.stringify({ rangeCount: bodySel.rangeCount, len: bodySel.text.length, text: bodySel.text.slice(0, 24) })}`
+      + ` 判定: ${bodyOk ? '[OK]' : '[FAIL] 正文不能拖选复制'}`);
+    let genericClean = null;
+    try {
+      genericClean = JSON.parse(await EV(`(function(){
+        return JSON.stringify({
+          log: String(spRenderLog).indexOf('spKillSelection') >= 0,
+          audit: String(spRenderAudit).indexOf('spKillSelection') >= 0
+        });
+      })()`));
+    } catch (_) {}
+    const genericOk = !!genericClean && genericClean.log === false && genericClean.audit === false;
+    if (!genericOk) bad++;
+    console.log(`            通用重画不清理选区: log=${genericClean && genericClean.log} audit=${genericClean && genericClean.audit}`
+      + ` 判定: ${genericOk ? '[OK]' : '[FAIL] 清理误放进通用重画'}`);
+    await clearSel();
   }
 
   console.log(`\n  合计失败: ${bad}`);

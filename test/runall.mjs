@@ -246,7 +246,7 @@ const SUITES = [
      容器只有 900px), clientHeight 等于 scrollHeight, 于是既没有条也滚不动.
      ⚠ 这类"只在某个断点生效"的错误, 手机段套件(sbprobe2)与真机套件都看不出来,
        因为它们要么在 361 宽, 要么根本不进全屏. 必须有支在桌面视口下量全屏态. */
-  { id: 'sbdeskfull', file: 'sbdeskfull.mjs', base: true, note: '桌面全屏态高度链: 两个文本区 pre 占比 > 50% 且能滚' },
+  { id: 'sbdeskfull', file: 'sbdeskfull.mjs', base: true, note: '桌面全屏态高度链: 两个文本区 pre 占比 > 50% 且能滚; 进出全屏无残留选区, 正文仍可拖选' },
   /* 重画后滚动位置不变 (2026-12-12 纳入).
      背景: 用户报"管理审计文本区每 10 秒自己跳到顶/底, 跟随开就跳底, 跟随关就跳顶".
      根因是 spRenderAdmin 先 box.innerHTML 整块换掉 #spAdminBody, 再调 spRenderAudit;
