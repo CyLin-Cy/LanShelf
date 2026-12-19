@@ -2,7 +2,7 @@
 
 说明: 本文件为 T-20261218-03 的收口快照, 按时间顺序的完整流水见同目录 `status.md` 与 `batch2-progress.md`; 各任务包细节见 `docs/work/T-20261218-xx/{report,status,verdict}.md`.
 
-基线: HEAD `a15d1c7a8066651821a838ce5bad87adabedf82b`, 全部改动未提交, 未执行 git commit / git push.
+基线: HEAD `cc8be69796ed5b3ebed92c9c53f32f0f8fcba4e2` (2026-12-20 03:36), C0 检查点 `1afe4a684eb9a7b2e2d8546eb115e63acc5c789d` 及 CI 修复已推送 `origin/main` (https://github.com/CyLin-Cy/LanShelf). 工作区干净. Q-09 A1 的 GitHub Actions 实跑 (run 50530518065 success) 与 Node 22 quick/doc/packagesmoke 实测已完成.
 
 ## 总体结论
 
@@ -20,7 +20,7 @@
 | Q-06 拆分声明式路由与服务边界 | T-20261218-12 | 部分完成 (路由迁移主体完成) | mainRouteTable 33 条 + adminRouteTable 6 条 + preAuthRouteTable 4 条 + publicRouteTable 2 条; 全部 /api/ 业务内联分支迁入 src/routes/*.js; q06routes 948/0; ARCHITECTURE.md 与 C-30 | 领域模块与独立服务提取 (ensurePlayable/convertPlayable/字幕/搜索/缓存服务化); C-30 open |
 | Q-07 拆分双宿主并建立显式状态所有权 | T-20261218-10 | 部分完成 | 先行修复 + SyncBus 域失败态/退避/告警条重试; q07behavior 125/0, q07syncfail 14/0; 服务端显式宿主外壳: HOST_SHELL_NODES + validateHostShell/validateHostShellOnce, serveSettings 缺必需节点 500 并显式搬 #srAnnounce; docacheck 36/0 | 前端独立域 store 模块; 分区内错误空态; 完整显式宿主外壳 (HOST 调度/事件拆分); 独立验收; C-35 open |
 | Q-08 统一异常, 审计, 方法与能力声明 | T-20261218-09 | 已关闭 (有条件接受已书面确认) | q08reliability 29/0, q08methods 81/0, q08auditui 29/0, admsec 233/0; verdict + lead-acceptance | 无 (计划范围内) |
-| Q-09 让发布与测试门禁真实可信 | T-20261218-08 | 独立复验 accepted with notes (2026-12-19 21:18) | 新 gate --full 83 支: selected=83 passed=82 failed=0 skipped=1 (p1check 按设计 skip), gate done failed=0 (gate-full-2026-12-19g.log); packagesmoke 46/0; runallscore 71/0; q09modules 38/0; shape 档 6 支, 默认档 64 支 | shape 档 5 支仍源码形状字面量; 默认档 6 支与 dpcheck 仍 new Function 抽取源码; GitHub Actions 未实际运行; Node 22 未实测; 未做迁移故障注入对照 (附注不阻塞接受) |
+| Q-09 让发布与测试门禁真实可信 | T-20261218-08 | 独立复验 accepted with notes (2026-12-19 21:18) | 新 gate --full 83 支: selected=83 passed=82 failed=0 skipped=1 (p1check 按设计 skip), gate done failed=0 (gate-full-2026-12-19g.log); packagesmoke 46/0; runallscore 71/0; q09modules 38/0; shape 档 6 支, 默认档 64 支 | shape 档 5 支仍源码形状字面量; 默认档 6 支与 dpcheck 仍 new Function 抽取源码; Node 22 quick/doc/packagesmoke 已实测 (gate --full 未在 Node 22 下跑); 未做迁移故障注入对照 (附注不阻塞接受) |
 | Q-10 建立大库容量边界与可观测性 | T-20261218-13 | 部分完成 | listCache 双预算; /api/stats 指标; RSS 软阈值 warn 384/action 512 与 action 跳写 listCache/中止索引扫描; q10rss 7/0 (真实低阈值实例); 10 万文件基准 bench-capacity-100k.json (大目录 p50 137.3ms, 搜索 p50 36.8ms, RSS 66.6->139.28MB); q10ui 13/0 | 索引扫描/载入/保存/遍历异步化; 日志异步有界队列/worker; 运行期 out/err 轮转; 真实 512MB 注入; 百万文件/慢盘/并发播放基准; 独立验收; C-32 open |
 
 ## 最新验证基线
@@ -44,7 +44,7 @@
 - Q-10 索引异步化/日志异步队列与轮转/百万级与慢盘基准属于大改, 尚未实施.
 - Q-07 前端域 store 与显式外壳属于大改, 尚未实施.
 - Q-06 领域服务提取属于大改, 尚未实施.
-- Q-09 附注跟踪项: shape 档 5 支仍含源码字面量钉子; 默认档 6 支与 dpcheck 仍用 new Function 抽取源码; GitHub Actions 未实际运行; Node 22 未实测; 未做迁移故障注入对照.
+- Q-09 附注跟踪项: shape 档 5 支仍含源码字面量钉子; 默认档 6 支与 dpcheck 仍用 new Function 抽取源码; Node 22 quick/doc/packagesmoke 已实测 (gate --full 未在 Node 22 下跑); 未做迁移故障注入对照.
 
 ## 复现命令
 

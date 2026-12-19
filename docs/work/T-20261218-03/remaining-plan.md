@@ -4,7 +4,7 @@
 
 适用计划: `LanShelf-关键问题整改方向与目标计划-2026-12-18.md` 的 Q-01 至 Q-10
 
-基线: HEAD `a15d1c7a8066651821a838ce5bad87adabedf82b`; 工作区改动未提交, 未执行 git commit / git push.
+基线: C0 检查点 `1afe4a684eb9a7b2e2d8546eb115e63acc5c789d` (2026-12-20 03:23) 已提交并推送 `origin/main`; CI 修复 `cc8be697` 已推送; GitHub Actions run 50530518065 success (见 T-20261218-08 report 第 24 节).
 
 权威状态源: 本计划配合仓库内 `docs/work/T-20261218-03/current-summary.md` 与各任务包 `docs/work/T-20261218-xx/{report,status,verdict}.md` 使用. 若本计划与磁盘最新证据冲突, 以磁盘当前代码和实测结果为准, 并同步更新本计划.
 

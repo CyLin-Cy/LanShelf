@@ -30,3 +30,5 @@
 
 最新续做 (2026-12-20 02:55): 环境准备完成. 独立安装 Node 22.24.0 到 `C:\Users\CyLin\tools\node-v22.24.0-win-x64`, 实测 quick 9/9, doc 6/6, packagesmoke 46/0 全通过 (未跑 Node 22 下 gate --full). 生成 GitHub 推送专用 SSH key `~/.ssh/id_ed25519_lanshelf` 并配置 github.com 走 ssh.github.com:443, 待用户添加公钥并给仓库地址后才能 push 触发 Actions. OnePlus_Ace5 模拟器已实测可启动并就绪, 未跑 p1check 后已关闭, 需要时自行启动. 未 commit / push.
 
+
+最新续做 (2026-12-20 03:36): GitHub Actions 已实跑 (run 50530518065 success, 见 report 24): 首次推送 run 50529580981 与诊断增强 run 50530246647 均因 packagesmoke 在 windows-latest PowerShell 5.1 解压报 `Expand-Archive Cannot find an overload for ExtractToDirectory and the argument count: 3` 失败; 已修 packagesmoke 改用 ZipFile.ExtractToDirectory 两参重载并推送 cc8be697, CI 通过. A1 的 CI 与 Node 22 quick/doc/packagesmoke 实测已完成; 仍余 Node 22 gate --full 与 A2/A4. 提交: 1afe4a68(C0) -> b336a9e3 -> cc8be697, 均推送 origin main.

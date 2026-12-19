@@ -242,3 +242,12 @@
 - 模拟器: 用 `emulator.exe -avd OnePlus_Ace5 -no-snapshot-save` 静默启动, adb `get-state=device`, `sys.boot_completed=1`; 包 `mark.via` 与 `com.android.chrome` 存在. 因运行本次任务前无设备档运行需求, 已 `adb emu kill` 关闭, 需要跑 p1check 时再启动.
 - GitHub: 本机无 gh CLI, 无 remote, 无 token 环境变量; `github.com:443` 直连超时, `api.github.com` 可达, `ssh.github.com:443` 可达 (handshake 成功, 无公钥返回 Permission denied (publickey)). 已生成专用 key `~/.ssh/id_ed25519_lanshelf` (ed25519, 无口令, 仅用于 GitHub) 并写入 `~/.ssh/config` 使 `github.com` 走 `ssh.github.com:443`; 待用户在 GitHub 添加公钥后 `git remote add origin git@github.com:<账户>/<仓库>.git` 并 push 才能触发 Actions.
 - 状态文档更新后需重跑 fwlint; 本轮未执行任何 git commit / push.
+## 24. GitHub Actions 首次实跑与 CI 修复 (2026-12-20 03:20-03:36 +08:00, lead)
+
+- 推送: 用户明确授权后 `git push -u origin main`, 远端 `git@github.com:CyLin-Cy/LanShelf.git` (SSH 经 ssh.github.com:443, 已生成专用密钥并配置 ~/.ssh/config). 三次提交与运行:
+  1. `1afe4a68` (C0 检查点) -> run 50529580981: failure. Quick static tier success, Documentation tier success, Package smoke failure (用时约 5 秒). API 取 job 日志 403 (需 repo admin), check-run annotations 只有 exit code 1.
+  2. `b336a9e3` (ci 诊断增强, 把 packagesmoke 失败行通过 `::error::` 注出) -> run 50530246647: failure, 注解给出根因: `Expand-Archive : Cannot find an overload for "ExtractToDirectory" and the argument count: "3"` (GitHub windows-latest 的 PowerShell 5.1 + .NET Framework 没有 3 参重载; 本机 Windows 11 的 PowerShell 5.1 有). packagesmoke 结果 `status=failed reason=解压失败 passed=6 failed=2 total=7`.
+  3. `cc8be697` (fix: test/packagesmoke.mjs 解压改用 `[System.IO.Compression.ZipFile]::ExtractToDirectory(zip, dir)` 两参重载; 本机 PS 5.1 与 Node 26 实测 71 files 解压成功含中文 `启动托盘.vbs`, packagesmoke 46/0 本地 Node 26 与 Node 22 各复跑一次均通过) -> run 50530518065: success. 步骤: Set up job/checkout/setup-node/Quick static tier/Documentation tier/Package smoke/Post steps/Complete job 全部 success. 运行页 https://github.com/CyLin-Cy/LanShelf/actions/runs/50530518065 .
+- 影响: 上述修复属于 Q-09 第 2 步 packagesmoke 在远端 Windows runner 上的真实可运行性缺陷; 修正后 CI 通过. 副作用备注: workflow 对 actions/checkout@v4 与 actions/setup-node@v4 在 Node 20 弃用警告下由 runner 强制跑在 Node 24, 不影响结果; workflow 仍只跑 quick/doc/package-smoke, 不等同 gate --full.
+- Node 22.24.0 实测: 独立 zip 安装到 C:\Users\CyLin\tools\node-v22.24.0-win-x64, quick 9/9, doc 6/6, packagesmoke 46/0 (修复前后均通过). A1 的 CI 实跑与 Node 22 quick 级实测至此完成; Node 22 gate --full 与 A2/A4 仍待.
+- 新提交: `7e07c80` (被 amend), `b336a9e3`, `cc8be697`; 推送到 origin main. 本机 git remote 已配置 origin.
