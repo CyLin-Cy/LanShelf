@@ -1,11 +1,13 @@
 /* ============================== 一键回归 (runall) ==============================
    跑法:  node test/runall.mjs
-          node test/runall.mjs --iso            # 隔离全量: 自起临时实例, 不碰真实 8787 / config / logs
-          npm run check:iso                     # 等价于上面一行 (2026-12-17 加)
-          node test/runall.mjs --iso --iso-keep # 成功结束也保留本次临时目录
-          node test/runall.mjs --only=doc
-          node test/runall.mjs --only=setcheck,mobmenu
-          node test/runall.mjs --base=http://127.0.0.1:8787/ --timeout=900000
+           node test/runall.mjs --iso            # 隔离全量: 自起临时实例, 不碰真实 8787 / config / logs
+           npm run check:iso                     # 等价于上面一行 (2026-12-17 加)
+           node test/runall.mjs --iso --iso-keep # 成功结束也保留本次临时目录
+           node test/runall.mjs --tier=quick     # 快速档: 秒级静态套件, 只做体检, 不起服务
+           node test/runall.mjs --tier=full      # 全量档: 含 groupOnly 与设备/live 类套件
+           node test/runall.mjs --only=doc
+           node test/runall.mjs --only=setcheck,mobmenu
+           node test/runall.mjs --base=http://127.0.0.1:8787/ --timeout=900000
 
    为什么要有它: 这些套件都要打同一个在跑的服务, 一支一支手敲 BASE=... node 容易漏,
    而漏掉的那支往往正是会被改坏的那支. 这里按固定顺序串行跑完, 最后打一行 SUMMARY.
@@ -19,7 +21,10 @@
    - 全部输出同时落一份日志到系统临时目录, 前台断了也不丢;
    - 后台跑完 grep 一行 SUMMARY 就知道结论;
    - 每支有硬超时, 卡住就杀掉记失败, 不会像手工跑那样一直挂着.
-   退出码 0 = 全部通过, 1 = 有失败或超时.
+   退出码 0 = 没有失败 (skipped 不算失败), 1 = 有失败或超时.
+   汇总行 SUMMARY n/m 通过 的 n 只统计 passed; 独立 COUNTS 行输出
+   selected/passed/failed/skipped 四个计数. 每次运行同时在日志目录写一份
+   check-<stamp>.json 机器可读结果.
 
    ⚠ 串行, 不并行: 这几支都要抢 Chrome 的调试端口, 并行会互相打崩.
    ⚠ 只读: 本脚本不改任何配置, 与直接跑各支等价.
@@ -43,6 +48,7 @@ import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { classifySuite } from './lib/runall-score.mjs';
 
 const DIR = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(DIR, '..');
@@ -62,6 +68,20 @@ const ISO_E2E_BASE = 'http://127.0.0.1:' + ISO_E2E_PORT + '/';
 const BASE = opt('base', process.env.BASE || (ISO ? ISO_BASE : 'http://127.0.0.1:8787/'));
 const TIMEOUT = Number(opt('timeout', '900000'));
 const ONLY = String(opt('only', '')).split(',').map((s) => s.trim()).filter(Boolean);
+const TIER = String(opt('tier', '')).toLowerCase();
+
+/* Q-09 step 3: 三档位.
+ default  -- 未指定 --tier 时的行为: 表里所有未标 groupOnly/device/shape 的套件 (等同隔离全量口径).
+ quick    -- 秒级静态体检, 不起服务, 不碰浏览器; 适合改文档/注释后快速过一遍.
+ full     -- 全部登记套件, 含 groupOnly 与设备类; 需要真实环境或长耗时.
+ device   -- 仅设备扩展套件 (p1check 等); 无设备/凭据时按各套件规则跳过.
+ live     -- 仅依赖现成实例的 base 套件 (默认指向 8787, 可用 --base 覆盖); 需显式运行.
+ shape    -- 源码形状钉子/切片求值套件 (658 函数/CRLF/字面量等); 默认档不包含, 结构重构后显式运行.
+   显式 --only / 分组仍优先于档位, 方便临时挑一支复跑. */
+const QUICK_TIERS = [
+  'commentlint', 'fwlint', 'versionlint', 'themelint', 'partlint', 'changeloglint',
+  'bomlint', 'runallscore', 'q09modules',
+];
 
 /* 常用组合: 按"这次动了什么"选, 不必记住十几个 id.
    doc      -- 只动注释 / 文档 / 界面文案的说明部分, 行为零变化, 跑一次体检就够 (秒级)
@@ -106,7 +126,7 @@ const GROUPS = {
 };
 
 const SUITES = [
-  { id: 'setcheck', file: 'setcheck.mjs', base: true, note: '设置页九分区, 列表与网格几何' },
+  { id: 'setcheck', file: 'setcheck.mjs', base: true, shape: true, note: '设置页九分区, 列表与网格几何' },
   /* 视频缓存上限的三处验证 (2026-12-13 纳入). 背景: Q1 落码之后, envLocked 的置灰 /
      #3 说明的三个分支 / capCeil 与 capFixed 的独立性 三条路径都只靠读码判断"应该没问题",
      从来没跑过. 实跑之后**两处是坏的**: 环境变量接管时三档与数值框都没锁, 而且锁定态
@@ -182,7 +202,7 @@ const SUITES = [
      A 写操作后 B 即时重画, 以及只读管理员按自己权限取数. */
   { id: 'synclive', file: 'synclive.mjs', base: false, note: '跨管理员失效信号推送 / 双浏览器即时刷新(自起实例)' },
   /* 设备 Chrome 链路: 需要 LS_PASS 与 CDP 9223, 缺任一项脚本自己 skip 并 exit 0, 不会把全量弄红. */
-  { id: 'p1check', file: 'p1check.mjs', base: true, note: '设备 Chrome 完整登录(无密码/CDP 时跳过)' },
+  { id: 'p1check', file: 'p1check.mjs', base: true, device: true, note: '设备 Chrome 完整登录(无密码/CDP 时跳过)' },
   { id: 'selftest', file: 'selftest.js', base: false, note: '缩略图版式 (自起服务)' },
   /* ---- 零依赖四支 (2026-12-10 纳入) ----
      这四支原来都在表外. 加进来的依据不是"文件头说它零依赖", 而是逐支实跑过:
@@ -368,13 +388,38 @@ const SUITES = [
   /* T-20261216-08 server-lifecycle 模块回归: 纯单元 (注入桩), 无浏览器依赖; 显式按需运行. */
   { id: 'serverlifecycle', file: 'serverlifecycle.mjs', base: false, groupOnly: true, note: 'server-lifecycle: 优雅关闭顺序/幂等/退出码归一/硬上限 timeout/清理与日志异常不拦退出' },
   /* T-20261216-16 批次 A 第 1 片: 前端纯工具函数迁到 public/sp-util.js, 无服务无浏览器, 秒级. */
-  { id: 'sputilcheck', file: 'sputilcheck.mjs', base: false, note: 'sp-util: 60 个顶层名字 (52 function + spEsc 箭头 + NAME_JUNK/SUB_CODEC_NAME/AUDIO_CODEC_NAME/LANG_NAME/SP_NUM_SPECS + 2 正则; 第 1 片 7 + 第 2 片 30 + 第 3 片 6 + 第 4 片 14 + 数值规格 3)/输出基线对拍/纯度/接线/parts.json 658' },
+  { id: 'sputilcheck', file: 'sputilcheck.mjs', base: false, shape: true, note: 'sp-util: 60 个顶层名字 (52 function + spEsc 箭头 + NAME_JUNK/SUB_CODEC_NAME/AUDIO_CODEC_NAME/LANG_NAME/SP_NUM_SPECS + 2 正则; 第 1 片 7 + 第 2 片 30 + 第 3 片 6 + 第 4 片 14 + 数值规格 3)/输出基线对拍/纯度/接线/parts.json 658' },
   /* T-20261216-18 (5.2 第 3 步): SEC_RENDER/SEC_CONTAINERS 合并为 SyncWiring 单一接线对象, 无服务无浏览器, 秒级. */
-  { id: 'syncwiringcheck', file: 'syncwiringcheck.mjs', base: false, note: 'SyncWiring: 旧表零残留/8+7 键与基线一致/渲染委托序列/总线函数体引用/658 函数' },
+  { id: 'syncwiringcheck', file: 'syncwiringcheck.mjs', base: false, shape: true, note: 'SyncWiring: 旧表零残留/8+7 键与基线一致/渲染委托序列/总线函数体引用/658 函数' },
   /* T-20261216-19 (5.2 第 4 步): 总线 gate 判读收口为 SyncGate.isAdmin(), 无服务无浏览器, 秒级. */
-  { id: 'syncgatecheck', file: 'syncgatecheck.mjs', base: false, note: 'SyncGate: 17 gate + 2 guard 改写/写点 6 不变/行为对拍 68 组合/658 函数' },
+  { id: 'syncgatecheck', file: 'syncgatecheck.mjs', base: false, shape: true, note: 'SyncGate: 17 gate + 2 guard/行为对拍 68 组合/658 函数/SP.admin 写点 4' },
   /* T-20261216-20 (5.2 第 5 步): SP 上的 sync 别名已删, 源码与测试统一经 SyncBus, 无服务无浏览器, 秒级. */
-  { id: 'syncaliascheck', file: 'syncaliascheck.mjs', base: false, note: 'SyncBus: SP 无 sync 键 (22 键)/14 子字段键序与初值同 T-19 基线/源码与测试旧名零残留/658 函数' },
+  { id: 'syncaliascheck', file: 'syncaliascheck.mjs', base: false, shape: true, note: 'SyncBus: SP 无 sync 键 (22 键)/14 子字段键序与初值同 T-19 基线/源码与测试旧名零残留/658 函数' },
+  /* T-20261218-10 (Q-07): 真实 headless Chrome 行为测试, 随机空闲端口 + 临时目录 + 运行时随机临时管理员, 约 18s. */
+  { id: 'q07behavior', file: 'q07behavior.mjs', base: false, note: 'Q-07: /settings 原生刷新与快捷键隔离/dirty 跨分区与切回保留/域保存/登出401自踢清身份与重登 SSE/#srAnnounce' },
+  /* T-20261218-10 (Q-07 续): SyncBus 域失败态/退避/可见告警与重试恢复, 真实 headless Chrome + 临时实例. */
+  { id: 'q07syncfail', file: 'q07syncfail.mjs', base: false, note: 'Q-07: 域拉取失败状态/retryAt 退避/可见告警条/点击重试恢复与清错' },
+  /* T-20261218-08 (Q-09 第 3 步): runall 结果分类纯函数: passed/failed/skipped 与断言/跳过文本识别, 无服务无浏览器. */
+  { id: 'runallscore', file: 'runallscore.mjs', base: false, note: 'runall 结果分类: exit code/显式 SKIP/执行摘要/断言行, skipped 不计 passed 也不判失败' },
+  /* T-20261218-04..07 (Q-01..Q-04 整改专项, 隔离临时实例, 无真实配置). */
+  { id: 'q01trust', file: 'q01trust.mjs', base: false, note: 'Q-01 本机信任边界: 来源判定/防跨站/文档导航豁免/直链' },
+  { id: 'q02pathguard', file: 'q02pathguard.mjs', base: false, note: 'Q-02 工具路径权限: sharpPath/ffmpegPath 默认关闭/可信路径/验证后加载' },
+  { id: 'q03atomiccfg', file: 'q03atomiccfg.mjs', base: false, note: 'Q-03 配置原子更新: 每配置串行/失败不提交/字段级并发' },
+  { id: 'q04privacy', file: 'q04privacy.mjs', base: false, note: 'Q-04 日志脱敏与活动内容: URL 白名单/审计清洗/强制附件与安全头' },
+  /* T-20261218-11 (Q-05 竞态/单飞/取消专项, 需 ffmpeg). */
+  { id: 'q05taskstate', file: 'q05taskstate.mjs', base: false, note: 'Q-05 任务状态机: 并发 prevMove 409/内嵌与外挂字幕单飞/原子落盘' },
+  /* T-20261218-12 (Q-06 声明式路由表与首个迁移路由). */
+  { id: 'q06routes', file: 'q06routes.mjs', base: false, note: 'Q-06 路由表: 校验/元数据/匹配, /api/admin/sessions 迁移后行为与接线' },
+  /* T-20261218-09 (Q-08 整改专项). */
+  { id: 'q08reliability', file: 'q08reliability.mjs', base: false, note: 'Q-08 异常退出/审计健康/重试/幂等清理/严格审计' },
+  { id: 'q08methods', file: 'q08methods.mjs', base: false, note: 'Q-08 方法限制/纯读端点/限速表/管理员配置并发合并/listCache 预算' },
+  { id: 'q08auditui', file: 'q08auditui.mjs', base: false, note: 'Q-08 设置页审计健康告警条: 真实 API 驱动/失败显示/恢复隐藏' },
+  /* T-20261218-08 (Q-09 第 5 步): 关键 src/ 模块真实加载与真实 HTTP 契约测试, 临时实例 + 临时目录, 秒级到十秒级. */
+  { id: 'q09modules', file: 'q09modules.mjs', base: false, note: 'Q-09 模块契约: 直接 require 真实 src 模块 + 真实 HTTP 加载, 不依赖桩' },
+  /* T-20261218-08 (Q-09 第 1-2 步): 发布白名单打包 + 解压后真实启动/托盘 smoke, 耗时较长, 仅全量档. */
+  { id: 'packagesmoke', file: 'packagesmoke.mjs', base: false, groupOnly: true, note: 'Q-09 发布门禁: 白名单打包/缺文件拒绝/解压后启动与托盘 smoke' },
+  /* T-20261218-13 (Q-10): 设置页搜索分区展示真实 /api/stats 容量指标, 真实 headless Chrome + 临时实例. */
+  { id: 'q10ui', file: 'q10ui.mjs', base: false, note: 'Q-10 容量指标展示: 搜索分区运行指标 (内存/事件循环 P95/列表缓存) 来自真实 /api/stats' },
 ];
 
 const miss = ONLY.filter((id) => !SUITES.some((s) => s.id === id) && !GROUPS[id]);
@@ -385,13 +430,19 @@ if (miss.length) { console.log('!! 不认识的套件: ' + miss.join(', ') + '\n
    结果是一份已知 flaky 的套件被当成"回归", SUMMARY 从 23/23 变成 22/23, 而那条红
    与本次改动毫无关系 -- 正是文档里反复说的"看惯了就不管的噪声".
    加了这个标志之后: 显式 --only 与分组仍能选中它, 默认全量不含它. */
-const picks = ONLY.length ? ONLY : SUITES.filter((s) => !s.groupOnly).map((s) => s.id);
+const picks = ONLY.length ? ONLY : (TIER === 'quick' ? QUICK_TIERS : TIER === 'full'
+  ? SUITES.map((s) => s.id)
+  : TIER === 'device' ? SUITES.filter((s) => s.device).map((s) => s.id)
+  : TIER === 'live' ? SUITES.filter((s) => s.base).map((s) => s.id)
+  : TIER === 'shape' ? SUITES.filter((s) => s.shape).map((s) => s.id)
+  : SUITES.filter((s) => !s.groupOnly && !s.device && !s.shape).map((s) => s.id));
 const wanted = [...new Set(picks.flatMap((id) => GROUPS[id] || [id]))];
 const picked = SUITES.filter((s) => wanted.includes(s.id));
 
 const outDir = path.join(os.tmpdir(), 'lanshelf-check');
 fs.mkdirSync(outDir, { recursive: true });
 const stamp = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
+const startedAtMs = Date.now();
 const logPath = path.join(outDir, 'check-' + stamp + '.log');
 const log = fs.createWriteStream(logPath, { flags: 'a' });
 
@@ -401,6 +452,7 @@ const dur = (ms) => ms < 60000
   : Math.floor(ms / 60000) + 'm' + String(Math.round((ms % 60000) / 1000)).padStart(2, '0') + 's';
 
 say('回归开始  ' + new Date().toLocaleString('zh-CN'));
+say('档位      ' + (TIER || 'default') + (ONLY.length ? ' (显式 --only 优先)' : ''));
 say('实例      ' + BASE);
 say('套件      ' + picked.map((s) => s.id).join(' > '));
 say('日志      ' + logPath);
@@ -611,49 +663,87 @@ const run = (s) => new Promise((resolve) => {
   child.on('close', (code) => finish(code));
 });
 
-const score = (buf, code) => {
-  const m = [
-    /通过 (\d+) \/ 失败 (\d+)/,
-    /通过 (\d+) 条, 失败 (\d+) 条/,
-    /(\d+) 通过 \/ (\d+) 失败/,
-    /(\d+) PASS \/ (\d+) FAIL/,
-  ].map((re) => buf.match(re)).find(Boolean);
-  if (m) return m[1] + ' 通过 / ' + m[2] + ' 失败';
-  const bad = buf.match(/违规 (\d+) 处/);
-  if (bad) return '违规 ' + bad[1] + ' 处';
-  const fw = buf.match(/fwlint\s+(\d+) 文件, 零全角/);
-  if (fw) return fw[1] + ' 文件, 零全角';
-  return code === 0 ? '完成' : '异常退出 code ' + code;
-};
-
+/* 结果分类 (Q-09 第 3 步最小子集):
+   - failed: 退出码非 0 / 超时 / 基线违规超限.
+   - skipped: 退出码 0, 输出含显式 SKIP 行, 且没有执行摘要与断言结果行.
+     现有整支跳过形态: 行首 "SKIP: ..." / "[skip] ..." (NODE_TEST_CONTEXT 守卫,
+     admui/synclive 缺 LAN, channels 缺 ffmpeg, p1check 缺 LS_PASS 或 CDP).
+     部分跳过形态 (refusecard 缺 Chrome 仍跑服务端断言, gracetailcheck,
+     mobmenu 单项 [skip], sbprobe2 夹具项 [SKIP]) 都带 通过/失败 摘要,
+     不判整支 skipped.
+   - passed: 其余退出码 0 且基线满足的情况. */
 const results = [];
 for (const s of picked) {
   const r = await run(s);
-  r.label = score(r.buf, r.code);
-  r.pass = r.code === 0;
-  if (s.baseline != null) {
-    const hit = r.buf.match(/违规 (\d+) 处/);
-    const n = hit ? Number(hit[1]) : -1;
-    r.pass = n >= 0 && n <= s.baseline;
-    r.label = '违规 ' + (n < 0 ? '?' : n) + ' 处 (基线 ' + s.baseline + ')';
-  }
+  const c = classifySuite({ code: r.code, buf: r.buf, baseline: s.baseline });
+  r.status = c.status;
+  r.pass = c.pass;
+  r.label = c.label;
+  r.reason = c.reason;
+  r.skipLine = c.skipLine;
+  r.assertions = c.assertions;
   r.bad = r.buf.split('\n').filter((l) => /^\s+XX\s|^\s+FAIL\s|^ERR\s/.test(l)).slice(0, 20);
   results.push(r);
-  say((r.pass ? '[ok] ' : '[XX] ') + s.id.padEnd(12) + r.label.padEnd(22) + dur(r.ms));
+  const tag = r.status === 'passed' ? '[ok] ' : r.status === 'skipped' ? '[skip] ' : '[XX] ';
+  say(tag + s.id.padEnd(12) + r.label.padEnd(22) + dur(r.ms));
 }
 
 say('\n' + '='.repeat(64));
 for (const r of results) {
-  say((r.pass ? '[ok] ' : '[XX] ') + r.id.padEnd(12) + r.label);
+  const tag = r.status === 'passed' ? '[ok] ' : r.status === 'skipped' ? '[skip] ' : '[XX] ';
+  say(tag + r.id.padEnd(12) + r.label);
+  if (r.status === 'skipped' && r.skipLine) say('       ' + r.skipLine);
   if (r.bad.length) r.bad.forEach((l) => say('       ' + l.trim()));
 }
-const failed = results.filter((r) => !r.pass);
+const passed = results.filter((r) => r.status === 'passed');
+const failed = results.filter((r) => r.status === 'failed');
+const skipped = results.filter((r) => r.status === 'skipped');
 const total = results.reduce((a, r) => a + r.ms, 0);
 say('='.repeat(64));
-say('SUMMARY ' + (results.length - failed.length) + '/' + results.length + ' 通过'
+say('COUNTS selected=' + results.length + ' passed=' + passed.length
+  + ' failed=' + failed.length + ' skipped=' + skipped.length);
+say('SUMMARY ' + passed.length + '/' + results.length + ' 通过'
   + (failed.length ? ', 失败: ' + failed.map((r) => r.id).join(', ') : '')
+  + (skipped.length ? ', 跳过: ' + skipped.length : '')
   + ', 总耗时 ' + dur(total));
 say('日志 ' + logPath);
+const jsonPath = path.join(outDir, 'check-' + stamp + '.json');
+try {
+  const payload = {
+    startedAt: new Date(startedAtMs).toISOString(),
+    durationMs: Date.now() - startedAtMs,
+    mode: ISO ? 'iso' : 'default',
+    tier: TIER || 'default',
+    base: BASE,
+    registered: SUITES.length,
+    excluded: SUITES.filter((s) => !wanted.includes(s.id)).map((s) => ({
+      id: s.id,
+      reason: s.groupOnly ? 'groupOnly' : (s.device ? 'device' : (s.shape ? 'shape' : 'not-selected')),
+    })),
+    selected: results.length,
+    passed: passed.length,
+    failed: failed.length,
+    skipped: skipped.length,
+    counts: { selected: results.length, passed: passed.length, failed: failed.length, skipped: skipped.length },
+    totalMs: total,
+    log: logPath,
+    results: results.map((r) => ({
+      id: r.id,
+      status: r.status,
+      reason: r.reason,
+      exitCode: r.code,
+      ms: r.ms,
+      label: r.label,
+      skipLine: r.skipLine,
+      assertions: r.assertions,
+      bad: r.bad,
+    })),
+  };
+  fs.writeFileSync(jsonPath, JSON.stringify(payload, null, 2) + '\n', 'utf8');
+  say('JSON ' + jsonPath);
+} catch (e) {
+  say('JSON 写入失败: ' + e.message);
+}
 
 await stopIsoAndCleanup(failed.length === 0);
 log.end();

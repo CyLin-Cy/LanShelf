@@ -28,14 +28,68 @@ const net = require('net');
 const fs = require('fs');
 const fsp = require('fs/promises');
 const path = require('path');
+const { attachSubtitleWaiter } = require('./src/subtitle-job-waiters');
+const { createMemoryGuard } = require('./src/memory-guard');
+const { createAutoClean } = require('./src/auto-clean');
 const crypto = require('crypto');
 const os = require('os');
 const zlib = require('zlib');
 const { spawn, execFile, execFileSync } = require('child_process');
 const { createConfigStore } = require('./src/config-store');
+const { createConfigUpdater } = require('./src/config-update');
+const { createBackoffMap } = require('./src/rate-limit');
 const { createSessionStore } = require('./src/session-store');
 const { createTaskRegistry } = require('./src/task-registry');
 const { createServerLifecycle } = require('./src/server-lifecycle');
+const { createRouteTable } = require('./src/route-table');
+const adminSessionsRoute = require('./src/routes/admin-sessions').route;
+const adminLogoutRoute = require('./src/routes/admin-logout').route;
+const adminSessionRoute = require('./src/routes/admin-session').route;
+const adminAuditClearRoute = require('./src/routes/admin-audit-clear').route;
+const adminAuditReadRoute = require('./src/routes/admin-audit-read').route;
+const adminChallengeRoute = require('./src/routes/admin-challenge').route;
+const adminLoginRoute = require('./src/routes/admin-login').route;
+const logoutRoute = require('./src/routes/logout').route;
+const playJobsRoute = require('./src/routes/play-jobs').route;
+const playDoneRoute = require('./src/routes/play-done').route;
+const browseoptsRoute = require('./src/routes/browseopts').route;
+const playAckRoute = require('./src/routes/play-ack').route;
+const coversRoute = require('./src/routes/covers').route;
+const playCancelRoute = require('./src/routes/play-cancel').route;
+const contentLoginRoute = require('./src/routes/login').route;
+const syncEventsRoute = require('./src/routes/sync-events').route;
+const playPlanRoute = require('./src/routes/play-plan').route;
+const coverRoute = require('./src/routes/cover').route;
+const dimsRoute = require('./src/routes/dims').route;
+const probeRoute = require('./src/routes/probe').route;
+const fileinfoRoute = require('./src/routes/fileinfo').route;
+const thumbRoute = require('./src/routes/thumb').route;
+const logRoute = require('./src/routes/log').route;
+const playcfgRoute = require('./src/routes/playcfg').route;
+const searchcfgRoute = require('./src/routes/searchcfg').route;
+const searchcfgPostRoute = require('./src/routes/searchcfg-post').route;
+const subtitleRoute = require('./src/routes/subtitle').route;
+const subtitleExtRoute = require('./src/routes/subtitle-ext').route;
+const subtitleExtFileRoute = require('./src/routes/subtitle-ext-file').route;
+const subtitleFileRoute = require('./src/routes/subtitle-file').route;
+const shutdownRoute = require('./src/routes/shutdown').route;
+const usersRoute = require('./src/routes/users').route;
+const browseRoute = require('./src/routes/browse').route;
+const configRoute = require('./src/routes/config').route;
+const listRoute = require('./src/routes/list').route;
+const searchRoute = require('./src/routes/search').route;
+const playStatusRoutes = require('./src/routes/play-status');
+const playStatusRoute = playStatusRoutes.route;
+const playStartRoute = playStatusRoutes.startRoute;
+const adminConfigRoute = require('./src/routes/admin-config').route;
+const rootsRoute = require('./src/routes/roots').route;
+const thumbcacheRoute = require('./src/routes/thumbcache').route;
+const playRoute = require('./src/routes/play').route;
+const fileRoute = require('./src/routes/file').route;
+const thumbcachePostRoute = require('./src/routes/thumbcache-post').route;
+const statsRoute = require('./src/routes/stats').route;
+const { createStatsSnapshot } = require('./src/stats-snapshot');
+const { monitorEventLoopDelay } = require('perf_hooks');
 const { createCachePolicy, CAP_MODES, DEFAULT_CAP_MODE, DEFAULT_CAP_CEIL_GB, DEFAULT_CAP_RATIO, DEFAULT_CAP_FIXED_GB, CAP_FLOOR_GB, CAP_CEIL_MIN_GB, CAP_CEIL_MAX_GB, CAP_FIXED_MIN_GB, CAP_RATIO_MIN, CAP_RATIO_MAX, GB } = require('./src/cache-policy');
 /* 配置持久化基础设施 (config-store): 原子写, 错误包装, 保存错误响应.
    依赖在创建时注入: 写盘成功后的广播回调与日志输出仍由 server.js 提供. */
@@ -43,6 +97,16 @@ const configStore = createConfigStore({
   onWritten: (file) => syncBroadcastForFile(file),
   log: (...a) => log(...a),
 });
+
+/* Q-06: 声明式路由表 (当前首个迁移: /api/admin/sessions). 新路由加条目与模块即可,
+   handleAdminApi 在统一完成 requireAdmin 后按表分派. */
+const adminRouteTable = createRouteTable([adminSessionsRoute, adminLogoutRoute, adminSessionRoute, adminAuditClearRoute, adminAuditReadRoute, adminConfigRoute]);
+/* Q-06: 主 handle() 的声明式路由表 (已迁移: /api/stats, /api/play/jobs, /api/play/done, /api/browseopts, /api/play/ack, /api/covers, /api/play/cancel, /api/play/plan). */
+const mainRouteTable = createRouteTable([statsRoute, playJobsRoute, playDoneRoute, browseoptsRoute, playAckRoute, coversRoute, playCancelRoute, playPlanRoute, coverRoute, dimsRoute, probeRoute, fileinfoRoute, thumbRoute, logRoute, playcfgRoute, searchcfgRoute, searchcfgPostRoute, subtitleRoute, subtitleExtRoute, subtitleExtFileRoute, subtitleFileRoute, usersRoute, browseRoute, configRoute, listRoute, searchRoute, playStatusRoute, playStartRoute, rootsRoute, thumbcacheRoute, playRoute, fileRoute, thumbcachePostRoute]);
+/* Q-06: checkAuth 之前的公开内容路由 (已迁移: /api/login, /api/sync/events, /api/logout, /api/shutdown). */
+const preAuthRouteTable = createRouteTable([contentLoginRoute, syncEventsRoute, logoutRoute, shutdownRoute]);
+/* Q-06: 公开的两步管理认证路由 (在 requireAdmin 之前分派). */
+const publicRouteTable = createRouteTable([adminChallengeRoute, adminLoginRoute]);
 
 const PORT = Number(process.env.PORT || 8787);
 // 监听地址:默认所有网卡(0.0.0.0) -- 保持原样,不再改成"只监听本机".
@@ -484,6 +548,20 @@ const GZIP_MIN_BYTES = Math.max(0, Number(process.env.GZIP_MIN_BYTES || 1024));
 // "这段时间里 size/mtime 可能是上一次的"这个已知代价的上限.
 const LIST_CACHE_TTL_MS = Math.max(0, Number(process.env.LIST_CACHE_TTL_MS || 60000));
 const LIST_CACHE_MAX = Math.max(8, Number(process.env.LIST_CACHE_MAX || 200));
+/* Q-10: 列表缓存字节预算 (序列化 UTF-8 字节估算). 0 = 不限制该项预算. */
+const LIST_CACHE_MAX_BYTES = (() => {
+  if (process.env.LIST_CACHE_MAX_BYTES == null || process.env.LIST_CACHE_MAX_BYTES === '') return 32 * 1024 * 1024;
+  const n = Number(process.env.LIST_CACHE_MAX_BYTES);
+  return Number.isFinite(n) ? Math.max(0, Math.floor(n)) : 32 * 1024 * 1024;
+})();
+const LIST_CACHE_ENTRY_MAX_BYTES = (() => {
+  if (process.env.LIST_CACHE_ENTRY_MAX_BYTES == null || process.env.LIST_CACHE_ENTRY_MAX_BYTES === '') return 256 * 1024;
+  const n = Number(process.env.LIST_CACHE_ENTRY_MAX_BYTES);
+  return Number.isFinite(n) ? Math.max(0, Math.floor(n)) : 256 * 1024;
+})();
+let listCacheSkipped = 0;
+let listCacheHits = 0;
+let listCacheMisses = 0;
 // 图片尺寸缓存.以前列目录,封面,/api/dims 三条路各自把文件开头重读一遍,
 // 同一张大目录复访时是一样的活再干一次.键 = 路径|size|mtime(取整),与 probeCache 同口径.
 const DIM_CACHE_MAX = Math.max(64, Number(process.env.DIM_CACHE_MAX || 8000));
@@ -634,6 +712,63 @@ function stampNow() {
 
 const flatArgs = (a) => a.map((x) => (typeof x === 'string' ? x : String(x))).join(' ');
 
+/* ==== Q-04 日志与审计脱敏 ==== */
+const SAFE_QUERY_KEYS = new Set([
+  'rel', 'dir', 'path', 'name', 'q', 'src', 'off', 'maxkb', 'sec', 'track', 'audio', 'force',
+  'retry', 'download', 'since', 'fresh', 'w', 'f', 'kind', 'what', 'scope', 'limit', 'recursive',
+  'full', 'cfg', 'probe', 'files', 'hidden', 'ext', 'from', 'others', 'sid', 'user',
+]);
+const SECRET_QUERY_KEYS = new Set([
+  'k', 'token', 'access_token', 'refresh_token', 'password', 'passwd', 'pass', 'pwd',
+  'secret', 'auth', 'key', 'apikey', 'api_key', 'cookie',
+]);
+function cleanLogText(v, max) {
+  let s = String(v == null ? '' : v).replace(/[\x00-\x1f\x7f]+/g, ' ');
+  const lim = max || 1000;
+  if (s.length > lim) s = s.slice(0, lim) + '...';
+  return s;
+}
+function redactLogSecrets(text) {
+  let s = String(text == null ? '' : text);
+  s = s.replace(/([?&;\s(,=])(k|token|access_token|refresh_token|password|passwd|pass|pwd|secret|auth|key|apikey|api_key|cookie)=([^&\s"'<>]*)/gi, '$1$2=[redacted]');
+  s = s.replace(/(?<![A-Za-z0-9_-])(?:~|[A-Za-z0-9_-]{1,64})\.[0-9a-f]{32}(?![0-9a-f])/gi, '[redacted]');
+  return s;
+}
+function sanitizeReqUrlForLog(rawUrl) {
+  const raw = String(rawUrl == null ? '' : rawUrl);
+  const qi = raw.indexOf('?');
+  const pathPart = qi >= 0 ? raw.slice(0, qi) : raw;
+  let shownPath = pathPart;
+  try { shownPath = decodeURIComponent(pathPart); } catch (_) { /* 保留原 path */ }
+  shownPath = cleanLogText(shownPath, 512);
+  if (qi < 0) return shownPath;
+  let q = raw.slice(qi + 1);
+  const hi = q.indexOf('#');
+  if (hi >= 0) q = q.slice(0, hi);
+  if (!q) return shownPath;
+  const parts = [];
+  const pairs = q.split('&').filter(Boolean);
+  for (const pair of pairs.slice(0, 24)) {
+    const eq = pair.indexOf('=');
+    let nameRaw = eq >= 0 ? pair.slice(0, eq) : pair;
+    let valRaw = eq >= 0 ? pair.slice(eq + 1) : '';
+    let name = nameRaw;
+    try { name = decodeURIComponent(nameRaw); } catch (_) { /* 保留原样 */ }
+    name = cleanLogText(name, 80);
+    if (!/^[A-Za-z0-9_.-]{1,80}$/.test(name)) { parts.push('[redacted]'); continue; }
+    const low = name.toLowerCase();
+    if (SECRET_QUERY_KEYS.has(low) || !SAFE_QUERY_KEYS.has(low)) { parts.push(name + '=[redacted]'); continue; }
+    let val = valRaw;
+    try { val = decodeURIComponent(valRaw); } catch (_) { /* 保留原样 */ }
+    val = cleanLogText(val, 160);
+    val = val.replace(/&/g, '%26').replace(/=/g, '%3D').replace(/\?/g, '%3F').replace(/#/g, '%23');
+    val = redactLogSecrets(val);
+    parts.push(name + '=' + val);
+  }
+  if (pairs.length > 24) parts.push('...');
+  return shownPath + (parts.length ? '?' + parts.join('&') : '');
+}
+
 /* 广播就绪闸: log() 定义在下面几行, 而它广播要用的 syncClients 等 const
    在两千多行之后才初始化. 早期 log() 调用 (warnOnce / logDenied) 一旦走到
    广播就会 ReferenceError (TDZ).
@@ -642,7 +777,7 @@ const flatArgs = (a) => a.map((x) => (typeof x === 'string' ? x : String(x))).jo
 let syncReady = false;
 
 function log(...a) {
-  const line = `[${stampNow()}] ${flatArgs(a)}`;
+  const line = redactLogSecrets(`[${stampNow()}] ${flatArgs(a)}`);
   /* ⚠ 这里原来在 SYNC_STDOUT 分支里写 return, 会跳过函数末尾的广播.
      两种分支的语义不变: 管道场景写 fd 1, 真控制台走 console.log. */
   if (SYNC_STDOUT) {
@@ -658,7 +793,7 @@ function log(...a) {
 /** 诊断行. 写 server.diag.log, 不广播 (理由见 DIAG_FILE 那段注释).
     每个请求一行, 分阶段计时, sync 广播都走这里, out.log 里不再出现. */
 function diag(...a) {
-  diagWrite(`[${stampNow()}] ${flatArgs(a)}`);
+  diagWrite(redactLogSecrets(`[${stampNow()}] ${flatArgs(a)}`));
 }
 
 function which(cmd) {
@@ -701,6 +836,135 @@ let ffmpegSource = '';
 // 被优先级更高的来源顶掉的那一份(通常就是 PATH 上的).没有就是空串.
 // 只有它**真能跑**才记:否则设置页里会冒出一条纯吓人的提示.
 let ffmpegShadowed = '';
+
+/* ==== Q-02 工具路径可信策略 ==== */
+function winPathNorm(p) {
+  let s = String(p || '').replace(/\//g, '\\');
+  if (/^\\\\\?\\UNC\\/i.test(s)) s = '\\\\' + s.slice(8);
+  else if (/^\\\\\?\\/i.test(s)) s = s.slice(4);
+  while (s.length > 3 && s.endsWith('\\')) s = s.slice(0, -1);
+  return s;
+}
+function isDriveAbsoluteLocal(raw) {
+  const s = String(raw || '').trim();
+  if (!s || /[\x00-\x1f]/.test(s)) return false;
+  return /^[A-Za-z]:[\\/]/.test(s);
+}
+function pathUnder(child, root) {
+  const c = winPathNorm(child).toLowerCase();
+  const rRaw = winPathNorm(root).toLowerCase();
+  if (!c || !rRaw) return false;
+  const r = rRaw.endsWith('\\') ? rRaw : rRaw + '\\';
+  return c === rRaw || c.startsWith(r);
+}
+function toolTempRoots() {
+  const raw = [os.tmpdir(), process.env.TEMP, process.env.TMP];
+  if (process.env.LOCALAPPDATA) raw.push(path.join(process.env.LOCALAPPDATA, 'Temp'));
+  if (process.env.SystemRoot) raw.push(path.join(process.env.SystemRoot, 'Temp'));
+  const out = [];
+  for (const r of raw.filter(Boolean)) {
+    out.push(r);
+    try { out.push(fs.realpathSync.native(r)); } catch (_) { /* 不存在就不加规范形式 */ }
+  }
+  return out;
+}
+function toolTrustedRoots(kind) {
+  const out = [BASE_DIR];
+  const add = (p) => { if (p) out.push(p); };
+  add(process.env.ProgramFiles);
+  add(process.env['ProgramFiles(x86)']);
+  add(process.env.ProgramData);
+  const lad = process.env.LOCALAPPDATA;
+  if (lad) {
+    add(path.join(lad, 'Programs'));
+    add(path.join(lad, 'Microsoft', 'WinGet'));
+    if (kind === 'ffmpeg') add(path.join(lad, 'ffmpeg'));
+  }
+  const homeLocal = path.join(os.homedir(), 'AppData', 'Local');
+  add(path.join(homeLocal, 'Microsoft', 'WinGet'));
+  if (kind === 'ffmpeg') add(path.join(homeLocal, 'ffmpeg'));
+  if (kind === 'sharp') {
+    if (process.env.APPDATA) add(path.join(process.env.APPDATA, 'npm', 'node_modules'));
+    add(path.join(os.homedir(), 'AppData', 'Roaming', 'npm', 'node_modules'));
+    if (process.env.npm_config_prefix) add(path.join(process.env.npm_config_prefix, 'node_modules'));
+    if (lad) {
+      add(path.join(lad, 'pnpm'));
+      add(path.join(lad, 'Yarn', 'Data', 'global', 'node_modules'));
+    }
+    if (process.env.PNPM_HOME) add(process.env.PNPM_HOME);
+    add(path.join(process.env.ProgramFiles || 'C:\\Program Files', 'nodejs', 'node_modules'));
+    add(path.join(path.dirname(process.execPath), 'node_modules'));
+  }
+  return out.filter(Boolean);
+}
+function canonicalToolPath(raw, source, kind) {
+  const s = String(raw || '').trim();
+  if (!isDriveAbsoluteLocal(s)) return { ok: false, reason: 'not-absolute-local' };
+  let canonical;
+  try { canonical = fs.realpathSync.native(s); } catch (_) { return { ok: false, reason: 'not-found' }; }
+  canonical = winPathNorm(canonical);
+  if (!isDriveAbsoluteLocal(canonical)) return { ok: false, reason: 'unc-or-device' };
+  if (toolTempRoots().some((r) => pathUnder(canonical, r))) return { ok: false, reason: 'temp-dir' };
+  if (source === 'manual' && !toolTrustedRoots(kind).some((r) => pathUnder(canonical, r))) {
+    return { ok: false, reason: 'untrusted-dir' };
+  }
+  return { ok: true, canonical };
+}
+function inspectSharpCandidate(raw, source) {
+  const cp = canonicalToolPath(raw, source, 'sharp');
+  if (!cp.ok) return cp;
+  let st;
+  try { st = fs.statSync(cp.canonical); } catch (_) { return { ok: false, reason: 'not-found' }; }
+  if (!st.isDirectory()) return { ok: false, reason: 'not-directory' };
+  const base = path.basename(cp.canonical).toLowerCase();
+  const tries = [];
+  if (base === 'sharp') tries.push(cp.canonical);
+  tries.push(path.join(cp.canonical, 'sharp'));
+  tries.push(path.join(cp.canonical, 'node_modules', 'sharp'));
+  let pkgDir = '';
+  for (const d of tries) {
+    try {
+      const pj = JSON.parse(fs.readFileSync(path.join(d, 'package.json'), 'utf8'));
+      if (pj && pj.name === 'sharp') { pkgDir = d; break; }
+    } catch (_) { /* 继续找 */ }
+  }
+  if (!pkgDir) return { ok: false, reason: 'not-sharp-package' };
+  let pkgReal = pkgDir;
+  try { pkgReal = winPathNorm(fs.realpathSync.native(pkgDir)); } catch (_) { return { ok: false, reason: 'not-found' }; }
+  if (!pathUnder(pkgReal, cp.canonical) && !pathUnder(cp.canonical, pkgReal)) return { ok: false, reason: 'package-outside-root' };
+  let entry = '';
+  try { entry = require.resolve(pkgReal); } catch (_) { return { ok: false, reason: 'entry-unresolved' }; }
+  let entryReal = entry;
+  try { entryReal = winPathNorm(fs.realpathSync.native(entry)); } catch (_) { return { ok: false, reason: 'entry-missing' }; }
+  if (!pathUnder(entryReal, pkgReal)) return { ok: false, reason: 'entry-outside-package' };
+  if (!/\.(?:c?js|node)$/i.test(entryReal)) return { ok: false, reason: 'entry-type' };
+  return { ok: true, canonical: cp.canonical, pkgDir: pkgReal, entry: entryReal };
+}
+function inspectFfmpegCandidate(raw, source) {
+  const cp = canonicalToolPath(raw, source, 'ffmpeg');
+  if (!cp.ok) return cp;
+  if (path.basename(cp.canonical).toLowerCase() !== 'ffmpeg.exe') return { ok: false, reason: 'not-ffmpeg-exe' };
+  let st;
+  try { st = fs.statSync(cp.canonical); } catch (_) { return { ok: false, reason: 'not-found' }; }
+  if (!st.isFile()) return { ok: false, reason: 'not-file' };
+  try {
+    const fd = fs.openSync(cp.canonical, 'r');
+    const b = Buffer.alloc(2);
+    fs.readSync(fd, b, 0, 2, 0);
+    fs.closeSync(fd);
+    if (b.toString('latin1') !== 'MZ') return { ok: false, reason: 'not-pe' };
+  } catch (_) { return { ok: false, reason: 'not-pe' }; }
+  return { ok: true, canonical: cp.canonical };
+}
+function verifyFfmpegExe(canonical) {
+  try {
+    const out = execFileSync(canonical, ['-hide_banner', '-version'], {
+      windowsHide: true, timeout: 15000, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'],
+    });
+    if (!/ffmpeg version/i.test(String(out))) return { ok: false, reason: 'not-ffmpeg-output' };
+    return { ok: true };
+  } catch (_) { return { ok: false, reason: 'verify-failed' }; }
+}
 
 /** 环境变量给的值可能是 exe,也可能是目录,还常带引号 -- 统一成"候选 exe 路径".
  *  目录就补 ffmpeg.exe(FFMPEG=...\ffmpeg\bin 这种填法太常见了);
@@ -749,19 +1013,26 @@ function ffmpegPath() {
   const onPath = which('ffmpeg');
   for (const cand of ffmpegCandidates(onPath)) {
     try {
-      if (!fs.statSync(cand.p).isFile()) continue;
-      // 文件存在不代表能用(第三方程序里带的可能是残缺的包装),跑一次 -version
-      execFileSync(cand.p, ['-hide_banner', '-version'], { windowsHide: true, timeout: 10000, stdio: 'ignore' });
-      ffmpegResolved = cand.p;
+      const ins = inspectFfmpegCandidate(cand.p, cand.src);
+      if (!ins.ok) {
+        if (cand.src === 'manual' || cand.src === 'env') log(`ffmpeg 候选被拒绝 (${cand.src}:${cand.p}): ${ins.reason}`);
+        continue;
+      }
+      // 静态校验通过后, 文件存在不代表能用(第三方程序里带的可能是残缺的包装), 跑一次 -version 并核对输出.
+      const vr = verifyFfmpegExe(ins.canonical);
+      if (!vr.ok) continue;
+      ffmpegResolved = ins.canonical;
       ffmpegSource = cand.src;
-      log(`ffmpeg: ${cand.p}`);
+      log(`ffmpeg: ${ins.canonical}`);
       // PATH 上还有另一份"能跑的",却被优先级更高的来源顶掉了 -- 必须说出来.
       // 不然"我明明装过 ffmpeg,它怎么用了别人那份"永远查不明白(自带那份尤其容易发生).
-      if (cand.src !== 'path' && onPath && !samePath(onPath, cand.p)) {
+      if (cand.src !== 'path' && onPath && !samePath(onPath, ins.canonical)) {
         try {
-          execFileSync(onPath, ['-hide_banner', '-version'], { windowsHide: true, timeout: 10000, stdio: 'ignore' });
-          ffmpegShadowed = onPath;
-          log(`注意:PATH 上还有 ${onPath},但按优先级用了上面这份(${cand.src});要换成它就在设置页的"视频播放"里手工指定`);
+          const pin = inspectFfmpegCandidate(onPath, 'path');
+          if (pin.ok && verifyFfmpegExe(pin.canonical).ok) {
+            ffmpegShadowed = pin.canonical;
+            log(`注意:PATH 上还有 ${pin.canonical},但按优先级用了上面这份(${cand.src});要换成它就在设置页的"视频播放"里手工指定`);
+          }
         } catch (_) { /* PATH 上那份跑不起来,没什么可惜的,不用提醒 */ }
       }
       return ffmpegResolved;
@@ -1137,6 +1408,16 @@ function setBrowseOpts(patch) {
   return next;
 }
 
+const browseUpdater = createConfigUpdater({
+  label: 'browse.json',
+  getCurrent: getBrowseOpts,
+  normalize: (x) => ({ hideSystem: (x && typeof x.hideSystem === 'boolean') ? x.hideSystem : true }),
+  persist: (next) => persistCfgOrThrow('browse.json', (cfg) => writeFileAtomic(BROWSE_CFG_FILE, JSON.stringify(cfg, null, 2) + '\n'), next),
+  commit: (next) => { browseCfgCache = { stamp: -2, value: next }; },
+  log: (...a) => log(...a),
+});
+function updateBrowseOpts(mutator) { return browseUpdater.update(mutator); }
+
 /** 隐藏名单的清洗: 统一成 / 分隔的相对路径, 去掉空段与 . / ..(不许跳出根), 去重(小写比). */
 function normalizeHidden(raw) {
   if (!Array.isArray(raw)) return [];
@@ -1275,6 +1556,27 @@ function getOverrides() {
   return overrides || {};
 }
 
+const rootsUpdater = createConfigUpdater({
+  label: 'folders.json',
+  getCurrent: () => ({ folders: getRoots(), overrides: getOverrides() }),
+  normalize: (x) => ({
+    folders: normalizeRoots((x && x.folders) || []),
+    overrides: normalizeOverrides(x && x.overrides),
+  }),
+  persist: (next) => persistCfgOrThrow('folders.json', () => writeRootsFile(next.folders, next.overrides), next),
+  commit: (next) => {
+    roots = next.folders;
+    overrides = next.overrides;
+    rootsBroken = false;
+    setRootsSorted(roots);
+    realRootCache.clear();
+    rootsCheckedAt = Date.now();
+    try { rootsStamp = fs.statSync(CONFIG_FILE).mtimeMs; } catch { rootsStamp = -1; }
+  },
+  log: (...a) => log(...a),
+});
+function updateRootsCfg(mutator) { return rootsUpdater.update(mutator); }
+
 /** 维护 rootFor 用的那份"长的在前"缓存(嵌套根目录时先匹配长的) */
 function setRootsSorted(list) {
   rootsSorted = list.slice().sort((a, b) => b.path.length - a.path.length);
@@ -1384,7 +1686,7 @@ function logDenied(user, rel) {
   if (denyLogAt.size > 4096) {
     for (const [k, t] of denyLogAt) if (now - t > DENY_LOG_GAP_MS) denyLogAt.delete(k);
   }
-  log('权限过滤:用户 ' + (user == null ? '本机' : user) + ' 访问 ' + rel + ' 被拒');
+  log('权限过滤:用户 ' + (user == null ? '本机' : cleanLogText(user, 120)) + ' 访问 ' + cleanLogText(rel, 240) + ' 被拒');
 }
 
 /** "显示名/子路径" -> 磁盘绝对路径;不在任何已配置文件夹内则返回 null.
@@ -1670,6 +1972,9 @@ function cacheFreeBytes() {
                同名不同大 = 来路不明(可能一边是坏文件), 不覆盖也不删(保守处理),
                留在原处计入 remain -> 面板停在 partial, 用户用[删除]自己裁决. */
 let prevJob = null;
+/* 预检(列目录/算字节/查空间)期间的同步占位: 预检有多个 await, 只靠 prevJob.state
+   会让两个并发 prevMove 都通过检查. 占位在进入首个 await 前置位, 失败路径复位. */
+let prevMoveReserved = false;
 
 /* 收集 prevDir 里搬运/删除口径内的全部文件. 相对路径保留, 搬运目标 = cacheDir()/rel,
    桶结构原样对应(源 play/ab/cd.mp4 -> 目标 play/ab/cd.mp4).
@@ -1736,6 +2041,7 @@ async function prevCopyBytes(list) {
 async function runPrevMove(list, job) {
   const movedSrc = [];
   const keptSrc = [];
+  const sourcePrev = getThumbCfg().prevDir || '';
   for (const f of list) {
     let st;
     try { st = await fsp.lstat(f.p); } catch { job.done++; continue; }
@@ -1786,7 +2092,12 @@ async function runPrevMove(list, job) {
   if (job.remainFiles) {
     log('上一个缓存位置还有 ' + job.remainFiles + ' 个没搬走(同名不同大或删不掉), 登记保留');
   } else {
-    setThumbCfg({ ...getThumbCfg(), prevDir: '' });
+    try {
+      await updateThumbCfg((d) => {
+        if (!sourcePrev || normalizePathKey(d.prevDir || '') !== normalizePathKey(sourcePrev)) return { skip: true };
+        d.prevDir = '';
+      });
+    } catch (e) { log('搬运完成后清旧位置登记失败:', e && e.message ? e.message : e); }
   }
   invalidateCacheStat();
   invalidatePrevStat();
@@ -1826,30 +2137,23 @@ function pbkdf2Async(password, saltHex, iterations) {
 
 /* 登录失败的退避:局域网里谁都能用错密码刷,每次都要跑 15 万轮.
    同一个来源连续失败越多,被要求等待的时间越长(上限 30 秒). */
-const authFails = new Map();      // ip -> { n, until }
 const AUTH_FAIL_FREE = 5;         // 前 5 次不惩罚(正常手滑)
 const AUTH_BACKOFF_MAX = 30000;
+const authFails = createBackoffMap({
+  maxEntries: 1000, free: AUTH_FAIL_FREE, idleMs: 10 * 60 * 1000, baseMs: 500, maxMs: AUTH_BACKOFF_MAX,
+  backoff: (n) => (n > AUTH_FAIL_FREE ? Math.min(AUTH_BACKOFF_MAX, 500 * Math.pow(2, n - AUTH_FAIL_FREE)) : 0),
+});
 
 /* ==== 限速 ==== */
 function authBackoffMs(ip) {
-  const rec = authFails.get(ip);
-  if (!rec) return 0;
-  const wait = rec.until - Date.now();
-  return wait > 0 ? wait : 0;
+  return authFails.waitMs(ip);
 }
 
 function noteAuthFail(ip) {
-  const rec = authFails.get(ip) || { n: 0, until: 0 };
-  rec.n++;
-  if (rec.n > AUTH_FAIL_FREE) {
-    const ms = Math.min(AUTH_BACKOFF_MAX, 500 * Math.pow(2, rec.n - AUTH_FAIL_FREE));
-    rec.until = Date.now() + ms;
-  }
-  if (authFails.size > 1000) authFails.clear();
-  authFails.set(ip, rec);
+  authFails.note(ip);
 }
 
-function clearAuthFail(ip) { authFails.delete(ip); }
+function clearAuthFail(ip) { authFails.clear(ip); }
 
 /** Basic 这条路的校验. 注意这里**不再**拿 K 直接比 -- 存的已经不是 K 了:
  *  现算 K, 折一次 SHA256, 再和 storedKey 比. K 用完即弃, 不缓存也不落盘. */
@@ -1893,18 +2197,22 @@ async function verifyUser(list, name, password) {
  *   - **局域网 / 其它设备**必须用账号密码登录,一个账号都没配就一律拒绝
  *     (以前"没配用户 = 谁都能看"的行为已经取消).
  */
-async function checkAuth(req) {
-  if (isLocalRequest(req)) return { ok: true, user: null };        // 本机免密
+async function checkAuth(req, opts) {
+  const principal = resolvePrincipal(req, opts);
+  if (principal.kind === 'local') return { ok: true, user: null, principal };  // 本机免密(令牌或同源页面)
+  if (principal.kind === 'rejected') return { ok: false, reason: 'denied', principal };
+  // 管理会话可作内容访问(既有通道): 与旧 handle 的 adm0 分支一致, 不受 usersBroken 影响.
+  if (principal.kind === 'account' && principal.auth === 'admin-session') {
+    return { ok: true, user: principal.user, principal };
+  }
   if (usersBroken) return { ok: false, reason: 'broken' };         // 配置坏了:拒绝(fail closed)
   const list = getUsers();
   if (!list.length) return { ok: false, reason: 'noaccount' };     // 局域网 + 没配账号:明确拒绝
-  // 网页登录发的那张 cookie: 命中就不必再走 Basic.
-  // 排在退避检查之前 -- 已登录的人不该被别人的失败尝试连累.
-  const cs = contentSessionFrom(req);
-  if (cs) return { ok: true, user: cs.user };
+  // 网页登录发的那张 cookie: resolvePrincipal 已校验; 排在退避检查之前.
+  if (principal.kind === 'account') return { ok: true, user: principal.user, principal };
   const ip = clientIp(req);
   // 已经在退避里就直接打回,连 PBKDF2 都不跑(否则刷错密码仍然能耗光 CPU)
-  if (authBackoffMs(ip) > 0) return { ok: false, reason: 'wait' };
+  if (authBackoffMs(ip) > 0) return { ok: false, reason: 'wait', principal };
   const hdr = String(req.headers.authorization || '');
   /* 2026-11-12: 完全没带凭据的请求**不计失败**.
      原来这里也 noteAuthFail, 于是浏览器打开登录页会先打几个 401(GET / 与 /favicon.ico),
@@ -1912,12 +2220,12 @@ async function checkAuth(req) {
      (实测: 连续失败 6 次进 429, 见 test/p1check.mjs).
      无凭据请求不存在"猜密码"这回事 -- 真正的暴力破解必须带 Basic 头或走 /api/login,
      所以下面两条(带 Basic 但解不开 / 校验不对)照旧计数, 防护不受影响. */
-  if (!hdr.startsWith('Basic ')) return { ok: false, reason: 'denied' };
+  if (!hdr.startsWith('Basic ')) return { ok: false, reason: 'denied', principal };
   let decoded;
   try { decoded = Buffer.from(hdr.slice(6).trim(), 'base64').toString('utf8'); }
-  catch { noteAuthFail(ip); return { ok: false, reason: 'denied' }; }
+  catch { noteAuthFail(ip); return { ok: false, reason: 'denied', principal }; }
   const i = decoded.indexOf(':');
-  if (i < 0) { noteAuthFail(ip); return { ok: false, reason: 'denied' }; }
+  if (i < 0) { noteAuthFail(ip); return { ok: false, reason: 'denied', principal }; }
   const who = decoded.slice(0, i);
   if (await verifyUser(list, who, decoded.slice(i + 1))) {
     clearAuthFail(ip);
@@ -1925,10 +2233,15 @@ async function checkAuth(req) {
     // 必须把 Alice 往下传 -- 权限名单(folders[].users)里存的是规范写法,
     // 传小写进去会让"已登录却看不到自己的文件夹".
     const rec = findUser(who);
-    return { ok: true, user: rec ? rec.name : who };
+    const name = rec ? rec.name : who;
+    const out = Object.assign({}, principal, {
+      ok: true, kind: 'account', user: name, role: rec ? normRole(rec.role) : null, auth: 'content-basic', reason: 'content-basic',
+    });
+    req.__principal = out;
+    return { ok: true, user: name, principal: out };
   }
   noteAuthFail(ip);
-  return { ok: false, reason: 'denied' };
+  return { ok: false, reason: 'denied', principal };
 }
 
 /* ============================================================ 远程管理员通道
@@ -1999,6 +2312,9 @@ const ADMIN_PERM_DEFAULTS = {
      默认 true 且**不进 STRICT_NEW_KEYS** -- 它不是新能力, 升级前这活就由 cache 管着. */
   look: true, cache: true, search: true, roots: false, browse: false, browseopts: false,
   play: true,
+  /* Q-02 (2026-12-18): 工具路径配置从 cache/play 拆出, 默认关闭. 它们能指定被 require 的模块
+     或被执行的程序路径, 远程默认权限不应具备. */
+  sharpPath: false, ffmpegPath: false,
   grantRole: false, adminAcct: false, chanCtl: false, auditDel: false, kickOthers: false,
   sessTtlCtl: false, kickBatch: false, perms: false,
 };
@@ -2008,7 +2324,7 @@ const ADMIN_PERM_DEFAULTS = {
      判据是 permVer 这个落盘版本号: 文件里没有它 = 升级前的老文件, 新项一律 false;
      有它 = 这份配置由本版本写过, 新项按用户的选择读. */
 const PERM_SCHEMA = 2;
-const STRICT_NEW_KEYS = new Set(['browseopts', 'sessTtlCtl', 'kickBatch', 'perms']);
+const STRICT_NEW_KEYS = new Set(['browseopts', 'sessTtlCtl', 'kickBatch', 'perms', 'sharpPath', 'ffmpegPath']);
 const ADMIN_PERM_KEYS = Object.keys(ADMIN_PERM_DEFAULTS);
 /* migrate = true: 按"老配置"处理, 新项一律 false.
    migrate = false: 按用户选择处理, 新项认显式 true.
@@ -2192,12 +2508,22 @@ function writeAdminCfg(next) {
     uiUnits: normUiUnits(next.uiUnits),
     permLog: Object.prototype.hasOwnProperty.call(next, 'permLog') ? normPermLog(next.permLog) : prevLog,
   };
-  writeFileAtomic(ADMIN_FILE, JSON.stringify(cfg, null, 2));
+  persistCfgOrThrow('admin.json', (c) => writeFileAtomic(ADMIN_FILE, JSON.stringify(c, null, 2)), cfg);
   adminCfg = cfg;
   adminCfgCheckedAt = Date.now();
   try { adminCfgStamp = fs.statSync(ADMIN_FILE).mtimeMs; } catch { adminCfgStamp = -1; }
   return cfg;
 }
+
+const adminUpdater = createConfigUpdater({
+  label: 'admin.json',
+  getCurrent: getAdminCfg,
+  normalize: (x) => JSON.parse(JSON.stringify(x || {})),
+  persist: (next) => writeAdminCfg(next),
+  commit: () => { /* writeAdminCfg 在写盘成功后自行提交内存 */ },
+  log: (...a) => log(...a),
+});
+function updateAdminCfg(mutator) { return adminUpdater.update(mutator); }
 
 /** 服务端专用密钥: 只用来给"不存在的用户"造诱饵 salt, 让它和真账号不可区分.
  *  换掉它只会让在途的挑战失效(60 秒), 没有任何持久影响. */
@@ -2256,76 +2582,152 @@ function adminDecoy(name) {
 
 // ---------------------------------------------------------------- 限速
 
-const adminIpFails = new Map();     // ip -> { n, until }
-const adminUserFails = new Map();   // 用户名(小写) -> { n, until }
 const ADMIN_FAIL_FREE = 5;
 const ADMIN_BACKOFF_MAX = 5 * 60 * 1000;
 const ADMIN_USER_FREE = 10;
 const ADMIN_USER_LOCK = 15 * 60 * 1000;
+/* 管理登录失败退避: IP 与用户名各一张有界表. 满表拒绝新 key, 不清空已有退避. */
+const adminIpFails = createBackoffMap({
+  maxEntries: 1000, free: ADMIN_FAIL_FREE, idleMs: 10 * 60 * 1000,
+  backoff: (n) => (n > ADMIN_FAIL_FREE ? Math.min(ADMIN_BACKOFF_MAX, 500 * Math.pow(2, n - ADMIN_FAIL_FREE)) : 0),
+});
+const adminUserFails = createBackoffMap({
+  maxEntries: 1000, free: ADMIN_USER_FREE, idleMs: 10 * 60 * 1000,
+  backoff: (n) => (n > ADMIN_USER_FREE ? ADMIN_USER_LOCK : 0),
+});
 
 function adminWaitMs(req, user) {
-  const now = Date.now();
-  const a = adminIpFails.get(clientIp(req));
-  const b = adminUserFails.get(String(user || '').toLowerCase());
-  return Math.max(a ? Math.max(0, a.until - now) : 0, b ? Math.max(0, b.until - now) : 0);
+  return Math.max(adminIpFails.waitMs(clientIp(req)), adminUserFails.waitMs(String(user || '').toLowerCase()));
 }
 
 function noteAdminFail(req, user) {
-  const now = Date.now();
   const ip = clientIp(req);
-  const rec = adminIpFails.get(ip) || { n: 0, until: 0 };
-  rec.n++;
-  if (rec.n > ADMIN_FAIL_FREE) {
-    rec.until = now + Math.min(ADMIN_BACKOFF_MAX, 500 * Math.pow(2, rec.n - ADMIN_FAIL_FREE));
-  }
-  if (adminIpFails.size > 1000) adminIpFails.clear();
-  adminIpFails.set(ip, rec);
+  adminIpFails.note(ip);
 
   // 用户名这一份是跨 IP 的: 分布式撞库时每个 IP 都只错几次, 只看 IP 拦不住.
   const un = String(user || '').toLowerCase();
   if (!un) return;
-  const ur = adminUserFails.get(un) || { n: 0, until: 0 };
-  ur.n++;
-  if (ur.n > ADMIN_USER_FREE) ur.until = now + ADMIN_USER_LOCK;
-  if (adminUserFails.size > 1000) adminUserFails.clear();
-  adminUserFails.set(un, ur);
+  adminUserFails.note(un);
 }
 
 function clearAdminFail(req, user) {
-  adminIpFails.delete(clientIp(req));
-  adminUserFails.delete(String(user || '').toLowerCase());
+  adminIpFails.clear(clientIp(req));
+  adminUserFails.clear(String(user || '').toLowerCase());
 }
 
 // ---------------------------------------------------------------- 审计
 
 /* ==== 审计 ==== */
-function adminAudit(rec) {
+const auditHealth = { writesOk: 0, writeFails: 0, lastError: '', lastFailAt: 0, pending: 0, recoveredAt: 0 };
+const auditRetryQueue = [];
+let auditRetryTimer = null;
+const AUDIT_RETRY_MAX = 100;
+const AUDIT_RETRY_MS = 5000;
+function auditHealthInfo() {
+  const healthy = auditHealth.pending === 0
+    && (auditHealth.lastFailAt === 0 || auditHealth.recoveredAt >= auditHealth.lastFailAt);
+  return {
+    ok: healthy,
+    writesOk: auditHealth.writesOk, writeFails: auditHealth.writeFails,
+    lastError: auditHealth.lastError, lastFailAt: auditHealth.lastFailAt,
+    pending: auditHealth.pending, recoveredAt: auditHealth.recoveredAt,
+  };
+}
+function appendAuditRaw(line) {
+  fs.mkdirSync(LOG_DIR, { recursive: true });
   try {
-    fs.mkdirSync(LOG_DIR, { recursive: true });
-    try {
-      if (fs.statSync(ADMIN_AUDIT_FILE).size > ADMIN_AUDIT_MAX) {
-        // .2 -> .3, .1 -> .2, 当前 -> .1; 最老的那份直接丢
-        for (let i = ADMIN_AUDIT_KEEP - 1; i >= 1; i--) {
-          const from = `${ADMIN_AUDIT_FILE}.${i}`;
-          const to = `${ADMIN_AUDIT_FILE}.${i + 1}`;
-          try { fs.renameSync(from, to); } catch { /* 不存在就算了 */ }
-        }
-        try { fs.renameSync(ADMIN_AUDIT_FILE, ADMIN_AUDIT_FILE + '.1'); } catch { }
+    if (fs.statSync(ADMIN_AUDIT_FILE).size > ADMIN_AUDIT_MAX) {
+      for (let i = ADMIN_AUDIT_KEEP - 1; i >= 1; i--) {
+        const from = `${ADMIN_AUDIT_FILE}.${i}`;
+        const to = `${ADMIN_AUDIT_FILE}.${i + 1}`;
+        try { fs.renameSync(from, to); } catch { /* 不存在就算了 */ }
       }
-    } catch { /* 文件还不存在 */ }
-    const line = JSON.stringify(Object.assign({ ts: new Date().toISOString() }, rec));
-    fs.appendFileSync(ADMIN_AUDIT_FILE, line + '\n');
-    /* 写完才广播 (2026-12-13 方案 D): 让审计页不再靠 5 秒轮询去发现新记录.
-       ⚠ 必须放在 appendFileSync **之后**且仍在 try 内部:
-          写盘失败时广播"有新内容"会误导前端去拉一份没变的东西.
-       ⚠ syncReady 闸不能说省: adminAudit 可能在启动早期被调用
-          (例如 session.ip-mismatch), 那时 syncClients 还在 TDZ. */
+      try { fs.renameSync(ADMIN_AUDIT_FILE, ADMIN_AUDIT_FILE + '.1'); } catch { }
+    }
+  } catch { /* 文件还不存在 */ }
+  fs.appendFileSync(ADMIN_AUDIT_FILE, line + '\n');
+}
+function scheduleAuditRetry() {
+  if (auditRetryTimer) return;
+  auditRetryTimer = setTimeout(() => {
+    auditRetryTimer = null;
+    flushAuditRetry();
+  }, AUDIT_RETRY_MS);
+  if (auditRetryTimer.unref) auditRetryTimer.unref();
+}
+function flushAuditRetry() {
+  let wrote = false;
+  while (auditRetryQueue.length) {
+    try {
+      appendAuditRaw(auditRetryQueue[0]);
+      auditRetryQueue.shift();
+      auditHealth.pending = auditRetryQueue.length;
+      auditHealth.writesOk++;
+      wrote = true;
+    } catch (e) {
+      auditHealth.lastError = cleanLogText(e && e.message ? e.message : e, 240);
+      auditHealth.lastFailAt = Date.now();
+      scheduleAuditRetry();
+      break;
+    }
+  }
+  if (wrote && syncReady) { try { broadcastInvalidate(['audit']); } catch { /* ignore */ } }
+  if (!auditRetryQueue.length && wrote) {
+    auditHealth.recoveredAt = Date.now();
+    try { log('管理审计写入已恢复 (待重试队列已清空)'); } catch { /* ignore */ }
+  }
+}
+function adminAudit(rec, opts) {
+  /* Q-04: 审计写入前只保留已知字段并清洗敏感值. */
+  const safe = { ts: new Date().toISOString() };
+  const src = (rec && typeof rec === 'object') ? rec : {};
+  for (const k of ['ip', 'user', 'via', 'action', 'target', 'reason']) {
+    if (src[k] !== undefined && src[k] !== null) safe[k] = redactLogSecrets(cleanLogText(src[k], k === 'target' ? 1000 : 240));
+  }
+  if (typeof src.ok === 'boolean') safe.ok = src.ok;
+  if (typeof src.status === 'number' && Number.isFinite(src.status)) safe.status = src.status;
+  const line = JSON.stringify(safe);
+  try {
+    appendAuditRaw(line);
+    auditHealth.writesOk++;
+    if (auditHealth.writeFails > 0) {
+      auditHealth.recoveredAt = Date.now();
+      try { log('管理审计写入已恢复'); } catch { /* ignore */ }
+    }
+    if (auditRetryQueue.length) flushAuditRetry();
     if (syncReady) broadcastInvalidate(['audit']);
   } catch (e) {
-    // 审计写不进去也**不能**让管理操作失败(否则一块只读磁盘就能把设置页锁死),
-    // 但必须在服务日志里留痕.
-    warnOnce('admin-audit', '警告:管理审计日志写不进去(管理操作仍然生效):' + e.message);
+    // 审计写不进去不能让管理操作失败, 但必须累计失败, 保留待重试记录并让健康状态可见.
+    auditHealth.writeFails++;
+    auditHealth.lastError = cleanLogText(e && e.message ? e.message : e, 240);
+    auditHealth.lastFailAt = Date.now();
+    if (!(opts && opts.noQueue) && auditRetryQueue.length < AUDIT_RETRY_MAX) auditRetryQueue.push(line);
+    auditHealth.pending = auditRetryQueue.length;
+    try { log('警告:管理审计日志写不进去(管理操作仍然生效): ' + auditHealth.lastError); } catch { /* ignore */ }
+    try { diag(`audit write failed errno=${(e && e.code) || ''} pending=${auditHealth.pending}`); } catch { /* ignore */ }
+    scheduleAuditRetry();
   }
+}
+
+/** 严格审计: 成功记录写失败时不入重试队列, 改记失败审计 (ok:false, reason:audit-failed) 并返回 false. */
+function adminAuditStrict(rec) {
+  const before = auditHealth.writeFails;
+  adminAudit(rec, { noQueue: true });
+  if (auditHealth.writeFails > before) {
+    adminAudit(Object.assign({}, rec, { status: 500, ok: false, reason: 'audit-failed' }));
+    return false;
+  }
+  return true;
+}
+
+/** Q-02 工具路径动作的细粒度审计. 记录后设置 req.__auditDetail, 让通用严格审计跳过粗记录 (该动作本身仍 best-effort). */
+function auditToolPath(req, action, target, ok, status, reason) {
+  const a = req.__adm || {};
+  adminAudit({
+    ip: clientIp(req), user: a.user || null, via: a.viaLocal ? 'local' : 'remote',
+    action, target: String(target || '').slice(0, 240), ok: !!ok, status, reason: reason || '',
+  });
+  req.__auditDetail = true;
 }
 
 /* 审计动作的中文名. 键就是 adminAudit 写进记录里的 action: 手写的几个(admin.* / session.*)
@@ -2346,6 +2748,8 @@ const AUDIT_ACT = {
   theme: '改主题',
   searchcfg: '改搜索设置',
   thumbcache: '清缓存',
+  'sharp.path': '改 Sharp 路径',
+  'ffmpeg.path': '改 FFmpeg 路径',
   login: '内容登录',
   logout: '内容退出',
   'play/ack': '播放确认',
@@ -2364,15 +2768,15 @@ function auditTs(d) {
 /** 一条审计记录 -> 一行人读文本(与运行日志的 "[时间] 正文" 同一观感).
  *  读不懂的行原样返回: 审计是只追加的账, 不能因为格式变了就让它看不见. */
 function auditFmt(rec) {
-  if (!rec || typeof rec !== 'object') return String(rec);
+  if (!rec || typeof rec !== 'object') return redactLogSecrets(cleanLogText(rec, 1000));
   const who = rec.via === 'local'
     ? '本机'
-    : (rec.user ? String(rec.user) : '远程') + (rec.ip ? ' ' + rec.ip : '');
+    : (rec.user ? cleanLogText(rec.user, 120) : '远程') + (rec.ip ? ' ' + cleanLogText(rec.ip, 80) : '');
   const act = AUDIT_ACT[rec.action] || String(rec.action || '?');
-  const res = rec.ok === false ? '失败' + (rec.reason ? '(' + rec.reason + ')' : '') : 'OK';
+  const res = rec.ok === false ? '失败' + (rec.reason ? '(' + cleanLogText(rec.reason, 160) + ')' : '') : 'OK';
   let line = `[${auditTs(new Date(rec.ts))}] ${who} · ${act} · ${res}`;
   if (rec.target) {
-    const t = String(rec.target);
+    const t = redactLogSecrets(cleanLogText(rec.target, 1000));
     line += ' · ' + (t.length > 200 ? t.slice(0, 200) + '...' : t);
   }
   return line;
@@ -2409,7 +2813,7 @@ const {
 
 // ---------------------------------------------------------------- 入口判据
 
-/** 这台机器上**所有**非回环 IPv4: 远程管理白名单的唯一数据源.
+/** 这台机器上**所有**非回环 IPv4/IPv6: 来源 Host 白名单的唯一数据源.
  *  为什么不复用 lanUrls(): 那个是**展示**用的(页面顶栏和设置页里"手机该输哪个地址"),
  *  展示层迟早会按需要挑私网段 / 定排序 / 滤掉隧道地址; 而白名单要的是"用户真可能拿来
  *  访问的全部地址". 两个语义共用一个函数的话, 一次看起来正常的展示层清理就会**静默**
@@ -2422,15 +2826,17 @@ function hostAllowAddresses() {
   try {
     for (const addrs of Object.values(os.networkInterfaces() || {})) {
       for (const a of addrs || []) {
-        if (a.family !== 'IPv4' || a.internal) continue;
-        out.push(a.address);
+        if (a.internal) continue;
+        if (a.family !== 'IPv4' && a.family !== 'IPv6') continue;
+        const ip = String(a.address || '').toLowerCase();
+        if (ip) out.push(ip);
       }
     }
   } catch { /* 取不到就当没有 */ }
   return out;
 }
 
-/** Host 白名单: 回环别名 + 本机各接口 IP + 主机名.
+/** Host 白名单: 回环别名 + 本机各接口 IPv4/IPv6 + 主机名.
  *  这一条挡的是 DNS rebinding -- 只比"Origin 与 Host 相同"是不够的,
  *  evil.com 解析到本机之后两者是自洽的.
  *  地址来源见 hostAllowAddresses(): 与展示用的 lanUrls() 分开, 不共用. */
@@ -2439,7 +2845,12 @@ function adminHostNames() {
   const now = Date.now();
   if (now - adminHostCache.at < 10000) return adminHostCache.names;
   const names = new Set(['127.0.0.1', 'localhost', '[::1]', '::1']);
-  try { for (const ip of hostAllowAddresses()) names.add(ip.toLowerCase()); } catch { }
+  try {
+    for (const ip of hostAllowAddresses()) {
+      names.add(ip);
+      if (ip.indexOf(':') >= 0) names.add('[' + ip + ']');
+    }
+  } catch { }
   try {
     const h = os.hostname().toLowerCase();
     names.add(h); names.add(h + '.local'); names.add(h + '.lan');
@@ -2448,24 +2859,113 @@ function adminHostNames() {
   return names;
 }
 
-function isAdminHostAllowed(req) {
-  const host = String(req.headers.host || '').toLowerCase();
-  const hostName = host.replace(/:\d+$/, '');
-  return adminHostNames().has(hostName);
+/** 回环 TCP 来源判据. 只作为 evaluateSource 的输入, 不再直接作为身份判定. */
+function isLoopbackIp(ip) {
+  return ip === '127.0.0.1' || ip === '::1';
 }
 
-/** 跨站判据(与本机页面那套同源思路一致, 只是这里 Host 允许 LAN IP).
- *  自定义头这一条其实已经挡住了跨站(表单发不出自定义头), 这里是第二道. */
-function isAdminOriginOk(req) {
-  const site = String(req.headers['sec-fetch-site'] || '').toLowerCase();
-  if (site && site !== 'same-origin') return false;
+/** 常量时间比较托盘令牌. 空令牌或长度不等一律不通过. */
+function verifyLocalToken(raw) {
+  if (!localToken || typeof raw !== 'string' || !raw) return false;
+  const a = Buffer.from(raw, 'utf8');
+  const b = Buffer.from(localToken, 'utf8');
+  if (a.length === 0 || a.length !== b.length) return false;
+  try { return crypto.timingSafeEqual(a, b); } catch { return false; }
+}
+
+/** 统一来源判定. Host/Origin/Referer/Sec-Fetch-Site/令牌只在这里计算一次. */
+function evaluateSource(req) {
+  const ip = clientIp(req);
+  const loopback = isLoopbackIp(ip);
   const host = String(req.headers.host || '').toLowerCase();
+  const hostName = host.replace(/:\d+$/, '');
+  const hostLoopback = hostName === '127.0.0.1' || hostName === 'localhost' || hostName === '[::1]' || hostName === '::1';
+  const hostAllowed = adminHostNames().has(hostName);
+  const site = String(req.headers['sec-fetch-site'] || '').toLowerCase();
+  const mode = String(req.headers['sec-fetch-mode'] || '').toLowerCase();
+  const dest = String(req.headers['sec-fetch-dest'] || '').toLowerCase();
   const origin = String(req.headers.origin || '').toLowerCase();
-  if (origin) {
-    const proto = req.socket && req.socket.encrypted ? 'https' : 'http';
-    if (origin !== proto + '://' + host) return false;
+  const referer = String(req.headers.referer || '').toLowerCase();
+  const proto = req.socket && req.socket.encrypted ? 'https' : 'http';
+  const selfOrigin = proto + '://' + host;
+  const originPresent = Boolean(origin);
+  const originMatches = originPresent && origin === selfOrigin;
+  const refererMatches = Boolean(referer) && (
+    referer === proto + '://' + host || referer.startsWith(proto + '://' + host + '/')
+  );
+  let sameOrigin = false;
+  if (site) sameOrigin = site === 'same-origin' && (!originPresent || originMatches);
+  else if (originPresent) sameOrigin = originMatches;
+  else if (referer) sameOrigin = refererMatches;
+  /* 所有同时存在的信号都必须自洽: 不再因 Sec-Fetch-Site 存在就忽略外站 Origin/Referer. */
+  const explicitCrossSite = Boolean(
+    (site && site !== 'same-origin' && site !== 'none')
+    || (originPresent && !originMatches)
+    || (referer && !refererMatches)
+  );
+  const documentNavigation = (mode === 'navigate' && dest === 'document'
+    && (!site || site === 'none' || site === 'same-origin'));
+  const tokenValid = verifyLocalToken(req.headers['x-local-token']);
+  return { ip, loopback, host, hostName, hostLoopback, hostAllowed, site, mode, dest,
+    origin, referer, sameOrigin, explicitCrossSite, documentNavigation, tokenValid };
+}
+
+/** 仅本机可信来源: 回环 TCP + 回环 Host + (有效令牌 或 同源证据). */
+function isTrustedLocalSource(source) {
+  return Boolean(source.loopback && source.hostLoopback && (source.tokenValid || source.sameOrigin));
+}
+
+/** 唯一 principal 解析. 同步核心; Basic 口令校验由 checkAuth 异步补充. */
+function resolvePrincipal(req, opts) {
+  const o = opts || {};
+  const source = evaluateSource(req);
+  const mk = (x) => Object.assign({
+    ok: false, kind: 'anonymous', viaLocal: false, user: null, role: null, session: null,
+    auth: 'none', source, reason: 'login-required',
+  }, x);
+  let out;
+  if (!source.hostAllowed) {
+    out = mk({ kind: 'rejected', reason: 'bad-host' });
+  } else if (source.explicitCrossSite) {
+    out = mk({ kind: 'rejected', reason: 'cross-site' });
+  } else if (source.loopback && source.hostLoopback && source.tokenValid) {
+    out = mk({ ok: true, kind: 'local', viaLocal: true, role: ROLE_ADMIN, auth: 'tray-token', reason: 'tray-token' });
+  } else if (source.loopback && source.hostLoopback && source.sameOrigin) {
+    out = mk({ ok: true, kind: 'local', viaLocal: true, role: ROLE_ADMIN, auth: 'local-page', reason: 'local-page' });
+  } else if (o.document && source.loopback && source.hostLoopback && source.documentNavigation) {
+    out = mk({ ok: true, kind: 'local', viaLocal: true, role: ROLE_ADMIN, auth: 'local-document', reason: 'local-document' });
+  } else {
+    const s = adminSessionFrom(req);
+    if (s) {
+      out = mk({ ok: true, kind: 'account', user: s.user, role: s.role, session: s, auth: 'admin-session', reason: 'admin-session' });
+    } else {
+      const cs = contentSessionFrom(req);
+      if (cs) {
+        const rec = findUser(cs.user);
+        out = mk({ ok: true, kind: 'account', user: cs.user, role: rec ? normRole(rec.role) : null,
+          auth: 'content-cookie', reason: 'content-cookie' });
+      } else {
+        out = mk({ kind: 'anonymous', reason: 'login-required',
+          basic: /^Basic\s/i.test(String(req.headers.authorization || '')) });
+      }
+    }
   }
-  return true;
+  if (!o.document) req.__principal = out;
+  return out;
+}
+
+/** 文档路由的地址栏导航豁免路径. 仅用于 GET/HEAD 页面外壳, 不给 /api/* 或 /file. */
+function isDocumentRoutePath(p) {
+  return p === '/' || p === '/settings' || p === '/index.html' || p === '/settings.html';
+}
+
+function isAdminHostAllowed(req) {
+  return evaluateSource(req).hostAllowed;
+}
+
+/** 跨站判据(统一委托 evaluateSource; 保留函数名供既有注释与调用检索). */
+function isAdminOriginOk(req) {
+  return !evaluateSource(req).explicitCrossSite;
 }
 
 /**
@@ -2483,18 +2983,17 @@ function requireAdmin(req) {
 }
 
 function requireAdminInner(req) {
-  if (isLocalRequest(req)) {
-    if (localToken && req.headers['x-local-token'] === localToken) {
-      return { ok: true, viaLocal: true, user: null, role: ROLE_ADMIN };
-    }
-    if (isLocalPageRequest(req)) return { ok: true, viaLocal: true, user: null, role: ROLE_ADMIN };
-    return { ok: false, reason: 'denied' };
+  const p = resolvePrincipal(req);
+  if (p.kind === 'local') {
+    return { ok: true, viaLocal: true, user: null, role: ROLE_ADMIN, auth: p.auth };
   }
+  // 回环来源(即使 Host/来源不可信)不走远程管理员通道, 与旧的 isLocalRequest 分支一致.
+  if (p.source.loopback) return { ok: false, reason: 'denied' };
   if (!getAdminCfg().remoteEnabled) return { ok: false, reason: 'remote-off' };
-  if (!isAdminHostAllowed(req) || !isAdminOriginOk(req)) return { ok: false, reason: 'denied' };
-  const s = adminSessionFrom(req);
-  if (!s) return { ok: false, reason: 'denied' };
-  return { ok: true, viaLocal: false, user: s.user, role: s.role, session: s };
+  if (p.kind === 'account' && p.auth === 'admin-session') {
+    return { ok: true, viaLocal: false, user: p.user, role: p.role, session: p.session, auth: p.auth };
+  }
+  return { ok: false, reason: 'denied' };
 }
 
 /** 1.10.0 起管理接口一律走 requireAdmin(本机页面 / 托盘令牌 / 已登录的远程管理员).
@@ -2540,9 +3039,13 @@ syncReady = true;
 function syncAdminStillValid(client) {
   const req = client.req;
   if (client.viaLocal) {
-    if (client.localTokenAuth) return Boolean(localToken && req.headers['x-local-token'] === localToken);
-    return isLocalPageRequest(req);
+    const p = resolvePrincipal(req);
+    if (!p.ok || p.kind !== 'local') return false;
+    if (client.localTokenAuth) return p.auth === 'tray-token';
+    return p.auth === 'local-page';
   }
+  const src = evaluateSource(req);
+  if (!src.hostAllowed || src.explicitCrossSite) return false;
   if (!getAdminCfg().remoteEnabled) return false;
   const raw = String(req.headers['x-admin-sid'] || '');
   if (!raw) return false;
@@ -2643,7 +3146,8 @@ function handleSyncEvents(req, res) {
     req,
     keys: new Set(),
     viaLocal: Boolean(adm.viaLocal),
-    localTokenAuth: Boolean(localToken && req.headers['x-local-token'] === localToken),
+    localTokenAuth: adm.auth === 'tray-token',
+    auth: adm.auth || 'none',
     user: adm.user || null,
     ip: clientIp(req),
     created: Date.now(),
@@ -2696,8 +3200,15 @@ function lookupUserPerms(map, name) {
 /** 日志脱敏: 远程管理员读运行日志时把绝对路径抹成 ...\ , 并丢掉账号相关行.
  *  这不是防"有权限的人"(他本来就能从配置里看到根路径), 是防路径里带的用户名这类推断. */
 function adminRedactLog(text) {
-  return String(text)
-    .replace(/[A-Za-z]:\\[^\s"']+/g, (m) => '...\\' + m.split(/[\\/]/).pop())
+  const winPath = /(?:\\\\\?\\)?[A-Za-z]:[\\/](?:[^\\/\r\n"'<>|:*?]+[\\/])*[^\\/\r\n"'<>|:*?]*/g;
+  const uncPath = /\\\\[A-Za-z0-9_.-]+\\[^\r\n"'<>|]+/g;
+  const baseOf = (m) => {
+    const segs = String(m).replace(/[.,;:)\]]+$/, '').split(/[\\/]/).filter(Boolean);
+    return '...\\' + (segs.length ? segs[segs.length - 1] : '');
+  };
+  return redactLogSecrets(String(text)
+    .replace(winPath, baseOf)
+    .replace(uncPath, baseOf))
     .split('\n')
     .filter((l) => l.indexOf('users.json') < 0 && l.indexOf('登录密码') < 0)
     .join('\n');
@@ -2714,13 +3225,14 @@ function adminChallenge(user, req) {
     ? { salt: rec.salt, iterations: rec.iterations }
     : adminDecoy(uname);
   const snonce = crypto.randomBytes(18).toString('base64url');
-  addChallenge(snonce, {
+  const stored = addChallenge(snonce, {
     name: uname,
     saltB64: b64(Buffer.from(src.salt, 'hex')),
     iterations: src.iterations,
     expires: Date.now() + ADMIN_CHALLENGE_TTL,
     ip: clientIp(req),
   });
+  if (!stored) return { status: 429, body: { error: '登录挑战过多, 请稍后再试', retryAfterSec: 60 } };
   return { status: 200, body: { nonce: snonce, salt: b64(Buffer.from(src.salt, 'hex')), iterations: src.iterations } };
 }
 
@@ -2771,375 +3283,41 @@ async function handleAdminApi(req, res, p, u) {
   const method = req.method === 'HEAD' ? 'GET' : req.method;
 
   // ---- 公开的两步(必须在 checkAuth 之前: 用户配置损坏/没配账号时也要能登进来) ----
-  if (p === '/api/admin/challenge' && method === 'POST') {
-    let body;
-    try { body = await readJsonBody(req); } catch (e) { return sendError(res, 400, e.message); }
-    const user = String((body && body.user) || '');
-    if (!isAdminHostAllowed(req) || !isAdminOriginOk(req)) {
-      return sendAdminDenied(res, { reason: 'denied' });
+  /* Q-06: 公开路由表分派 (已迁移: /api/admin/challenge, /api/admin/login).
+     仅 POST 命中; 其他方法保持原流向 (落到 requireAdmin 之后). */
+  {
+    const route = publicRouteTable.resolve(p, method);
+    if (route) {
+      return route.handler({
+        req, res, readJsonBody, sendError, sendAdminDenied, evaluateSource, isTrustedLocalSource,
+        adminWaitMs, sendJson, getAdminCfg, adminChallenge, adminAudit, clientIp,
+        adminLoginVerify, noteAdminFail, clearAdminFail, createAdminSession, log,
+      });
     }
-    const wait = adminWaitMs(req, user);
-    if (wait > 0) return sendJson(res, 429, { error: `尝试过于频繁,请等 ${Math.ceil(wait / 1000)} 秒`, code: 'wait' });
-    if (!getAdminCfg().remoteEnabled && !isLocalRequest(req)) {
-      return sendAdminDenied(res, { reason: 'remote-off' });
-    }
-    const r = adminChallenge(user, req);
-    adminAudit({ ip: clientIp(req), user, via: isLocalRequest(req) ? 'local' : 'remote', action: 'admin.challenge', ok: r.status === 200 });
-    return sendJson(res, r.status, r.body);
   }
-
-  if (p === '/api/admin/login' && method === 'POST') {
-    let body;
-    try { body = await readJsonBody(req); } catch (e) { return sendError(res, 400, e.message); }
-    const user = String((body && body.user) || '');
-    if (!isAdminHostAllowed(req) || !isAdminOriginOk(req)) {
-      return sendAdminDenied(res, { reason: 'denied' });
-    }
-    const wait = adminWaitMs(req, user);
-    if (wait > 0) return sendJson(res, 429, { error: `尝试过于频繁,请等 ${Math.ceil(wait / 1000)} 秒`, code: 'wait' });
-    if (!getAdminCfg().remoteEnabled && !isLocalRequest(req)) {
-      return sendAdminDenied(res, { reason: 'remote-off' });
-    }
-    const r = adminLoginVerify(body, req);
-    if (!r.ok) {
-      // 失败文案一律相同: 不告诉对方"用户不存在"还是"密码错"还是"不是管理员"
-      noteAdminFail(req, user);
-      adminAudit({ ip: clientIp(req), user, via: isLocalRequest(req) ? 'local' : 'remote', action: 'admin.login', ok: false, reason: r.code });
-      return sendJson(res, 401, { error: '用户名或密码不正确,或这个账号不是管理员', code: 'login-failed' });
-    }
-    clearAdminFail(req, user);
-    const { sid, s } = createAdminSession(r.rec, req);
-    adminAudit({ ip: s.ip, user: s.user, via: 'remote', action: 'admin.login', ok: true, target: s.ua });
-    /* 时限可能是不限(Infinity): 日志里写字面 "不限", 不能写成 Infinity 或 NaN */
-    const idleTxt = Number.isFinite(s.idleMs) ? Math.round(s.idleMs / 60000) + ' 分钟' : '不限';
-    const maxTxt = Number.isFinite(s.maxMs) ? Math.round(s.maxMs / 60000) + ' 分钟' : '不限';
-    log(`远程管理员已登录:${s.user}(来源 ${s.ip}, 空闲 ${idleTxt} / 绝对 ${maxTxt})`);
-    return sendJson(res, 200, {
-      sid,
-      serverSig: r.serverSig,
-      user: s.user,
-      role: s.role,
-      /* 非有限值给 null 而不是 Infinity: Infinity 序列化后虽然也是 null, 但显式写出来,
-         前端与测试都不用猜"这是不限还是坏了". */
-      idleMinutes: Number.isFinite(s.idleMs) ? Math.round(s.idleMs / 60000) : null,
-      maxMinutes: Number.isFinite(s.maxMs) ? Math.round(s.maxMs / 60000) : null,
-      expiresAt: Number.isFinite(s.maxMs) ? s.created + s.maxMs : null,
-    });
-  }
-
   // ---- 下面都要有效会话(本机同源页面 / 托盘令牌也算) ----
   const who = requireAdmin(req);
   if (!who.ok) return sendAdminDenied(res, who);
 
-  if (p === '/api/admin/logout' && method === 'POST') {
-    if (who.session) {
-      removeAdminSession(who.session.sidHash);
-      adminAudit({ ip: who.session.ip, user: who.session.user, via: 'remote', action: 'admin.logout', ok: true });
+  /* Q-06: 声明式路由表分派 (已迁移: /api/admin/sessions, /api/admin/logout). 认证在表前统一完成,
+     方法/权限元数据在路由条目上声明, 业务在 src/routes/ 模块内. */
+  {
+    const route = adminRouteTable.resolve(p, req.method);
+    if (route) {
+      return route.handler({
+        req, res, method, who, admPerm, listAdminSessions, removeAdminSession, adminAudit,
+        sendJson, sendMethodNotAllowed, sendError, u,
+        SID_PUB_RE, findSessionByPub, dropAdminSessions, dropUserSessions, dropContentSessionsFor, clientIp, log,
+        fsp, ADMIN_AUDIT_FILE, auditHealth, cleanLogText, diag, adminAuditStrict,
+        auditHealthInfo, clampInt, auditFmt, redactLogSecrets,
+        getAdminCfg, readJsonBody, updateAdminCfg, sendCfgSaveError, readUsersFile, ROLE_ADMIN,
+        lookupUserPerms, normAdminPerms, permListDelta, clampAdminNum, normUiUnits, clearAdminSessions,
+        adminCfgDiff,
+      });
     }
-    return sendJson(res, 200, { ok: true });
   }
 
-  if (p === '/api/admin/sessions') {
-    // [当前会话]查看权限 (sessionsView): 默认关, 远程只看自己; 开着时给全量只读名单.
-    // "只看" -- 能不能动别人的会话是另一项(kickOthers), 在下面的 DELETE 里单独闸.
-    const seeAll = who.viaLocal || getAdminCfg().remotePerms.sessionsView === true;
-    const all = listAdminSessions({ seeAll, selfHash: who.session ? who.session.sidHash : '' });
-    return sendJson(res, 200, { sessions: all });
-  }
-
-  if (p === '/api/admin/session' && method === 'DELETE') {
-    /* 2026-10-31 重做: 三种下线粒度, 参数互斥且按此顺序判.
-         ?sid=<12位>   精确一条(列表每行都带这个标识) -- 同名多会话时唯一能删准的口径;
-         ?others=1     除自己这条以外的全部(远程=自己名下其余; 本机没有"自己", 即全部);
-         ?user=<名字>   该用户全部(老口径, 保留给"整个账号踢出去")
-       为什么不再只按用户名: 远程分支里 target 等于自己名字时只删 who.session,
-       于是点"别人那一行"的[下线]删掉的是**自己**(列表里同名 4 条时尤其荒唐);
-       本机分支又反过来, 一点就把该用户名下全清光. 按标识下线之后两种错都不存在. */
-    const wantSid = String(u.searchParams.get('sid') || '').toLowerCase();
-    const target = String(u.searchParams.get('user') || '');
-    const others = u.searchParams.get('others') === '1';
-    const selfHash = who.session ? who.session.sidHash : null;
-    const isSelfName = (n) => String(n || '').toLowerCase() === String(who.user || '').toLowerCase();
-    const via = who.viaLocal ? 'local' : 'remote';
-
-    if (wantSid) {
-      if (!SID_PUB_RE.test(wantSid)) return sendError(res, 400, '会话标识不对');
-      const hit = findSessionByPub(wantSid);
-      if (!hit) return sendJson(res, 200, { ok: true, missing: true });   // 已经没了: 幂等, 不报错
-      const [key, s] = hit;
-      // 远程: 别人的账号要开[当前会话]项目,操作权限; 自己名下(含自己这条)随便踢
-      if (!who.viaLocal && key !== selfHash && !isSelfName(s.user) && !admPerm(req, 'kickOthers')) {
-        return sendError(res, 403, '当前账号没有[当前会话]操作权限, 请联系管理员开放');
-      }
-      removeAdminSession(key);
-      // 目标会话所属账号的内容凭据同时失效; 不影响其他账号.
-      dropContentSessionsFor(s.user, 'kicked-by-session');      adminAudit({ ip: clientIp(req), user: who.user, via, action: 'admin.session.kick', target: 'sid:' + wantSid, ok: true });
-      log(`已下线一个远程会话: ${s.user}(来源 ${s.ip})`);
-      return sendJson(res, 200, { ok: true });
-    }
-
-    if (others) {
-      /* 2026-11-16 真全部下线: 不再跳过 selfHash, 远程连发起者自己那条一起清 ->
-         自踢后 sid 作废, 下次请求 401 退回登录条(预期行为). 本地管理员没有自己那条
-         (requireAdminInner: viaLocal 分支无 session), 所以本地视角天然不受影响. */
-      /* 远程默认只清自己名下的(2026-10 的老行为, 也是一道没写进权限表的隐性保护);
-         开了 kickBatch 就能一键清场. 与 kickOthers **相互独立**: 不做联动, 也不要求先开它 --
-         联动的两种写法(自动带开 / 开了不生效)都是替用户决定或让他的选择失效. */
-      const removed = dropAdminSessions((s) => who.viaLocal || isSelfName(s.user) || admPerm(req, 'kickBatch'));
-      const n = removed.length;
-      const kickedUsers = new Set();
-      for (const s of removed) kickedUsers.add(String(s.user).toLowerCase());
-      if (!who.viaLocal && who.user) kickedUsers.add(String(who.user).toLowerCase());
-      for (const uname of kickedUsers) dropContentSessionsFor(uname, 'kicked-batch');
-      /* target 保留 'others+N' 字段格式(不牵动日志解析/既有断言): N = 本次下线会话总数,
-         远程含发起者自己, 本地全是别人的远程会话. */
-      adminAudit({ ip: clientIp(req), user: who.user, via, action: 'admin.session.kick', target: 'others+' + n, ok: true });
-      log(`已下线 ${n} 个远程会话`);
-      return sendJson(res, 200, { ok: true, count: n });
-    }
-
-    if (!who.viaLocal) {
-      // 远程默认只能踢自己(现行为); 开着[[当前会话]项目,操作权限]才许点别人的名
-      if (target && target.toLowerCase() !== String(who.user || '').toLowerCase()
-        && !admPerm(req, 'kickOthers')) {
-        return sendError(res, 403, '当前账号没有[当前会话]操作权限, 请联系管理员开放');
-      }
-      if (target && target.toLowerCase() !== String(who.user || '').toLowerCase()) {
-        dropUserSessions(target, 'kicked-by-remote-admin');
-        log(`远程管理员已踢掉 ${target} 的会话`);
-      } else {
-        if (who.session) removeAdminSession(who.session.sidHash);
-        dropContentSessionsFor(who.user, 'kicked-self');
-      }
-      adminAudit({ ip: clientIp(req), user: who.user, via: 'remote', action: 'admin.session.kick', target: target || 'self', ok: true });
-      return sendJson(res, 200, { ok: true });
-    }
-    if (!target) return sendError(res, 400, '需要 ?user=<名字>');
-    dropUserSessions(target, 'kicked-by-local');
-    log(`已踢掉 ${target} 的远程管理员会话`);
-    return sendJson(res, 200, { ok: true });
-  }
-
-  if (p === '/api/admin/audit' && method === 'DELETE') {
-    /* [管理审计]删除权限 (auditDel): 审计只追加, "删" = 截断(轮转副本保留 --
-       磁盘上的 .1/.2 副本不动, 那是文件系统层面的事). 本机永远可; 远程按 [管理审计]删除权限. (UI 的[清空]按钮 2026-10-31 补上)
-       删完立刻补一条"谁删了审计"的留痕: 受害方至少能看到"发生过删除"这件事本身. */
-    if (!admPerm(req, 'auditDel')) {
-      return sendError(res, 403, who.viaLocal
-        ? '删除审计失败' : '删除审计未开放(需要[管理审计]删除权限)');
-    }
-    try { await fsp.truncate(ADMIN_AUDIT_FILE, 0); } catch { /* 不存在 = 本来就没得删 */ }
-    adminAudit({ ip: clientIp(req), user: who.user, via: who.viaLocal ? 'local' : 'remote', action: 'admin.audit.clear', ok: true });
-    log('管理审计已清空(留一条删除记录)');
-    return sendJson(res, 200, { ok: true });
-  }
-
-  if (p === '/api/admin/audit') {
-    /* 2026-10-30 重做(用户点单: 设计与内容对齐运行日志): 从"最近 500 条 JSON"改成与 /api/log
-       同一套**字节偏移增量**. 页面进分区自动拉一次, 之后 5 秒问一次增量; 服务端在这里就把
-       JSONL 渲染成人读行, 前端零解析 -- 这份记录是给人在网页上看的, 不是给程序读的 JSON.
-       为什么不复用 /api/log 的脱敏: adminRedactLog 会把含 users.json / 登录密码 的**整行删掉**,
-       审计里"改了账号"这类行会被静默吞掉. 审计本身已经要求管理员, 不套那套.
-       ⚠ off/next 是**字节**偏移(同 /api/log); 末尾半个 JSON 不消费, 等下一轮写全再读. */
-    let size = 0;
-    try {
-      const st = await fsp.stat(ADMIN_AUDIT_FILE);
-      size = st.size;
-    } catch {
-      // 一次管理操作都还没发生过: 文件不存在是正常的
-      return sendJson(res, 200, { size: 0, off: 0, next: 0, text: '', rotated: false, missing: true });
-    }
-    // [管理审计]查看权限 (audit): 默认开; 关着时远程不给读
-    if (!admPerm(req, 'audit')) return sendError(res, 403, '未开放[管理审计]查看权限');
-    const max = clampInt(u.searchParams.get('maxKB'), 8, 2048, 256) * 1024;
-    let off = u.searchParams.has('off')
-      ? clampInt(u.searchParams.get('off'), 0, Number.MAX_SAFE_INTEGER, 0)
-      : Math.max(0, size - max);
-    let rotated = false;
-    // off 比文件还大 = 中途轮转(admin-audit.log -> .1), 从头给一段, 免得页面卡在"读不到"
-    if (off > size) { off = Math.max(0, size - max); rotated = true; }
-
-    const len = Math.min(max, size - off);
-    if (len <= 0) return sendJson(res, 200, { size, off, next: off, text: '', rotated });
-
-    /* 多读 off 前面那 1 个字节, 用来判断 off 是否正好落在行首 (见下面那段注释).
-       off === 0 时没有前一个字节, 当作行首. */
-    const back = off > 0 ? 1 : 0;
-    const buf = Buffer.alloc(len + back);
-    let fh = null;
-    try {
-      fh = await fsp.open(ADMIN_AUDIT_FILE, 'r');
-      await fh.read(buf, 0, len + back, off - back);
-    } catch (e) {
-      return sendError(res, 500, '读审计失败:' + e.message);
-    } finally {
-      if (fh) { try { await fh.close(); } catch { /* ignore */ } }
-    }
-    const prevIsNl = back === 0 || buf[0] === 0x0a;
-    const body = back ? buf.subarray(back) : buf;
-
-    let raw = body.toString('utf8');
-    /* off 落在行中间时, 开头是半行; 更糟的是可能把一个汉字的三个字节劈开,
-       那片会变成 U+FFFD. 丢掉这半行, next 从下一个换行之后算起.
-
-       ⚠⚠ 2026-12-12 修: 这里原来**无条件**丢第一行, 于是 off 正好落在行首时
-       (增量场景几乎总是这样: 上一轮的 next 就是上一行的行尾) 会把一条**完整记录**
-       当半行丢掉, 而且 next 已经推进到文件末尾, 那条记录**永久读不回来**.
-       实测复现: 文件 109929 字节, off=109799 正好是最后一条记录的起始,
-       读到 130 字节 {"ts":...}\n, 第一个换行在 129 (= 记录结尾),
-       结果 text="" 而 next=109929, 整条审计记录消失.
-       用户报"管理审计的实时性"就是这个: 页面上有时多一条, 有时少一条.
-
-       正确判据: 只有 off **确实落在行中间**时才丢 -- 也就是 off 前一个字节不是换行. */
-    if (off > 0 && !prevIsNl) {
-      const nl = raw.indexOf('\n');
-      if (nl >= 0) { off += Buffer.byteLength(raw.slice(0, nl + 1), 'utf8'); raw = raw.slice(nl + 1); }
-    }
-    let keep = raw;
-    if (!keep.endsWith('\n')) {
-      // 末尾半行(正在写 / 切片正好切在中间): 不消费. 半个 JSON 会解析失败被原样吐出来,
-      // 剩下的半截下一轮又单独成一行 -- 看起来就像一条记录被劈成两行乱码.
-      const i = keep.lastIndexOf('\n');
-      keep = i >= 0 ? keep.slice(0, i + 1) : '';
-      // 理论上不会(一条记录几百字节): 单行就超过一次能读的量时兜底消费, 否则永远不前进
-      if (!keep && len >= max) keep = raw;
-    }
-    const next = off + Buffer.byteLength(keep, 'utf8');
-    const text = keep.split('\n').filter((l) => l.trim()).map((l) => {
-      try { return auditFmt(JSON.parse(l)); } catch { return l; }
-    }).join('\n');
-    return sendJson(res, 200, {
-      size, off, next, text: text ? text + '\n' : '', rotated, more: next < size,
-    });
-  }
-
-  // ---- 远程开关这类"根上的开关"只认本机改; 读(GET) 2026-10-24 晚对远程管理员放开 --
-  // 前端"已知 403 的控件置灰"需要真实值才画得出灰按钮, 读配置不含敏感信息(开关布尔 + 两个分钟数).
-  if (p === '/api/admin/config') {
-    if (method === 'GET') {
-      return sendJson(res, 200, Object.assign({ tls: Boolean(process.env.LANSHELF_TLS_PFX || process.env.LANSHELF_TLS_CERT) }, getAdminCfg()));
-    }
-    if (method !== 'POST') return sendError(res, 405, '只支持 GET / POST');
-    let body;
-    try { body = await readJsonBody(req); } catch (e) { return sendError(res, 400, e.message); }
-    const before = getAdminCfg();
-    /* 权限清单(2026-11-16): 三类字段三道闸, 不能合并 --
-       perms(整份清单)      -> 非本机必须有 perms: 远程能改这张表, 就等于能给自己加权限, 全部权限项全成装饰;
-       remoteEnabled        -> chanCtl: 救援闸, 关一次连带清空所有远程会话;
-       sessTtl / idle / max -> sessTtlCtl: 会话能活多久是另一条边界, 2026-11-16 从 chanCtl 拆出来.
-       ⚠ "取消单独设置"(permReset) 也在这道闸里: 它同样改清单, 漏掉就是一个没有 perms
-         也能删别人清单的后门(2026-11-16 复核抓到).
-       ⚠ 拆闸之后"只有 chanCtl"不再能改时长 -- 这是有意收窄, 不是漏配. */
-    const permTarget = typeof body.permTarget === 'string' ? body.permTarget.trim().slice(0, 20) : '';
-    const permReset = body.permReset === true && Boolean(permTarget);
-    const hasPerms = body.perms !== undefined || permReset;
-    const hasRemote = body.remoteEnabled !== undefined;
-    const hasTtl = body.sessTtl !== undefined || body.idleMinutes !== undefined || body.maxMinutes !== undefined;
-    const hasUnits = body.uiUnits !== undefined;
-    if (hasPerms && !who.viaLocal && !admPerm(req, 'perms')) {
-      return sendError(res, 403, '当前账号没有[远程管理员权限]操作权限, 请联系管理员开放');
-    }
-    if (hasRemote && !who.viaLocal && !admPerm(req, 'chanCtl')) {
-      return sendError(res, 403, '开启或关闭远程管理需要[远程管理]操作权限, 请联系管理员开放');
-    }
-    if (hasTtl && !who.viaLocal && !admPerm(req, 'sessTtlCtl')) {
-      return sendError(res, 403, '当前账号没有[会话时限]操作权限, 请联系管理员开放');
-    }
-    /* 目标作用域: 空 = 全局清单; 否则是某个管理员账号自己那份.
-       ⚠ 不能用 'global' 当全局标识: 账号名校验只查"不能为空"(2444), 所以 global 是合法账号名,
-         用它做保留字会撞车. 空值才是不可能被占用的那个值. */
-    let nextPerms = before.remotePerms;
-    let nextUserPerms = before.userPerms || {};
-    let permDelta = '';
-    if (hasPerms && permTarget) {
-      const uf = readUsersFile();
-      const ulist = (uf && uf.list) || [];
-      const hit = ulist.find((u) => String(u.name).toLowerCase() === permTarget.toLowerCase());
-      if (!hit) return sendError(res, 400, '没有这个账号');
-      if (hit.role !== ROLE_ADMIN) return sendError(res, 400, '这个账号不是管理员, 没有独立权限可设');
-      /* key 用文件里那个写法, 这样大小写不会被同一个人拆成两条. */
-      const key = hit.name;
-      /* 基底 = 这个账号当前生效的那份(有自己的用自己, 没有就全局):
-         前端只发一个 key, 只发 patch 才不会把别的项静默清成 false. */
-      const cur = lookupUserPerms(nextUserPerms, key) || before.remotePerms;
-      nextUserPerms = Object.assign({}, nextUserPerms);
-      if (permReset) {
-        delete nextUserPerms[key];
-        // 大小写不一致的重复条目一起清, 否则会留下永远匹配不上的孤儿
-        for (const k of Object.keys(nextUserPerms)) {
-          if (String(k).toLowerCase() === key.toLowerCase()) delete nextUserPerms[k];
-        }
-      } else {
-        nextUserPerms[key] = normAdminPerms(Object.assign({}, cur, body.perms), false);
-        permDelta = permListDelta(cur, nextUserPerms[key]);
-      }
-      // 联动规则同样作用于这一份: 与全局清单同一套语义, 不能只在一个地方拦
-      if (!permReset && nextUserPerms[key]) {
-        const asked = (body.perms && typeof body.perms === 'object') ? body.perms : {};
-        if (asked.log === false) nextUserPerms[key].logRaw = false;
-        else if (nextUserPerms[key].logRaw && !nextUserPerms[key].log) nextUserPerms[key].log = true;
-        permDelta = permListDelta(cur, nextUserPerms[key]);
-      }
-    } else if (hasPerms) {
-      nextPerms = normAdminPerms(Object.assign({}, before.remotePerms, body.perms), false);
-      /* X2: 前端联动(log / logRaw 的 implies / drops)可以被绕过 -- curl 直接发一个矛盾组合,
-         前端那道约束等于没有, 服务端必须自己拦一次, 两向分开处理, 否则修好一边坏掉另一边:
-           - 这次明确关的是 log -> 连带关 logRaw(与前端 drops 同向; 不这样写就永远关不掉日志)
-           - 其它情形下 logRaw 开着而 log 关着 -> 把 log 补上(开原文必带脱敏版) */
-      const asked = (body.perms && typeof body.perms === 'object') ? body.perms : {};
-      if (asked.log === false) nextPerms.logRaw = false;
-      else if (nextPerms.logRaw && !nextPerms.log) nextPerms.log = true;
-      permDelta = permListDelta(before.remotePerms, nextPerms);
-    }
-    const next = {
-      remoteEnabled: typeof body.remoteEnabled === 'boolean' ? body.remoteEnabled : before.remoteEnabled,
-      sessTtl: typeof body.sessTtl === 'boolean' ? body.sessTtl : before.sessTtl,
-      idleMinutes: body.idleMinutes === undefined ? before.idleMinutes : clampAdminNum(body.idleMinutes, 'idleMinutes'),
-      maxMinutes: body.maxMinutes === undefined ? before.maxMinutes : clampAdminNum(body.maxMinutes, 'maxMinutes'),
-      uiUnits: hasUnits
-        ? normUiUnits(Object.assign({}, before.uiUnits || normUiUnits(null), body.uiUnits || {}))
-        : (before.uiUnits || normUiUnits(null)),
-      remotePerms: nextPerms,
-      userPerms: nextUserPerms,
-      /* A2 "最后修改": 只在本次真的改了权限清单时记. note 由前端给(它知道是"开放了哪一项"
-         还是"档位切到 X"), 服务端只做长度截断 -- 这是展示文案, 不参与任何鉴权.
-         不含 permLog 的请求(只改通道字段)由 writeAdminCfg 沿用上一次的值, 不会把它抹掉.
-         by / target 是 2026-11-16 加的: 谁改的, 改的是哪一份(空 = 全局). */
-      ...(hasPerms
-        ? { permLog: {
-          at: Date.now(),
-          note: typeof body.permNote === 'string' ? body.permNote.slice(0, 60) : '',
-          by: who.viaLocal ? '' : (String(who.user || '') + '@' + clientIp(req)).slice(0, 60),
-          target: permTarget,
-        } }
-        : {}),
-    };
-    if (next.remoteEnabled !== before.remoteEnabled) {
-      // 关掉远程管理时把已有会话一起清掉: 否则"关掉了但还在用"会让人以为开关没生效
-      if (!next.remoteEnabled) {
-        for (const s of clearAdminSessions()) {
-          adminAudit({ ip: s.ip, user: s.user, via: 'remote', action: 'session.drop', target: 'remote-disabled', ok: true });
-        }
-      }
-      log(next.remoteEnabled ? '已开启远程管理(局域网管理员可登录)' : '已关闭远程管理');
-    }
-    const saved = writeAdminCfg(next);
-    /* P0(2026-11-16): 这里是全站唯一一处把主体写死成 user:null / via:'local' 的地方 --
-       远程改配置会记成本机操作, 新增的 perms 与 sessTtlCtl 就等于无痕.
-       target 也从"整份配置的 JSON"(被 auditFmt 截到 200 字符, 权限项增加之后只剩半截)
-       改成差异摘要: 看得清改了哪一项, 而且不随项数膨胀. */
-    adminAudit({
-      ip: clientIp(req),
-      user: who.user || null,
-      via: who.viaLocal ? 'local' : 'remote',
-      action: 'admin.config',
-      target: adminCfgDiff(before, saved, permTarget, permDelta, permReset),
-      ok: true,
-    });
-    /* adm/sess 广播已由 writeAdminCfg -> writeFileAtomic -> FILE_SYNC_KEYS 收口,
-       不再在这里按 hasPerms/hasRemote/hasTtl 条件发 (16 轮定案). */
-    return sendJson(res, 200, saved);
-  }
+  /* /api/admin/config 已迁移到 src/routes/admin-config.js (Q-06). */
 
   return sendError(res, 404, '没有这个管理接口');
 }
@@ -3731,6 +3909,16 @@ function setSearchCfg(next) {
   return searchCfg;
 }
 
+const searchUpdater = createConfigUpdater({
+  label: 'search.json',
+  getCurrent: getSearchCfg,
+  normalize: normalizeSearchCfg,
+  persist: (next) => persistCfgOrThrow('search.json', writeSearchCfgFile, next),
+  commit: (next) => { searchCfg = next; searchCfgStamp = -1; searchCfgCheckedAt = 0; },
+  log: (...a) => log(...a),
+});
+function updateSearchCfg(mutator) { return searchUpdater.update(mutator); }
+
 /** 设置存盘之后要做的收尾(保存 / 恢复默认两条路都走它),并把"这次改了什么,需不需要重启"
  *  一起算好回给设置页 -- 设置页据此弹"已应用"或"现在重启/稍后重启".
  *  放在服务端算是因为**只有服务端知道**哪一项是启动时读的:以后加一项启动时读的设置,
@@ -4153,6 +4341,13 @@ function startSearchScan() {
     // 号对不上 = 这条链已经不是"当前这条"了(被中止,或被 reindex 新起的一条接管):
     // 立刻退出,别再用旧的范围往下扫,更别在收尾时把旧数据写盘.
     if (myGen !== searchScanGen) return;
+    /* Q-10: RSS 到 action 软阈值时中止本次索引扫描 (不继续占内存; 已收条目与盘上已有索引按原清理/回读路径处理). */
+    const rssGuard = memoryGuard.evaluate(process.memoryUsage().rss);
+    if (rssGuard.level === 'action') {
+      searchScan.rssActionAborts = (searchScan.rssActionAborts || 0) + 1;
+      abortSearchScan(`内存超过 action 阈值 (RSS ${rssGuard.rssMB} MB), 已中止本次索引扫描`);
+      return;
+    }
     const sliceStart = Date.now();
     // A:分片之间引擎可能已经被切到"只用 Everything"(一片最多 60ms,所以切走之后最多再跑一片).
     // 这时再扫下去是纯无用功:索引不参与搜索,而收尾还会写一份几十 MB 的文件,把几十万条常驻内存.
@@ -4903,6 +5098,23 @@ function getCovers() {
   return covers;
 }
 
+const coversUpdater = createConfigUpdater({
+  label: 'covers.json',
+  getCurrent: getCovers,
+  normalize: (x) => ({
+    list: normalizeCovers((x && x.list) || []),
+    auto: (x && typeof x.auto === 'boolean') ? x.auto : DEFAULT_COVER_AUTO,
+  }),
+  persist: (next) => persistCfgOrThrow('covers.json', (cfg) => writeFileAtomic(COVERS_FILE, JSON.stringify({ covers: cfg.list, auto: cfg.auto }, null, 2)), next),
+  commit: (next) => {
+    covers = next;
+    coversCheckedAt = Date.now();
+    try { coversStamp = fs.statSync(COVERS_FILE).mtimeMs; } catch { coversStamp = -1; }
+  },
+  log: (...a) => log(...a),
+});
+function updateCovers(mutator) { return coversUpdater.update(mutator); }
+
 // ------------------------------------------------- 缩略图缓存的位置与自动清理
 // 设置存在 thumbs.json:
 //   dir     自定义缓存目录(空 = 用 CACHE_ROOT 下的 .thumbcache,见上方 CACHE_ROOT 判定链;
@@ -5008,13 +5220,11 @@ function normalizeThumbCfg(raw) {
   let prevDir = typeof o.prevDir === 'string' ? o.prevDir.trim() : '';
   if (prevDir) { try { prevDir = path.resolve(prevDir); } catch { prevDir = ''; } }
   let ffmpeg = typeof o.ffmpeg === 'string' ? o.ffmpeg.trim() : '';
-  if (ffmpeg) { try { ffmpeg = path.resolve(ffmpeg); } catch { ffmpeg = ''; } }
-  // 手工指定的 sharp 位置(设置页"封面图"的 Sharp 位置写的):可以是 node_modules(或它的父目录),
-  // sharp 包目录,或 sharp 的入口文件 -- 三种写法 loadSharpFrom() 都认,所以这里只做解析不校验.
+  // Q-02: 手工工具路径只做 trim, 不在归一化时 path.resolve. 相对路径若被悄悄转成绝对路径,
+  // 后续策略就看不到原始相对形态; 合法性统一由 inspectFfmpegCandidate / inspectSharpCandidate 判定.
   // 注意:这个字段**必须**在这里显式留下,否则 normalize 会把它丢掉 -- 表现就是"设了当时能用,
   // 重启后变回自动检测",查起来很费劲(踩过).
   let sharpPath = typeof o.sharpPath === 'string' ? o.sharpPath.trim() : '';
-  if (sharpPath) { try { sharpPath = path.resolve(sharpPath); } catch { sharpPath = ''; } }
   return {
     dir,
     prevDir,
@@ -5085,6 +5295,17 @@ function setThumbCfg(next) {
   thumbCfgCheckedAt = 0;
   return thumbCfg;
 }
+
+/* Q-03: thumbs.json 的字段级原子更新入口. 路由与后台任务必须通过它提交增量, 不再用旧 cfg 整份覆盖. */
+const thumbsUpdater = createConfigUpdater({
+  label: 'thumbs.json',
+  getCurrent: getThumbCfg,
+  normalize: normalizeThumbCfg,
+  persist: (next) => persistCfgOrThrow('thumbs.json', writeThumbCfgFile, next),
+  commit: (next) => { thumbCfg = next; thumbCfgStamp = -1; thumbCfgCheckedAt = 0; },
+  log: (...a) => log(...a),
+});
+function updateThumbCfg(mutator) { return thumbsUpdater.update(mutator); }
 
 /** 此刻生效的缓存上限模式: 实现已提取到 src/cache-policy.js (T-20261216-05), 仅转发. */
 function effectiveCapMode() {
@@ -5369,20 +5590,81 @@ async function entryKindOf(it, abs, ownerRoot) {
  * 不会改目录 mtime"这个已知盲区的兜底(见 LIST_CACHE_TTL_MS 的注释).
  * 弱 ETag 让浏览器那侧也能拿到 304:命中时连 JSON 都不用重发. */
 const listCache = new Map();   // `${abs}|r|kind` -> { at, dirMtimeMs, body }
+/* Q-10: 列表缓存按序列化后的 UTF-8 字节记账 (估算值, 仅用于可观测性与后续预算). */
+let listCacheBytes = 0;
+const loopDelay = monitorEventLoopDelay({ resolution: 10 });
+try { loopDelay.enable(); } catch (_) { /* 指标不可用时返回 null, 不影响服务 */ }
+function eventLoopStats() {
+  try {
+    const ms = (v) => (Number.isFinite(v) ? Math.round((v / 1e6) * 100) / 100 : null);
+    return { p50Ms: ms(loopDelay.percentile(50)), p95Ms: ms(loopDelay.percentile(95)), p99Ms: ms(loopDelay.percentile(99)), maxMs: ms(loopDelay.max), meanMs: ms(loopDelay.mean) };
+  } catch (_) { return null; }
+}
+/* Q-10: RSS 软阈值 (warn 384 MB / action 512 MB). 进入 action 只清非关键 listCache 并记结构化日志,
+   不终止播放或认证请求; 阈值可由环境变量覆盖, 状态变化计数暴露在 /api/stats.memory. */
+const memoryGuard = createMemoryGuard({
+  warnMB: Number(process.env.LANSHELF_RSS_WARN_MB || 384),
+  actionMB: Number(process.env.LANSHELF_RSS_ACTION_MB || 512),
+  onTransition: (next, prev, rssMB) => {
+    try {
+      log(`内存软阈值:${prev} -> ${next} (RSS ${rssMB} MB, warn ${memoryGuard.warnMB} MB, action ${memoryGuard.actionMB} MB)`);
+    } catch (_) { /* 日志不可用不拦统计 */ }
+    if (next === 'action') {
+      try { listCache.clear(); listCacheBytes = 0; } catch (_) { /* 已不可用 */ }
+    }
+  },
+});
+function memoryStats() {
+  try {
+    const m = process.memoryUsage();
+    const mb = (v) => Math.round((Number(v) || 0) / (1024 * 1024) * 100) / 100;
+    const g = memoryGuard.evaluate(m.rss);
+    return {
+      rssMB: mb(m.rss), heapUsedMB: mb(m.heapUsed), heapTotalMB: mb(m.heapTotal), externalMB: mb(m.external), arrayBuffersMB: mb(m.arrayBuffers),
+      rssLevel: g.level, rssWarnMB: g.warnMB, rssActionMB: g.actionMB, rssTransitions: g.transitions,
+    };
+  } catch (_) { return null; }
+}
 /* ==== 列表: 目录缓存 ==== */
 function listCacheKey(absDir, recursive, kind) {
   return `${normalizePathKey(absDir)}|${recursive ? 'r' : 's'}|${kind || ''}`;
 }
 function listCacheGet(key, dirMtimeMs) {
   const hit = listCache.get(key);
-  if (!hit) return null;
-  if (hit.dirMtimeMs !== dirMtimeMs) return null;                 // 目录变过 → 作废
-  if (Date.now() - hit.at > LIST_CACHE_TTL_MS) return null;       // 太久没验证过 → 重算
+  if (!hit) { listCacheMisses++; return null; }
+  if (hit.dirMtimeMs !== dirMtimeMs) { listCacheMisses++; return null; }                 // 目录变过 → 作废
+  if (Date.now() - hit.at > LIST_CACHE_TTL_MS) { listCacheMisses++; return null; }       // 太久没验证过 → 重算
+  listCacheHits++;
   return hit.body;
 }
 function listCachePut(key, dirMtimeMs, body) {
-  listCache.set(key, { at: Date.now(), dirMtimeMs, body });
-  while (listCache.size > LIST_CACHE_MAX) listCache.delete(listCache.keys().next().value);
+    /* Q-10: RSS action 级别跳过非关键列表缓存写入 (仍正常返回列表响应), 采样同时驱动软阈值迁移. */
+    if (memoryGuard.evaluate(process.memoryUsage().rss).level === 'action') {
+      listCacheSkipped++;
+      return false;
+    }
+    const listBytes = Buffer.byteLength(JSON.stringify(body), 'utf8');
+    /* 大目录响应只正常返回, 不写入常驻缓存; 单条或总预算为 0 表示不限制对应预算. */
+    if ((LIST_CACHE_ENTRY_MAX_BYTES > 0 && listBytes > LIST_CACHE_ENTRY_MAX_BYTES)
+      || (LIST_CACHE_MAX_BYTES > 0 && listBytes > LIST_CACHE_MAX_BYTES)) {
+      listCacheSkipped++;
+      return false;
+    }
+    const prev = listCache.get(key);
+    if (prev) {
+      listCache.delete(key);
+      listCacheBytes = Math.max(0, listCacheBytes - (prev.bytes || 0));
+    }
+    listCache.set(key, { at: Date.now(), dirMtimeMs, body, bytes: listBytes });
+    listCacheBytes += listBytes;
+    while (listCache.size > LIST_CACHE_MAX
+      || (LIST_CACHE_MAX_BYTES > 0 && listCacheBytes > LIST_CACHE_MAX_BYTES && listCache.size > 0)) {
+      const oldKey = listCache.keys().next().value;
+      const oldRec = listCache.get(oldKey);
+      listCache.delete(oldKey);
+      listCacheBytes = Math.max(0, listCacheBytes - ((oldRec && oldRec.bytes) || 0));
+    }
+    return true;
 }
 /** 列目录的弱校验标记:同一个目录在"没被动过"时永远算出同一个值.
  *  故意用弱 ETag(W/):它只保证"语义上没变",不保证字节级一致(顺序/字段都不保证). */
@@ -5698,11 +5980,8 @@ async function cacheStat(root) {
        剩下的             -- 本进程 pid 且 playJobs 里还有活任务 = 正在写. 这一种不该被清.
      判据只看文件名里的 pid + playJobs 有没有活任务, 不用 mtime 猜年龄 --
      断点续传不存在(ffmpeg 没有), 所以"不是当前进程写的"必然是残留, 这条判据是精确的. */
-  const convActive = (() => {
-    let n = 0;
-    for (const [, rec] of playJobs) { if (!rec.cancelled && !rec.error) n++; }
-    return n;
-  })();
+  /* Q-05: 不再遍历注册表容器, 经命令查询活跃转封装数. */
+  const convActive = taskRegistry.countActiveConversions();
   let tmpStaleFiles = 0, tmpStaleBytes = 0;
   for (let i = 0; i < paths.length; i++) {
     const sz = sizes[i] || 0;
@@ -5944,87 +6223,6 @@ function autoCutoffMs(item, now) {
   return (now || Date.now()) - keepDays * 86400000;
 }
 
-async function cleanOldThumbs(reason) {
-  if (cleanSweepInFlight) return cleanSweepInFlight;
-  const task = runAutoClean(reason).finally(() => {
-    if (cleanSweepInFlight === task) cleanSweepInFlight = null;
-  });
-  cleanSweepInFlight = task;
-  return task;
-}
-
-let cleanSweepInFlight = null;
-async function runAutoClean(reason) {
-  const cfg = getThumbCfg();
-  if (!anyAutoOn(cfg.auto)) return null;
-  const root = cacheDir();
-  const now = Date.now();
-  let removed = 0, freed = 0, kept = 0;
-  /* 每类的明细, 只用于日志 (lastClean* 仍是汇总, Q3 §5.3 定的 A 方案).
-     关着的类不进这个表 -- 日志只说"实际跑了什么". */
-  const per = {};
-  // metaOf(p) = 这个缓存文件的**配对文件**怎么算;null = 没有配对.
-  // skip 与 clearCache/cacheStat 的第 4 个参数同义: 这个桶不归这一趟管, 整个不进
-  // (缩略图那趟要跳过 video 桶, 否则"只开图片封面"会把视频封面一起算进 removed).
-  // ⚠ 以前这里是 dropMeta 布尔(固定 p + '.meta'):字幕那对的配对文件叫 <stem>.json,
-  //   不是 <stem>.vtt.meta, 加字幕时配不上对(留下半对孤儿).
-  const sweep = async (key, base, match, metaOf, skip) => {
-    const item = cfg.auto[key];
-    if (!item || !item.on) return;            // 这一类关着
-    const cutoffMs = autoCutoffMs(item, now); // 每类自己算 (四细分的核心)
-    let r = 0, f = 0, k = 0;
-    await eachCacheFile(base, match, async (p) => {
-      let st;
-      try { st = await fsp.stat(p); } catch { return; }
-      if (expiredCache(st.mtimeMs, cutoffMs)) {
-        try { await fsp.rm(p, { force: true }); r++; f += st.size; } catch { /* ignore */ }
-        if (metaOf) {
-          try { await fsp.rm(metaOf(p), { force: true }); } catch { /* ignore */ }
-          metaCache.delete(p);
-        }
-      } else k++;
-    }, skip);
-    per[key] = { removed: r, freed: f, kept: k, value: item.value, unit: item.unit };
-    removed += r; freed += f; kept += k;
-  };
-  /* 四段各自看自己的开关. 顺序与设置页四张卡 / 占用面板四行一致.
-     thumb 那趟要跳过 video 桶: CACHE_NAME_RE 同时匹配图片和视频封面, 不跳过的话
-     "只开图片封面"会把视频封面也一起按保留期删掉, 而用户明明没开. */
-  await sweep('thumb', root, (n) => CACHE_NAME_RE.test(n), (p) => `${p}.meta`,
-    new Set([THUMB_MEDIA.video, PLAY_CACHE_SUB, 'subs']));
-  await sweep('cover', path.join(root, THUMB_MEDIA.video),
-    (n) => CACHE_NAME_RE.test(n), (p) => `${p}.meta`);
-  // 转封装出来的 MP4 同样是可再生缓存, 一起按"多久没看过"清理, 免得白占磁盘.
-  // dropEmptyShards 只在这一趟调: 其他桶没有两级分片.
-  const playRoot = path.join(root, PLAY_CACHE_SUB);
-  await sweep('play', playRoot, (n) => CACHE_PLAY_RE.test(n) || CACHE_PLAY_TMP_RE.test(n), null);
-  if (cfg.auto.play && cfg.auto.play.on) await dropEmptyShards(playRoot);
-  // 字幕缓存(<缓存根>\subs): 同样是可再生缓存.
-  // ⚠ 只扫 .vtt: 配对的 .json 跟着删但**不计入** removed/kept/freed(否则数字翻倍).
-  // ⚠ readSubCache 命中时会 touch 一次 mtime(见它上面那段), 所以"正在用"的字幕不会被误删.
-  await sweep('sub', path.join(root, 'subs'), (n) => /\.vtt$/i.test(n),
-    (p) => p.replace(/\.vtt$/i, '.json'));
-  /* 孤儿 .json / 写坏的 .part 不受开关影响(2026-10-27): 它们不是"过期缓存", 是半成品垃圾,
-     归 sweepCacheTmps 那条路管; 关掉"字幕缓存"不该让它们永远躺着. 所以这一段无条件跑.
-     ⚠ 四细分时最容易在这里改错: 别把它挂到 cfg.auto.sub.on 上. */
-  await sweepSubOrphans();
-  invalidateCacheStat();
-  // 期间可能修改上限, 保留期或转码器: 重新读取后只合并本次清理统计.
-  const current = getThumbCfg();
-  try {
-    setThumbCfg({ ...current, lastClean: Date.now(), lastCleanRemoved: removed,
-      lastCleanFreed: freed, lastCleanKept: kept });
-  } catch (e) { log('自动清理统计写入失败:', e && e.message ? e.message : e); }
-  /* 日志按类拆 (Q3 2026-12-14). lastClean* 是汇总, 日志是唯一能归因的地方.
-     只写实际跑了的类; 四类全关在上面就早退了, 这里不会出现空表.
-     不带保留期: 它占字数, 而且设置页看得见. 日志要回答的是"删了什么". */
-  const parts = AUTO_KEYS.filter((k) => per[k]).map((k) => {
-    const p = per[k];
-    return `${AUTO_LABELS[k]} 删 ${p.removed} 个 / ${fmtBytes(p.freed)}`;
-  });
-  log(`自动清理缓存(${reason}): ${parts.join(', ')}, 保留 ${kept} 个`);
-  return { removed, freed, kept };
-}
 
 /** 清掉缓存目录里的半成品:转封装的 `.tmp`,缩略图的 `.tmp`,字幕的 `.vtt.part` / `.in.ass`.
  *  为什么单独一条清理, 而不挂在"几个月没访问的缓存"上:
@@ -6131,6 +6329,10 @@ const THUMB_TIMEOUT_MS = 30000;    // PowerShell / ffmpeg 卡住时的兜底
  *   hooks.onChild(fn)   子进程刚起来时回调一次,拿到上面那个句柄
  * 不传 hooks 时行为和以前一模一样,老调用点(thumb.ps1 / ffmpeg 抽帧)不用改.
  */
+/* 已登记子进程句柄 (Q-05): runChild 每次启动把 doneObj 登记进来, 关闭时统一 abort.
+   只登记有生命周期价值的句柄: doneObj 始终带 abort(), 收尾时注销, 不随运行累积. */
+const childHandles = new Map();
+let childHandleSeq = 0;
 /* ==== 缩略图: 生成 ==== */
 function runChild(cmd, args, label, timeoutMs, hooks) {
   const limitMs = timeoutMs || THUMB_TIMEOUT_MS;
@@ -6139,6 +6341,7 @@ function runChild(cmd, args, label, timeoutMs, hooks) {
     let err = '';
     let out = '';
     let done = false;
+    let handleKey = null;
     // ⚠ 收尾顺序:先 clearTimeout 再杀进程.反过来的话 kill 触发 close 会走一遍 finish,
     // done 一置位,这里真正的 clearTimeout 就轮不到了,那个 setTimeout 会一直挂到超时才释放.
     const finish = (fn, arg) => {
@@ -6173,6 +6376,25 @@ function runChild(cmd, args, label, timeoutMs, hooks) {
     };
     // 外部取消句柄:转封装把 child 交给调用方,任务离开队列时靠 doneObj.abort() 杀掉它
     const doneObj = (hooks && hooks.done) ? hooks.done : { cancelled: null };
+    handleKey = (label || 'child') + '#' + (++childHandleSeq);
+    childHandles.set(handleKey, doneObj);
+    /* Q-05: 句柄只在子进程真正 close (或启动失败确定没有进程) 后注销与 resolve exitPromise;
+       abort()/超时仍会立刻 reject 调用方 Promise, 但关闭流程可据此等待真实退出后再 finish. */
+    let resolveExit = null;
+    doneObj.exited = false;
+    doneObj.pid = child.pid || 0;
+    doneObj.exitPromise = new Promise((res) => { resolveExit = res; });
+    const markExited = () => {
+      if (doneObj.exited) return;
+      doneObj.exited = true;
+      if (handleKey && childHandles.get(handleKey) === doneObj) childHandles.delete(handleKey);
+      if (resolveExit) { const r = resolveExit; resolveExit = null; r(); }
+    };
+    /* Q-05: 关闭硬上限到点仍未退出时由生命周期强制终止 (Windows 上 SIGKILL 走 TerminateProcess). */
+    doneObj.forceKill = () => {
+      if (doneObj.exited) return false;
+      try { child.kill('SIGKILL'); return true; } catch (_) { return false; }
+    };
     doneObj.abort = (reason) => {
       if (done) return false;
       const why = reason || '已取消';
@@ -6198,10 +6420,12 @@ function runChild(cmd, args, label, timeoutMs, hooks) {
       // 带 `-progress pipe:2` 时 stderr 每 0.5 秒就是十几行 key=value,只留尾部够报错用即可
       if (err.length > 8192) err = err.slice(-4096);
     });
-    child.on('error', (e) => finish(reject, e));
-    child.on('close', (code) => (code === 0
-      ? finish(resolve, out)
-      : finish(reject, new Error(`${label} exit ${code}: ${err.trim().slice(0, 300)}`))));
+    child.on('error', (e) => { finish(reject, e); if (!child.pid || child.exitCode !== null) markExited(); });
+    child.on('close', (code) => {
+      markExited();
+      if (code === 0) finish(resolve, out);
+      else finish(reject, new Error(`${label} exit ${code}: ${err.trim().slice(0, 300)}`));
+    });
   });
 }
 
@@ -6302,19 +6526,16 @@ function sharpCandidates() {
   return list;
 }
 
-/** 从一个候选路径加载 sharp:文件直接 require,目录按 Node 的两种写法都试一遍.
- *  返回 { mod, from }(from = 真正加载的那个入口文件,给日志和设置页的"打开所在文件夹"用);失败就抛. */
-function loadSharpFrom(p) {
-  const st = fs.statSync(p);            // 不存在会抛 ENOENT,由调用方翻成人话
-  if (st.isFile()) return { mod: require(p), from: p };
-  // 目录可能是三种:node_modules 的父目录(...\npm),node_modules 本身,sharp 包目录本身.
-  // 后两种目录里有 package.json -> 直接 require 目录;其余按模块名去找
-  // (Node 依次试 <起点>\node_modules\sharp 和 <起点>\sharp,两种起点都实测过).
-  const base = path.basename(p).toLowerCase();
-  const entry = (base === 'sharp' || fs.existsSync(path.join(p, 'package.json')))
-    ? require.resolve(p)
-    : require.resolve('sharp', { paths: [p] });
-  return { mod: require(entry), from: entry };
+/** 从一个候选路径加载 sharp. Q-02: 必须先通过静态包身份校验, 再 require 包内入口;
+ *  不再接受任意单文件 JS. 返回 { mod, from }(from = 真正加载的入口文件); 失败就抛. */
+function loadSharpFrom(p, source) {
+  const ins = inspectSharpCandidate(p, source || 'manual');
+  if (!ins.ok) {
+    const e = new Error('路径未通过可信校验: ' + ins.reason);
+    e.code = ins.reason;
+    throw e;
+  }
+  return { mod: require(ins.entry), from: ins.entry, canonical: ins.canonical, pkgDir: ins.pkgDir };
 }
 
 /** 这个模块看着像 sharp 吗 -- 挡住"指到一个随便什么包/文件"的情况(服务端不该被这种输入带跑) */
@@ -6326,12 +6547,8 @@ function isSharpLike(m) {
  *  返回**解析到的入口文件**(没有就返回空串),这样调用方能拿它跟当前生效的那份比是不是同一个. */
 function canLoadSharpFrom(dir) {
   try {
-    if (!fs.statSync(dir).isDirectory()) return path.resolve(dir);
-    const base = path.basename(dir).toLowerCase();
-    const entry = (base === 'sharp' || fs.existsSync(path.join(dir, 'package.json')))
-      ? require.resolve(dir)
-      : require.resolve('sharp', { paths: [dir] });
-    return path.resolve(entry);
+    const ins = inspectSharpCandidate(dir, 'global');
+    return ins.ok ? ins.entry : '';
   } catch (_) {
     return '';
   }
@@ -6376,9 +6593,22 @@ function detectSharp() {
   // 裸 require:项目自带那份(node_modules\sharp),或启动前设过 NODE_PATH 的机器
   const tryDefault = () => attempt('default', () => {
     const entry = require.resolve('sharp');
-    const m = require(entry);
-    sharpLoadedFrom = entry;
-    return m;
+    let d = path.dirname(winPathNorm(fs.realpathSync.native(entry)));
+    let pkgDir = '';
+    for (let i = 0; i < 8; i++) {
+      try {
+        const pj = JSON.parse(fs.readFileSync(path.join(d, 'package.json'), 'utf8'));
+        if (pj && pj.name === 'sharp') { pkgDir = d; break; }
+      } catch (_) { /* 继续向上找 */ }
+      const up = path.dirname(d);
+      if (up === d) break;
+      d = up;
+    }
+    if (!pkgDir) throw new Error('默认解析结果不是 sharp 包');
+    const r = loadSharpFrom(pkgDir, 'bundled');
+    if (!isSharpLike(r.mod)) throw new Error('这里不是 sharp');
+    sharpLoadedFrom = r.from;
+    return r.mod;
   });
   const cands = sharpCandidates();
   const hasManual = Boolean(cands.length && cands[0].src === 'manual');
@@ -6394,7 +6624,7 @@ function detectSharp() {
       }
       const label = c.src + ':' + c.dir;
       const hit = attempt(label, () => {
-        const r = loadSharpFrom(c.dir);
+        const r = loadSharpFrom(c.dir, c.src);
         if (!isSharpLike(r.mod)) throw new Error('这里不是 sharp');
         sharpLoadedFrom = r.from;
         return r.mod;
@@ -6897,7 +7127,7 @@ async function runFfmpegThumb(absIn, absOut, size, second) {
  *   format  **实际**的输出格式(sharp 回退时 webp 会变成 jpg)
  *   fresh   true = 这次真的做了活(用来只在生成时打日志)
  */
-async function ensureThumb(rel, abs, kind, size, webpOk) {
+async function ensureThumb(rel, abs, kind, size, webpOk, cancelToken) {
   let st;
   try { st = await fsp.stat(abs); } catch { throw Object.assign(new Error('not found'), { status: 404 }); }
   if (!st.isFile()) throw Object.assign(new Error('not a file'), { status: 404 });
@@ -7022,7 +7252,7 @@ async function ensureThumb(rel, abs, kind, size, webpOk) {
       await fsp.rm(tmp, { force: true }).catch(() => {});
       throw e;
     }
-  }).finally(() => inFlight.delete(inKey));
+  }, inKey, cancelToken).finally(() => inFlight.delete(inKey));
 
   inFlight.set(inKey, task);
   return task;
@@ -7036,6 +7266,15 @@ async function ensureThumb(rel, abs, kind, size, webpOk) {
 // 源文件本身是浏览器能播的容器时,前端根本不会走到这里.
 
 const PLAY_CACHE_SUB = 'play';
+
+/* Q-09 D2: cleanOldThumbs / runAutoClean 已提取到 src/auto-clean.js, 通过依赖注入创建 (行为等价). */
+const autoClean = createAutoClean({
+  getThumbCfg, anyAutoOn, cacheDir, autoCutoffMs, expiredCache, eachCacheFile, metaCache,
+  dropEmptyShards, sweepSubOrphans, invalidateCacheStat, updateThumbCfg,
+  AUTO_KEYS, AUTO_LABELS, fmtBytes, log, THUMB_MEDIA, PLAY_CACHE_SUB,
+  CACHE_NAME_RE, CACHE_PLAY_RE, CACHE_PLAY_TMP_RE, fsp, path,
+});
+const cleanOldThumbs = autoClean.cleanOldThumbs;
 /* 转封装缓存上限的环境变量已在文件上方声明(见 CAP_MODES 那段, 那里写了为什么提前).
    这里只留 trimPlayCache 的实现. */
 
@@ -7374,6 +7613,7 @@ let lastTranscode = { engine: '', stage: '', label: '', hw: '', at: 0 };
  */
 async function convertPlayable(ff, abs, st, shard, out, onProgress, token, audioIdx, audios, force = false) {
   const cancelled = () => Boolean(token && token.cancelled);
+  if (cancelled()) throw new Error(token.cancelled || '已取消转封装');
   // 先按上限腾地方:转出来的 MP4 跟源文件差不多大,别把磁盘吃光(不限制时这步直接返回)
   const playRoot = path.join(cacheDir(), PLAY_CACHE_SUB);
   await trimPlayCache(playRoot, st.size);
@@ -7386,6 +7626,7 @@ async function convertPlayable(ff, abs, st, shard, out, onProgress, token, audio
     throw e;
   }
   await fsp.mkdir(shard, { recursive: true });
+  if (cancelled()) throw new Error(token.cancelled || '已取消转封装');
   const tmp = `${out}.${process.pid}.${Date.now()}.tmp`;
   const started = Date.now();
   // 百分比的分母.问不到(0)就整个不显示百分比,前端退回"已等 N 秒"
@@ -7547,6 +7788,7 @@ async function convertPlayable(ff, abs, st, shard, out, onProgress, token, audio
   if (!tries.length) throw new Error('这部片没有可用的转档(ffmpeg 缺少重编码所需的编码器)');
   try {
     let ok = false;
+    let commitInfo = null;
     // 队列可变:打了 hvc1 标签的那一档万一转不成 hvc1,会把"同一档,去掉 tag"的副本插到后面
     // 再试一次(见 catch 里的 tagFallback).用下标循环而不是 for...of,就是为了能 splice 进队列.
     // ★ 从队列里"从哪一档开始"按 **tier 值**取,不按下标切.
@@ -7623,36 +7865,10 @@ async function convertPlayable(ff, abs, st, shard, out, onProgress, token, audio
       // "哪一档成功的 + 花了多久 + 产物多大"一起记:第 1 档以前成功时**完全不打日志**,
       // 排查"为什么这个 MKV 慢"只能去翻失败行,看不出它其实走了第 2/3 档.
       const okSize = (await fsp.stat(tmp)).size;
-      // 记一条"转好了":页面下次打开时补一条 toast(用户要求:页面关着时转好的也要说一声)
-      notePlayDone(abs, tier, t.stage, okSize);
       const spd = parseFloat(lastSpeed) || 0;
-      log(`${path.basename(abs)}: 第 ${tier + 1} 档(${t.label})成功, 用时 ${((Date.now() - started) / 1000).toFixed(1)}s, 产物 ${fmtBytes(okSize)}${lastSpeed ? `, 速度 ${lastSpeed}` : ''}`);
-      // 前两档是 -c:v copy:正常几十到几百倍速.掉到个位数倍速就是被音轨编码或磁盘拖住了,
-      // 直接在日志里说一句, 免得下次又要从头查(用户报"转封装很慢"时这就是第一现场).
-      if (tier <= 1 && spd > 0 && spd < 3) {
-        log(`${path.basename(abs)}: ⚠ 第 ${tier + 1} 档只有 ${lastSpeed}(视频是原样复制, 正常应该是几十倍速):`
-          + '瓶颈通常在(1)音轨编码 (2)源盘被别的程序占着(下载器/播放) (3)目标盘写满速.三条都查一下.');
-      }
-      if (t !== tries[0]) log(`${path.basename(abs)} 是用'${t.label}'转出来的`);
-      // 记下"这一部最后是哪一档转出来的":/api/play/status 靠它说清"到底有没有损耗" --
-      // 编码读不出来的时候(少见容器/异常文件)前端只有这一个判据,这就是"乙"兜底.
-      // stage 一起存:转完之后 playProg 就删了,前端再问状态时只能从这里拿到档位名字.
-      playLoss.set(out, { tier, stage: t.stage, lossy: tier > 0, lossKind: tier >= 2 ? 'both' : (tier === 1 ? 'audio' : '') });
-      // 满了按 FIFO 淘汰(以前整表清):清空期间 playStatus 会对已经转好的片回不出 lossy,
-      // 前端那颗"用播放器打开"按钮就少一条判据.
-      if (playLoss.size > 200) evictOldest(playLoss, 200);
-      /* 上一档真成了才记(2026-11-13):失败换下一档时不覆盖, 免得一次全失败的尝试
-         把"上次成功走的哪条路"抹掉. t.hardware 是硬编档插入时打的标记,
-         同属 tier 2 的软/硬两档靠它区分, 不能只看 tier. */
-      lastTranscode = {
-        engine: t.hardware ? 'hardware' : (tier >= 2 ? 'software' : 'remux'),
-        /* hw(2026-11-14): 硬编档的编码器名(NVENC / QSV / AMF ...), 前端直接用它,
-           不再回头拼 label -- label 是 "ffmpeg(硬编 NVENC)", 前端再加 "硬件 " 前缀
-           会拼出 "硬件 ffmpeg(硬编 NVENC)", 同一件事说两遍还夹个 ffmpeg.
-           进程内变量, 加字段不需要兼容旧记录: 改完重启即归零. */
-        hw: t.hardware || '',
-        stage: t.stage, label: t.label, at: Date.now(),
-      };
+      /* Q-05: 完成事件/档位记录/最近转码只在 rename 提交成功后写入.
+         以前在这里先写, 之后取消复查才拒绝 rename, 会出现"界面已收到转好了但产物被丢弃". */
+      commitInfo = { t, tier, okSize, spd, lastSpeed };
       ok = true;
       break;
     }
@@ -7668,7 +7884,46 @@ async function convertPlayable(ff, abs, st, shard, out, onProgress, token, audio
       await rmRetry(tmp);
       throw new Error((token && token.cancelled) || '已取消');
     }
-    await fsp.rename(tmp, out);
+    /* Q-05 原子提交窗口: rename 前同步标 committing; 期间 cancelPlayJob 直接返回 false,
+       不会再出现"取消返回 true 但产物随后落盘". rename 失败复位, 成功后标 committed. */
+    if (token) token.committing = true;
+    try {
+      await fsp.rename(tmp, out);
+    } catch (e) {
+      if (token) token.committing = false;
+      throw e;
+    }
+    if (token) { token.committing = false; token.committed = true; }
+    if (commitInfo) {
+      const { t, tier, okSize, spd, lastSpeed } = commitInfo;
+      // 记一条"转好了":页面下次打开时补一条 toast(用户要求:页面关着时转好的也要说一声)
+      notePlayDone(abs, tier, t.stage, okSize);
+      log(`${path.basename(abs)}: 第 ${tier + 1} 档(${t.label})成功, 用时 ${((Date.now() - started) / 1000).toFixed(1)}s, 产物 ${fmtBytes(okSize)}${lastSpeed ? `, 速度 ${lastSpeed}` : ''}`);
+      // 前两档是 -c:v copy:正常几十到几百倍速.掉到个位数倍速就是被音轨编码或磁盘拖住了,
+      // 直接在日志里说一句, 免得下次又要从头查(用户报"转封装很慢"时这就是第一现场).
+      if (tier <= 1 && spd > 0 && spd < 3) {
+        log(`${path.basename(abs)}: ⚠ 第 ${tier + 1} 档只有 ${lastSpeed}(视频是原样复制, 正常应该是几十倍速):`
+          + '瓶颈通常在(1)音轨编码 (2)源盘被别的程序占着(下载器/播放) (3)目标盘写满速.三条都查一下.');
+      }
+      if (t !== tries[0]) log(`${path.basename(abs)} 是用'${t.label}'转出来的`);
+      // 记下"这一部最后是哪一档转出来的":/api/play/status 靠它说清"到底有没有损耗" --
+      // 编码读不出来的时候(少见容器/异常文件)前端只有这一个判据,这就是"乙"兜底.
+      // stage 一起存:转完之后 playProg 就删了,前端再问状态时只能从这里拿到档位名字.
+      playLoss.set(out, { tier, stage: t.stage, lossy: tier > 0, lossKind: tier >= 2 ? 'both' : (tier === 1 ? 'audio' : '') });
+      // 满了按 FIFO 淘汰:已收口到 setPlayLoss 内部 (Q-05), 调用点不再操作容器容量.
+      /* 上一档真成了才记(2026-11-13):失败换下一档时不覆盖, 免得一次全失败的尝试
+         把"上次成功走的哪条路"抹掉. t.hardware 是硬编档插入时打的标记,
+         同属 tier 2 的软/硬两档靠它区分, 不能只看 tier. */
+      lastTranscode = {
+        engine: t.hardware ? 'hardware' : (tier >= 2 ? 'software' : 'remux'),
+        /* hw(2026-11-14): 硬编档的编码器名(NVENC / QSV / AMF ...), 前端直接用它,
+           不再回头拼 label -- label 是 "ffmpeg(硬编 NVENC)", 前端再加 "硬件 " 前缀
+           会拼出 "硬件 ffmpeg(硬编 NVENC)", 同一件事说两遍还夹个 ffmpeg.
+           进程内变量, 加字段不需要兼容旧记录: 改完重启即归零. */
+        hw: t.hardware || '',
+        stage: t.stage, label: t.label, at: Date.now(),
+      };
+    }
     log(`已转成可播放的 MP4:${path.basename(abs)} -> ${fmtBytes((await fsp.stat(out)).size)},用时 ${Math.round((Date.now() - started) / 1000)} 秒`);
   } catch (e) {
     await rmRetry(tmp);
@@ -7695,22 +7950,27 @@ async function ensurePlayable(abs, st, tkey) {
   const key = (tkey && tkey.key) || t.key;
   const existing = inFlight.get(t.key);
   if (existing) return existing;
-  // 只有确实需要起新任务时才做准入. 命中缓存或已有任务直接放行,
-  // 避免降低上限后原有产物无法播放, 也避免 /api/play 绕过 /api/play/status 的策略.
-  const gate = await admitPlay(path.join(cacheDir(), PLAY_CACHE_SUB), st.size);
-  if (!gate.ok && gate.reason !== 'trim') throw playAdmissionError(gate);
-
-  // 音轨清单(权威口径见 probeAudioInfo):起跑前算一次, 交给 convertPlayable 决定 -map 与档位
-  const audios = await probeAudioInfo(abs, st);
-  // 每个任务一个"当前子进程"的槽:换档时旧的会被覆盖,取消时杀的一定是**正在跑的那个**
+  /* Q-05: 在第一个 await 之前同步预占 inFlight 与取消 token.
+     否则并发请求都能看到 inFlight 为空, 各自通过准入/探测后起多个写同一 out 的任务. */
   const token = { cancelled: '', abort: null };
   playAbort.set(key, token);
-  const task = withPlaySlot(() => convertPlayable(ff, abs, st, t.shard, t.out, (p) => playProg.set(t.key, p), token, audioIdx, audios, force), t.key)
-    .finally(() => {
-      inFlight.delete(t.key);
-      playProg.delete(t.key);
-      if (playAbort.get(key) === token) playAbort.delete(key);
-    });
+  const cancelledError = () => new Error(token.cancelled || '已取消转封装');
+  let task;
+  task = (async () => {
+    // 只有确实需要起新任务时才做准入. 命中缓存或已有任务直接放行,
+    // 避免降低上限后原有产物无法播放, 也避免 /api/play 绕过 /api/play/status 的策略.
+    const gate = await admitPlay(path.join(cacheDir(), PLAY_CACHE_SUB), st.size);
+    if (!gate.ok && gate.reason !== 'trim') throw playAdmissionError(gate);
+    if (token.cancelled) throw cancelledError();
+    // 音轨清单(权威口径见 probeAudioInfo):起跑前算一次, 交给 convertPlayable 决定 -map 与档位
+    const audios = await probeAudioInfo(abs, st);
+    if (token.cancelled) throw cancelledError();
+    return withPlaySlot(() => convertPlayable(ff, abs, st, t.shard, t.out, (p) => playProg.set(t.key, p), token, audioIdx, audios, force), t.key);
+  })().finally(() => {
+    if (inFlight.get(t.key) === task) inFlight.delete(t.key);
+    playProg.delete(t.key);
+    if (playAbort.get(key) === token) playAbort.delete(key);
+  });
   inFlight.set(t.key, task);
   return task;
 }
@@ -7728,6 +7988,7 @@ async function ensurePlayable(abs, st, tkey) {
 
 /** 一个视频现在的转封装状态(前端轮询/取消/托盘都吃这一份).
  *  ⚠ 默认带副作用:没有缓存命中,也没有在跑的任务时, 它会**顺手开一个后台转封装**.
+ *     HTTP 层只有 POST /api/play/start 传 start:true; GET /api/play/status 固定 start:false 只读.
  *  ⚠ opts.start === false = **只读档**:只看缓存/在跑的任务, 绝不在这里开新任务.
  *    要它是因为"取消转封装"(/api/play/cancel)也拿这个函数回状态 -- 而它的默认行为是
  *    "没有缓存命中,也没有任务, 就顺手开一个", 于是**取消请求自己把转封装开起来了**:
@@ -8146,31 +8407,47 @@ async function assToVtt(subAbs, outBase) {
 
 /** 把一条外挂字幕转成 WebVTT 并落缓存. .srt/.vtt 在 JS 里转, .ass/.ssa 走 ffmpeg(见 assToVtt).
  *  返回 { ready, bytes, cached, kind } 或 { ready:false, message }. */
+const extSubJobs = new Map();
 async function extractExtSubtitle(videoAbs, videoSt, subAbs, subSt, name) {
   const cp = extSubCachePaths(videoAbs, videoSt, subAbs, subSt);
   const kind = path.extname(name).slice(1).toLowerCase();
   const hit = readSubCache(cp.meta);
   if (hit) return { ready: true, bytes: hit.bytes, cached: true, kind };
-  fs.mkdirSync(subCacheDir(), { recursive: true });
-  let vttText;
-  try {
-    if (/\.(ass|ssa)$/i.test(name)) {
-      vttText = await assToVtt(subAbs, cp.vtt);
-    } else {
-      const raw = await readTextSmart(subAbs);
-      vttText = /\.vtt$/i.test(name) ? vttNormalize(raw) : srtToVtt(raw);
-    }
-  } catch (e) {
-    return { ready: false, message: /ass|ssa/i.test(name) ? ('ASS/SSA 字幕转换失败: ' + ((e && e.message) || e)) : ('读字幕失败: ' + ((e && e.message) || e)) };
+  /* Q-05: 同一缓存目标单飞, 避免并发转换共用 assToVtt 的固定临时名或互相覆盖正式 .vtt. */
+  let job = extSubJobs.get(cp.vtt);
+  if (!job) {
+    job = (async () => {
+      fs.mkdirSync(subCacheDir(), { recursive: true });
+      let vttText;
+      try {
+        if (/\.(ass|ssa)$/i.test(name)) {
+          vttText = await assToVtt(subAbs, cp.vtt);
+        } else {
+          const raw = await readTextSmart(subAbs);
+          vttText = /\.vtt$/i.test(name) ? vttNormalize(raw) : srtToVtt(raw);
+        }
+      } catch (e) {
+        return { ready: false, message: /ass|ssa/i.test(name) ? ('ASS/SSA 字幕转换失败: ' + ((e && e.message) || e)) : ('读字幕失败: ' + ((e && e.message) || e)) };
+      }
+      if (!/\d{2}:\d{2}/.test(vttText)) return { ready: false, message: '这个字幕文件里没有找到任何时间轴' };
+      // 临时文件 + rename: 进程中断不会留下截断的正式 .vtt.
+      writeFileAtomic(cp.vtt, vttText);
+      const bytes = Buffer.byteLength(vttText, 'utf8');
+      writeFileAtomic(cp.meta, JSON.stringify({
+        vtt: cp.vtt, bytes, source: name, kind, external: true, at: Date.now(),
+      }) + '\n');
+      log(`外挂字幕已抽出:${path.basename(videoAbs)} <- ${name},${fmtBytes(bytes)}`);
+      return { ready: true, bytes, cached: false, kind };
+    })().finally(() => {
+      if (extSubJobs.get(cp.vtt) === job) extSubJobs.delete(cp.vtt);
+    });
+    extSubJobs.set(cp.vtt, job);
   }
-  if (!/\d{2}:\d{2}/.test(vttText)) return { ready: false, message: '这个字幕文件里没有找到任何时间轴' };
-  fs.writeFileSync(cp.vtt, vttText, 'utf8');
-  const bytes = Buffer.byteLength(vttText, 'utf8');
-  writeFileAtomic(cp.meta, JSON.stringify({
-    vtt: cp.vtt, bytes, source: name, kind, external: true, at: Date.now(),
-  }) + '\n');
-  log(`外挂字幕已抽出:${path.basename(videoAbs)} <- ${name},${fmtBytes(bytes)}`);
-  return { ready: true, bytes, cached: false, kind };
+  try {
+    return await job;
+  } catch (e) {
+    return { ready: false, message: '读字幕失败: ' + ((e && e.message) || e) };
+  }
 }
 
 const SUB_TOUCH_MS = 60 * 60 * 1000;      // 命中后最多一小时写一次 mtime,别每次请求都 touch
@@ -8208,9 +8485,8 @@ const SUB_GRACE_MS = 3 * 60 * 1000;      // 超过这么久没有请求来问,�
 setInterval(() => {
   const now = Date.now();
   for (const [key, rec] of subJobs) {
-    if (now - rec.at < SUB_GRACE_MS) continue;
+    if (now - rec.at < SUB_GRACE_MS || rec.waiters > 0) continue;
     try { rec.abort('已经很久没有人查看提取进度,已自动停止'); } catch (_) {}
-    subJobs.delete(key);
     log(`字幕提取超过 ${Math.round(SUB_GRACE_MS / 1000)} 秒没人管,已自动停止:${key.split('|')[0]}`);
   }
 }, 30 * 1000).unref();
@@ -8223,39 +8499,54 @@ async function extractSubtitle(ff, abs, st, track, codec, onJob) {
   const hit = readSubCache(p.meta);
   if (hit) return { ready: true, file: hit.file, bytes: hit.bytes, cached: true };
   fs.mkdirSync(subCacheDir(), { recursive: true });
-  const tmp = p.vtt + '.part';
-  const handle = { cancelled: null, abort: null };
   const key = `${abs}|${track}`;
-  subJobs.set(key, { at: Date.now(), tmp, abort: (why) => { try { if (handle.abort) handle.abort(why); } catch (_) {} } });
-  if (onJob) onJob(() => { try { if (handle.abort) handle.abort('已取消字幕提取'); } catch (_) {} });
-  try {
-    // -map 0:s:N 只挑那一条字幕轨;-c:s webvtt 让 ffmpeg 自己转文本(mov_text/SRT/ASS 都能转;
-    // PGS/VobSub 这类图片字幕在调用方就被 TEXT_SUBS 挡掉了,不会走到这儿)
-    await runChild(ff, [
-      '-hide_banner', '-loglevel', 'error', '-nostats', '-y',
-      '-i', abs, '-map', `0:s:${track}`, '-c:s', 'webvtt', '-f', 'webvtt', tmp,
-    ], `ffmpeg(抽字幕 第 ${track + 1} 条)`, 2 * 60 * 60 * 1000, {
-      stallMs: 10 * 60 * 1000, done: handle,
-    });
-    // ffmpeg 有时 exit 0 但产物是空文件(字幕轨是空的/时间戳全废) -- 空文件不能当成功缓存下来,
-    // 否则用户以后每次点都看到"提取成功但没字幕",而且永远不再重试.
-    const sz = fs.statSync(tmp).size;
-    if (!sz) throw new Error('这条字幕轨是空的,抽不出内容');
-    if (handle.cancelled) throw new Error(handle.cancelled);
-    fs.renameSync(tmp, p.vtt);
-    writeFileAtomic(p.meta, JSON.stringify({
-      vtt: p.vtt, bytes: sz, track, codec: codec || '',
-      src: path.basename(abs), srcBytes: st.size, at: Date.now(),
-    }) + '\n');
-    log(`字幕已抽出:${path.basename(abs)} 第 ${track + 1} 条(${codec || '未知编码'}),${fmtBytes(sz)}`);
-    return { ready: true, file: p.vtt, bytes: sz, cached: false };
-  } catch (e) {
-    try { fs.unlinkSync(tmp); } catch (_) {}
-    if (handle.cancelled) return { ready: false, cancelled: handle.cancelled };
-    throw e;
-  } finally {
-    subJobs.delete(key);
+  /* Q-05: 同一 (abs,track) 单飞. 并发请求共享一个 ffmpeg 与同一个临时文件,
+     避免多个任务写同一个 .part 或互相 rename 覆盖. waiters 计数决定清扫器能否终止. */
+  let job = subJobs.get(key);
+  if (!job) {
+    const tmp = p.vtt + '.part';
+    const handle = { cancelled: null, abort: null };
+    const rec = {
+      at: Date.now(), tmp, waiters: 0,
+      abort: (why) => { try { if (handle.abort) handle.abort(why); } catch (_) {} },
+    };
+    rec.promise = (async () => {
+      try {
+        // -map 0:s:N 只挑那一条字幕轨;-c:s webvtt 让 ffmpeg 自己转文本(mov_text/SRT/ASS 都能转;
+        // PGS/VobSub 这类图片字幕在调用方就被 TEXT_SUBS 挡掉了,不会走到这儿)
+        await runChild(ff, [
+          '-hide_banner', '-loglevel', 'error', '-nostats', '-y',
+          '-i', abs, '-map', `0:s:${track}`, '-c:s', 'webvtt', '-f', 'webvtt', tmp,
+        ], `ffmpeg(抽字幕 第 ${track + 1} 条)`, 2 * 60 * 60 * 1000, {
+          stallMs: 10 * 60 * 1000, done: handle,
+        });
+        // ffmpeg 有时 exit 0 但产物是空文件(字幕轨是空的/时间戳全废) -- 空文件不能当成功缓存下来,
+        // 否则用户以后每次点都看到"提取成功但没字幕",而且永远不再重试.
+        const sz = fs.statSync(tmp).size;
+        if (!sz) throw new Error('这条字幕轨是空的,抽不出内容');
+        if (handle.cancelled) throw new Error(handle.cancelled);
+        fs.renameSync(tmp, p.vtt);
+        writeFileAtomic(p.meta, JSON.stringify({
+          vtt: p.vtt, bytes: sz, track, codec: codec || '',
+          src: path.basename(abs), srcBytes: st.size, at: Date.now(),
+        }) + '\n');
+        log(`字幕已抽出:${path.basename(abs)} 第 ${track + 1} 条(${codec || '未知编码'}),${fmtBytes(sz)}`);
+        return { ready: true, file: p.vtt, bytes: sz, cached: false };
+      } catch (e) {
+        try { fs.unlinkSync(tmp); } catch (_) {}
+        if (handle.cancelled) return { ready: false, cancelled: handle.cancelled };
+        throw e;
+      } finally {
+        if (subJobs.get(key) === rec) subJobs.delete(key);
+      }
+    })();
+    subJobs.set(key, rec);
+    job = rec;
   }
+  job.at = Date.now();
+  /* Q-05: 每个等待者有自己的取消结果; 单个等待者断开只让它自己立即得到
+     {ready:false, cancelled}, 仍有人等的共享任务继续跑; 最后一个等待者离开才 abort. */
+  return await attachSubtitleWaiter(job, onJob);
 }
 
 /** 为什么这个文件要转 -- 前端提示得说准(浏览器读不到音轨编码,只能服务端告诉它).
@@ -9828,30 +10119,57 @@ function parseRanges(header, size) {
   return { ranges: [[start, end]] };
 }
 
+const ACTIVE_RAW_EXT = new Set([
+  '.html', '.htm', '.xhtml', '.xht', '.shtml', '.shtm', '.mhtml', '.mht',
+  '.svg', '.svgz', '.xml', '.xsl', '.xslt', '.xspf', '.rss', '.atom', '.pdf',
+]);
+const ACTIVE_RAW_MIME = new Set([
+  'text/html', 'application/xhtml+xml', 'image/svg+xml', 'application/xml', 'text/xml',
+  'multipart/related', 'message/rfc822', 'application/pdf',
+]);
+function rawContentPolicy(abs, type) {
+  const ext = path.extname(abs).toLowerCase();
+  const baseType = String(type || '').split(';')[0].trim().toLowerCase();
+  return Boolean(ACTIVE_RAW_EXT.has(ext) || ACTIVE_RAW_MIME.has(baseType));
+}
+function contentDispositionName(abs) {
+  const name = path.basename(abs);
+  const enc = encodeURIComponent(name).replace(/['()*]/g, (c) => '%' + c.charCodeAt(0).toString(16).toUpperCase());
+  return `attachment; filename*=UTF-8''${enc}`;
+}
 function serveRaw(req, res, abs, download) {
   let st;
   try { st = fs.statSync(abs); } catch { return sendError(res, 404, '文件不存在'); }
   if (st.isDirectory()) return sendError(res, 400, '这是一个文件夹');
 
   const type = mimeOf(abs);
+  const active = rawContentPolicy(abs, type);
   const etag = etagOf(st);
   const lastMod = new Date(st.mtimeMs).toUTCString();
   const headers = {
-    'Content-Type': type,
+    'Content-Type': active ? 'application/octet-stream' : type,
     'Accept-Ranges': 'bytes',
     'Cache-Control': 'private, max-age=300',
     'Last-Modified': lastMod,
     'ETag': etag,
+    'X-Content-Type-Options': 'nosniff',
   };
-  if (download) {
-    const name = path.basename(abs);
-    headers['Content-Disposition'] = `attachment; filename*=UTF-8''${encodeURIComponent(name)}`;
+  if (active) {
+    headers['Content-Disposition'] = contentDispositionName(abs);
+    headers['Content-Security-Policy'] = "sandbox; default-src 'none'";
+    headers['Referrer-Policy'] = 'no-referrer';
+  } else if (download) {
+    headers['Content-Disposition'] = contentDispositionName(abs);
+  }
+  const secHeaders = {};
+  for (const k of ['X-Content-Type-Options', 'Content-Disposition', 'Content-Security-Policy', 'Referrer-Policy']) {
+    if (headers[k]) secHeaders[k] = headers[k];
   }
 
   // 没变就直接 304,省掉整段传输(图片/视频刷新时最明显)
   const inm = String(req.headers['if-none-match'] || '');
   if (inm && inm.split(',').some((t) => t.trim() === etag)) {
-    res.writeHead(304, { 'ETag': etag, 'Last-Modified': lastMod, 'Cache-Control': headers['Cache-Control'] });
+    res.writeHead(304, Object.assign({ 'ETag': etag, 'Last-Modified': lastMod, 'Cache-Control': headers['Cache-Control'] }, secHeaders));
     return res.end();
   }
 
@@ -9864,7 +10182,7 @@ function serveRaw(req, res, abs, download) {
     if (rangeOk) {
       const parsed = parseRanges(range, st.size);
       if (parsed === 'invalid') {
-        res.writeHead(416, { 'Content-Range': `bytes */${st.size}`, 'ETag': etag });
+        res.writeHead(416, Object.assign({ 'Content-Range': `bytes */${st.size}`, 'ETag': etag }, secHeaders));
         return res.end();
       }
       if (parsed && parsed.ranges.length === 1) {
@@ -9901,6 +10219,30 @@ function markPhase(res, name) {
 }
 
 function sendJson(res, status, obj, opts) {
+  /* Q-08 严格审计: 已认证的普通 API 写请求在发送响应前写审计. 审计不可写时:
+     - 不把成功记录放进重试队列 (不产生假成功审计);
+     - 改记一条 status=500/ok:false/reason=audit-failed 的失败审计 (失败时进有界重试队列);
+     - 响应改回 500 audit-failed. 操作本身可能已生效, 由客户端重试/幂等处理. */
+  const auditReq = res.__req;
+  if (auditReq && !res.__auditDone) {
+    const a = auditReq.__adm;
+    const auditPath = res.__path || '';
+    if ((auditReq.method === 'POST' || auditReq.method === 'DELETE') && auditPath.startsWith('/api/')
+      && !auditPath.startsWith('/api/admin/') && a && a.ok && !auditReq.__auditDetail) {
+      res.__auditDone = true;
+      const rec = {
+        ip: clientIp(auditReq), user: a.user, via: a.viaLocal ? 'local' : 'remote',
+        action: auditPath.slice(5), status, ok: status < 400,
+      };
+      const failsBefore = auditHealth.writeFails;
+      adminAudit(rec, { noQueue: true });
+      if (auditHealth.writeFails > failsBefore && status < 400) {
+        adminAudit(Object.assign({}, rec, { status: 500, ok: false, reason: 'audit-failed' }));
+        status = 500;
+        obj = { error: '管理审计写入失败: ' + (auditHealth.lastError || '未知错误') + '; 操作可能已生效但未留痕', code: 'audit-failed' };
+      }
+    }
+  }
   const o = opts || {};
   const headers = {
     'Content-Type': 'application/json; charset=utf-8',
@@ -9948,6 +10290,12 @@ function sendJson(res, status, obj, opts) {
 
 function sendError(res, status, msg) {
   sendJson(res, status, { error: msg });
+}
+
+/* 405 必须同时声明 Allow, 调用方据此区分"路径不存在"和"方法不允许". */
+function sendMethodNotAllowed(res, allow) {
+  res.setHeader('Allow', allow.join(', '));
+  return sendError(res, 405, '只支持 ' + allow.join(' / '));
 }
 
 function sendCfgSaveError(res, e) {
@@ -10007,10 +10355,9 @@ function clientIp(req) {
   return ((req.socket && req.socket.remoteAddress) || 'unknown').replace(/^::ffff:/, '');
 }
 
-/** 改文件夹清单的接口只对本机开放,免得局域网里谁都能改 */
+/** 低层回环 TCP 判据; 身份判定统一走 resolvePrincipal/evaluateSource, 不再直接调用本函数. */
 function isLocalRequest(req) {
-  const a = clientIp(req);
-  return a === '127.0.0.1' || a === '::1' || a === '::ffff:127.0.0.1';
+  return isLoopbackIp(clientIp(req));
 }
 
 /**
@@ -10029,45 +10376,19 @@ function isLocalRequest(req) {
  *   同名函数后者覆盖前者, 于是它当年"顺手"把 6 个配置接口也一起锁成了只认本机. 现在改名,
  *   谁想用严格的就得写 requireLocalPage, 看名字就知道自己在收紧. */
 function requireLocalPage(req) {
-  if (!isLocalRequest(req)) return false;
-  if (localToken && req.headers['x-local-token'] === localToken) return true;
-  return isLocalPageRequest(req);
+  return resolvePrincipal(req).kind === 'local';
 }
 
 /**
- * "这个请求是本机页面自己发的" -- 网页设置页走这条,拿不到令牌也不影响.
- *
- * 为什么不让托盘把令牌交给页面:令牌一旦进了浏览器就长期驻留(sessionStorage /
- * 历史记录 / 扩展都能读到),而它等价于本机全部管理权限;而页面其实**不需要**它,
- * 需要的只是"证明这次请求来自我自己发的那个页面".
- *
- * 三个判据必须一起看,少一个都是洞:
- *  * Host 必须是回环别名.只比"Origin 与 Host 相同"会中 DNS rebinding:
- *    evil.com 解析到 127.0.0.1 之后,Origin 和 Host 都成了 http://evil.com:8787,
- *    自洽但非法.所以先钉死 Host 是 127.0.0.1 / localhost / [::1].
- *  * Sec-Fetch-Site 优先:它是浏览器给的**页面 JS 改不了**的信号.
- *    有它就只认它(same-origin 放行,其余一律否),不再看 Origin/Referer.
- *  * Origin / Referer 兜底:老浏览器(Safari < 16.4)没有 Sec-Fetch-*.
- *    POST 一定带 Origin;GET 至少带 Referer(GET 跨站不会带 Origin,所以必须有 Referer 这条路).
- * 三个头都没有(比如 curl)就不放行 -- 那种场景本来就该用令牌.
- *
- * 注意这条路**不会**让手机能改配置:isLocalRequest 先把它挡掉了(手机的来源是局域网 IP).
+ * "这个请求是本机页面自己发的" -- 网页设置页走这条, 拿不到令牌也不影响.
+ * 判据已统一到 evaluateSource/resolvePrincipal:
+ *  * 回环 TCP 来源 + 回环 Host 别名.
+ *  * Sec-Fetch-Site, Origin, Referer 同时存在时必须自洽; 不再因 Sec-Fetch-Site 存在而忽略外站 Origin.
+ *  * 令牌是另一条通道(requireLocalPage), 本函数只认 local-page.
  */
 function isLocalPageRequest(req) {
-  if (!isLocalRequest(req)) return false;
-  const host = String(req.headers.host || '').toLowerCase();
-  const hostName = host.replace(/:\d+$/, '');
-  if (hostName !== '127.0.0.1' && hostName !== 'localhost' && hostName !== '[::1]' && hostName !== '::1') {
-    return false;
-  }
-  const site = String(req.headers['sec-fetch-site'] || '').toLowerCase();
-  if (site) return site === 'same-origin';
-  const origin = String(req.headers.origin || '').toLowerCase();
-  if (origin) return origin === `http://${host}` || origin === `https://${host}`;
-  const ref = String(req.headers.referer || '').toLowerCase();
-  if (!ref) return false;
-  return ref.startsWith(`http://${host}/`) || ref === `http://${host}`
-    || ref.startsWith(`https://${host}/`) || ref === `https://${host}`;
+  const p = resolvePrincipal(req);
+  return p.kind === 'local' && p.auth === 'local-page';
 }
 
 /**
@@ -10268,6 +10589,48 @@ async function handleContentLogin(req, res) {
   return sendJson(res, 200, { ok: true, user: rec.name, role: normRole(rec.role) });
 }
 
+const statsSnapshot = createStatsSnapshot({
+  memoryStats: () => memoryStats(),
+  eventLoopStats: () => eventLoopStats(),
+  reqStatsSnapshot: () => reqStatsSnapshot(),
+  auditHealthInfo: () => auditHealthInfo(),
+  cacheFreeBytes: () => cacheFreeBytes(),
+  reqTotal: () => reqStatTotal,
+  listCache: () => listCache,
+  coverCache: () => coverCache,
+  coverInFlight: () => coverInFlight,
+  staticCache: () => staticCache,
+  derivedDocs: () => derivedDocs,
+  realRootCache: () => realRootCache,
+  dimCache: () => dimCache,
+  metaCache: () => metaCache,
+  fpCache: () => fpCache,
+  durCache: () => durCache,
+  videoDimsCache: () => videoDimsCache,
+  extSubCache: () => extSubCache,
+  probeCache: () => probeCache,
+  trackCache: () => trackCache,
+  mkvCache: () => mkvCache,
+  subInfoCache: () => subInfoCache,
+  audioInfoCache: () => audioInfoCache,
+  playJobs: () => playJobs,
+  playProg: () => playProg,
+  inFlight: () => inFlight,
+  thumbFailed: () => thumbFailed,
+  listCacheBytes: () => listCacheBytes,
+  listCacheMaxBytes: LIST_CACHE_MAX_BYTES,
+  listCacheEntryMaxBytes: LIST_CACHE_ENTRY_MAX_BYTES,
+  listCacheMaxEntries: LIST_CACHE_MAX,
+  listCacheSkipped: () => listCacheSkipped,
+  listCacheHits: () => listCacheHits,
+  listCacheMisses: () => listCacheMisses,
+  searchIdxLoaded: () => searchIdxLoaded,
+  searchIdx: () => searchIdx,
+  searchScan: () => searchScan,
+  syncClients: () => syncClients,
+  getPlayWaiting: () => taskRegistry.getPlayWaiting(),
+  getPlayActive: () => taskRegistry.getPlayActive(),
+});
 async function handle(req, res) {
   /* 优雅关闭期间 (draining): 新请求立刻 503 + Connection: close.
      放在 handle() 最前面, 排在 decodeURIComponent 与 checkAuth 之前 -- 否则新请求会先走
@@ -10282,27 +10645,12 @@ async function handle(req, res) {
   let p;
   try { p = decodeURIComponent(u.pathname); } catch { return sendError(res, 400, '请求路径不合法'); }
   noteReqStat(p);
+  /* Q-08: 审计上下文挂到响应上, sendJson 在响应前严格写审计并决定最终状态码. */
+  res.__req = req;
+  res.__path = p;
+  res.__auditDone = false;
   const isHead = req.method === 'HEAD';
-
-  // 管理审计: 所有改配置的请求在**响应结束时**记一条, 由 requireAdmin 顺手留在这里的身份决定.
-  // 挂在 res 的 finish 上而不是每个接口里各写一行 -- 9 个管理接口 × 各自的分支,
-  // 迟早漏一个, 而且新加接口的人根本不会想起来要加.
-  // /api/admin/* 自己已经记了更详细的(含登录失败原因), 这里跳过.
-  if ((req.method === 'POST' || req.method === 'DELETE') && p.startsWith('/api/')
-      && !p.startsWith('/api/admin/')) {
-    res.on('finish', () => {
-      const a = req.__adm;
-      if (!a || !a.ok) return;
-      adminAudit({
-        ip: clientIp(req),
-        user: a.user,
-        via: a.viaLocal ? 'local' : 'remote',
-        action: p.slice(5),
-        status: res.statusCode,
-        ok: res.statusCode < 400,
-      });
-    });
-  }
+  const docRoute = isDocumentRoutePath(p) && (req.method === 'GET' || isHead);
 
   // 先刷新"配置是不是坏的",再做登录校验:checkAuth 靠 usersBroken 决定返回
   // 'broken'(503"用户配置损坏")还是 'noaccount'(403"还没配置账号").
@@ -10321,41 +10669,17 @@ async function handle(req, res) {
   }
 
   // 跨管理员失效信号通道. 在内容登录校验之前自己跑 requireAdmin, 与内容会话无关.
-  if (p === '/api/sync/events' && req.method === 'GET') {
-    return handleSyncEvents(req, res);
-  }
-
-  // 网页登录 / 登出. 必须排在认证检查之前, 否则登录请求自己会先被 401 挡掉.
-  // 登出走 POST: GET 登出会被浏览器预取 / 图片标签误触发, 让人莫名其妙掉线.
-  if (p === '/api/login' && req.method === 'POST') {
-    await handleContentLogin(req, res);
-    return;
-  }
-  if (p === '/api/logout' && req.method === 'POST') {
-    dropContentSession(req);
-    res.setHeader('Set-Cookie', CONTENT_COOKIE + '=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0');
-    sendJson(res, 200, { ok: true });
-    return;
-  }
-
-  /* 优雅关闭 (2026-12-15 第 4 步). 只认托盘令牌 x-local-token; 不认 cookie, 不认管理会话,
-     也不认本机同源页面 (本机浏览器开着页面不该能一键关服务). 三种失败方式同一个回包,
-     防枚举. 只接受 POST (GET 会被浏览器预取 / 图片标签误触发).
-     排在内容登录校验之前: 令牌本身就是完整凭据, 不依赖 fb-sid.
-     finish 之后才 beginShutdown: 200 必须真的发出去再停服务. */
-  if (p === '/api/shutdown') {
-    if (req.method !== 'POST') {
-      res.setHeader('Allow', 'POST');
-      return sendError(res, 405, '只支持 POST');
+  /* Q-06: checkAuth 之前的声明式路由分派 (已迁移: /api/sync/events, /api/login, /api/logout). */
+  {
+    const route = preAuthRouteTable.resolve(p, req.method);
+    if (route) {
+      return route.handler({
+        req, res, evaluateSource, sendError, handleContentLogin, handleSyncEvents,
+        dropContentSession, CONTENT_COOKIE, sendJson, beginShutdown,
+      });
     }
-    const given = String(req.headers['x-local-token'] || '');
-    const okToken = Boolean(localToken) && given.length > 0 && given.length === localToken.length
-      && crypto.timingSafeEqual(Buffer.from(given), Buffer.from(localToken));
-    if (!okToken) return sendJson(res, 403, { error: '需要本机托盘令牌', code: 'local-token-required' });
-    res.setHeader('Connection', 'close');
-    res.on('finish', () => setImmediate(() => beginShutdown('api/shutdown', 0)));
-    return sendJson(res, 200, { ok: true });
   }
+  /* /api/shutdown 已迁移到 src/routes/shutdown.js, 经 preAuthRouteTable 在 checkAuth 之前分派 (Q-06). */
 
   // 登录校验放在最前面:页面,接口,图片,视频一视同仁.
   // 没有配置任何用户时 checkAuth 直接放行,维持原来的免登录行为.
@@ -10367,831 +10691,57 @@ async function handle(req, res) {
   // user = null 表示本机(超级用户),字符串表示局域网账号;后面所有接口都用它做权限过滤.
   let user = null;
   let viaToken = false;
+  let principal = null;
   if (p === '/file') {
-    const tk = await fileTokenOk(u.searchParams.get('rel') || '', u.searchParams.get('k') || '');
-    if (tk) { user = tk.user; viaToken = true; }   // 直链钥匙有效,当已登录处理
+    const src = evaluateSource(req);
+    if (src.hostAllowed && !src.explicitCrossSite) {
+      const tk = await fileTokenOk(u.searchParams.get('rel') || '', u.searchParams.get('k') || '');
+      if (tk) {
+        user = tk.user; viaToken = true;   // 直链钥匙有效,当已登录处理
+        principal = { ok: true, kind: 'account', viaLocal: false, user: tk.user, role: null,
+          session: null, auth: 'file-link', source: src, reason: 'file-link' };
+        req.__principal = principal;
+      }
+    }
   }
   if (!viaToken) {
-    // 已登录的远程管理员: 会话本身就是"这个请求是谁发的", 不用再走 Basic.
-    // 这条必须排在 checkAuth 之前 -- checkAuth 只认 Authorization: Basic, 而管理会话在
-    // 自定义头里, 浏览器弹框里根本没有它. 不这么排, 远程管理员会陷入
-    // "能在设置页登录, 却连 /api/config?full=1 都拿不到(先被 401 挡了)".
-    // 本机不走这条(本机本来就免密), 也就不会让"本机页面 + 远端 sid"这种组合产生歧义.
-    const adm0 = isLocalRequest(req) ? null : adminSessionFrom(req);
-    if (adm0) {
-      user = adm0.user;
-    } else {
-      const auth = await checkAuth(req);
-      if (auth.reason === 'wait') return sendTooManyAuth(req, res);
-      if (auth.reason === 'broken') return sendConfigBroken(req, res);
-      if (auth.reason === 'noaccount') return sendNoAccount(req, res);
-      if (!auth.ok) return sendAuthRequired(req, res);
-      user = auth.user;
+    // 统一 principal: 本机令牌/同源页面/文档导航/管理会话/内容 Cookie/Basic 都在这里收口.
+    const auth = await checkAuth(req, { document: docRoute });
+    principal = auth.principal || null;
+    if (auth.reason === 'wait') return sendTooManyAuth(req, res);
+    if (auth.reason === 'broken') return sendConfigBroken(req, res);
+    if (auth.reason === 'noaccount') return sendNoAccount(req, res);
+    if (!auth.ok) {
+      if (principal && principal.kind === 'rejected') {
+        return sendJson(res, 403, { error: '请求来源不受信任', code: 'untrusted-origin' });
+      }
+      return sendAuthRequired(req, res);
     }
+    user = auth.user;
   }
 
   // 维护用户: 管理员即可(本机或已登录的远程管理员), 但**能管谁**不一样 --
   // 见样板 remote-admin-design.md 的授权矩阵(D1 已定): 远程只能管 viewer, 碰不到 admin 账号,
   // 授权与降级仍然只有本机能做. 这几条不是"顺手加的", 缺一条就等于一条远程会话能给自己留后门.
-  if (p === '/api/users') {
-    const adm = requireAdmin(req);
-    if (!adm.ok) return sendError(res, 403, '需要管理员(本机页面 / 托盘令牌 / 已登录的远程管理员)');
-    if (req.method === 'GET') return sendJson(res, 200, { users: publicUsers(true) });
-    if (req.method !== 'POST') return sendError(res, 405, '只支持 GET / POST');
-    let body;
-    try { body = await readJsonBody(req); } catch (e) { return sendError(res, 400, e.message); }
-    const action = String((body && body.action) || 'set');
-    const name = String((body && body.name) || '').trim();
-    if (!name) return sendError(res, 400, '用户名不能为空');
-    const list = getUsers().slice();
-    const ci = (s) => String(s).toLowerCase();
-    // 两个下标各有各的用处:
-    //   idxExact -- 建号/改密码只认**精确**名字. 大小写不同就当"已经有这个号了"打回,
-    //               否则"想新建 Alice"会静默把 alice 改名 + 重置密码, 是很恶心的意外.
-    //   idxCi    -- 改管理员资格/删号用不区分大小写的, 和登录,权限名单的口径保持一致.
-    const idxExact = list.findIndex((u) => u.name === name);
-    const idxCi = list.findIndex((u) => ci(u.name) === ci(name));
-    if (action !== 'role' && action !== 'delete' && idxExact < 0 && idxCi >= 0) {
-      return sendError(res, 400, `已经有同名账号(${list[idxCi].name}), 名字不区分大小写`);
-    }
-
-    /* 远程管理员默认只能管 viewer(矩阵 D1): 目标是 admin 账号的一律打回 -- 包括他自己.
-       连"改自己的密码"也挡: 改密码会把自己的会话立刻作废(见下面的 dropUserSessions),
-       远程做这件事纯属自锁, 真要改回那台电脑上改. 2026-10-31 起[修改 / 删除管理员账号]
-       开着时放开这道(仍拿不到 role 动作, 那是另一项, 见下); 授/撤管理员在 action==='role'
-       里还有一道更严的(grantRole). */
-    if (action !== 'role' && !adm.viaLocal && !admPerm(req, 'adminAcct')) {
-      const tgt = action === 'delete' ? list[idxCi] : list[idxExact];
-      if (tgt && tgt.role === ROLE_ADMIN) {
-        return sendError(res, 403, '当前账号没有[删除账号]操作权限, 请联系管理员开放');
-      }
-    }
-
-    // 只改角色(授予 / 撤销管理员). 拆成独立 action 是因为它不需要重输密码,
-    // 也不该把密码验证掺进权限变更里.
-    if (action === 'role') {
-      // 默认只有本机能授予管理员: 远程管理员一旦能自己发"管理员", 账号被攻破就等于永久驻留.
-      // 远程是否允许由 [设置管理员资格] 操作权限 (grantRole) 决定, 默认关闭.
-      if (!admPerm(req, 'grantRole')) return sendError(res, 403, '当前账号没有[设置管理员资格]操作权限, 请联系管理员开放');
-      const role = String((body && body.role) || '');
-      if (role !== ROLE_ADMIN && role !== ROLE_VIEWER) return sendError(res, 400, 'role 只能是 admin 或 viewer');
-      if (idxCi < 0) return sendError(res, 404, '没有这个用户');
-      if (list[idxCi].role === role) return sendJson(res, 200, { users: publicUsers(true) });
-      /* "最后一个管理员不能降级"的闸 2026-10-24 晚解除(用户定案): 本机页面永远有完整管理员
-         权限(requireAdmin), 身份级恢复(重建/改密/再授)本来就必须回现场, 这道闸拦不住任何
-         合理操作, 只是把"先交接再降"焊死成唯一路径. 远程是否允许由上面 grantRole 闸决定. */
-      list[idxCi] = Object.assign({}, list[idxCi], { role });
-      try { writeUsersFile(list); } catch (e) { return sendError(res, 500, `写入 users.json 失败: ${e.message}`); }
-      reloadUsers();
-      // 降级之后, 已经发出去的远程会话必须立刻作废(adminSessionFrom 每次也会复核, 这里是双保险)
-      if (role !== ROLE_ADMIN) dropUserSessions(list[idxCi].name, 'role-changed');
-      log(`已把 ${list[idxCi].name} 的角色改为 ${role}`);
-      return sendJson(res, 200, { users: publicUsers(true) });
-    }
-
-    if (action === 'delete') {
-      /* "不能删最后一个管理员"的闸 2026-10-24 晚解除(用户定案, 理由见 role 分支同款注释).
-         注意"不能删自己"从来不是规则 -- >=2 管理员时删自己这个账号是允许的
-         (旧注释写的"不能删自己"与实现不符, 2026-10-24 修). 删自己不禁,
-         后果由确认框文案说(登录立刻失效).
-         远程仍然删不了任何管理员账号 -- 上面"远程只能管理普通账号"那道 403 在前面挡着,
-         这里拆闸只放开本机. */
-      const next = list.filter((u) => ci(u.name) !== ci(name));
-      if (next.length === list.length) return sendError(res, 404, '没有这个用户');
-      try { writeUsersFile(next); } catch (e) { return sendError(res, 500, `写入 users.json 失败: ${e.message}`); }
-      /* 2026-11-16: 账号没了, 它那份单独权限也跟着走 -- 留着就是一条永远匹配不上的孤儿,
-         以后同名账号再建出来会"继承"到一份谁都没设过的清单, 比没有更糟.
-         大小写一起清(users.json 用 ci() 比对, 两套规则不一致会漏删). */
-      try {
-        const ac = getAdminCfg();
-        const keys = Object.keys(ac.userPerms || {}).filter((k) => k.toLowerCase() === ci(name));
-        if (keys.length) {
-          const up = Object.assign({}, ac.userPerms);
-          for (const k of keys) delete up[k];
-          writeAdminCfg(Object.assign({}, ac, { userPerms: up }));
-          log(`已清理账号的单独权限:${keys.join(', ')}`);
-        }
-      } catch (e) { log('清理账号权限失败:' + e.message); }
-      reloadUsers();
-      authCache.clear();
-      dropUserSessions(name, 'user-deleted');
-      log(`已删除用户:${name}`);
-      return sendJson(res, 200, { users: publicUsers(true) });
-    }
-    const password = String((body && body.password) || '');
-    if (!password) return sendError(res, 400, '密码不能为空');
-    if (password.length < 8) return sendError(res, 400, '密码至少 8 位');
-    // 改密码时**保留原角色**: 漏这一步等于"存一次密码就把管理员降成 viewer"
-    const rec = makeUserRecord(name, password, idxExact >= 0 ? list[idxExact].role : ROLE_VIEWER);
-    // 第一个账号:托盘据此提醒"你现在有 N 个文件夹是所有人可见,新账号登录后都能看到"
-    const wasEmpty = list.length === 0;
-    if (idxExact >= 0) list[idxExact] = rec; else list.push(rec);
-    try { writeUsersFile(list); } catch (e) { return sendError(res, 500, `写入 users.json 失败: ${e.message}`); }
-    reloadUsers();
-    authCache.clear();
-    dropUserSessions(name, 'password-changed');
-    log(`${idxExact >= 0 ? '已更新' : '已添加'}用户:${name}(当前共 ${list.length} 个)`);
-    const firstAccount = wasEmpty && list.length > 0;
-    if (firstAccount) log(`已添加第一个账号:${name}`);
-    return sendJson(res, 200, {
-      users: publicUsers(true),
-      ...(firstAccount ? {
-        firstAccount: true,
-        // users 省略 = 所有人可见([] = 仅本机可见,不算在内)
-        foldersAllVisible: getRoots().filter((r) => r.users === undefined).length,
-      } : {}),
-    });
-  }
+  /* /api/users 已迁移到 src/routes/users.js (Q-06). */
 
   // 维护文件夹缩略图名单 + 自动兜底开关([封面图]操作权限 look, 默认开:
   // 关着时远程 403, 本机不受影响)
-  if (p === '/api/covers') {
-    if (!requireAdmin(req).ok) return sendError(res, 403, '需要管理员(本机页面 / 托盘令牌 / 已登录的远程管理员)');
-    if (req.method === 'GET') {
-      const c = getCovers();
-      return sendJson(res, 200, { covers: c.list, auto: c.auto });
-    }
-    if (req.method !== 'POST') return sendError(res, 405, '只支持 GET / POST');
-    if (!admPerm(req, 'look')) return sendError(res, 403, '未开放[封面图]操作权限');
-    let body;
-    try { body = await readJsonBody(req); } catch (e) { return sendError(res, 400, e.message); }
-    const incoming = Array.isArray(body) ? body : (body && body.covers);
-    if (!Array.isArray(incoming)) return sendError(res, 400, '需要 { covers: ["1","01"], auto: true }');
-    const next = normalizeCovers(incoming);
-    const auto = (body && typeof body.auto === 'boolean') ? body.auto : getCovers().auto;
-    try { writeCoversFile(next, auto); } catch (e) { return sendError(res, 500, `写入 covers.json 失败: ${e.message}`); }
-    covers = { list: next, auto };
-    coversCheckedAt = Date.now();
-    try { coversStamp = fs.statSync(COVERS_FILE).mtimeMs; } catch { coversStamp = -1; }
-    log(`文件夹缩略图名单已更新:${next.length ? next.join(',') : '(空)'}`
-      + (auto ? ' | 名单没命中时自动用文件夹里第一张图片' : ' | 不自动找图'));
-    return sendJson(res, 200, { covers: next, auto });
-  }
+  /* /api/thumbcache POST 已迁移到 src/routes/thumbcache-post.js (Q-06). */
 
-  // 缩略图缓存:清空 / 换目录 / 自动清理设置(O1 拆项后走独立的[缓存与清理]操作权限闸, 2026-10-31)
-  if (p === '/api/thumbcache' && req.method === 'POST') {
-    if (!requireAdmin(req).ok) return sendError(res, 403, '需要管理员(本机页面 / 托盘令牌 / 已登录的远程管理员)');
-    if (!admPerm(req, 'cache')) return sendError(res, 403, '未开放[缓存与清理]操作权限');
-  let body;
-  try { body = await readJsonBody(req); } catch (e) { return sendError(res, 400, e.message); }
-  const action = String((body && body.action) || '');
-  const cfg = getThumbCfg();
-  try {
-    if (action === 'clear') {
-      /* 删除动作一律零路径参数(2026-10-27 收口). 这里原来无条件接受 body.dir:
-         实测传一个临时目录 + scope=image, 里面那个 40 位十六进制命名的 .jpg 被删掉了
-         (白名单只挡文件名, 不挡目录), 与"源从配置算, 前端不传路径"的模型不一致.
-         前端从来不发 dir: 当前缓存用 cacheDir(), 旧位置走 prevClear.
-         没有直接删掉这个分支, 是为了让老客户端发 dir 时得到 400 而不是**静默去清当前缓存**.
-         白名单只放两个"本程序自己算得出的目录", 仍然是零信任: 谁都可以发, 但只能选这两个. */
-      let target = cacheDir();
-      if (body && body.dir) {
-        let want = '';
-        try { want = path.resolve(String(body.dir)); } catch { return sendError(res, 400, '路径不合法'); }
-        const legal = [cacheDir(), prevSafe()].filter(Boolean);
-        if (!legal.includes(want)) return sendError(res, 400, '这个目录不是缓存目录, 不能从这里清');
-        target = want;
-      }
-      // scope:不传 = 全清(老行为/老客户端);'image' = 只图片缩略图;'video' = 视频封面 + 转封装 MP4.
-      // 设置页那两颗按钮各自只发自己那一类:以前只有"全清"一颗,想腾视频那块磁盘就得连图片缩略图一起赔进去.
-      const scope = String((body && body.scope) || 'all').trim();
-      // 白名单必须与 clearCache 里那个 Set 一致. 少写一个 = 那个 scope 静默变成 all =
-      // 点"清字幕"把整盘清了, 而且不报错 -- 这也是为什么前端不能先于这一步上线.
-      if (!CLEAR_SCOPES.has(scope)) {
-        return sendError(res, 400, 'scope 只能是 ' + [...CLEAR_SCOPES].join(' / '));
-      }
-      const r = await clearCache(target, scope);
-      const st = await cacheStatCached(cacheDir());
-      const what = scope === 'image' ? '图片封面缓存'
-        : (scope === 'cover' ? '视频封面缓存'
-          : (scope === 'sub' ? '字幕缓存'
-            : (scope === 'play' ? '转封装视频缓存'
-              : (scope === 'video' ? '视频缓存(封面 + 转封装)'
-                : '全部缓存'))));
-      log(`已清空${what}:${target}(${r.removed} 个 / ${fmtBytes(r.freed)}`
-        + `${r.removedMeta || r.removedTmp ? `;另删配对 .meta ${r.removedMeta || 0} 个 / 半成品 ${r.removedTmp || 0} 个` : ''})`);
-      // removed 只数真缓存文件(与确认框里的 imgFiles/playFiles 同口径);配对 .meta 与半成品
-      // 分开报,免得"确认时 60 个 / 清完说 120 个"(2026-10-17 修).
-      broadcastInvalidate(['thumb']);
-      return sendJson(res, 200, {
-        removed: r.removed, freed: r.freed, scope, clearedDir: target,
-        removedMeta: r.removedMeta || 0, removedTmp: r.removedTmp || 0, removedPlay: r.removedPlay || 0,
-        ...st, ...indexStat(),
-      });
-    }
+  /* /api/playcfg POST 已迁移到 src/routes/playcfg.js (Q-06). */
 
-    /* 重建索引统一走 /api/searchcfg 的 reindex(吃 [搜索与索引] 闸).
-       这里原来有一份逐字相同的分支, 但吃的是 [缓存与清理] 闸 -- 等于"能清缓存的人能重建索引",
-       与 [搜索与索引] 权限定义矛盾. 2026-11-17 删掉, 一个动作只留一个入口. */
-
-    if (action === 'setDir') {
-      const raw = String((body && body.dir) || '').trim();
-      let next = '';
-      if (raw) {
-        try { next = path.resolve(raw); } catch { return sendError(res, 400, '路径不合法'); }
-        try {
-          await fsp.mkdir(next, { recursive: true });
-          await fsp.access(next, fs.constants.W_OK);
-        } catch (e) { return sendError(res, 400, `这个文件夹不能用:${e.message}`); }
-      }
-      /* 旧位置记账(2026-10-27): setDir 只改配置, 一个文件都不搬, 旧目录里的缓存原地留下.
-         以前没有任何地方看得见它, 现在记进 prevDir, 前端据此画面板并提供[搬运]/[删除].
-         比的是**改之前与改之后的生效目录**(不是 next): next 是空串时生效值回落到默认目录,
-         拿 next 比会把"恢复默认"当成本地不动.
-         只记真有缓存的目录: 记一个空目录等于给用户一条点了没反应的提示.
-         原地不动时不碰 prevDir -- 用户可能刚跳过一条提示, 再点一次保存不该把它顶掉. */
-      const before = cacheDir();
-      const after = next || DEFAULT_CACHE_DIR;
-      let prevDir = typeof cfg.prevDir === 'string' ? cfg.prevDir : '';
-      if (normalizePathKey(before) !== normalizePathKey(after) && await dirHasCache(before)) {
-        prevDir = before;
-      }
-      setThumbCfg({ ...cfg, dir: next, prevDir });
-      invalidateCacheStat();
-      invalidatePrevStat();
-      const st = await cacheStatCached(cacheDir());
-      log(`缩略图缓存目录已改为:${cacheDir()}`
-        + (prevDir ? `(旧位置 ${prevDir} 的缓存还在, 已提示用户)` : ''));
-      return sendJson(res, 200, { dir: next, effectiveDir: cacheDir(), prevDir, ...st });
-    }
-
-    /* 旧位置的缓存(2026-10-27; prevForget 已删 2026-10-28, 用户定案[知道了]移除,
-       面板出口只剩搬运/删除): 一个动作, 不接受任何路径参数.
-         prevClear -- 把 prevDir 里的缓存删掉. 走 clearCache(dir,'all'), 也就是
-                      **同一套文件名白名单**: 那个目录里只要有不认识的文件就一个都不动
-                      (用户可能把缓存目录指到过一个塞满别的东西的文件夹).
-       删完就清登记: 面板的存在意义只是"这里还有东西", 删空之后它没有内容可说了. */
-    if (action === 'prevClear') {
-      /* 搬运中不许清(边搬边删 = 数据直接丢, 2026-10-27 在旧位置上实测过). */
-      if (prevJob && prevJob.state === 'running') {
-        return sendError(res, 409, '正在搬运, 等这一趟结束再操作');
-      }
-      const pdir = prevSafe();
-      if (!pdir) {
-        setThumbCfg({ ...cfg, prevDir: '' });
-        return sendJson(res, 200, { removed: 0, freed: 0, prevDir: '', skipped: true });
-      }
-      const r = await clearCache(pdir, 'all');
-      setThumbCfg({ ...cfg, prevDir: '' });
-      invalidatePrevStat();
-      log(`已删除旧位置的缓存:${pdir}(${r.removed} 个 / ${fmtBytes(r.freed)})`);
-      return sendJson(res, 200, { removed: r.removed, freed: r.freed, prevDir: '' });
-    }
-
-    if (action === 'prevOpen') {
-      /* 只在本机弹窗: 远程管理员看不到那个屏幕, 弹了也是无人理会的外壳窗口. */
-      if (!isLocalPageRequest(req)) return sendError(res, 403, '打开文件夹只能通过服务器本机管理通道操作');
-      const dir = prevSafe();
-      if (!dir) return sendError(res, 400, '旧位置已经没有了');
-      if (!fs.existsSync(dir)) return sendError(res, 400, '这个文件夹已经不存在了');
-      try {
-        /* 不带 windowsHide: explorer 是单实例代理(新进程把开窗请求转交给常驻
-           shell), windowsHide 携带的 SW_HIDE 会被一并传播, 窗口以隐藏态创建 --
-           表现为"toast 报已打开, 屏幕上永远看不见"(2026-10-28 实测抓到).
-           explorer 本身是 GUI 程序没有控制台, 这个参数在这里无益只有害. */
-        spawn('explorer', [dir], { detached: true, stdio: 'ignore' }).unref();
-      } catch (e) { return sendError(res, 500, '打不开: ' + e.message); }
-      return sendJson(res, 200, { dir });
-    }
-
-    if (action === 'prevMove') {
-      const pdir = prevSafe();
-      if (!pdir) return sendError(res, 400, '旧位置已经没有了');
-      if (prevJob && prevJob.state === 'running') {
-        return sendError(res, 409, '已经在搬了, 等这一趟结束');
-      }
-      /* 空间前检(2026-10-28): 分母与 startPrevMove 各算一遍 -- 这里提前 await
-         一遍 collectPrevFiles/prevCopyBytes 会拖慢起跑几百毫秒, 但路由"不 await 先回
-         {job}"的不变式不动, 搬运那条数据路径一行没碰. 前检与真搬之间没有锁: 这几秒里
-         别的程序写盘仍可能把空间吃掉, 真搬那条路的错误处理依然要兜底. */
-      const list = await collectPrevFiles(pdir);
-      const free = cacheFreeBytes();
-      if (free !== null) {
-        const need = await prevCopyBytes(list);
-        if (need > free) {
-          return sendError(res, 400, '目标盘可用空间不够(需要 '
-            + fmtBytes(need) + ', 只有 ' + fmtBytes(free) + '), 先清理或换更大的盘');
-        }
-      }
-      // 不 await: 搬运可能几分钟, 前端靠 GET 里的快照看进度
-      startPrevMove(list).catch((e) => {
-        if (prevJob) { prevJob.state = 'error'; prevJob.error = e.message; }
-        log('上一个缓存位置搬运失败:', e.message);
-      });
-      return sendJson(res, 200, { job: prevJob });
-    }
-
-    if (action === 'auto') {
-      /* 按类单项 patch (Q3 2026-12-14). 请求形状:
-           { action:'auto', auto: { play: { on:true, unit:'month', value:1 } } }
-         只并本次携带的类与字段, 未携带的从当前 cfg 继承 --
-         与 spAutoFlush 的"逐字段并"同一口径 (两笔并发改不同类时不能互相冲掉).
-         ⚠ 必须**逐类逐字段**并, 不能整份替换 patch.auto:
-           前端只发改动的那一类, 整份替换会把其余三类冲回默认.
-         字段夹取全交给 normalizeThumbCfg (含单位上界). */
-      const patch = { ...cfg, auto: {} };
-      for (const k of AUTO_KEYS) {
-        patch.auto[k] = { ...cfg.auto[k] };
-        const it = (body && body.auto && typeof body.auto === 'object') ? body.auto[k] : null;
-        if (it && typeof it === 'object') {
-          if (it.on !== undefined) patch.auto[k].on = it.on === true;
-          if (it.unit !== undefined) patch.auto[k].unit = it.unit;
-          if (it.value !== undefined) patch.auto[k].value = it.value;
-        }
-      }
-      const next = normalizeThumbCfg(patch);
-      setThumbCfg(next);
-      /* 日志与"刚开启就跑一趟"都要看**四类有没有开着的**, 不能再写 next.auto (对象恒真). */
-      const onTxt = AUTO_KEYS.filter((k) => next.auto[k].on)
-        .map((k) => `${AUTO_LABELS[k]} ${next.auto[k].value} `
-          + (next.auto[k].unit === 'day' ? '天' : '个月')).join(', ');
-      log(`自动清理缓存:${anyAutoOn(next.auto) ? `开(${onTxt})` : '关(四类全关)'}`);
-      if (anyAutoOn(next.auto)) cleanOldThumbs('刚开启').catch(() => {});
-      // 返回整份配置: 前端提交后要按服务端的实际值回填(用户可能填了超上界的数).
-      return sendJson(res, 200, { auto: next.auto, lastClean: next.lastClean });
-    }
-
-    /* 视频缓存上限(Q1 第 15 版): 四个字段可选, 未携带的从当前 cfg 继承.
-       与 action='auto' 同一套写法 -- 单项 patch, 不整体重画. */
-    if (action === 'cap') {
-      const patch = { ...cfg };
-      if (body && body.capMode !== undefined) {
-        if (!CAP_MODES.has(body.capMode)) return sendError(res, 400, 'capMode 只能是 unlimited / auto / manual');
-        patch.capMode = body.capMode;
-      }
-      if (body && body.capCeil !== undefined) patch.capCeil = body.capCeil;
-      if (body && body.capRatio !== undefined) patch.capRatio = body.capRatio;
-      if (body && body.capFixed !== undefined) patch.capFixed = body.capFixed;
-      const next = normalizeThumbCfg(patch);
-      setThumbCfg(next);
-      const capNow = readCapState();
-      const effMode = capNow.mode;
-      const effLimit = capNow.limit;
-      log(`视频缓存上限:模式 ${effMode}, 生效值 ${effLimit === null ? '不限' : fmtBytes(effLimit)}`
-        + `(最大值 ${next.capCeil} GB / 比例 ${next.capRatio}% / 手动 ${next.capFixed} GB)`);
-      /* 返回整份配置 + 算出来的结果: 前端提交后按服务端的实际值回填
-         (用户可能填了超上界的数, 也可能被环境变量接管). */
-      return sendJson(res, 200, {
-        capMode: next.capMode, capCeil: next.capCeil, capRatio: next.capRatio, capFixed: next.capFixed,
-        capLimit: effLimit, capModeEffective: effMode,
-        capFreeMissing: capNow.freeMissing, capFreeGB: capNow.freeGB,
-        envLocked: PLAY_CACHE_MAX > 0,
-      });
-    }
-
-    if (action === 'video') {
-      const seconds = clampInt(body && body.seconds, 0, 3600, cfg.videoSecond);      const changed = seconds !== cfg.videoSecond;
-      setThumbCfg({ ...cfg, videoSecond: seconds });
-      clearThumbFailures();         // 换了秒数,旧的失败记录不该再挡住新图
-      // 旧秒数那批视频缩略图**没有用了**(缓存键里的 s<秒> 不同,永远命中不了,也不会被
-      // 自动清理看上眼 -- 它们刚生成,mtime 很新).这里按类型分桶把它整桶清掉:
-      // 图片缩略图一张都不动.这就是"只清视频缩略图"能成立的原因(见 THUMB_MEDIA).
-      let purged = { removed: 0, freed: 0 };
-      if (changed) purged = await purgeVideoThumbs(`秒数 ${cfg.videoSecond} -> ${seconds}`);
-      log(`视频缩略图改为取第 ${seconds} 秒的画面${changed ? '' : '(没变化)'}`);
-      return sendJson(res, 200, { videoSecond: seconds, changed, purged: purged.removed, purgedBytes: purged.freed });
-    }
-
-    // 浏览图源:缩略图(默认)/ 大图才用缩略图 / 原图.
-    // 只影响页面里"卡片和列表那张图"用哪个;点开后的灯箱和预览永远是原图.
-    if (action === 'browse') {
-      // 两个字段都可选,哪个给了改哪个:老请求(只发 source)照样能用,
-      // 设置页里那个"超过 N MB"的数字框只发 maxSourceMB.
-      const next = { ...cfg };
-      let changed = false;
-
-      // 1) 来源(可选)
-      if (body && typeof body.source === 'string' && body.source.trim()) {
-        const want = body.source.trim();
-        if (!BROWSE_SOURCES.has(want)) return sendError(res, 400, 'source 只能是 thumb / auto / original');
-        if (want !== cfg.browseSource) { next.browseSource = want; changed = true; }
-      }
-
-      // 2) "大图"阈值(可选;只在 auto 档下有意义,但数值本身就存下来,切回 auto 时还是它)
-      if (body && body.maxSourceMB !== undefined) {
-        const n = Number(body.maxSourceMB);
-        if (!Number.isFinite(n)) return sendError(res, 400, 'maxSourceMB 必须是数字');
-        const v = clampInt(n, SOURCE_MAX_MB_MIN, SOURCE_MAX_MB_MAX, cfg.maxSourceMB);
-        if (v !== cfg.maxSourceMB) { next.maxSourceMB = v; changed = true; }
-      }
-
-      if (changed) setThumbCfg(next);
-      const mb = thumbSourceMaxMB();
-      log(`浏览图源:${next.browseSource}`
-        + (next.browseSource === 'auto' ? `(超过 ${mb}MB 的图片才用缩略图)` : '')
-        + (changed ? '' : '(没变化)'));
-      return sendJson(res, 200, {
-        source: next.browseSource,
-        maxSourceMB: mb,                                   // 生效值(可能来自环境变量)
-        maxSourceMBFromCfg: next.maxSourceMB,              // 文件里存的值
-        envLocked: Number.isFinite(Number(process.env.THUMB_SOURCE_MAX_MB)),   // 被环境变量接管时,设置页要说出来
-        changed,
-      });
-    }
-
-      // 图片缩略图引擎:auto(默认)/ sharp / legacy.缓存键里带引擎,所以换了之后
-    // 不会拿旧引擎的图糊弄;失败记录也一起清,否则刚在 auto 下失败的 HEIC 还在黑名单里
-    if (action === 'engine') {
-      const want = String((body && body.engine) || '').trim();
-      if (!IMAGE_ENGINES.has(want)) return sendError(res, 400, 'engine 只能是 auto / sharp / legacy');
-      if (want !== cfg.imageEngine) {
-        setThumbCfg({ ...cfg, imageEngine: want });
-        clearThumbFailures();
-        resetLegacyUsable();
-      }
-      const info = imageThumbsInfo();
-      log(`图片缩略图引擎:${want}(实际生效:${info.engine})`);
-      return sendJson(res, 200, { configured: want, applied: info.engine, changed: want !== cfg.imageEngine });
-    }
-
-    // 图片缩略图输出格式:jpg(默认)/ webp(sharp 专用,更小).webp 只有 sharp 那条路能出,
-    // 所以 HEIC/BMP/ICO 这些走 PowerShell 的文件**仍然是 jpg** -- 这不是 bug,是兜底的能力边界.
-    if (action === 'format') {
-      const want = String((body && body.format) || '').trim();
-      if (!THUMB_FORMATS.has(want)) return sendError(res, 400, 'format 只能是 jpg / webp');
-      if (want === 'webp' && !sharpMod) {
-        return sendError(res, 400, 'webp 需要 sharp;当前 sharp 不可用, 缩略图只能生成 jpg');
-      }
-      const changed = want !== cfg.thumbFormat;
-      if (changed) {
-        setThumbCfg({ ...cfg, thumbFormat: want });
-        clearThumbFailures();   // 换了格式,之前"生成失败"的记录不该再挡住新格式
-      }
-      log(`图片缩略图输出格式:${want}${changed ? '' : '(没变化)'}`);
-      return sendJson(res, 200, { format: want, changed });
-    }
-
-    // 手工指定 ffmpeg 的位置(不填就按 环境变量 -> PATH -> 程序目录 自动找)
-    // 手工指定 sharp 的位置(不填就按 环境变量 -> 项目目录 -> 全局 npm -> node 目录 自动找).
-    // 和 ffmpeg 那一档唯一的区别:sharp 没有 `-version` 这种轻量探针,验证就是**真加载一次**
-    // (libvips 一进内存就是几十 MB,好在只跑这一次,之后 resetSharp 命中的是 require 缓存).
-    if (action === 'sharp') {
-      const raw = String((body && body.path) || '').trim();
-      if (!raw) {
-        setThumbCfg({ ...cfg, sharpPath: '' });
-        const cleared = resetSharp();
-        log(`sharp 路径已清空,自动探测结果:`
-          + (cleared.engine === 'sharp' ? (cleared.sharpVersion + ' 来自 ' + cleared.sharpSource) : '没找到(' + cleared.sharpError + ')'));
-        return sendJson(res, 200, { sharpPath: '', active: cleared.sharpActive, engine: cleared.engine, auto: true });
-      }
-      let p;
-      try { p = path.resolve(raw); } catch { return sendError(res, 400, '路径不合法'); }
-      // 填的还是当前这份,而且已经加载好了,就别再来一遍 -- 下面那套 loadSharpFrom + resetSharp
-      // 会把 libvips 的全局缓存重置掉(sharp.cache(memory:50,files:0,items:100)),重扫一遍候选表,
-      // 再把 thumbs.json 原子写一次;保存同一个值本来就该是 no-op.
-      // 另外:同一个文件在进程内 require 只会拿回缓存里那个实例,"重新验证同一份"根本没有意义;
-      // 换**物理不同的副本**才是真加载(native 模块卸载不掉,那份内存只涨不退).
-      const keepPath = getThumbCfg().sharpPath || '';
-      if (sharpMod && samePath(p, keepPath)) {
-        const keepEntry = canLoadSharpFrom(p);
-        if (keepEntry && samePath(keepEntry, sharpLoadedFrom)) {
-          // 来源标成"手工指定"(跟真加载一次的结果一致),但不重新加载
-          if (!/^manual:/.test(sharpSource)) sharpSource = 'manual:' + p;
-          log(`sharp 路径没变,跳过重新加载:${p}`);
-          return sendJson(res, 200, {
-            sharpPath: p,
-            active: sharpActivePath() || sharpLoadedFrom,
-            engine: 'sharp',
-            auto: false,
-            unchanged: true,
-          });
-        }
-      }
-      let loaded;
-      try {
-        loaded = loadSharpFrom(p);
-      } catch (e) {
-        return sendError(res, 400, `这个路径用不了:${(e && e.message) || e}`);
-      }
-      if (!isSharpLike(loaded.mod)) {
-        return sendError(res, 400, '这个路径能加载,但看着不是 sharp(读不到 libvips 版本)');
-      }
-      setThumbCfg({ ...cfg, sharpPath: p });
-      const now = resetSharp();     // 立即生效:不用重启服务端(设置页关掉就能看到变化)
-      log(`sharp 路径已设为:${p}`);
-      return sendJson(res, 200, {
-        sharpPath: p,
-        active: now.sharpActive || loaded.from,
-        engine: now.engine,
-        auto: false,
-      });
-    }
-
-    /* 2026-11-17: transcoder / probe / ffmpeg 搬到 /api/playcfg, reindex 收归 /api/searchcfg,
-       这里只剩 11 个. 文案与实际分支逐项对齐, 别再出现"列了但没分支/有分支但没列". */
-    return sendError(res, 400, 'action 只能是 clear / setDir / prevClear / prevOpen / prevMove'
-      + ' / auto / video / browse / engine / format / sharp');
-  } catch (e) { return sendCfgSaveError(res, e); }
-  }
-
-  /* 视频播放:转码器档位 / 硬件预检 / FFmpeg 位置(2026-11-17 从 /api/thumbcache 拆出).
-     拆的理由: 这三件事原来和"清缓存"共用 [缓存与清理] 操作权限 -- 想让人改转码器, 就得同时
-     给他删缓存的权力. 现在独立成 [视频播放] 操作权限, 一个端点只对应一个键,
-     "拒绝时连 body 都不读"的姿势原样保留(requireAdmin 与 admPerm 都在 readJsonBody 之前). */
-  if (p === '/api/playcfg' && req.method === 'POST') {
-    if (!requireAdmin(req).ok) return sendError(res, 403, '需要管理员(本机页面 / 托盘令牌 / 已登录的远程管理员)');
-    if (!admPerm(req, 'play')) return sendError(res, 403, '当前账号没有[视频播放]操作权限, 请联系管理员开放');
-    let body;
-    try { body = await readJsonBody(req); } catch (e) { return sendError(res, 400, e.message); }
-    const action = String((body && body.action) || '');
-    const cfg = getThumbCfg();
-    try {
-
-    // 转码器档位:auto(优先硬件) / software(坚持 libx264) / hardware(只用硬件).
-    // 换了档位就把硬件预检的结论清掉:那些结论是"按上一档探出来的",留着会让新档位用错判断
-    // (比如刚从 software 切回 auto,却还沿用"硬编不可用"的旧结论).
-    if (action === 'transcoder') {
-      const want = String((body && body.transcoder) || '').trim();
-      if (!TRANSCODERS.has(want)) return sendError(res, 400, 'transcoder 只能是 auto / software / hardware');
-      const changed = want !== cfg.transcoder;
-      if (changed) {
-        setThumbCfg({ ...cfg, transcoder: want });
-        hwProbe.clear();
-        log(`转码器档位已改为:${want === 'software' ? '软件编码(libx264)' : (want === 'hardware' ? '只用硬件编码' : '自动(优先硬件)')}`);
-      }
-      return sendJson(res, 200, { transcoder: want, changed, hardware: ffmpegEncoderStatus() });
-    }
-
-    // 转码器档位那块"重新检测":对每个硬编现场跑一帧 lavfi 彩条,把结论报给设置页.
-    // 为什么要留这个按钮:硬件能不能编只有**真跑一帧**才知道(见 hwEncoderPreflight),
-    // 而那份结论是按文件族缓存的;用户换了显卡驱动,插/拔了独显之后,
-    // 唯一能自救的就是把缓存清掉重探(所以这里先 hwProbe.clear()).
-    // ⚠ 探针用 lavfi 现场生成,**不需要任何真实视频文件**,也不会把结论写进预检缓存.
-    if (action === 'probe') {
-      const ff = ffmpegPath();
-      if (!ff) return sendJson(res, 200, { probed: 0, ok: 0, items: [], hardware: ffmpegEncoderStatus() });
-      hwProbe.clear();
-      const items = [];
-      for (const he of HW_ENCODERS) {
-        // eslint-disable-next-line no-await-in-loop -- 一个个试,顺序固定才能稳定复现
-        const r = await hwProbeEncoder(ff, he);
-        items.push({ name: he.codec, label: he.label, ok: r.ok, err: r.err });
-      }
-      const okLabels = items.filter((i) => i.ok).map((i) => i.label);
-      log(`转码器预检完成:硬件编码可用 ${okLabels.length}/${items.length}(${okLabels.join(',') || '无'})`);
-      return sendJson(res, 200, { probed: items.length, ok: okLabels.length, items, hardware: ffmpegEncoderStatus() });
-    }
-
-    if (action === 'ffmpeg') {
-      const raw = String((body && body.path) || '').trim();
-      if (!raw) {
-        setThumbCfg({ ...cfg, ffmpeg: '' });
-        resetFfmpeg();
-        const auto = ffmpegPath();
-        log(`ffmpeg 路径已清空,自动探测结果:${auto || '没找到'}`);
-        return sendJson(res, 200, { ffmpeg: '', active: auto || '', auto: true });
-      }
-      let p;
-      try { p = path.resolve(raw); } catch { return sendError(res, 400, '路径不合法'); }
-      try {
-        if (!fs.statSync(p).isFile()) return sendError(res, 400, '这个路径不是文件');
-        execFileSync(p, ['-hide_banner', '-version'], { windowsHide: true, timeout: 15000, stdio: 'ignore' });
-      } catch (e) {
-        return sendError(res, 400, `这个 ffmpeg 跑不起来:${e.message}`);
-      }
-      setThumbCfg({ ...cfg, ffmpeg: p });
-      resetFfmpeg();
-      log(`ffmpeg 路径已设为:${p}`);
-      return sendJson(res, 200, { ffmpeg: p, active: p, auto: false });
-    }
-
-    return sendError(res, 400, 'action 只能是 transcoder / probe / ffmpeg');
-    } catch (e) { return sendCfgSaveError(res, e); }
-  }
-
-  // 搜索与索引维护:保存 / 恢复默认 / 重建索引([搜索与索引]操作权限 search, 默认开)
-  if (p === '/api/searchcfg' && req.method === 'POST') {
-    if (!requireAdmin(req).ok) return sendError(res, 403, '需要管理员(本机页面 / 托盘令牌 / 已登录的远程管理员)');
-    if (!admPerm(req, 'search')) return sendError(res, 403, '未开放[搜索与索引]操作权限');
-    let body;
-    try { body = await readJsonBody(req); } catch (e) { return sendError(res, 400, e.message); }
-    const action = String((body && body.action) || 'set');
-
-    // 重建索引:删文件 + 丢内存 + 立刻后台重扫.以前在托盘菜单里, 现在在设置页"搜索与索引".
-    if (action === 'reindex') {
-      const r = reindexSearch();
-      log(`搜索索引已重建:${r.had ? `丢掉旧的 ${fmtBytes(r.freed)}` : '之前还没有索引'}`);
-      broadcastInvalidate(['sridx']);
-      return sendJson(res, 200, { removed: r.had, freed: r.freed, ...indexStat() });
-    }
-
-    // 删除索引:只删那份缓存文件,不重建(设置页"搜索与索引"的'重建索引'框里那颗'删除索引',2026-10 用户要求).
-    if (action === 'deleteidx') {
-      const r = deleteSearchIdx();
-      if (!r.ok) return sendError(res, 409, '正在扫描/重建索引,等它结束再删(不然扫完又会把文件写回来)');
-      log(`搜索索引已删除:${r.had ? `腾出 ${fmtBytes(r.freed)}` : '之前还没有索引'}`);
-      broadcastInvalidate(['sridx']);
-      return sendJson(res, 200, { removed: r.had, freed: r.freed, ...indexStat() });
-    }
-
-    if (action === 'defaults') {
-      const before = getSearchCfg();
-      // 上限与节奏面板的[恢复默认]只恢复本面板的六项数值(2026-10-30 用户定案):
-      // 引擎档不在这个面板, 不跟着动 -- 原来整张 SEARCH_CFG_DEFAULT 写回,
-      // 默认表里的 engine:'auto' 把用户选的档连带抹掉, 越级了.
-      const lim = { ...SEARCH_CFG_DEFAULT };
-      delete lim.engine;
-      let next;
-      try { next = setSearchCfg({ ...before, ...lim }); } catch (e) { return sendCfgSaveError(res, e); }
-      const info = applySearchCfgChange(before, next);
-      log('搜索设置已恢复默认:' + JSON.stringify(next));
-      return sendJson(res, 200, {
-        cfg: next, defaults: SEARCH_CFG_DEFAULT, effective: searchCfgEffective(),
-        envLocked: Object.keys(SEARCH_ENV), ...info,
-      });
-    }
-
-    if (action === 'set') {
-      const before = getSearchCfg();
-      let next;
-      try { next = setSearchCfg({ ...before, ...((body && body.cfg) || {}) }); } catch (e) { return sendCfgSaveError(res, e); }
-      const info = applySearchCfgChange(before, next);
-      log('搜索设置已更新:' + JSON.stringify(next));
-      return sendJson(res, 200, {
-        cfg: next, defaults: SEARCH_CFG_DEFAULT, effective: searchCfgEffective(),
-        envLocked: Object.keys(SEARCH_ENV), ...info,
-      });
-    }
-
-    return sendError(res, 400, 'action 只能是 set / defaults / reindex / deleteidx');
-  }
+  /* /api/searchcfg POST 已迁移到 src/routes/searchcfg-post.js (Q-06). */
 
   // 浏览选项(目前只有"隐藏系统文件"一个开关). GET 谁都能读(管理员); POST(改)按权限走 --
   // 本机恒可, 远程要 [隐藏系统文件夹]操作权限. 2026-10-24 C 档曾把它收成"只认本机",
   // 2026-11-16 用户要求把这一项也交给远程授权, 于是恢复成正常权限判据(见下面那条注释).
-  if (p === '/api/browseopts') {
-    const adm = requireAdmin(req);
-    if (!adm.ok) return sendError(res, 403, '需要管理员');
-    if (req.method === 'POST') {
-      /* v2 M1 (2026-10-31) 曾把它从远程权限面板移出(理由: 它管的是"这台电脑对所有访客展示什么",
-         不是"远程能不能做"), 那天把 key 也从 ADMIN_PERM_DEFAULTS 删了, 所以这行闸写过"永久 403".
-         2026-11-16 重新加入: key 回来了, 这行闸改成正常的权限判据 -- 远程开了
-         [隐藏系统文件夹]操作权限 就能改, 没开就是 403. 本机(viaLocal)恒放行, 与其它项同口径. */
-      if (!admPerm(req, 'browseopts')) {
-        return sendError(res, 403, '当前账号没有[隐藏系统文件夹]操作权限, 请联系管理员开放');
-      }
-      let body;
-      try { body = await readJsonBody(req); } catch (e) { return sendError(res, 400, e.message); }
-      return sendJson(res, 200, setBrowseOpts(body || {}));
-    }
-    return sendJson(res, 200, getBrowseOpts());
-  }
-
-  if (p === '/api/roots') {
-    const adm = requireAdmin(req);
-    if (!adm.ok) return sendError(res, 403, '需要管理员(本机页面 / 托盘令牌 / 已登录的远程管理员)');
-    if (req.method === 'GET') {
-      return sendJson(res, 200, { folders: getRoots(), overrides: getOverrides() });
-    }
-    if (req.method !== 'POST') return sendError(res, 405, '只支持 GET / POST');
-    // 共享文件夹写入口的权限闸是 roots (默认关): 2026-10-24 C 档曾对远程一律 403,
-    // 后由 14 项扩展到 [共享文件夹] 操作权限时放开 -- 见下方 admPerm 与风险说明.
-    // 规则(overrides)/隐藏名单/改名/排序/可见用户/移除 全走这一个写入口(writeRootsFile
-    // 唯一的请求侧调用点就是这里).
-    let body;
-    try { body = await readJsonBody(req); } catch (e) { return sendError(res, 400, e.message); }
-    // 闸在字段规范化与写盘之前 (body 已由上一行 readJsonBody 读出): 无权限时远程不改任何内存或磁盘状态.
-    // [共享文件夹]操作权限 roots 默认关闭; 开启后远程也能改, 风险由确认文案说明:
-    // 加一条指向盘符根的条目 + 文件直链 = 整块磁盘可读.
-    if (!admPerm(req, 'roots')) {
-      return sendError(res, 403, '当前账号没有[共享文件夹]操作权限, 请联系管理员开放');
-    }
-    const incoming = Array.isArray(body) ? body : (body && body.folders);
-    if (!Array.isArray(incoming)) return sendError(res, 400, '需要 { folders: [{name,path}] }');
-    // 路径归一: 反斜杠统一成 /, 压掉重复与尾斜杠, 小写. 只用于回答"这条是不是磁盘上那个根",
-    // 不用于显示. 注意它**不**折叠 `..` / `.`, 也不裁前后空格 -- 所以它只配用来把 incoming
-    // 对上 diskRoots(下面 find 那句), 不能拿去当"路径白名单"用. 远程那道判定走另一套, 见后.
-    const normPath = (x) => String(x || '').replace(/\\/g, '/').replace(/\/+/g, '/').replace(/\/+$/g, '').toLowerCase();
-    // 缺字段 = **保留磁盘原值**:旧版那条保存路径只发
-    // name / path,要是"缺字段就补个默认值",用户每保存一次文件夹清单,权限名单和覆盖就被清空一次.
-    // 只有显式写 null / [] / {} 才算是"要清空".
-    const diskRoots = getRoots();
-    const next = normalizeRoots(incoming.map((it) => {
-      const srcPath = (typeof it === 'string') ? it : (it && it.path);
-      const prev = diskRoots.find((r) => normPath(r.path) === normPath(srcPath));
-      const hasUsers = it && typeof it === 'object' && Object.prototype.hasOwnProperty.call(it, 'users');
-      const hasHidden = it && typeof it === 'object' && Object.prototype.hasOwnProperty.call(it, 'hidden');
-      return {
-        name: (typeof it === 'string') ? undefined : (it && it.name),
-        path: srcPath,
-        users: hasUsers ? it.users : (prev ? prev.users : undefined),
-        hidden: hasHidden ? it.hidden : (prev ? prev.hidden : undefined),
-      };
-    }));
-    // (2026-10-24 前的远程细粒度判定已删: 那时"能改已有条目, 只挡新增/换路径",
-    //  判定放 normalizeRoots 之后, 拿 resolve 口径比 path 集合. C 档后远程在更早处
-    //  一律 403, 这里不再有远程分支 -- 本机路径的所有解析照旧.)
-    // 顶层没有 overrides 这个键 -> 整个保留磁盘原值;显式 {} / null 才算清空
-    const hasOv = Boolean(body) && !Array.isArray(body)
-      && Object.prototype.hasOwnProperty.call(body, 'overrides');
-    let nextOv = hasOv ? normalizeOverrides(body.overrides) : getOverrides();
-    // 设置页那边"改名 / 删除文件夹"也是走这条保存,而它**只发 name / path**,
-    // overrides 是从磁盘原样保留下来的.保留的键必须跟着这次的改名/删除走:
-    //   * 改了显示名(路径没变) -> 键的第一段(根名)换成新名,不然老键指向一个不存在的根,
-    //     紧接着那道校验就会 400 -- 用户只是改个名,却连保存都点不动;
-    //   * 根被删掉 -> 它的覆盖项一起丢掉,同理(留着就是下一个 400,文件夹反而删不掉).
-    // 显式传进来的 overrides 不在这里处理:那是用户在权限窗口里填的,由下面那道校验负责报 400.
-    if (!hasOv) {
-      const nameByPath = new Map();
-      for (const r of diskRoots) nameByPath.set(normPath(r.path), normRelKey(r.name));
-      const liveNames = new Set();
-      const renamed = new Map();          // 老根名 -> 新根名(同一个路径,只换了名字)
-      for (const r of next) {
-        const rn = normRelKey(r.name);
-        if (!rn) continue;
-        liveNames.add(rn);
-        const oldName = nameByPath.get(normPath(r.path));
-        if (oldName && oldName !== rn) renamed.set(oldName, rn);
-      }
-      const kept = {};
-      for (const [k, v] of Object.entries(nextOv)) {
-        const seg = k.split('/')[0];
-        if (renamed.has(seg)) {
-          const moved = renamed.get(seg) + k.slice(seg.length);
-          log(`文件夹"${seg}"改名了,覆盖项跟着改:${k} -> ${moved}`);
-          kept[moved] = v;
-        } else if (liveNames.has(seg)) {
-          kept[k] = v;
-        } else {
-          log(`文件夹"${seg}"已不在清单里,丢掉它的覆盖项:${k}`);
-        }
-      }
-      nextOv = kept;
-    }
-    // key 必须在某个已配置文件夹之下,且规整后非空;不合法直接 400 并且**一个字节都不写**
-    // (否则会留下一条谁也用不到的孤儿键,权限窗口还会把它当真规则渲染出来)
-    for (const k of Object.keys(nextOv)) {
-      if (!validOverrideKey(k, next)) {
-        return sendError(res, 400, '覆盖路径不合法(必须在某个已配置的文件夹之下,且不能为空)');
-      }
-    }
-    // 覆盖范围变没变(按**路径**比:只有改显示名或调顺序不算变,不必白扫一遍)
-    const beforeCover = roots.map((r) => rootCmpKey(r.path)).filter(Boolean).sort().join('\u0000');
-    const afterCover = next.map((r) => rootCmpKey(r.path)).filter(Boolean).sort().join('\u0000');
-    try { writeRootsFile(next, nextOv); } catch (e) { return sendError(res, 500, `写入 folders.json 失败: ${e.message}`); }
-    roots = next;
-    overrides = nextOv;
-    rootsBroken = false;
-    setRootsSorted(next);
-    rootsCheckedAt = Date.now();
-    try { rootsStamp = fs.statSync(CONFIG_FILE).mtimeMs; } catch { rootsStamp = -1; }
-    log(`文件夹清单已更新:${next.length} 个(权限覆盖 ${Object.keys(nextOv).length} 条)`);
-    // 加了/删了文件夹 -> 内置索引立刻过时.以前这里什么都不做,而"偏旧"判断又只看时间,
-    // 于是"加完文件夹重启服务"也不会重建 -- 新加的东西一直搜不到(组合索引下 Everything
-    // 正常时看不出来,一旦退回内置索引就露馅;内置索引模式则直接搜不到).
-    // 引擎是"只用 Everything"时索引不参与搜索,不必花这个时间.
-    const reindexing = (beforeCover !== afterCover) ? scheduleSearchRebuild('文件夹清单变了') : false;
-    return sendJson(res, 200, {
-      folders: next,
-      // 覆盖表一并回给设置页:保存后可以直接核对"写进去的和窗口里的是不是一份"
-      overrides: nextOv,
-      // 设置页据此告诉用户"正在后台重建"还是"索引没变,不用重建"
-      reindexing,
-      indexCoversRoots: rootsCoveredByIndex(),
-      indexBuilding: !!searchScan.running,
-    });
-  }
+  /* /api/roots 已迁移到 src/routes/roots.js (Q-06). */
 
   // 取消正在跑的转封装(前端"取消"按钮).**只停这一部片**的任务,不碰队列里别人的.
   // 为什么需要一个显式接口:用户点了"算了,不看了"之后,那个几十分钟的重编码不该继续占 CPU/磁盘.
   // ⚠ 2026-10-17 起没有"宽限期自动停"了(见上面关于宽限期清扫已删除的说明): 服务端**不会**再因为
   //   "没人来问"而杀任务, 所以这条接口就是唯一能主动停掉它的地方(另外托盘停止服务是硬件级).
-  if (p === '/api/play/cancel' && req.method === 'POST') {
-    const rel = u.searchParams.get('rel') || '';
-    const abs = resolvePath(rel, user);
-    if (!abs) return sendError(res, 404, '这个文件不在列表里,或路径越界');
-    let st;
-    try { st = await fsp.stat(abs); } catch { return sendError(res, 404, '文件不存在'); }
-    if (!st.isFile()) return sendError(res, 400, '这不是文件');
-    if (kindOf(abs) !== 'video') return sendError(res, 400, '这不是视频');
-    // 音轨维度:前端切到第 2 条之后再点取消, 取消要打在**那一条**的任务上(键里含音轨, 见 playTarget)
-    const audioIdx = clampAudioIdx(u.searchParams.get('audio'), await probeAudioInfo(abs, st));
-    // 记下这次取消是**谁**发起的, 排查"任务怎么突然没了"全靠这一行. 只有四种来源:
-    //   page = 灯箱那颗 [取消转封装] / chip = 网页右下角状态条 /
-    //   nav  = 关灯箱 / 换片时收尾 / sp = 设置页 -> 任务 -> [取消].
-    // 不带 from 的请求一律按 sp 算(默认值只有这一个, 见下面那行).
-    // ★ 2026-10-17: page 与 chip **合并成同一句**(用户要求: 都是"在网页里取消", 不必区分),
-    //   并把"转封装/转码"说准(拿得到档位就说准, 拿不到就按还没开档算转封装).
-    // ★ 2026-10-21: 托盘那颗 [取消任务] 随 15 个设置窗口一起搬进网页设置页, 所以这里原来的
-    //   'tray' 口径作废, 改叫 sp. 老客户端若还发 from=tray 会落进 sp 那一支(文案相同).
-    const from = u.searchParams.get('from') || 'sp';
-    const fForce = u.searchParams.get('force') === '1';
-    const prog = playProg.get(playTarget(abs, st, audioIdx, fForce).key) || {};
-    const word = ((typeof prog.tier === 'number' && prog.tier >= 2) || fForce) ? '转码' : '转封装';
-    const why = (from === 'page' || from === 'chip') ? ('你在网页取消了这次的' + word)
-      : from === 'nav' ? '离开播放页时自动取消(这次没按过后台)'
-        : ('你在设置页取消了这次的' + word);
-    const stopped = cancelPlayJob(abs, st, audioIdx, why, u.searchParams.get('force') === '1', from);
-    // 没在转也回 200 + stopped:false:前端据此把按钮收起来,不必把它当错误
-    // ⚠ playStatus 这里**必须走只读档(start:false)**:它的默认行为是"没有任务就顺手开一个",
-    //   而前端每次关灯箱/切下一张都会发一条 from=nav 的 cancel -- 带上那个副作用就成了
-    //   "每部看过的片都给它在缓存里留一整份副本",连浏览器本来就能直播的 mp4 也不放过
-    //   (2026-10-16 用户报的:play 桶里三个文件反查源文件全是 native=true).
-    // ⚠ force 也要跟着传:强制任务用的是独立键,回状态时查错键就会报"没在转"(见 findPlayJob).
-    return sendJson(res, 200, { rel, audioIdx, stopped, cancelled: stopped,
-      ...playStatus(abs, st, audioIdx, { start: false, force: u.searchParams.get('force') === '1' }) });
-  }
-
   // 清掉一条"已取消"记录(2026-10-18): 取消卡上的 [我知道了] 调它 --
   // "这张卡我读完了, 以后别再拿它拦我". 删掉之后, 下次打开这部片走正常分派(→ 选择屏),
   // 而不是又弹一次取消卡.
@@ -11201,27 +10751,77 @@ async function handle(req, res) {
   //   会把原因擦掉(那是负缓存). 两种情况都照实回 cleared:false, 不报错.
   // ⚠ 这里**不用** probeAudioInfo(那是 ffprobe, 几百毫秒): 前端传的是它自己那条轨, 键对不上
   //   就什么都不做, 代价只是 cleared:false.
-  if (p === '/api/play/ack' && req.method === 'POST') {
-    const rel = u.searchParams.get('rel') || '';
-    const abs = resolvePath(rel, user);
-    if (!abs) return sendError(res, 404, '这个文件不在列表里,或路径越界');
-    let st;
-    try { st = await fsp.stat(abs); } catch { return sendError(res, 404, '文件不存在'); }
-    if (!st.isFile()) return sendError(res, 400, '这不是文件');
-    if (kindOf(abs) !== 'video') return sendError(res, 400, '这不是视频');
-    const audioIdx = Math.max(0, Math.floor(Number(u.searchParams.get('audio')) || 0));
-    const force = u.searchParams.get('force') === '1';
-    const { t, rec } = findPlayJob(abs, st, audioIdx, force);
-    let cleared = false;
-    if (rec && rec.cancelled) {
-      playJobs.delete(t.key);
-      cleared = true;
-      log(`已确认取消:${path.basename(abs)}(${rec.cancelled})`);
+  /* Q-06: 声明式路由表分派 (已迁移: /api/stats). 鉴权与方法限制在路由模块内按原行为执行. */
+  {
+    const route = mainRouteTable.resolve(p, req.method);
+    if (route) {
+      return route.handler({
+        req, res, requireAdmin, sendAdminDenied, sendMethodNotAllowed, sendError, sendJson, snapshot: statsSnapshot,
+        fsp, log,
+        playJobsSnapshot, playDone, u,
+        admPerm, readJsonBody, updateBrowseOpts, sendCfgSaveError, getBrowseOpts,
+        resolvePath, user, kindOf, findPlayJob, playJobs, pathBasename: (p) => path.basename(p),
+        getCovers, updateCovers, clampAudioIdx, probeAudioInfo, playProg, playTarget, cancelPlayJob, playStatus,
+        rawPlayable, playReason, playQueueInfo,
+        coverCached, readImageSizeCached,
+        probeFile, ffmpegPath, mediaTracks, ffprobePath, probeVideoDims, probeDurationSec,
+        AUDIO_LABELS, MP4_NATIVE_AUDIO, badAvcProfile, playPlan, playCacheHit, playLoss,
+        probeSubInfo, probeExtSubs, fileToken,
+        THUMB_SIZE, VIDEO_THUMB_SIZE, getThumbCfg, thumbFailed, thumbFailReason, ensureThumb,
+        cancelQueuedThumb: taskRegistry.cancelGenToken,
+        clientWantsWebp, getSharpFailed: () => sharpFailed, imageEngineFor, imageEngine, path,
+        evictOldest, THUMB_FAIL_TTL_MS, MIME_BY_THUMB_FMT, serveStatic,
+        adminRedactLog, redactLogSecrets, LOG_FILES, LOG_DIR, clampInt,
+        auditToolPath, TRANSCODERS, updateThumbCfg, hwProbe, ffmpegEncoderStatus, HW_ENCODERS,
+        hwProbeEncoder, inspectFfmpegCandidate, verifyFfmpegExe, resetFfmpeg,
+        getSearchRuntime: () => ({ searchScan, searchIdxLoaded, searchEngineApplied, searchLast }),
+        getSearchCfg, SEARCH_CFG_DEFAULT, searchCfgEffective, SEARCH_ENV, SEARCH_CFG_FILE,
+        SEARCH_IDX_FILE, indexStat, getRoots, searchReady, searchIdxFresh, searchEngineMode,
+        rootsCoveredByIndex, evProbe, evApplyProbe, evStatus,
+        reindexSearch, deleteSearchIdx, broadcastInvalidate, fmtBytes, updateSearchCfg, applySearchCfgChange,
+        subToVtt, readSubCache, subCachePaths, extractSubtitle, forgetSubInfo,
+        checkExtSub, extractExtSubtitle, extSubCachePaths, serveRaw,
+        publicUsers, getUsers, writeUsersFile, reloadUsers, dropUserSessions, updateAdminCfg, authCache,
+        makeUserRecord, ROLE_ADMIN, ROLE_VIEWER,
+        requireLocalPage, listDrives, isSysDirName, rootFor, isHiddenUnder,
+        getConfigRuntime: () => ({ rootsBroken, usersBroken, sharpMod }), principal,
+        rootsFor, DATA_DIR_RELOCATED, DATA_DIR, APP_DIR_WRITABLE, APP_VERSION, PORT, THEME_MODES, THEME_FILE,
+        THUMB_BG, LIST_LIMIT, getOverrides, getAdminCfg, lookupUserPerms, imageThumbsInfo, thumbBrowseInfo,
+        getThemeCfg, taskRegistry, lanUrls,
+        listRecursive, listRoots, sortEntries, listCacheKey, getRootsStamp: () => rootsStamp, listEtag,
+        markPhase, listCacheGet, listCachePut, listSingle, idxNoteDir, rootFor, toRel, RECURSIVE_LIMIT, LIST_LIMIT,
+        canAccess, logDenied, searchViaEverything, searchIndexed, searchEntryFromIndex,
+        evConfigured: () => fs.existsSync(EV_DLL) && fs.existsSync(EV_HELPER),
+        getSearchLive: () => ({ searchScan, searchIdx, evReady, evInfo, evDownUntil, evFailStreak }),
+        setEvFailStreak: (n) => { evFailStreak = n; },
+        setSearchLast: (v) => { searchLast = v; },
+        admitPlay, cacheDir, PLAY_CACHE_SUB,
+        normalizeRoots, normRelKey, normalizeOverrides, validOverrideKey, rootCmpKey, updateRootsCfg,
+        scheduleSearchRebuild, getRootsLive: () => roots,
+        anyAutoOn, STARTED_AT, CLEAN_BOOT_DELAY_MS, CLEAN_INTERVAL_MS, DEFAULT_CACHE_DIR, CACHE_ROOT_SOURCE,
+        CACHE_ROOT, PLAY_CACHE_MAX, cacheStatCached, prevSafe, prevStatCached, readCapState, coverCacheStat,
+        effectiveThumbFormat,
+        getThumbcacheRuntime: () => ({ prevJob, lastTranscode, ffmpegSource, ffmpegShadowed }),
+        ensurePlayable, forgetAudioInfo, touchPlayCache,
+        fs, spawn, clearCache, CLEAR_SCOPES, normalizePathKey, dirHasCache, invalidateCacheStat, invalidatePrevStat,
+        isLocalPageRequest, collectPrevFiles, cacheFreeBytes, prevCopyBytes, startPrevMove, AUTO_KEYS, AUTO_LABELS,
+        cleanOldThumbs, CAP_MODES, SOURCE_MAX_MB_MIN, SOURCE_MAX_MB_MAX, thumbSourceMaxMB, clearThumbFailures,
+        resetLegacyUsable, purgeVideoThumbs, BROWSE_SOURCES, IMAGE_ENGINES, THUMB_FORMATS, samePath, sharpActivePath,
+        inspectSharpCandidate, resetSharp, loadSharpFrom, isSharpLike,
+        setPrevMoveReserved: (v) => { prevMoveReserved = v; },
+        setSharpSource: (v) => { sharpSource = v; },
+        setPrevJobError: (msg) => { if (prevJob) { prevJob.state = 'error'; prevJob.error = msg; } },
+        getThumbPostRuntime: () => ({ prevJob, prevMoveReserved, sharpMod, sharpLoadedFrom, sharpSource }),
+      });
     }
-    return sendJson(res, 200, { rel, audioIdx, cleared });
   }
-
-  if (req.method !== 'GET' && !isHead) return sendError(res, 405, '只支持 GET');
+  if (p === '/api/play/start' && req.method !== 'POST') return sendMethodNotAllowed(res, ['POST']);
+  const playStartPost = (p === '/api/play/start' && req.method === 'POST');
+  if (!playStartPost && req.method !== 'GET' && !isHead) {
+    if (p === '/api/thumbcache') return sendMethodNotAllowed(res, ['GET', 'HEAD', 'POST']);
+    if (p === '/api/play/start') return sendMethodNotAllowed(res, ['POST']);
+    return sendMethodNotAllowed(res, ['GET', 'HEAD']);
+  }
 
   if (p === '/' || p === '/index.html') return serveIndex(req, res);
   // 独立设置页文档(2026-11-03 抽离): 组装自 index.html, 见 serveSettings 的注释
@@ -11247,453 +10847,11 @@ async function handle(req, res) {
      cacheFreeBytes 的一次 statfs (取不到就 null). 不需要管理员权限也能回答的几个数字
      也在这里, 但入口仍挂在 requireAdmin 后面 -- 口径见归档文档 4.4, 不新增匿名可读面.
      caches 只挑有名字的 Map/Set, 值都是 size, 不含任何路径或账号. */
-  if (p === '/api/stats') {
-    const adm = requireAdmin(req);
-    if (!adm.ok) return sendAdminDenied(res, adm);
-    if (req.method !== 'GET' && req.method !== 'HEAD') return sendError(res, 405, '只支持 GET');
-    return sendJson(res, 200, {
-      uptime: Math.round(process.uptime()),
-      rss: Math.round(process.memoryUsage().rss / (1024 * 1024)),
-      reqTotal: reqStatTotal,
-      requestsPerMin: reqStatsSnapshot(),
-      caches: {
-        listCache: listCache.size,
-        coverCache: coverCache.size,
-        coverInFlight: coverInFlight.size,
-        staticCache: staticCache.size,
-        derivedDoc: derivedDocs.size,
-        realRootCache: realRootCache.size,
-        dimCache: dimCache.size,
-        metaCache: metaCache.size,
-        fpCache: fpCache.size,
-        durCache: durCache.size,
-        videoDimsCache: videoDimsCache.size,
-        extSubCache: extSubCache.size,
-        probeCache: probeCache.size,
-        trackCache: trackCache.size,
-        mkvCache: mkvCache.size,
-        subInfoCache: subInfoCache.size,
-        audioInfoCache: audioInfoCache.size,
-        playJobs: playJobs.size,
-        playProg: playProg.size,
-        inFlight: inFlight.size,
-        thumbFailed: thumbFailed.size,
-      },
-      syncClients: syncClients.size,
-      playQueue: { queued: taskRegistry.getPlayWaiting(), active: taskRegistry.getPlayActive() },
-      diskFree: cacheFreeBytes(),
-    });
-  }
+  /* /api/config 已迁移到 src/routes/config.js (Q-06). */
 
-  if (p === '/api/config') {
-    // 设置页要全量清单(用来编辑权限):?full=1,判定走 requireAdmin -- 本机页面 / 托盘令牌 /
-    // 已登录的远程管理员三条都认. ★ 这里以前写的是"只认本机 + 托盘令牌", 那是 1.10.0 之前的
-    // 旧话: 当时注释和 403 文案一起改了, 唯独这两行没跟上, 于是注释比代码严了一整版.
-    // 未授权**直接 403**,不许静默降级成过滤后的清单:权限窗口照着残缺清单显示,
-    // 用户会以为自己配过的权限整片没了,回头一保存就真没了.
-    const wantFull = u.searchParams.get('full') === '1';
-    // 管理身份只算一次: 本机页面/令牌, 或已登录的远程管理员(2026-10-21 起)
-    const adm = requireAdmin(req);
-    if (wantFull && !adm.ok) {
-      return sendError(res, 403, '需要管理员: 本机页面,托盘令牌,或已登录的远程管理员');
-    }
-    const cs = getCovers();
-    const folderList = getRoots();          // 读一次,顺带刷新 rootsBroken(handle 开头也读过一次,这里是缓存命中)
-    // 这个用户看得见的那些文件夹(本机 / full = 全量)
-    const visibleRoots = wantFull ? folderList : rootsFor(user);
-    // 需要在页面上提示的问题(顶部的黄条):可写性 / 配置损坏
-    const warnings = [];
-    if (DATA_DIR_RELOCATED) {
-      warnings.push(`程序目录不可写, 配置已改放在 ${DATA_DIR}. `
-        + '如需固定位置, 请设置环境变量 LANSHELF_DATA');
-    }
-    if (rootsBroken) warnings.push('folders.json 损坏, 文件夹列表已停用. 请在设置页的"共享文件夹"中保存一次以修复');
-    if (usersBroken) warnings.push('users.json 损坏, 已拒绝所有访问. 请在设置页的"用户与账号"中重新保存');
-    // 没装 sharp:功能不受影响,但缩略图慢得多(实测约 15 倍),体积大一倍.
-    // 这种情况以前只在日志里有一行,用户永远不知道 -- 页面上必须说一句,并给出怎么修.
-    if (!sharpMod && !process.env.SHARP_DISABLE) {
-      warnings.push('未安装 sharp, 图片缩略图正由 Windows 自带引擎生成(速度约慢 15 倍, 文件体积约大一倍). '
-        + '如需提升性能, 可安装 sharp: 执行 npm i -g sharp(全局安装, 安装到 Program Files 无需管理员权限), '
-        + '或放入项目的 node_modules. 也可通过 SHARP_PATH 指定 sharp 路径, 程序会自动查找');
-    } else if (!sharpMod && process.env.SHARP_DISABLE) {
-      warnings.push('SHARP_DISABLE 已设置, 图片缩略图强制使用 Windows 自带引擎');
-    }
-    return sendJson(res, 200, {
-      version: APP_VERSION,
-      // full 时把 users 一起给出(权限窗口要按名单渲染);过滤后的清单不带名单,免得把
-      // "还有哪些账号"泄露给局域网用户
-      folders: visibleRoots.map((r) => (wantFull
-        ? { name: r.name, path: r.path, hidden: r.hidden || [], ...(r.users === undefined ? {} : { users: r.users }) }
-        : { name: r.name, path: r.path })),
-      // 覆盖表只在 ?full=1(即 requireAdmin 通过)时给出
-      overrides: wantFull ? getOverrides() : undefined,
-      rootLabel: '首页',
-      authRequired: usersBroken || getUsers().length > 0,
-      // 哪些配置文件是坏的(老字段,前端仍兼容)
-      configBroken: { folders: rootsBroken, users: usersBroken },
-      // 数据目录 / 可写性:装到 Program Files 这类只读位置时,托盘和页面都要提醒
-      dataDir: DATA_DIR,
-      appDirWritable: APP_DIR_WRITABLE,
-      // 局域网地址(托盘菜单"复制局域网地址"的网页等价物).页面顶栏/设置页显示它,
-      // 手机用户不用回电脑前看托盘才知道该输哪个地址.
-      lanUrls: lanUrls(),
-      port: PORT,
-      warnings,
-      // 账号名单只在 wantFull 时给(那是管理视角). 过滤后的清单只给个数 --
-      // 托盘气泡需要"有没有账号"这一个数, 而"这台机器上还有哪些账号"不该泄给局域网浏览者.
-      // (2026-10-21 之前是无条件 publicUsers(), 等于把账号名表发给任何能通过 Basic 的人.)
-      users: wantFull ? publicUsers(true) : undefined,
-      userCount: getUsers().length,
-      // 我是谁: 页面靠它决定"能不能改配置 / 要不要显示登录卡片".
-      // viaLocal=true 时 user 为 null(本机免密, 没有登录人这回事).
-      me: {
-        // 必须永远是确定的布尔值 -- 未通过管理鉴权时 adm 是 {ok:false,reason:'denied'},
-        // 没有 viaLocal 字段, 直接透传会让前端读到 undefined, "是不是本机"的三态判断就废了.
-        // 而"是不是本机"和"有没有管理权"是两件独立的事: 本机打开但没登录, 照样 viaLocal=true.
-        viaLocal: adm.ok ? adm.viaLocal : isLocalRequest(req),
-        // 非管理员时用 Basic 认证出来的那个人(好让页面能说"你是 alice, 但没有管理权限")
-        user: adm.ok ? adm.user : (user || null),
-        role: adm.ok ? adm.role : null,
-        admin: adm.ok,
-      },
-      admin: {
-        remoteEnabled: getAdminCfg().remoteEnabled,
-        remotePerms: getAdminCfg().remotePerms,
-        /* 调用人自己那份清单(2026-11-17): 首屏 spPerm 需要它, 否则账号自己那份收权后首屏仍按全局判灰.
-           只给登录管理员本人, 不泄他人; 本机 / 未登录 / 普通账号一律 null = 继承全局. */
-        myPerms: (adm.ok && !adm.viaLocal && adm.user)
-          ? lookupUserPerms(getAdminCfg().userPerms, adm.user) : null,
-      },
-      covers: cs.list,
-      coverAuto: cs.auto,
-      videoThumbSecond: getThumbCfg().videoSecond,
-      videoThumbs: Boolean(ffmpegPath()),
-      remux: Boolean(ffmpegPath()),
-      // 转码器档位 + 这台机器上各编码器的现状(设置页"视频播放"那三选靠它显示文字).
-      // 注意 hardware[].can 只是"这份 ffmpeg 带这个编码器",能不能真编要按文件预检.
-      transcoder: getThumbCfg().transcoder || 'auto',
-      encoders: ffmpegEncoderStatus(),
-      // 图片缩略图引擎:页面据此显示"当前用 sharp 还是 PowerShell 兜底"
-      imageThumbs: imageThumbsInfo(),
-      // 浏览图源:页面据此决定卡片/列表那张图用缩略图还是原图(见 BROWSE_SOURCES)
-      thumbs: thumbBrowseInfo(),
-      // 透明图转 JPEG 时铺的底色:页面卡片的背景**要跟这个一致**,否则会看到一块补丁
-      thumbBg: '#' + THUMB_BG,
-      // 主题:新设备默认用哪一档(白色主题 / 黑色主题 / 自动).
-      // 每个浏览器自己选的那一档不存在服务端(各自在 localStorage + cookie 里),
-      // 所以这里只是把设置带给页面;"默认"本身已经注入在 <html data-theme-pref> 上了.
-      theme: {
-        default: getThemeCfg().default,
-        modes: THEME_MODES,
-        cookie: 'fb-theme',
-        file: THEME_FILE,
-      },
-      listLimit: LIST_LIMIT,
-      // 搜索能力:前端据此决定两个搜索键能不能点
-      search: {
-        enabled: true,
-        indexed: searchScan.files,          // 只数文件(📄 的提示里写的就是"N 个文件")
-        dirs: searchScan.dirs,
-        ready: searchReady(),               // 三种模式下"能靠什么"不一样,见 searchReady()
-        scanning: searchScan.running,
-        stale: !searchIdxFresh(),
-        max: searchCfgEffective().resultMax,
-        // 'auto'(组合索引)| 'everything'(只用 Everything,不兜底) | 'index'(只用内置索引)
-        engine: searchEngineMode(),
-        // 本进程实际按哪个引擎在跑 + "有设置待重启才生效"(设置页据此提醒)
-        engineApplied: searchEngineApplied,
-        enginePendingRestart: !!searchEngineApplied && searchEngineMode() !== searchEngineApplied,
-        // 下面这几个是"设置搜索索引"窗口要的:扫描上限,撞顶标记,索引文件本身,上次搜索走的哪条路
-        indexFile: SEARCH_IDX_FILE,
-        scanLimit: searchCfgEffective().scanLimit,
-        hitLimit: searchScan.hitLimit,
-        limitUsed: searchScan.limitUsed,
-        scanError: searchScan.error || '',
-        // 索引是不是已经在内存里(惰性载入):没载入不代表不可用,只代表"还没被搜到过"
-        indexLoaded: searchIdxLoaded,
-        // 扫描进度(文件数会卡在上限上不动,目录数才看得出还在推进)
-        dirsDone: searchScan.dirsDone || 0,
-        pendingDirs: searchScan.pendingDirs || 0,
-        staleHours: searchCfgEffective().staleHours,
-        rebuildHours: searchCfgEffective().rebuildHours,
-        indexMaintained: searchEngineMode() !== 'everything',
-        // 这份索引**是按哪些根建的**:和当前配置不一样时,窗口要主动说明"数字变小是正常的"
-        indexRoots: searchScan.scanRoots || [],
-        // 这份索引覆盖的范围还是不是现在配置的范围(按路径比;false = 建议重建).
-        // 加/删文件夹后服务端会自己重建,这个字段给页面判断"要不要提示".
-        indexCoversRoots: rootsCoveredByIndex(),
-        indexScanMs: searchScan.scanMs || 0,
-        lastQuery: { engine: searchLast.engine, ms: searchLast.ms, at: searchLast.at, q: searchLast.q, err: searchLast.err || '', fellBack: !!searchLast.fellBack, fails: searchLast.fails || 0 },
-        ...indexStat(),
-        everything: evStatus(),
-      },
-      // 队列现状(诊断用):缩略图和转封装是两套队列,这里能看出谁在忙,排了多少
-      queues: taskRegistry.queueCounts(),
-    });
-  }
+  /* /api/thumbcache GET/HEAD 已迁移到 src/routes/thumbcache.js (Q-06); POST 分支仍在上方内联. */
 
-  if (p === '/api/thumbcache') {
-    const cfg = getThumbCfg();
-    /* 轻量只读配置分支 (2026-11-19 统一架构 cleancfg 域): ?cfg=1 只回自动清理配置的
-       10 个字段, 复用上面已规范化的 cfg (勿再调 normalizeThumbCfg, 否则丢启动戳),
-       在 cacheStatCached 之前命中返回, 不遍历目录 / 不算旧位置 / 不做空登记清写盘.
-       这是画面欺骗第二层 (切页面时效新鲜) 的取数口, 15s 一轮. 只读, 不设 requireAdmin
-       (与整份 GET 同源同等级, 本机免登录可读), 返回字段是整份 GET 的子集, 不新增泄露面. */
-    if (u.searchParams.get('cfg') === '1') {
-      return sendJson(res, 200, {
-        auto: cfg.auto,
-        videoSecond: cfg.videoSecond,
-        lastClean: cfg.lastClean,
-        lastCleanRemoved: cfg.lastCleanRemoved || 0,
-        lastCleanFreed: cfg.lastCleanFreed || 0,
-        lastCleanKept: cfg.lastCleanKept || 0,
-        /* nextCleanAt 不在 cfg 对象里, 照整份 GET 同式现算 (四类全关给 0).
-           ⚠ 判据必须走 anyAutoOn, 不能写 cfg.auto -- 四细分之后它是对象, 恒为真值,
-             那样四类全关时仍会下发一个时间点, 前端就画"下次检查 约 6 小时后",
-             与结果行"四类全部关闭, 未执行自动清理"直接打架. */
-        nextCleanAt: anyAutoOn(cfg.auto)
-          ? Math.max(STARTED_AT + CLEAN_BOOT_DELAY_MS, (cfg.lastClean || 0) + CLEAN_INTERVAL_MS)
-          : 0,
-      });
-    }
-    /* 轻量播放配置分支 (本轮 playcfg 域): 供视频播放页配置回显与运行时读数共用.
-       故意不算缓存占用, 不读 prevDir, 不写任何文件, 避免 playcfg 轮询触发整份 GET 的目录遍历. */
-    if (u.searchParams.get('cfg') === 'play') {
-      const ff = ffmpegPath();
-      return sendJson(res, 200, {
-        ffmpeg: cfg.ffmpeg || '',
-        ffmpegActive: ff || '',
-        ffmpegSource: ff ? ffmpegSource : '',
-        ffmpegShadowed: ff ? ffmpegShadowed : '',
-        transcoder: cfg.transcoder || 'auto',
-        encoders: ffmpegEncoderStatus(),
-        lastTranscode: { ...lastTranscode },
-      });
-    }
-    const dir = cacheDir();
-    const st = await cacheStatCached(dir);
-    /* 旧位置(2026-10-27): 改目录后原来那份缓存不会自己走 -- 以前界面上连它占了多少都
-       看不到. prevSafe() 是唯一合法值(拒绝盘符根 / 当前目录 / 两者的父子关系),
-       数字用 prevStatCached 现算(30 秒记忆, 那个目录可能有几千个文件). */
-    let pv = prevSafe();
-    let prevFiles = 0, prevBytes = 0, prevBuckets = null;
-    if (pv) {
-      const ps = await prevStatCached(pv);
-      prevFiles = (ps.imgFiles || 0) + (ps.vidFiles || 0) + (ps.subFiles || 0) + (ps.playFiles || 0);
-      prevBytes = (ps.imgBytes || 0) + (ps.vidBytes || 0) + (ps.subBytes || 0) + (ps.playBytes || 0);
-      /* 四桶明细(2026-10-28, 样板 v2b): 面板的 2x2 分格统计用. 合计(prevFiles/prevBytes)
-         继续单算(搬运/删除确认框都读它们). key 用前端 NAME 表的键(cover 而不是 vid). */
-      prevBuckets = [
-        { key: 'img', files: ps.imgFiles || 0, bytes: ps.imgBytes || 0 },
-        { key: 'cover', files: ps.vidFiles || 0, bytes: ps.vidBytes || 0 },
-        { key: 'sub', files: ps.subFiles || 0, bytes: ps.subBytes || 0 },
-        { key: 'play', files: ps.playFiles || 0, bytes: ps.playBytes || 0 },
-      ];
-    }
-    /* 空登记自动清(2026-10-29): files 归 0 之后这条登记再没有可做的事 -- 面板判据本来就是
-       files > 0, 而 [打开旧位置] 只靠登记去弹资源管理器, 于是"改过一次缓存目录"会永远留一个
-       指向空目录的按钮. 搬运中不碰: 中途 files 归 0 是过程不是结论, prevMove 收尾自己会清.
-       写盘放在 GET 里是有意的: 只有这里会现算 files, 判完当场清比另开一条动作少一次状态
-       (30 秒记忆保证最多写一次 -- 清完 prevSafe() 就返回空, 后面不再进这段). */
-    if (pv && prevFiles === 0 && !(prevJob && prevJob.state === 'running')) {
-      try {
-        setThumbCfg({ ...cfg, prevDir: '' });
-        invalidatePrevStat();
-        log(`旧位置已空, 清掉登记:${pv}`);
-        pv = '';
-      } catch (e) { log('清理旧位置登记失败:', e && e.message ? e.message : e); }
-    }
-    const capNow = readCapState();
-    return sendJson(res, 200, {
-      dir: cfg.dir,
-      defaultDir: DEFAULT_CACHE_DIR,
-      effectiveDir: dir,
-      /* 旧位置: 上一次用的缓存目录里还剩什么(2026-10-27). 空串 = 没有需要提示的.
-         前端只在 prevDir 非空且 files > 0 时画那个面板. */
-      prevDir: pv,
-      prevFiles,
-      prevBytes,
-      prevBuckets,
-      // 缓存根为什么落在这儿(env / portable-flag / portable-flag-off / portable-data /
-      // removable / localappdata / basedir-fallback).设置页据此显示"来源",排障时也和日志对得上.
-      source: cfg.dir ? 'custom' : CACHE_ROOT_SOURCE,
-      cacheRoot: CACHE_ROOT,
-      /* 上一个缓存位置的搬运快照(2026-10-28): 内存态, 重启即失 --
-        那次搬运本来也断了, 刷新页面能接着看进度靠的就是每次读这份快照).
-        kept = 同名不同大保留的(不覆盖也不删), 与"删不掉"并进 partial -- 不拆新状态
-        (2026-10-28 用户裁决: 两成因的按钮/说明行为同构, 数据本就分开, 只欠精确文案);
-        前端告警行按 kept/undeleted 分开组句. */
-      prevMove: prevJob ? {
-        id: prevJob.id, state: prevJob.state, total: prevJob.total, done: prevJob.done,
-        moved: prevJob.moved, same: prevJob.same, kept: prevJob.kept,
-        keptBytes: prevJob.keptBytes, removedTmp: prevJob.removedTmp,
-        totalBytes: prevJob.totalBytes || 0, movedBytes: prevJob.movedBytes || 0,
-        undeleted: prevJob.undeleted || 0, undeletedBytes: prevJob.undeletedBytes || 0,
-        remainFiles: prevJob.remainFiles || 0, remainBytes: prevJob.remainBytes || 0,
-        error: prevJob.error || '',
-      } : null,
-      /* 目标盘可用空间(2026-10-27): 搬运确认框的"目标盘当前可用 X"读这里.
-         null = statfs 取不到(老 Node), 前端对 null 整行不画. */
-      freeBytes: capNow.freeBytes,
-      auto: cfg.auto,
-      videoSecond: cfg.videoSecond,
-      lastClean: cfg.lastClean,
-      lastCleanRemoved: cfg.lastCleanRemoved || 0,
-      lastCleanFreed: cfg.lastCleanFreed || 0,
-      lastCleanKept: cfg.lastCleanKept || 0,
-      /* 下一次自动清理大概什么时候(2026-10-27). 由服务端算, 不让前端算:
-         浏览器不知道进程什么时候启动, 也就分不出"启动 15 秒那一趟"和"上次清理 +6 小时".
-         两个时钟只在一个地方读, 才不会出现"页面说 6 小时, 实际 15 秒后就跑"这种对不上.
-         四类全关时给 0 = 不会跑(前端据此隐藏"下次检查"那一行).
-         ⚠ 判据走 anyAutoOn, 不写 cfg.auto -- 见 ?cfg=1 那处的说明. */
-      nextCleanAt: anyAutoOn(cfg.auto)
-        ? Math.max(STARTED_AT + CLEAN_BOOT_DELAY_MS, (cfg.lastClean || 0) + CLEAN_INTERVAL_MS)
-        : 0,
-      files: st.files,
-      bytes: st.bytes,
-      playFiles: st.playFiles,
-      playBytes: st.playBytes,
-      /* 视频缓存上限(Q1 第 15 版): 只给**算出来的结果**, 不给原始配置.
-         capLimit 为 null = 不限模式. 前端拿它做两件事:
-           作用 A  比较 playBytes > capLimit, 超了就挂面板告警
-           作用 B  准入拒绝时说明"上限是多少"(那一档的数字另由 507 响应体给)
-         [WARN] 不要在这里下发 capCeil / capRatio / capFixed --
-           那三个是原始配置, 属于 ?full=1 的范围(与本对象里 overrides / users 同档).
-           capLimit 不敏感: 它就是一个数字, 局域网用户本来就看得到 playBytes. */
-      capLimit: capNow.limit,
-      capMode: capNow.mode,
-      /* 自动模式公式里的两个输入, 供设置页"实际上限"那颗 ? 的说明行做算术展示
-         (Q1 6.6.3.1). 不下发的话前端只能拿硬编码兜底值算, 于是说明行报的
-         "可用空间 263.9 GB / 结果为 10 GB" 与框里服务端算出的数对不上 --
-         2026-12-13 实测就是这个现象.
-         与 capCeil / capRatio / capFixed 分开: 那两个是**可写配置**, 这两个是**当下读数**,
-         读数不敏感(局域网用户本来就看得见 freeBytes), 不必等管理员. */
-      capFreeGB: capNow.freeGB,
-      /* 自动模式且 statfs 读不到可用空间时为 true; 其它模式始终 false.
-         前端用它区分"不限模式"与"自动模式读不到读数". 只走接口响应, 不写盘. */
-      capFreeMissing: capNow.freeMissing,
-      /* 环境变量是否接管了上限. 与 search 那边的 envLocked 同一语义(11505 行那段注释):
-         被接管时设置页要把控件置灰并说明原因.
-         [WARN] 叫 capEnvLocked 不叫 envLocked -- thumbs 对象里已经有别的 envLocked
-           (thumbBrowseInfo 那个, 管的是 THUMB_SOURCE_MAX_MB), 同名会互相盖掉. */
-      capEnvLocked: PLAY_CACHE_MAX > 0,
-      /* 三个原始配置值. **只在管理员视角下给** -- 它们是可写的配置参数.
-         [WARN] 这里有两个坑, 都实测过:
-           1  不能用 wantFull: 那是 /api/config 分支里的局部变量, handle() 走到本分支时
-              不在它的作用域里 -> ReferenceError, 整个 GET 500.
-           2  不能只用 admPerm(req,'cache'): 本路由的 GET **不做 requireAdmin**
-              (本机免登录可读, 见上面那段注释), 所以 req.__adm 是空的, admPerm 恒 false.
-              结果就是管理员也永远拿不到这三个值.
-           正确判据: requireAdmin(req).ok -- 与 POST 分支同口径. 本机请求它返回 viaLocal=true. */
-      ...(requireAdmin(req).ok ? {
-        capCeil: cfg.capCeil,
-        capRatio: cfg.capRatio,
-        capFixed: cfg.capFixed,
-      } : {}),
-      // 转封装的半成品(.tmp).**不并进 playFiles**(它不是能用缓存, 只是垃圾),但要报出来:
-      // 2026-10-17 之前它连数字都没有,"清空缓存后还占着几个 GB"根本查不到.
-      playTmpFiles: st.playTmpFiles,
-      playTmpBytes: st.playTmpBytes,
-      /* 半成品的两种状态分开报(2026-10-27): 前两个是残留(值得看见, 橙), convActive 是
-         "此刻真在转的"(系统在干活, 灰) -- 颜色只编码这一件事: 灰=在忙, 橙=有额外占用.
-         两个都不进任何合计(cacheStat 的 files/bytes 本来就不含 playTmp). */
-      tmpStaleFiles: st.tmpStaleFiles || 0,
-      tmpStaleBytes: st.tmpStaleBytes || 0,
-      convActive: st.convActive || 0,
-      // 图片 / 视频两半分开的数(2026-10 起):设置页那两颗清理按钮各自只报自己那一半
-      // (原来只有合起来的 files/bytes,'清除缩略图缓存'就没法说清"这次到底会删多少").
-      // imgFiles + vidFiles = files(视频封面在 files 里,play 的不算).
-      imgFiles: st.imgFiles,
-      imgBytes: st.imgBytes,
-      vidFiles: st.vidFiles,
-      vidBytes: st.vidBytes,
-      // 字幕缓存(2026-10-27): 设置页"占用与清理"第四行用它. 个数只数 .vtt, 字节含配对 .json
-      // (口径见 cacheStat 里那段注释). files/bytes 这两个**合计字段不含它** -- 合计口径这次
-      // 由前端重新定义(img+vid+sub+play), 服务端的老字段保持原义, 免得托盘/别处跟着变.
-      subFiles: st.subFiles,
-      subBytes: st.subBytes,
-      ffmpeg: cfg.ffmpeg || '',
-      ffmpegActive: ffmpegPath() || '',
-      ffmpegSource: ffmpegPath() ? ffmpegSource : '',
-      // 转码器档位 + 各编码器现状:设置页"视频播放"里那三选和"重新检测"要用
-      // (GET /api/thumbcache 是设置页读配置的主入口,放这儿它就不用再打第二个接口).
-      transcoder: cfg.transcoder || 'auto',
-      encoders: ffmpegEncoderStatus(),
-      // 上次转码实际走的那条路(实况, 不是配置回显). 进程内保存, 重启后 at=0 -> 页面写"还没转过".
-      lastTranscode: { ...lastTranscode },
-      // 被当前来源顶掉的那一份(通常是 PATH 上的);非空 = "你 PATH 上那份没用上",设置页据此提醒
-      ffmpegShadowed: ffmpegPath() ? ffmpegShadowed : '',
-      // 图片缩略图引擎(sharp / PowerShell 兜底)现状 + 输出格式
-      imageThumbs: imageThumbsInfo(),
-      // 浏览图源 + 封面缓存现状(设置页那个下拉要显示真值;缓存条数是排查"封面为什么不出现"用的)
-      thumbs: thumbBrowseInfo(),
-      coverCache: coverCacheStat(),
-      // 输出格式:配置的(它就是默认值,不用再 || jpg)
-      thumbFormat: effectiveThumbFormat(),
-      // 缓存根和搜索索引的现状:让设置页能把"缓存和配置已经分开,索引占了多大"显示出来
-      cacheRoot: CACHE_ROOT,
-      indexFile: SEARCH_IDX_FILE,
-      ...indexStat(),
-    });
-  }
-
-  // 搜索设置 + 现状:设置页"搜索与索引"一次拿齐.
-  // 分两块:cfg = 文件里存的值(窗口要编辑的就是它),status = 实际状态;
-  // envLocked 列出被环境变量接管的项 -- 窗口据此把那些控件置灰并说明原因.
-  if (p === '/api/searchcfg') {
-    // 带 ?probe=1(设置页的"刷新"和每次打开都带)就先把 Everything 探活一遍,
-    // 让返回的 status.everything 是**此刻**的真实状态,而不是上次查询留下的快照.
-    let probeDone = false;
-    let probeResult = null;
-    if (u.searchParams.get('probe') === '1') {
-      probeDone = true;
-      try { probeResult = await evProbe(); } catch (e) { probeResult = { ok: false, reason: '探活失败:' + (e && e.message || e) }; }
-      evApplyProbe(probeResult);
-    }
-    return sendJson(res, 200, {
-      cfg: getSearchCfg(),
-      defaults: SEARCH_CFG_DEFAULT,
-      effective: searchCfgEffective(),
-      envLocked: Object.keys(SEARCH_ENV),
-      envValues: SEARCH_ENV,
-      file: SEARCH_CFG_FILE,
-      // 设置页"刷新"/打开时会带 ?probe=1:那就**真的去问一次** Everything 再回状态,
-      // 否则这里只是读缓存 -- 中途关掉 Everything 也照样显示"数据库已连接"(这一版的修复点).
-      probed: probeDone,
-      status: {
-        indexFile: SEARCH_IDX_FILE,
-        ...indexStat(),
-        // 索引**覆盖哪些文件夹**必须给出来:不然用户改了共享目录之后,只看到
-        // "已索引"的数字变小了,会以为索引坏了(实际是统计口径变了).
-        rootCount: getRoots().length,
-        rootNames: getRoots().map((r) => r.name),
-        indexed: searchScan.files,
-        dirs: searchScan.dirs,
-        ready: searchReady(),
-        scanning: searchScan.running,
-        stale: !searchIdxFresh(),
-        hitLimit: searchScan.hitLimit,
-        limitUsed: searchScan.limitUsed,
-        // 扫描出错(比如写入 search.idx 失败)以前只在日志里,窗口永远看不到
-        scanError: searchScan.error || '',
-        indexLoaded: searchIdxLoaded,
-        // 扫描进度(文件数会卡在上限上不动,目录数才看得出还在推进)+ 索引身份
-        dirsDone: searchScan.dirsDone || 0,
-        pendingDirs: searchScan.pendingDirs || 0,
-        indexRoots: searchScan.scanRoots || [],
-        indexScanMs: searchScan.scanMs || 0,
-        engine: searchEngineMode(),
-        // 索引在这个模式下**参不参与搜索**:窗口据此把"已索引/偏旧"那几行改成"不维护"
-        indexMaintained: searchEngineMode() !== 'everything',
-        // 索引覆盖的范围还是不是现在配置的范围(false = 待重建,窗口那一行 ⚠ 用它判断)
-        indexCoversRoots: rootsCoveredByIndex(),
-        engineApplied: searchEngineApplied,
-        enginePendingRestart: !!searchEngineApplied && searchEngineMode() !== searchEngineApplied,
-        lastQuery: { engine: searchLast.engine, ms: searchLast.ms, at: searchLast.at, q: searchLast.q, err: searchLast.err || '', fellBack: !!searchLast.fellBack, fails: searchLast.fails || 0 },
-        everything: evStatus(),
-      },
-    });
-  }
+  /* /api/searchcfg GET/HEAD 已迁移到 src/routes/searchcfg.js (Q-06); POST 分支仍在上方内联. */
 
   // ---------------------------------------------------- 网页设置页专用(本机管理)
 
@@ -11704,732 +10862,31 @@ async function handle(req, res) {
   //   它暴露的是"这台电脑整块磁盘的目录名", 不是配置, 与 /api/users 和 /api/roots 归为一类
   //   (那两条分别决定"谁能进门""能看到哪些文件", 也只认本机). 远程管理员能改的是纯显示 /
   //   运维那一摊: 文件夹封面, 缩略图缓存, 主题, 搜索. 这里只回名字/路径/大小, 不回任何文件内容.
-  if (p === '/api/browse') {
-    // [显示服务器磁盘]查看权限 browse, 默认关闭: 本机页面照旧(requireLocalPage);
-    // 远程管理员开着这项时也能列目录树. 只回目录名/路径/大小, 不回文件内容.
-    requireAdmin(req); // 只为把鉴权结果挂上 req.__adm, 供 admPerm 读
-    if (!(requireLocalPage(req) || admPerm(req, 'browse'))) {
-      return sendError(res, 403, '当前账号没有[显示服务器磁盘]查看权限, 请联系管理员开放');
-    }
-    const raw = String(u.searchParams.get('path') || '').trim();
-    const wantFiles = u.searchParams.get('files') === '1';
-    // hidden=1(2026-10-23): 设置页目录树的 [显示隐藏] 开关开着时, 这次请求放开两类过滤,
-    //   并给条目注记 hidden:true(用户隐藏)/sys:true(系统目录)让前端做弱化渲染.
-    //   接口本身只认本机(requireLocalPage), 局域网用户碰不到, 泄露面为零;
-    //   /api/list(主界面)没有这个参数, 那边一个字都不动.
-    const showHidden = u.searchParams.get('hidden') === '1';
-    // 扩展名过滤(选 ffmpeg.exe 时用).空 = 不过滤.
-    const exts = String(u.searchParams.get('ext') || '').toLowerCase()
-      .split(',').map((x) => x.trim()).filter(Boolean);
-
-    // 不传 path = 列盘符. 显示名走 listDrives(): "备份 (G:)" 这种卷标 + 盘符的写法,
-    // 与 Windows 资源管理器一致. 探 A-Z 不用 wmic(新系统上已经被移除了).
-    if (!raw) {
-      const drives = await listDrives();
-      return sendJson(res, 200, { path: '', parent: '', dirs: drives, files: [], truncated: false });
-    }
-
-    let abs;
-    try { abs = path.resolve(raw); } catch { return sendError(res, 400, '路径不合法'); }
-    if (!path.isAbsolute(abs)) return sendError(res, 400, '需要绝对路径');
-
-    let ents;
-    try {
-      ents = await fsp.readdir(abs, { withFileTypes: true });
-    } catch (e) {
-      // 这三个错各有各的说法,直接抛 e.message 会是 "ENOENT: no such file or directory, scandir..."
-      const why = e.code === 'ENOENT' ? '这个文件夹不存在'
-        : e.code === 'EACCES' || e.code === 'EPERM' ? '没有权限打开这个文件夹'
-        : e.code === 'ENOTDIR' ? '这不是文件夹' : (e.message || String(e));
-      return sendError(res, 400, `打不开:${why}`);
-    }
-
-    const dirs = [];
-    const files = [];
-    let truncated = false;
-    for (const d of ents) {
-      if (dirs.length + files.length >= 2000) { truncated = true; break; }
-      let isDir = d.isDirectory();
-      // 符号链接/junction 的 Dirent 只说明"它是个链接",目标是不是目录得 stat 一次
-      // (Windows 上共享文件夹经常是 junction).
-      if (d.isSymbolicLink()) {
-        try { isDir = (await fsp.stat(path.join(abs, d.name))).isDirectory(); } catch { continue; }
-      }
-      const full = path.join(abs, d.name);
-      if (isDir) {
-        // 这一格要出现在目录树里, 得先过两道"不看":
-        //   1) 系统目录($RECYCLE.BIN 这类), 受全局开关控制, 默认不看;
-        //   2) 所属根的隐藏名单 -- 用户自己收起来的子目录.
-        // 以前这条链路完全没做过滤, 于是主界面看不到的系统目录在共享文件夹里照样列出来.
-        // hidden=1 时两道都不拦, 改成注记(2026-10-23, 配合树内 [显示隐藏] 开关):
-        //   注记 hidden 的语义是"它或它的祖先在隐藏名单里", 前端 [取消隐藏] 按名单里的
-        //   rel 减, 祖先藏了的情况树里进不来, 实际到不了.
-        /* 2026-11-22: 身份与查看偏好拆开. isSys 是目录名的客观属性, 与开关无关;
-           hideSys 只是"这次要不要过滤掉它". 关掉开关时仍要发 sys:true, 前端才能标系统. */
-        const isSys = isSysDirName(d.name);
-        const hideSys = getBrowseOpts().hideSystem && isSys;
-        const hid = isHiddenUnder(rootFor(full) || rootFor(abs), full);
-        if (hideSys && !showHidden) continue;
-        if (hid && !showHidden) continue;
-        const cell = { name: d.name, path: full };
-        if (hid) cell.hidden = true;
-        if (isSys) cell.sys = true;
-        dirs.push(cell);
-        continue;
-      }
-      if (!wantFiles) continue;
-      const ext = path.extname(d.name).toLowerCase();
-      if (exts.length && !exts.includes(ext)) continue;
-      let size = 0;
-      try { size = (await fsp.stat(full)).size; } catch { /* 读不到就算了,只是显示用 */ }
-      files.push({ name: d.name, path: full, size });
-    }
-    // 按名字排:资源管理器也是这么排的,用户找一个文件夹靠的是名字不是 inode 顺序.
-    const cmp = (a, b) => a.name.localeCompare(b.name, 'zh-CN', { numeric: true, sensitivity: 'base' });
-    dirs.sort(cmp);
-    files.sort(cmp);
-    const parent = path.dirname(abs);
-    const isRoot = parent === abs;
-    // 盘符只在**根**上给:放在每个子目录的响应里等于每次多 26 次 access,没必要.
-    // 卷标有 60 秒缓存, 所以这里再列一次盘也不会多起 PowerShell.
-    const drives = isRoot ? await listDrives() : undefined;
-    return sendJson(res, 200, {
-      path: abs,
-      parent: isRoot ? '' : parent,
-      dirs, files, drives, truncated,
-    });
-  }
+  /* /api/browse 已迁移到 src/routes/browse.js (Q-06). */
 
   // 运行日志.日志文件是托盘重定向 stdout/stderr 写的(见 LOG_DIR 那段),这里只读.
   // **增量**读:不带 off 就是"给我最后一段",带了就从 off 往下读.
   // 不能每次整份返回 -- 单份可以到 5MB(托盘轮转阈值),手机/页面上解析几 MB 文本会卡死.
-  if (p === '/api/log') {
-    const adm = requireAdmin(req);
-    if (!adm.ok) return sendError(res, 403, '需要管理员才能查看运行日志');
-    // [运行日志]查看权限 log 默认开, 关着时远程不给读;
-    // [日志原文]查看权限 logRaw 默认关, 关着时远程仍看脱敏版, 开着时给原文.
-    if (!adm.viaLocal && !admPerm(req, 'log')) return sendError(res, 403, '未开放[运行日志]查看权限');
-    const seeRaw = adm.viaLocal || admPerm(req, 'logRaw');
-    // 远程管理员看的是**脱敏后**的文本: 绝对路径抹成 ...\ , 账号相关行去掉.
-    // 偏移量(off/next)一律按**原文**算 -- 脱敏会改变长度, 拿它算偏移会读重或者跳字节.
-    const red = (t) => (seeRaw ? t : adminRedactLog(t));
-    const src = String(u.searchParams.get('src') || 'out');
-    const name = LOG_FILES[src];
-    if (!name) return sendError(res, 400, 'src 只能是 out / err');
-    const file = path.join(LOG_DIR, name);
+  /* /api/log 已迁移到 src/routes/log.js (Q-06). */
 
-    let size = 0;
-    let mtime = 0;
-    try {
-      const st = await fsp.stat(file);
-      size = st.size;
-      mtime = st.mtimeMs;
-    } catch {
-      // 还没产生日志(err 桶很常见:一切正常时它就是空的)
-      return sendJson(res, 200, { src, file: adm.viaLocal ? file : undefined, size: 0, off: 0, next: 0, text: '', rotated: false, missing: true });
-    }
+  /* /api/search 已迁移到 src/routes/search.js (Q-06). */
 
-    const max = clampInt(u.searchParams.get('maxKB'), 8, 2048, 256) * 1024;
-    let off = u.searchParams.has('off')
-      ? clampInt(u.searchParams.get('off'), 0, Number.MAX_SAFE_INTEGER, 0)
-      : Math.max(0, size - max);
-    let rotated = false;
-    // off 比文件还大 = 中途轮转了(server.out.log -> server.out.1.log).
-    // 不能就这么返回空:页面会永远停在一个"读不到东西"的位置,所以从头重新给一段.
-    if (off > size) { off = Math.max(0, size - max); rotated = true; }
-
-    const len = Math.min(max, size - off);
-    if (len <= 0) {
-      return sendJson(res, 200, { src, file, size, off, next: off, text: '', rotated, mtime });
-    }
-    /* 多读 off 前面那 1 个字节, 用来判断 off 是否正好落在行首 (见下面那段注释).
-       off === 0 时没有前一个字节, 当作行首. */
-    const back = off > 0 ? 1 : 0;
-    const buf = Buffer.alloc(len + back);
-    let fh = null;
-    try {
-      fh = await fsp.open(file, 'r');
-      await fh.read(buf, 0, len + back, off - back);
-    } catch (e) {
-      return sendError(res, 500, `读日志失败:${e.message}`);
-    } finally {
-      if (fh) { try { await fh.close(); } catch { /* ignore */ } }
-    }
-    const prevIsNl = back === 0 || buf[0] === 0x0a;
-    const body = back ? buf.subarray(back) : buf;
-
-    let text = body.toString('utf8');
-    /* off 落在某一行中间时, 开头是半行; 更糟的是可能把一个汉字的三个字节劈开,
-       那片会变成 U+FFFD. 丢掉这半行, 让 next 从下一个换行之后算起.
-
-       ⚠⚠ 2026-12-12 修: 与 /api/admin/audit 同一处缺陷, 一起修.
-       原来这里**无条件**丢第一行, 而增量场景 off 几乎总是正好落在行首
-       (上一轮的 next 就是上一行的行尾), 于是第一条**完整记录**被当半行丢掉,
-       而 next 已推进 => 永久读不回来.
-       实测构造: 文件 14539 字节, off=14480 正好是最后一条记录的起始,
-       读到 59 字节完整一行, 第一个换行在 58 (= 记录结尾),
-       结果 text="" 而 next=14539, 整条记录消失.
-
-       为什么运行日志一直没人报: 它一次通常拉几十几百行, 丢掉第一行只占总量的
-       很小一部分, 肉眼看不出来. 审计一次往往只拉一条, 丢一条就是 100% --
-       所以同一个缺陷在审计那边立刻显形, 在这边被"概率"掩盖了.
-       这正是"两个地方同一形状, 只有一个报障"的典型.
-
-       正确判据: 只有 off **确实落在行中间**时才丢 -- 也就是 off 前一个字节不是换行. */
-    if (off > 0 && !prevIsNl) {
-      const nl = text.indexOf('\n');
-      if (nl >= 0) {
-        off += Buffer.byteLength(text.slice(0, nl + 1), 'utf8');
-        text = text.slice(nl + 1);
-      }
-    }
-    const next = off + Buffer.byteLength(text, 'utf8');
-    return sendJson(res, 200, {
-      src, file: adm.viaLocal ? file : undefined, size, off, next,
-      text: red(text), rotated, mtime, more: next < size, redacted: !adm.viaLocal,
-    });
-  }
-
-  if (p === '/api/search') {
-    const q = u.searchParams.get('q') || '';
-    const scope = u.searchParams.get('scope') || 'all';      // all | dir | list(前端自己做)
-    const relDir = u.searchParams.get('dir') || '';
-    // 搜索范围是**请求路径**(用户能自己填),所以它本身也要过一遍权限:
-    // 看得见的目录才允许当范围,否则一律 404 -- 不能只靠结果层的 canAccess 兜,
-    // 那样用户能拿一个私有 rel 当范围,再从"有没有结果"反推里面有没有东西
-    if (scope === 'dir' && relDir && !canAccess(relDir, user)) {
-      logDenied(user, relDir);
-      return sendError(res, 404, '这个文件夹不在列表里,或路径越界');
-    }
-    // what=dir 只搜文件夹,否则只搜文件(搜索框里 📁 / 📄 两个键就是这两个)
-    const what = u.searchParams.get('what') === 'dir' ? 'dir' : 'file';
-    const kind = (what !== 'dir' && (u.searchParams.get('kind') === 'image' || u.searchParams.get('kind') === 'video'))
-      ? u.searchParams.get('kind') : null;
-    const limit = Math.min(2000, Math.max(1, Number(u.searchParams.get('limit')) || searchCfgEffective().resultMax));
-    const t0 = Date.now();
-    if (!q.trim()) {
-      return sendJson(res, 200, {
-        q: '', what, entries: [], total: 0, truncated: false, engine: 'none',
-        indexed: searchScan.files, indexReady: searchScan.done && !searchScan.running,
-        elapsedMs: 0,
-      });
-    }
-    // 引擎选择(三种模式,窗口里就是那三个单选):
-    //   auto(组合索引)      -- 先问 Everything,失败/超时/没就绪就静默退回内置索引(最稳)
-    //   everything(只用 E.)  -- 只信 Everything;没问到就**明确报搜不了**,不偷偷退回内置索引
-    //   index(只用内置索引)  -- 从不碰 Everything,连助手进程都不起
-    // 另外 Everything 只认"所有文件夹"范围(它按配置的根整体搜,不认单层目录),所以 scope=dir 时
-    // 组合索引走内置索引;"只用 Everything"则直接说清搜不了.
-    const mode = searchEngineMode();
-    let entries = [];
-    let engine = 'none';
-    let evMs = 0;
-    let evTruncated = false;
-    let evErr = '';
-    let fellBack = false;
-    const evWanted = mode !== 'index' && scope !== 'dir';
-    // "本来打算用 Everything 却没问成"才值得说.压根没放 dll = 用户就没打算用它(组合索引下
-    // 这时跟"只用内置索引"完全一样),每次搜索都弹一句黄字提醒纯属噪音.
-    const evConfigured = fs.existsSync(EV_DLL) && fs.existsSync(EV_HELPER);
-    if (evWanted && !evReady) {
-      evErr = (evInfo && evInfo.error) ? String(evInfo.error) : 'Everything 助手还没就绪';
-    } else if (evWanted && Date.now() < evDownUntil) {
-      evErr = `Everything 暂时不可用(冷却中,还剩 ${Math.max(1, Math.ceil((evDownUntil - Date.now()) / 1000))} 秒)`;
-    } else if (evWanted) {
-      const got = await searchViaEverything(q, kind, limit, what, user);
-      if (got) {
-        entries = got.entries;
-        engine = 'everything';
-        evMs = got.ms;
-        evTruncated = got.scanned >= limit;
-      } else {
-        evErr = 'Everything 查询失败或超时';
-      }
-    } else if (mode === 'everything') {
-      evErr = 'Everything 不支持只搜某一个目录(它按配置的根整体搜)';
-    }
-    // "只用 Everything"必须解释(用户明确要求只信它);组合索引只在真的配了 Everything 时才解释
-    if (mode !== 'everything' && !evConfigured) evErr = '';
-    let dropped = 0;
-    let hitCount = entries.length;
-    if (engine !== 'everything') {
-      if (mode === 'everything') {
-        // 没有兜底:就这么空着回去,并在响应里带上原因,让页面说清"为什么搜不到"
-        engine = 'none';
-      } else {
-        engine = 'index';
-        fellBack = evWanted && evConfigured;    // 组合索引:本来是问 Everything 的,这回落到了索引
-        const hits = searchIndexed(q, scope === 'dir' ? relDir : '', kind, limit, what, user);
-        hitCount = hits.length;
-        for (const h of hits) {
-          const e = searchEntryFromIndex(h.rel, what, user);
-          if (e) entries.push(e); else { dropped++; searchIdx.delete(h.rel); }   // 顺手清掉失效条目
-        }
-      }
-    }
-    // 记一下这次走的哪条路.静默回退到自建索引 / 只用 Everything 却搜不到,这两件事用户否则
-    // 永远看不见 -- 设置页"搜索与索引"底部会显示"上次搜索:..."
-    evFailStreak = (!evWanted || engine === 'everything') ? 0 : evFailStreak + 1;
-    searchLast = { engine, ms: evMs, at: Date.now(), q: q.slice(0, 60), err: evErr, fellBack, fails: evFailStreak };
-    return sendJson(res, 200, {
-      q,
-      what,
-      entries,
-      total: entries.length,
-      truncated: engine === 'everything' ? evTruncated : (engine === 'index' && hitCount >= limit),
-      engine,
-      mode,
-      engineMs: evMs,
-      // 这次为什么没问到 Everything / 组合索引是不是退回了内置索引:页面据此给出人话解释
-      evErr,
-      fellBack,
-      noFallback: mode === 'everything',
-      indexed: searchScan.files,
-      dirs: searchScan.dirs,
-      ready: searchReady(),
-      indexReady: searchScan.done && !searchScan.running,
-      scanning: searchScan.running,
-      indexAgeMs: searchScan.savedAt ? (Date.now() - searchScan.savedAt) : 0,
-      stale: !searchIdxFresh(),
-      hitLimit: searchScan.hitLimit,
-      dropped,
-      elapsedMs: Date.now() - t0,
-    });
-  }
-
-  if (p === '/api/list') {
-    const rel = u.searchParams.get('dir') || '';
-    const kind = u.searchParams.get('kind') || '';
-    const recursive = u.searchParams.get('recursive') === '1';
-    const mediaKind = (kind === 'image' || kind === 'video') ? kind : null;
-
-    // --- 虚拟根 ---
-    if (String(rel).replace(/\\/g, '/').replace(/^\/+/, '') === '') {
-      if (recursive) {
-        // "图片 / 视频"标签页在虚拟根上要跨所有文件夹(只跨这个用户看得见的那些)
-        const all = [];
-        for (const r of rootsFor(user)) {
-          if (all.length >= RECURSIVE_LIMIT) break;
-          try { all.push(...await listRecursive(r.path, mediaKind, undefined, user, r.name)); } catch { /* 跳过离线的 */ }
-        }
-        sortEntries(all);
-        return sendJson(res, 200, {
-          dir: '', absPath: null, parent: null, virtual: true, recursive: true, kind,
-          truncated: all.length >= RECURSIVE_LIMIT,
-          entries: all.slice(0, RECURSIVE_LIMIT),
-          // ⚠ 这条早退分支也要带 jobs:以前只有普通目录那两条带, 于是"图片/视频"标签页一点
-          //   就把前端的任务表清空 -> 页面右下角状态条和列表角标凭空消失(2026-10-16 实测 bug).
-          ...playJobsSnapshot(),
-        });
-      }
-      return sendJson(res, 200, {
-        dir: '', absPath: null, parent: null, virtual: true, recursive: false, kind: '',
-        truncated: false,
-        entries: await listRoots(rootsFor(user), user === null),
-        // 同上:首页(虚拟根)也要带 jobs, 否则一"返回首页"状态条就没了
-        ...playJobsSnapshot(),
-      });
-    }
-
-    const abs = resolvePath(rel, user);
-    if (!abs) return sendError(res, 404, '这个文件夹不在列表里,或路径越界');
-    let st;
-    try { st = await fsp.stat(abs); } catch { return sendError(res, 404, '文件夹不存在'); }
-    if (!st.isDirectory()) return sendError(res, 400, '不是文件夹');
-    // 目录自己的 mtime:结果缓存与弱 ETag 都以它为准(目录一变就自动不算命中)
-    const dirMtimeMs = Math.round(st.mtimeMs);
-    // 缓存桶按用户分开:本机那份 body 里带 absPath,而且现在条目本身也按权限过滤过了
-    // (局域网两个账号看见的子文件夹可能不一样,共用一份 body 就会把别人的子目录名发出去).
-    // 再挂上配置的 mtime:权限改过之后,同一目录的旧缓存(按旧权限过滤的)必须立刻作废,
-    // 不然改完权限还要等 TTL 过期才生效.
-    const ckey = listCacheKey(abs, recursive, mediaKind)
-      + (user === null ? '|L' : '|R:' + user) + '|c' + rootsStamp
-      // 开关一变, 同一目录的 body 就不同了(系统目录列不列), 必须进缓存键 --
-      // 否则关掉开关后还要等 TTL 过期才看得见
-      + '|hs' + (getBrowseOpts().hideSystem ? '1' : '0');
-    const etag = listEtag(dirMtimeMs, recursive, mediaKind);
-    markPhase(res, 'dirstat');
-    const cachedBody = listCacheGet(ckey, dirMtimeMs);
-    if (cachedBody) {
-      markPhase(res, 'cache-hit');
-      // ⚠ jobs 必须在**发出去的时候**追加, 不能进缓存体:它每秒都在变,
-      //   进了缓存就会给出一份"卡住的转封装进度"(而列表本身可以缓存几分钟).
-      return sendJson(res, 200, { ...cachedBody, ...playJobsSnapshot() }, { etag, req, cache: 'private, no-cache' });
-    }
-    // 分阶段计时:每段各记一次,最后跟总耗时一起打进日志(见 markPhase / finish 钩子)
-    const mark = (name) => markPhase(res, name);
-    const entries = recursive
-      ? await listRecursive(abs, mediaKind, mark, user, rel)
-      : await listSingle(abs, mark, user, rel);
-    // 顺手把这一层并进搜索索引(日常浏览就能把索引养热,不必等下一次全量扫描)
-    if (!recursive) idxNoteDir(abs, entries);
-    const owner = rootFor(abs);
-    const parentRel = (owner && abs === owner.path) ? '' : toRel(path.dirname(abs));
-    // 单个普通目录也设上限:盘符根上万个文件夹时,几十 MB 的 JSON 会让页面直接卡死.
-    // 超出就截断,页面照旧显示"结果过多已截断".
-    const limit = recursive ? RECURSIVE_LIMIT : LIST_LIMIT;
-    const shown = entries.length > limit ? entries.slice(0, limit) : entries;
-    const body = {
-      dir: toRel(abs),
-      // 本机保留真实盘符路径(本机页面要用),局域网用户不给
-      absPath: (user === null) ? abs : undefined,
-      parent: parentRel,
-      recursive,
-      kind,
-      total: entries.length,
-      limit,
-      // 递归那条路是"凑够 5000 就停",正好等于上限也算截断;
-      // 普通目录是真的列全了再截,只有真的超出才算
-      truncated: recursive ? entries.length >= limit : entries.length > limit,
-      entries: shown,
-    };
-    // 缓存这份结果:同一目录在 TTL 内再被打开就整段跳过(见 listCache 那段注释)
-    listCachePut(ckey, dirMtimeMs, body);
-    // 同上:缓存的是"目录内容", jobs 每次现取(见上面 cachedBody 那一段的注释)
-    return sendJson(res, 200, { ...body, ...playJobsSnapshot() }, { etag, req, cache: 'private, no-cache' });
-  }
+  /* /api/list 已迁移到 src/routes/list.js (Q-06). */
 
   // 按需封面:前端滚到某个子文件夹才问这一个接口.
   // 没有它的时候封面是列目录时同步找的(见 coverCache 那段),大目录会成片缺封面.
   // 返回 200 + cover:null 也是正常结果(= 这个文件夹确实没有合适的封面文件),
   // 前端据此换成图标并**记住**,不会反复问.
-  if (p === '/api/cover') {
-    const rel = u.searchParams.get('rel') || '';
-    const abs = resolvePath(rel, user);
-    if (!abs) return sendError(res, 404, '这个文件夹不在列表里,或路径越界');
-    let st;
-    try { st = await fsp.stat(abs); } catch { return sendError(res, 404, '文件夹不存在'); }
-    if (!st.isDirectory()) return sendError(res, 400, '这不是文件夹');
-    const cover = await coverCached(abs, u.searchParams.get('fresh') === '1');
-    return sendJson(res, 200, { rel, cover: cover || null });
-  }
-
-  if (p === '/api/thumb') {
-    const rel = u.searchParams.get('rel') || '';
-    let size = Math.min(Math.max(Number(u.searchParams.get('w')) || THUMB_SIZE, 64), 1600);
-    const abs = resolvePath(rel, user);
-    if (!abs) return sendError(res, 404, '这个文件夹不在列表里,或路径越界');
-    const kind = kindOf(abs);
-    // 视频只有一档(见 VIDEO_THUMB_SIZE): 宽度进了缓存键, 不钳的话同一个视频会被
-    // 96/160/480 各存一份, 每次换视图都要再抽一次帧. 钳在路由层而不是生成层,
-    // 缓存键 / 失败负缓存 / 响应头就全都自动跟着同一个宽度走了.
-    if (kind === 'video') size = VIDEO_THUMB_SIZE;
-    // 失败负缓存:一个目录里几十张解不开的图(HEIC 之类)如果每次都重开
-    // PowerShell 去试,刷新一次就是几十个进程,永远不会收敛.
-    // **只有 sharp 和 PowerShell 两个引擎都失败之后才会记到这里**(见 runImageThumb):
-    // 要是 sharp 一报错就拉黑,兜底那条路就没机会走了.
-    // 键要带上"第几秒":在设置页把视频缩略图改成另一秒之后,旧的失败记录不能继续挡住新设置.
-    const failKey = `${abs}|${size}|${kind}`
-      + (kind === 'video' ? `|${getThumbCfg().videoSecond}` : '');
-    const failedUntil = thumbFailed.get(failKey);
-    if (failedUntil && failedUntil > Date.now()) {
-      return sendJson(res, 415, { error: '这个文件生成缩略图失败过,稍后再试', fallback: 'client' });
-    }
-    let got;
-    try {
-      // webp 能不能给:只看 URL 的 ?f=(不看 Accept,见 clientWantsWebp 里那段解释)
-      got = await ensureThumb(rel, abs, kind, size, clientWantsWebp(req, u));
-    } catch (e) {
-      // 记一下是哪条路失败的:以前只有"thumb failed: 文件 原因",分不清是 sharp 还是 PowerShell.
-      // 现在按"这张图本来会走哪条路"来说:sharp 试过且解不开 -> 说"两条路都失败",
-      // 否则就是当前引擎失败(sharp 只能解这个扩展名之外的那些).
-      const reason = String((e && e.message) || e).replace(/[\r\n]/g, ' ').slice(0, 200);
-      const engineTried = (!sharpFailed && imageEngineFor(path.extname(abs).slice(1).toLowerCase()) === 'legacy')
-        ? 'legacy' : (sharpFailed ? 'sharp+legacy' : imageEngine());
-      if (e && e.status === 501) return sendJson(res, 501, { error: e.message, fallback: 'client' });
-      if (e && e.status === 415) return sendJson(res, 415, { error: e.message, fallback: 'icon' });
-      log(`thumb failed [${engineTried}]:`, rel, reason);
-      if (e && e.status !== 404) {
-        if (thumbFailed.size > 2000) evictOldest(thumbFailed, 2000);
-        thumbFailed.set(failKey, Date.now() + THUMB_FAIL_TTL_MS);
-        // 值里不能塞附加字段(读取处直接拿它当时间戳比大小),原因单独放一张小表
-        if (thumbFailReason.size > 200) evictOldest(thumbFailReason, 200);
-        thumbFailReason.set(failKey, { engine: engineTried, reason, rel, at: Date.now() });
-      }
-      return sendError(res, e && e.status === 404 ? 404 : 500, '缩略图生成失败');
-    }
-    // 缓存文件的内容跟着源文件(size/mtime 已在缓存键里),但浏览器看不到这一层,
-    // 所以不能给 immutable:换了封面/重编码视频后要能很快看到新图.
-    //   X-Thumb-Engine    = 这条缓存**实际**是哪个引擎生成的(缓存命中时按 .meta 反查,见 ensureThumb)
-    //   X-Thumb-Requested = 这张图按当前配置**本来会走**哪条路.两者不同说明这次是复用了
-    //                       另一个引擎已经生成好的缓存(换过引擎,或 sharp 单张失败退了兜底)
-    if (got.engine) res.setHeader('X-Thumb-Engine', got.engine);
-    if (got.requested) res.setHeader('X-Thumb-Requested', got.requested);
-    const fmt = got.format === 'webp' ? 'webp' : 'jpg';
-    res.setHeader('X-Thumb-Format', fmt);
-    return serveStatic(res, got.out, MIME_BY_THUMB_FMT[fmt], 'private, max-age=300', req);
-  }
-
-  if (p === '/api/dims') {
-    const rel = u.searchParams.get('rel') || '';
-    const abs = resolvePath(rel, user);
-    if (!abs) return sendError(res, 404, '这个文件不在列表里,或路径越界');
-    if (kindOf(abs) !== 'image') return sendError(res, 415, '不是图片');
-    // 带缓存版:和列目录/封面共用一个尺寸缓存,页面滚到同一张图不会再读一次文件头
-    const dim = await readImageSizeCached(abs);
-    if (!dim) return sendError(res, 415, '读不出尺寸');
-    return sendJson(res, 200, { width: dim.width, height: dim.height });
-  }
+  /* /api/thumb 已迁移到 src/routes/thumb.js (Q-06). */
 
   // 探测容器/编码/时长:给前端的 .ts 兜底播放器用(也让"为什么播不了"有据可查)
-  if (p === '/api/probe') {
-    const rel = u.searchParams.get('rel') || '';
-    const abs = resolvePath(rel, user);
-    if (!abs) return sendError(res, 404, '这个文件不在列表里,或路径越界');
-    let st;
-    try { st = await fsp.stat(abs); } catch { return sendError(res, 404, '文件不存在'); }
-    if (!st.isFile()) return sendError(res, 400, '这不是文件');
-
-    const base = probeFile(abs, st);
-    const ff = ffmpegPath();
-    const kind = kindOf(abs);
-
-    // 容器里有没有现成的宽高:
-    //   - MP4 / MOV:probeMp4 已经从 tkhd 读出来了(含 90°/270° 旋转校正)
-    //   - MKV / WebM:probeFile 走的是 probeTs,拿不到;下面单独嗅探 Tracks
-    //   - TS / AVI / WMV:容器里根本没有(像素尺寸在 SPS 里),只能 ffprobe
-    let dims = { width: Number(base.width) || 0, height: Number(base.height) || 0 };
-
-    // mediaTracks() 只在"确实是视频,而且容器里还没读出尺寸"时才调:否则每发一次
-    // /api/probe(前端卡片角标那边每个视频一条)都会给音频 / 图片 / 其它文件白读一遍盘;
-    // 对 .mkv 更是一次 readChunkSync(abs, 0, 8MB).
-    if (kind === 'video' && (!dims.width || !dims.height)) {
-      try {
-        const tr = mediaTracks(abs, st);
-        if (tr && tr.width && tr.height) dims = { width: tr.width, height: tr.height };
-      } catch (_) { /* 嗅探失败不挡主流程 */ }
-    }
-
-    // 时长:MP4 家族 / TS 一般从 box / PMT 里拿到了
-    let durationSec = Number(base.durationSec) || 0;
-    const needDimsProbe = (kind === 'video' && (!dims.width || !dims.height));
-    // 只有视频 / 音频才问时长:别的类型(压缩包 / 文本 / 文件夹里的杂项)不该为了一个
-    // 永远不显示的字段去 spawn ffprobe.
-    const needDurProbe = !durationSec && (kind === 'video' || kind === 'audio');
-
-    // ffprobePath() 只在确实要问 ffprobe 时才碰:它内部对候选路径逐个 statSync,
-    // 退到 PATH 时还会 spawn where.常见路径(MP4 已有尺寸和时长)本来不用问.
-    // 判据只看 ffprobe,不看 ffmpeg -- 两个 exe 可以只装一个.
-    if (needDimsProbe || needDurProbe) {
-      const fp = ffprobePath(ff);
-      if (fp) {
-        if (needDimsProbe) {
-          const p = await probeVideoDims(ff, abs, st);
-          if (p) dims = p;
-        }
-        if (needDurProbe) {
-          try { durationSec = await probeDurationSec(ff, abs, st); } catch (_) {}
-        }
-      }
-    }
-
-    return sendJson(res, 200, {
-      rel,
-      size: st.size,
-      ffmpeg: ff || '',
-      remux: Boolean(ff),
-      ...base,
-      // 显式覆盖:probeTs 的返回里没有 width / height(TS 的像素尺寸只在 SPS 里),
-      // probeMp4 的宽高才是真读出来的
-      width: dims.width || 0,
-      height: dims.height || 0,
-      durationSec: durationSec || null,
-      // 非视频文件(主要就是音频)也报一下里面的编码:前端音频分支靠它把
-      // "浏览器解不了这条音轨"说准 -- 以前对音频一个字段都不给,用户只看到一条不动的时间轴
-      // (2026-10-17 审计提出).判据与视频那条白名单同源(MP4_NATIVE_AUDIO).
-      audioCodec: kind === 'audio' ? (mediaTracks(abs, st).audio || null) : null,
-      // 人话名字也一起给(ALAC / AC-3 / WMA...):前端文案里要写得出用户能看懂的名字,
-      // 别让它自己去维护第二张表(见 AUDIO_LABELS 那段).
-      audioLabel: kind === 'audio'
-        ? (() => { const c = mediaTracks(abs, st).audio; return c ? (AUDIO_LABELS[String(c).toLowerCase()] || String(c).toUpperCase()) : ''; })()
-        : '',
-      audioBad: kind === 'audio'
-        ? (() => { const c = mediaTracks(abs, st).audio; return Boolean(c && !MP4_NATIVE_AUDIO.has(String(c).toLowerCase())); })()
-        : false,
-      // 视频位深提示(High 10 / 4:2:2 / 4:4:4 的 H.264):**不是**"不能播"的判据,
-      // 只是给老浏览器留一句提醒(本机 Chrome 实测能放 10-bit H.264,见 videoTrackOk).
-      videoProfileBad: kind === 'video' ? badAvcProfile(mediaTracks(abs, st).vprofile) : false,
-    });
-  }
-
   // 灯箱"用播放器打开"面板要用的东西(前端那段说明在 public/index.html 里):
   //   direct = 带直链钥匙的地址.手机上的 VLC / nPlayer 没有浏览器那份会话,没钥匙会被 401 挡在
   //            门外;钥匙只对这一个文件有效.面板只给这一样 -- 不再给绝对路径:
   //            "在本机弹系统选择器"那套已经整条拆掉了(理由见 index.html 的 openLinkUrl 上方).
-  if (p === '/api/fileinfo') {
-    const rel = u.searchParams.get('rel') || '';
-    const abs = resolvePath(rel, user);
-    if (!abs) return sendError(res, 404, '这个文件不在列表里,或路径越界');
-    let st;
-    try { st = await fsp.stat(abs); } catch { return sendError(res, 404, '文件不存在'); }
-    if (!st.isFile()) return sendError(res, 400, '这不是文件');
-    const isVideo = kindOf(abs) === 'video';
-    // 音轨清单(权威口径)+ 这次请求要的是第几条.
-    // ⚠ 越界**夹住**而不是回 400:前端会把"上次选的那条音轨"带过来, 换一部只有 1 条音轨的片
-    //   就会越界, 而 400 会让整片详情面板 N/A,字幕按钮一起消失(见 clampAudioIdx 的注释).
-    const audios = isVideo ? await probeAudioInfo(abs, st) : [];
-    const audioIdx = clampAudioIdx(u.searchParams.get('audio'), audios);
-    const plan = playPlan(abs, st, audios, audioIdx);
-    // 5.2 一致性:产物已经转好躺在缓存里时,playPlan 的"预测"要以**真正那份产物**为准.
-    // 两个接口说不出同一句话的后果很实在:playStatus 说 lossy=true(前端因此亮"用播放器打开"),
-    // 而 /api/fileinfo 仍按 playPlan 的预测说 lossy=false,重开灯箱时那颗按钮又不见了(实测症状).
-    // ⚠ 只在"确实命中了缓存产物"时才覆盖:没转好的时候预测就是最准的答案.
-    const pt = playTarget(abs, st, audioIdx);
-    const cached = playCacheHit(pt);
-    const actual = cached ? (playLoss.get(cached) || playLoss.get(pt.out)) : null;
-    // 字幕轨以 ffprobe 口径为准(见 probeSubInfo):box 解析会把 MP4 里那种"空壳 text 轨"
-    // 也数成字幕,界面因此给出一颗点下去必然失败的按钮.没有字幕轨时这里一次 ffprobe 都不跑.
-    // ⚠ 音轨清单必须由调用方传进来(见 playReason 的注释):让它自己拿, .ts/.avi 只会给第一条.
-    const pr = playReason(abs, st, audios, audioIdx);
-    // 内嵌字幕(ffprobe 口径)与外挂字幕(.srt/.vtt)并行探:两者互不依赖, 都没有就是空.
-    // ⚠ 外挂那条只对视频做:图片/音频也会走这个接口, 给它们扫一遍目录纯属白干
-    //   (还会把相册目录塞进 extSubCache).
-    const [sub, exts] = await Promise.all([
-      probeSubInfo(abs, st),
-      isVideo ? probeExtSubs(abs) : Promise.resolve([]),
-    ]);
-    // 认得出来但挂不上的(.sup / VobSub / SAMI...):只给名字和原因, 前端列出来并说明为什么点不了
-    const extsOther = isVideo
-      ? (await probeExtSubs(abs, 'other')).map((x) => ({ name: x.name, kind: x.kind, why: x.why }))
-      : [];
-    return sendJson(res, 200, {
-      rel,
-      // name 给面板写警告文案用(B4 那句要带文件名;前端自己也知道名字,但接口给一份更稳)
-      name: path.basename(abs),
-      size: st.size,
-      direct: '/file?rel=' + encodeURIComponent(rel) + '&k=' + fileToken(rel, st, user),
-      // plan / lossy / lossKind + 两路编码:灯箱那颗按钮"只在有损时才出现"(A2),
-      // 面板里的两行 ⚠️ 警告(B4/B5)全靠这几个字段,浏览器自己读不到编码.
-      plan: actual ? (plan.lossy || actual.lossy ? plan.code : 'remux') : plan.code,
-      lossy: actual ? actual.lossy : plan.lossy,
-      lossKind: actual ? actual.lossKind : plan.lossKind,
-      // 转完之后是哪一档转出来的:前端文案可以据此说"音频有损(音轨已转成 AAC)"这一类
-      tier: actual ? actual.tier : null,
-      stage: actual ? (actual.stage || '') : '',
-      ...pr,
-      // ★ 覆盖项必须写在 {...pr} **之后**("...pr" 里的 audio/audioIdx 也是选中音轨的口径,
-      //   这里再显式写一遍防手滑;写在前面会被 pr 覆盖掉 -> 面板显示的还是第 0 条)
-      audioIdx,
-      audio: (audios[audioIdx] || {}).codec || pr.audio,
-      subCount: sub.subCount,
-      subs: sub.subs,
-      // 外挂字幕清单(name/lang/kind/size/mtimeMs):前端挂在字幕菜单的"外挂字幕"一节里,
-      // size+mtime 是它的缓存键(改了 .srt -> 键变 -> 不用刷新页面就是新的)
-      extSubs: exts,
-      // 认得出来但挂不上的(name/kind/why):前端列成"不支持"一节并说明原因
-      extSubsOther: extsOther,
-    });
-  }
+  /* /file 直出路由已迁移到 src/routes/file.js (Q-06); 启动前直链钥匙处理仍在上方. */
 
-  if (p === '/file') {
-    const rel = u.searchParams.get('rel') || '';
-    const abs = resolvePath(rel, user);
-    if (!abs) return sendError(res, 404, '这个文件不在列表里,或路径越界');
-    return serveRaw(req, res, abs, u.searchParams.get('download') === '1');
-  }
-
-  // 转封装进度(前端轮询用):需要时顺手在后台开始转,立刻返回
-  // 当前还在转的任务(列表角标 / 页面右下角状态条 / 后台续命轮询**共用这一个请求**):
-  // 一次拿到全部任务的 rel/档位/百分比/倍速/有没有转后台, 不必给每个文件各发一次状态请求.
-  if (p === '/api/play/jobs') {
-    return sendJson(res, 200, { ...playJobsSnapshot(), now: Date.now() });
-  }
-
-  // "转好了"事件:页面重新打开时补一条 toast(用户选的是"服务端记一条完成事件"这个方案).
-  // since = 前端上次看到的时间戳(毫秒);没带就返回缓冲里全部(最多 20 条).
-  if (p === '/api/play/done') {
-    const since = Number(u.searchParams.get('since')) || 0;
-    const events = playDone.filter((e) => e.at > since).map((e) => ({ ...e }));
-    return sendJson(res, 200, { events, now: Date.now() });
-  }
-
-  if (p === '/api/play/status') {
-    const rel = u.searchParams.get('rel') || '';
-    const abs = resolvePath(rel, user);
-    if (!abs) return sendError(res, 404, '这个文件不在列表里,或路径越界');
-    let st;
-    try { st = await fsp.stat(abs); } catch { return sendError(res, 404, '文件不存在'); }
-    if (!st.isFile()) return sendError(res, 400, '这不是文件');
-    if (kindOf(abs) !== 'video') return sendError(res, 400, '这不是视频');
-    const audios = await probeAudioInfo(abs, st);
-    const audioIdx = clampAudioIdx(u.searchParams.get('audio'), audios);
-    // ⚠ 非第一条音轨时 rawPlayable 必然为 false(见它上面那段):选了音轨 2 就必须转封装,
-    //   否则原文件直出, <video> 只播它自己挑的那一条, 用户点了等于没点(这是最隐蔽的一种"没效果")
-    // ★ force=1 = **前端真的放不出来之后**喊的重编码(见 playTarget 那段).它必须排在
-    //   rawPlayable 前面:这类文件的特征恰恰是"白名单说能直出,而客户端解不了",
-    //   再回一句 native:true 就等于让前端原地打转(以前的表现正是"转封装也失败了"的假话).
-    const force = u.searchParams.get('force') === '1';
-    if (!force && rawPlayable(abs, st, audioIdx)) {
-      return sendJson(res, 200, { ready: true, converting: false, native: true });
-    }
-    // 顺手把"为什么要转"给前端:它据此把提示写准(浏览器读不到音轨编码,只有服务端能说)
-    // force 时把"有损"说准:那一次是**真的要重编码视频**,不是无损换壳(前端靠 lossy 亮
-    // "用播放器打开"那颗按钮,并写"转码"而不是"转封装").
-    const reason = force
-      ? { ...playReason(abs, st, audios, audioIdx), plan: 'video', lossy: true, lossKind: 'video', forced: true }
-      : playReason(abs, st, audios, audioIdx);
-    /* 作用 B 准入拒绝(2026-12-13). 放在这里而不是 playStatus 里面, 有三个原因:
-         1) playStatus 是**同步**函数, 而准入要读缓存桶(异步). 把它改成 async 会
-            破坏另外两处 `...playStatus(...)` 的 spread 展开.
-         2) playStatus 同时承担"只读快照"(start:false)与"起任务"两种用法.
-            准入只对后者有意义 -- 只读快照被拒是没道理的, 用户还没决定要转.
-         3) ⚠ 最关键: playStatus 在 mayStart 为真时**会真的起任务**. 所以不能
-            "先调它,再判准入" -- 那时任务已经起来了. 必须先用 start:false 读一次,
-            判完再决定要不要真起.
-       ⚠ 只算不删: admitPlay 内部调 planTrim, 一个文件都不碰.
-         先删了才发现还是不够, 用户既没看成片又丢了缓存.
-       ⚠ reason === 'trim' 表示"清了缓存就够", 这条**放行**:
-         腾地方由 convertPlayable 里那一处 trimPlayCache 负责(它本来就做这件事).
-         只有 'cap' / 'disk' 才是真拒绝. */
-    const ro = playStatus(abs, st, audioIdx, { start: false, retry: u.searchParams.get('retry') === '1', force });
-    /* 已有结论(转好了 / 正在转 / 已取消 / 上次失败)就照原样回, 不做准入:
-       这四种情况下这次请求都不会起新任务, 判准入没有意义. */
-    const settled = ro.ready || ro.converting || ro.cancelled || ro.error;
-    if (!settled) {
-      const adm = await admitPlay(path.join(cacheDir(), PLAY_CACHE_SUB), st.size);
-      if (!adm.ok && adm.reason !== 'trim') {
-        const capTxt = adm.capLimit === null ? '不限' : fmtBytes(adm.capLimit);
-        const why = adm.reason === 'disk'
-          ? `磁盘可用 ${fmtBytes(adm.freeBytes || 0)}`
-          : `上限 ${capTxt}`;
-        log(`拒绝转封装:${path.basename(abs)} 需要 ${fmtBytes(adm.needBytes)}, `
-          + `${why}, 另需边距 ${fmtBytes(adm.margin)} (${adm.reason})`);
-        /* 回包形状与 playStatus 的"没在转"一致, 外加四个数字.
-           前端据 refused 画失败卡; 那四个数字就是卡片上要写的两行:
-             "需要 X"     -> needBytes
-             "最多可用 Y" -> capLimit(策略) 或 freeBytes - margin(物理), 取小的那个.
-           ⚠ 不下发 trim 这个中间态: 那是服务端自己的决定, 不是用户要看的信息.
-           ⚠ 不写 playJobs: 拒绝不是失败, 不该进负缓存表 -- 进去了前端那条
-             "重新转封装"会点不动(负缓存 20 秒).
-           ★ kind(2026-12-14): 拒绝卡的副标题是"无法提交<转封装|转码>任务",
-             那两个字必须跟着这次实际要做的动作走. 判据与 /api/play/plan 里那句
-             **同一个**(videoBad || force -> transcode), 不另写一套:
-             前端拿到 kind 后直接 convertWord(kind), 不自己推断.
-             ⚠ 前端推不出来: 它手上只有 plan 那一次回包的 kind, 而用户可能在那之后
-               换过音轨(选了浏览器不认的那条 -> 从 remux 变 transcode). 服务端此刻
-               手里的 reason 才是对的. */
-        const kind = (reason.videoBad || force) ? 'transcode' : 'remux';
-        return sendJson(res, 200, {
-          rel, audioIdx, audios, kind,
-          ...reason,
-          ready: false, converting: false,
-          refused: true, refuseReason: adm.reason,
-          needBytes: adm.needBytes, capLimit: adm.capLimit,
-          freeBytes: adm.freeBytes, margin: adm.margin,
-          /* playBytes(2026-12-14): 拒绝卡第三行"当前占用"的数.
-             admitPlay 内部算过(plan.total), 就是 play 桶的当前总字节.
-             与 /api/thumbcache 下发的那个 playBytes 同义, 但那份要另发一次请求,
-             灯箱里不该为这一个数去调设置页的接口. */
-          playBytes: adm.total,
-        });
-      }
-    }
-    return sendJson(res, 200, {
-      rel, audioIdx, audios,
-      ...reason,
-      ...playStatus(abs, st, audioIdx, { retry: u.searchParams.get('retry') === '1', force }),
-    });
-  }
+  /* /api/play/status 与 /api/play/start 已迁移到 src/routes/play-status.js (Q-06). */
 
   // 只读快照: "这部片要不要转 / 转哪一档 / 为什么 / 现在有几个任务在排队"
   // (2026-10-17 新增, 给"进入电影"那个选择对话框用)
@@ -12437,237 +10894,15 @@ async function handle(req, res) {
   //   前端的顺序因此变成: 打开该片 -> 只问这一条 -> (已转好 / 已经在转 ? 直接接上 : 弹对话框)
   //   -> 用户点了 [使用转封装/转码] 才第一次发 status(带 retry=1, 见 playStatus 的 cancelled 分支).
   //   这就是"别自动开启任务"的实现点: 只有用户点下去, 才会有任务.
-  if (p === '/api/play/plan') {
-    const rel = u.searchParams.get('rel') || '';
-    const abs = resolvePath(rel, user);
-    if (!abs) return sendError(res, 404, '这个文件不在列表里,或路径越界');
-    let st;
-    try { st = await fsp.stat(abs); } catch { return sendError(res, 404, '文件不存在'); }
-    if (!st.isFile()) return sendError(res, 400, '这不是文件');
-    if (kindOf(abs) !== 'video') return sendError(res, 400, '这不是视频');
-    const audios = await probeAudioInfo(abs, st);
-    const audioIdx = clampAudioIdx(u.searchParams.get('audio'), audios);
-    const force = u.searchParams.get('force') === '1';
-    // 能直出的片: 跟 status 一样直接回 native(对话框不会弹, 前端照旧直出)
-    if (!force && rawPlayable(abs, st, audioIdx)) {
-      return sendJson(res, 200, {
-        rel, audioIdx, audios, size: st.size,
-        ready: true, converting: false, native: true, ...playQueueInfo(),
-      });
-    }
-    const reason = force
-      ? { ...playReason(abs, st, audios, audioIdx), plan: 'video', lossy: true, lossKind: 'video', forced: true }
-      : playReason(abs, st, audios, audioIdx);
-    // ★ "这次算转封装还是转码"必须**事前**就说得准(选择框上那颗按钮的文案就靠它):
-    //   视频编码坏 = 要重编码视频 = 转码; 只是容器/音轨坏 = 转封装.
-    //   (开始之后前端也能从进度里的 tier 知道, 但那已经是"点完按钮"之后了.)
-    const kind = (reason.videoBad || force) ? 'transcode' : 'remux';
-    return sendJson(res, 200, {
-      rel, audioIdx, audios, size: st.size, kind,
-      ...reason,
-      ...playStatus(abs, st, audioIdx, { start: false, force }),
-      ...playQueueInfo(),
-    });
-  }
-
   // 字幕:按需把某一条字幕轨抽成 WebVTT(落在缓存目录,抽一次以后直接用).
   // 打开视频那一刻**不会**碰这个接口(字幕包散布在全片,抽 == 把整片读一遍),
   // 只有用户在字幕菜单里真点了哪一条才走这里.
-  if (p === '/api/subtitle') {
-    const rel = u.searchParams.get('rel') || '';
-    const abs = resolvePath(rel, user);
-    if (!abs) return sendError(res, 404, '这个文件不在列表里,或路径越界');
-    let st;
-    try { st = await fsp.stat(abs); } catch { return sendError(res, 404, '文件不存在'); }
-    if (!st.isFile()) return sendError(res, 400, '这不是文件');
-    if (kindOf(abs) !== 'video') return sendError(res, 400, '这不是视频');
-    const track = Math.max(0, Math.floor(Number(u.searchParams.get('track')) || 0));
-    // ⚠ 这里的字幕清单必须和 /api/fileinfo 用同一个口径(ffprobe,见 probeSubInfo):
-    // 界面上的第 N 条 = 这里 -map 的 0:s:N.只按 box 解析的话,MP4 里那种空壳 'text' 轨
-    // 会被算成一条字幕,按它去 -map 就是 "Stream map '' matches no streams"(实测踩过).
-    const tr = await probeSubInfo(abs, st);
-    if (!tr.subCount) return sendJson(res, 200, { ready: false, noSub: true, message: '这个文件里没有能抽出来的字幕轨' });
-    if (track >= tr.subCount) return sendError(res, 400, `这个文件只有 ${tr.subCount} 条字幕轨`);
-    const codec = (tr.subs[track] && tr.subs[track].codec) || '';
-    if (!subToVtt(codec).ok) {
-      return sendJson(res, 200, {
-        ready: false, image: true, codec, tracks: tr.subCount,
-        message: '图片字幕(PGS/VobSub)无法直接挂到网页播放器, 只能整片重编码烧进去. 本项目不做',
-      });
-    }
-    // 已经有抽好的就直接回,不碰 ffmpeg
-    const cachedSub = readSubCache(subCachePaths(abs, st, track, codec).meta);
-    if (cachedSub) return sendJson(res, 200, { ready: true, bytes: cachedSub.bytes, cached: true, codec });
-    const ff = ffmpegPath();
-    if (!ff) return sendJson(res, 200, { ready: false, message: '未找到 ffmpeg, 无法提取字幕' });
-    // 客户端断开(用户关页面/切走)就把 ffmpeg 停掉:字幕抽取要把整片读一遍,几十分钟起步,
-    // 不该因为一个已经没有人看的请求一直占着 CPU 和磁盘读.
-    let onAbort = null;
-    const abortMe = () => { if (onAbort) onAbort(); };
-    req.on('close', abortMe);
-    if (res.writableEnded) return;                       // 已经断开(极短请求)就不折腾了
-    try {
-      const r = await extractSubtitle(ff, abs, st, track, codec, (ab) => { onAbort = ab; });
-      if (r.ready) return sendJson(res, 200, { ready: true, bytes: r.bytes, cached: r.cached, codec, track: track + 1 });
-      return sendJson(res, 200, { ready: false, cancelled: r.cancelled || '已取消' });
-    } catch (e) {
-      const msg = (e && e.message) || '未知错误';
-      log('抽字幕失败:', rel, msg);
-      // "这条字幕轨 ffmpeg 根本读不出来"(空壳轨就是这句):清掉字幕清单缓存,让下次
-      // /api/fileinfo 重新问一遍 ffprobe -- 界面上那颗按钮就会自己消失,而不是一直留着让人点.
-      if (/matches no streams|does not support any stream/i.test(msg)) {
-        forgetSubInfo(abs, st);
-        return sendJson(res, 200, {
-          ready: false, nostream: true,
-          message: '这条字幕轨 ffmpeg 读不出内容(多半是空轨), 已从字幕菜单移除; 刷新页面后不再显示这个按钮',
-        });
-      }
-      return sendJson(res, 200, { ready: false, message: `抽字幕失败:${msg}` });
-    } finally {
-      req.removeListener('close', abortMe);
-    }
-  }
+  /* /api/subtitle 已迁移到 src/routes/subtitle.js (Q-06). */
 
-  // 外挂字幕:视频旁边的 .srt/.vtt(见 probeExtSubs / extractExtSubtitle).
-  // 和内嵌那条一样是两步走(先问"转好没有", 再取文件), 只是这里不 spawn ffmpeg --
-  // 读一个小文件 + 正则转换, 秒回; 校验链在 checkExtSub 里(两个接口同一条).
-  if (p === '/api/subtitle/ext' || p === '/api/subtitle/ext/file') {
-    const rel = u.searchParams.get('rel') || '';
-    const name = u.searchParams.get('name') || '';
-    const c = await checkExtSub(rel, name, user);
-    if (c.err) return sendError(res, c.err[0], c.err[1]);
-    if (p === '/api/subtitle/ext') {
-      try {
-        return sendJson(res, 200, await extractExtSubtitle(c.abs, c.st, c.subAbs, c.subSt, name));
-      } catch (e) {
-        log('转外挂字幕失败:', rel, name, (e && e.message) || e);
-        return sendJson(res, 200, { ready: false, message: '转外挂字幕失败: ' + ((e && e.message) || '未知错误') });
-      }
-    }
-    // 只发**已经转好**的:没转好就 404, 让前端照旧走 /api/subtitle/ext 去等.
-    // 统一从 subs/ 发(不直发原文件):这样只要过 readSubCache 的路径校验, 不做双套校验.
-    const hit = readSubCache(extSubCachePaths(c.abs, c.st, c.subAbs, c.subSt).meta);
-    if (!hit) return sendError(res, 404, '这条外挂字幕还没转好');
-    return serveRaw(req, res, hit.file, u.searchParams.get('download') === '1');
-  }
-
-  // 抽好的字幕文件本体(3.3).前端先问 /api/subtitle(能不能抽/抽好没有),再到这里取真文件 --
-  // 这样那条接口回的一直是 JSON(好带人话),而这条回的一直是 text/vtt(能直接喂 <track>).
-  // 只发**已经抽好**的:没抽好就 404,让前端照旧走 /api/subtitle 去等,不在这里隐式开一个几十分钟的活.
-  if (p === '/api/subtitle/file') {
-    const rel = u.searchParams.get('rel') || '';
-    const abs = resolvePath(rel, user);
-    if (!abs) return sendError(res, 404, '这个文件不在列表里,或路径越界');
-    let st;
-    try { st = await fsp.stat(abs); } catch { return sendError(res, 404, '文件不存在'); }
-    if (!st.isFile() || kindOf(abs) !== 'video') return sendError(res, 400, '这不是视频');
-    const track = Math.max(0, Math.floor(Number(u.searchParams.get('track')) || 0));
-    // ⚠ 这里必须和 /api/subtitle(抽取)用**同一个口径**算缓存路径:文件名里带了 codec,
-    // 而 ffprobe 的 codec 名和 box 解析的 CodecID 不是一回事(MKV 的 's_text/utf8' vs 'subrip'),
-    // 用 mediaTracks 算出来就是另一个 sha1 -> 明明抽好了也 404(实测踩过).
-    const tr = await probeSubInfo(abs, st);
-    if (track >= tr.subCount) return sendError(res, 404, '没有这条字幕轨');
-    const codec = (tr.subs[track] && tr.subs[track].codec) || '';
-    const hit = readSubCache(subCachePaths(abs, st, track, codec).meta);
-    if (!hit) return sendError(res, 404, '这条字幕还没抽好');
-    return serveRaw(req, res, hit.file, u.searchParams.get('download') === '1');
-  }
+  /* /api/subtitle/ext, /api/subtitle/ext/file 与 /api/subtitle/file 已迁移到 src/routes/subtitle-ext.js, subtitle-ext-file.js, subtitle-file.js (Q-06). */
 
   // 播放:浏览器能播的容器直接给原文件;.ts/.mkv/.avi/.wmv 之类先用 ffmpeg
-    if (p === '/api/play') {
-    try {
-    const rel = u.searchParams.get('rel') || '';
-    const abs = resolvePath(rel, user);
-    if (!abs) return sendError(res, 404, '这个文件不在列表里,或路径越界');
-    let st;
-    try { st = await fsp.stat(abs); } catch { return sendError(res, 404, '文件不存在'); }
-    if (!st.isFile()) return sendError(res, 400, '这不是文件');
-    if (kindOf(abs) !== 'video') return sendError(res, 400, '这不是视频');
-    const audioIdx = clampAudioIdx(u.searchParams.get('audio'), await probeAudioInfo(abs, st));
-    // force=1 = 客户端说"这个编码我解不了,给我重编码":跳过"能直出"这一判,
-    // 直接走强制重编码的那条独立键(见 playTarget 那段).
-    const force = u.searchParams.get('force') === '1';
-    if (!force && rawPlayable(abs, st, audioIdx)) return serveRaw(req, res, abs, u.searchParams.get('download') === '1');
-    // 阻塞式等待:**全程没有任何状态轮询**,所以这一路必须自己把"还有人要"说清楚 --
-    // 2026-10-17 之前这里只"顺手刷一下已存在的记录",而这条路上**从来不会有人先建记录**
-    // (只有 playStatus 会建),于是三件事同时失效:
-    //   ① /api/play/cancel 找不到记录 -> 回 stopped:false 且连 abort 都不做, ffmpeg 继续转;
-    //   ② 客户端断开(前端 abort / 关页面)后照样转完并落缓存 -- 没人要的活儿白烧 CPU/磁盘.
-    // 现在的做法:自己登记一条记录(标 blocking,转完自己收掉)+ 心跳刷 lastSeen(状态条据此看出"有人在看")
-    // + 客户端一走就按"取消"处理.
-    const jt = playTarget(abs, st, audioIdx, force);
-    // ★ 取消记录还在 + 这次不是显式重试 = 不许"顺手"把这次转封装再跑一遍.
-    //   这一路原来只判"表里有没有记录", 从不看那条记录是不是 cancelled; 而它交给 ensurePlayable
-    //   的 token 是新建的(cancelled 恒为空, 见 ensurePlayable), 所以取消过的片照样能被一次
-    //   /api/play 转完并落进缓存(2026-10-17 审计发现的旁路: 留着旧地址的标签页 / 手工敲这个 URL
-    //   / 浏览器重试那次连接都能走到). retry=1 = 客户端明确"我要重开".
-    //   ⚠ 只看**这次请求自己的键**(与 playStatus 的 cancelled 分支同口径): 用 findPlayJob 把另一个键
-    //     也扫进来是错的 -- 例如强制重编码那一份被取消过, 之后对普通键的一次正常播放会被误判成 410
-    //     (2026-10-17 transcodecheck 第 16 节抓到的: 产物明明已经转好却回 410).
-  const prevRec = playJobs.get(jt.key);
-  if (prevRec && prevRec.cancelled && u.searchParams.get('retry') !== '1') {
-    return sendError(res, 410, prevRec.cancelled);
-  }
-    // 本入口不在登记任务前重复做准入: ensurePlayable 会先判断缓存命中与同键在途任务,
-    // 只有确实需要新转封装时才调用 admitPlay. 准入拒绝在下方 catch 中转换为 507/503.
-    const ownJob = !playJobs.has(jt.key);
-    const jrec = playJobs.get(jt.key)
-      || { startedAt: Date.now(), lastSeen: Date.now(), error: '', cancelled: '', rel, abs, audioIdx, force, blocking: true };
-    jrec.lastSeen = Date.now();
-    if (ownJob) playJobs.set(jt.key, jrec);
-    const heartbeat = setInterval(() => { jrec.lastSeen = Date.now(); }, 30 * 1000);
-    if (heartbeat.unref) heartbeat.unref();
-    // 客户端走了(res 还没写完 = 连接断了 / 用户 abort 了).
-    // ★ 2026-10-17 用户规则: **任务不随"没人看"而取消** -- 只有显式取消(灯箱/状态条)能停它.
-    //   所以这里只留一条日志便于排查, 不再调 cancelPlayJob(以前会取消, 也就是那条 from=gone 的死路).
-    //   ⚠ 用 res 的 close + writableFinished 判,别用 req 的 close:后者在"响应正常结束"时也会触发.
-    const onGone = () => {
-      if (res.writableFinished) return;
-      log(`play 转封装:客户端断开,这次 ${path.basename(abs)} 会继续转完(按用户规则不自动取消)`);
-    };
-    res.on('close', onGone);
-    let out;
-    try {
-      out = await ensurePlayable(abs, st, { key: jt.key, job: jrec, audioIdx, force });
-    } catch (e) {
-      const msg = (e && e.message) || '';
-      log('play 转封装失败:', rel, msg);
-      // "这件事说明清单是错的"(ffmpeg 说没有这条流):两个探针的结论一起作废,
-      // 下次 /api/fileinfo 会重新问 ffprobe -- 界面上的音轨/字幕菜单自己就修正了(见 forgetAudioInfo)
-      if (/matches no streams|does not contain any stream/i.test(msg)) {
-        forgetSubInfo(abs, st);
-        forgetAudioInfo(abs, st);
-      }
-      if (e && e.refused) {
-        let kind = 'transcode';
-        try {
-          const why = playReason(abs, st, [], audioIdx);
-          if (!force && !why.videoBad) kind = 'remux';
-        } catch { /* 未知时按转码标注 */ }
-        return sendJson(res, e.status || 507, { rel, audioIdx, ready: false, converting: false,
-          kind, refused: true, refuseReason: e.refused, error: msg, needBytes: e.needBytes,
-          capLimit: e.capLimit, playBytes: e.playBytes });
-      }
-      return sendJson(res, e && e.status === 501 ? 501 : 500, { error: msg || '转封装失败', ffmpeg: Boolean(ffmpegPath()) });
-    } finally {
-      clearInterval(heartbeat);
-      res.removeListener('close', onGone);
-      // 这一路自己建的记录自己收掉:留着会让右下角状态条永远显示一个不存在的任务.
-      if (ownJob && playJobs.get(jt.key) === jrec) playJobs.delete(jt.key);
-    }
-    // 真的要发这份产物了:刷一次 mtime -- 长片播放期间它就是"最近用过"的证据,
-    // trimPlayCache / 自动清理按 mtime 挑最旧的那一份,不刷就会把正在看的片删掉(2026-10-17 审计提出).
-    touchPlayCache(out);
-    return serveRaw(req, res, out, u.searchParams.get('download') === '1');
-    } catch (e) {
-      if (e && e.refused) {
-        return sendJson(res, e.status || 507, { rel, audioIdx, ready: false, converting: false,
-          refused: true, refuseReason: e.refused, error: e.message, needBytes: e.needBytes,
-          capLimit: e.capLimit, playBytes: e.playBytes });
-      }
-      throw e;
-    }
-  }
+  /* /api/play 已迁移到 src/routes/play.js (Q-06). */
 
   return sendError(res, 404, '未找到');
 }
@@ -12833,6 +11068,30 @@ function serveIndex(req, res) {
   res.end(out);
 }
 
+/* Q-07: 显式宿主外壳校验. 两宿主 (主页 / 设置页) 启动脚本依赖的必需节点清单:
+   主页外壳 = #status, #main, #toast; 设置页外壳 = #setPage, #spAuthBar, #toast, #srAnnounce.
+   模板里缺任何一个时在服务端返回 500 设置页模板损坏, 避免前端 boot 阶段抛 TypeError. */
+const HOST_SHELL_NODES = {
+  home: ['status', 'main', 'toast'],
+  settings: ['setPage', 'spAuthBar', 'toast', 'srAnnounce'],
+};
+function validateHostShell(template) {
+  const missing = [];
+  for (const id of new Set([...HOST_SHELL_NODES.home, ...HOST_SHELL_NODES.settings])) {
+    const re = new RegExp('<div[^>]+id="' + id + '"[^>]*>|<main[^>]+id="' + id + '"[^>]*>');
+    if (!re.test(template)) missing.push('#' + id);
+  }
+  return { ok: missing.length === 0, missing };
+}
+let hostShellCache = { sig: '', res: null };
+function validateHostShellOnce(rec) {
+  const sig = rec.etag + '|' + rec.size + '|' + rec.mtimeMs;
+  if (hostShellCache.sig !== sig) {
+    hostShellCache = { sig, res: validateHostShell(rec.buf.toString('utf8')) };
+  }
+  return hostShellCache.res;
+}
+
 /** 独立设置页文档(2026-11-03 设置页抽离, /settings): 用 public/index.html 当**唯一事实来源**,
  *  现场组装一份"只带 #setPage 子树"的完整文档. 抽的四样全部来自 index.html 原文:
  *    1) head 主题引导脚本(全文第一个 <script> 块, 和主页逐字相同, 早于首屏定主题);
@@ -12846,6 +11105,11 @@ function serveSettings(req, res) {
   const abs = path.join(PUBLIC_DIR, 'index.html');
   const rec = readStaticCached(abs);
   if (!rec) return sendError(res, 404, '未找到');
+  const shellCheck = validateHostShellOnce(rec);
+  if (!shellCheck.ok) {
+    log('警告:public/index.html 宿主外壳必需节点缺失:' + shellCheck.missing.join(', '));
+    return sendError(res, 500, '设置页模板损坏');
+  }
   const t = themeInfoFor(req);
   /* 2026-12-15 A-1b: 同 serveIndex, 先算 ETag 查派生文档正文缓存, 命中就不再组装.
      ETag 必须同时含 app.css 的指纹(2026-12-10 修: T7 把样式表抽出去之后漏了这一步).
@@ -12882,6 +11146,9 @@ function serveSettings(req, res) {
     const setDom = tpl.slice(domA, domB);
     const mainJs = tpl.slice(tpl.lastIndexOf('<script>'), tpl.lastIndexOf('</script>') + 9);
     const pick = (re) => { const m = tpl.match(re); return m ? m[0] : ''; };
+    /* Q-07: 设置页外壳必需节点 #srAnnounce 也须存在 (与 #toast 一样来自模板原样搬一份,
+       不再依赖它恰好位于 SP:SETDOM 内). 模板里缺失时 validateHostShell 已经拒绝. */
+    const srAnnounceHtml = pick(/<div id="srAnnounce"[^>]*><\/div>/i);
     const doc = '<!doctype html>\n'
       // <html> 标签同样带占位符, 与 serveIndex 同一替换逻辑(见上面那条"只换标签里"的注释)
       + '<html lang="zh-CN" ' + THEME_ATTRS_SLOT + '>\n<head>\n'
@@ -12898,6 +11165,7 @@ function serveSettings(req, res) {
       // SP:SETDOM 标记内(属于主页外壳). 独立文档少了这个容器时, 提示会静默不显示,
       // 用户只看到"按了没反应". 这里把模板里那个容器原样搬一份, 样式 styleCss 已含 .toast.
       + pick(/<div id="toast"[^>]*><\/div>/i) + '\n'
+      + srAnnounceHtml + '\n'
       + '<script src="/sp-util.js"></script>\n'
       + mainJs + '\n</body>\n</html>\n';
     // 主题注入: 与 serveIndex 相同的占位符替换 + 亮暗可确定时改 theme-color
@@ -12982,21 +11250,15 @@ function serveStatic(res, abs, type, cache, req) {
 
 // --------------------------------------------------------------------- init
 
-/* ---------------- 异常计数与主动退出 (2026-12-15 第 2 步) ----------------
-   现状: uncaughtException / unhandledRejection 记一条日志然后继续跑 -- 对文件服务器是对的
-   (一张缩略图失败不该让服务死). 代价是服务没有机制说"我不健康, 重启我".
-   这里加的是保守的自我了断:
-     5 分钟内 (滚动) 异常次数 >= EXC_LIMIT (默认 10) -> 退出码 EXC_EXIT_CODE (默认 3),
-     托盘的退出码判断会把它当作异常退出, 走自己的重启流程.
-   三条必须守住的:
-   1) 不是第一次异常就退 (草案 6 节), 积到 10 次才退.
-   2) 随成功请求衰减: 每 100 个 2xx/3xx 请求减 1, 下界 0. 否则跑三天的服务会被分散在
-      三天的 10 次异常重启.
-   3) 异常处理本身不许抛: 计数或写日志失败时只保留原行为 (记日志, 继续跑).
-   窗口用"滚动 5 分钟": 每次异常 push 时间戳, 先丢掉 5 分钟以前的; 计数只看窗口内条数.
-   环境变量可调是为了验收 (EXC_LIMIT / EXC_WINDOW_MS / EXC_DECAY_EVERY), 默认值见 CONST. */
+/* ---------------- 异常计数与主动退出 (Q-08 更新) ----------------
+   当前语义: EXC_LIMIT 默认 1, 单次 uncaughtException / unhandledRejection 记录原始栈并写
+   diag('fatal kind=... reason=... exitCode=3 error=...'), 然后 beginShutdown 以退出码
+   EXC_EXIT_CODE (默认 3) 受控退出; 托盘退出监督观察到非主动非 0 退出后自动重启.
+   显式 EXC_LIMIT > 1 时保留窗口累计模式: 滚动 EXC_WINDOW_MS 内异常次数达到阈值才退出,
+   每 EXC_DECAY_EVERY 个 2xx/3xx 请求衰减 1, 下界 0.
+   异常处理器自身仍包 try/catch, 记录失败不二次抛出; 具体默认值见下方 CONST. */
 const EXC_WINDOW_MS = Math.max(1000, Number(process.env.EXC_WINDOW_MS || 5 * 60 * 1000));
-const EXC_LIMIT = Math.max(1, Number(process.env.EXC_LIMIT || 10));
+const EXC_LIMIT = Math.max(1, Number(process.env.EXC_LIMIT || 1));
 const EXC_DECAY_EVERY = Math.max(1, Number(process.env.EXC_DECAY_EVERY || 100));
 const EXC_EXIT_CODE = Math.max(1, Number(process.env.EXC_EXIT_CODE || 3));
 const excTimes = [];          // 窗口内的异常时间戳 (毫秒), 升序
@@ -13024,9 +11286,14 @@ function noteServerError(kind, e, opts) {
     } catch { /* diag 失败不拦退出判定 */ }
     if (excTimes.length >= EXC_LIMIT) {
       excExiting = true;
-      try { log(`异常过多 (${EXC_LIMIT} 次 / ${Math.round(EXC_WINDOW_MS / 1000)}s): 主动退出, 退出码 ${EXC_EXIT_CODE}`); } catch { /* ignore */ }
+      const msg = e && e.message ? String(e.message).replace(/[\r\n]+/g, ' ').slice(0, 300) : '';
+      try { diag(`fatal kind=${kind} reason=${kind} exitCode=${EXC_EXIT_CODE} error=${msg}`); } catch { /* ignore */ }
+      try {
+        if (EXC_LIMIT <= 1) log(`致命未捕获异常 (${kind}): 受控退出, 退出码 ${EXC_EXIT_CODE}`);
+        else log(`异常过多 (${EXC_LIMIT} 次 / ${Math.round(EXC_WINDOW_MS / 1000)}s): 主动退出, 退出码 ${EXC_EXIT_CODE}`);
+      } catch { /* ignore */ }
       if (opts && opts.die === false) return;
-      beginShutdown('too-many-errors', EXC_EXIT_CODE);
+      beginShutdown(EXC_LIMIT <= 1 ? kind : 'too-many-errors', EXC_EXIT_CODE);
     }
   } catch { /* 异常计数失败不影响原本的"记日志, 继续跑" */ }
 }
@@ -13070,6 +11337,7 @@ const lifecycle = createServerLifecycle({
   getSyncClients: () => syncClients,
   closeSyncClient: (client, reason, endRes) => syncCloseClient(client, reason, endRes),
   getPlayAborts: () => playAbort,
+  getChildHandles: () => childHandles.values(),
   onBeforeExit: (reason, how, code) => {
     const gp = sweepOwnCacheTmps();
     if (gp.removed) log(`关闭时清掉本次进程写的半成品 ${gp.removed} 个 (${fmtBytes(gp.freed)})`);
@@ -13105,17 +11373,15 @@ const server = http.createServer((req, res) => {
       const q = (req.url || '').split('?')[0];
       if (q === '/api/log' || q === '/api/admin/audit') toDiag = true;
     }
-    // 别在日志里 decodeURIComponent:非法转义(/%zz)会抛异常,
-    // %0A/%0D 还能伪造日志行
-    let shown = req.url || '';
-    try { shown = decodeURIComponent(shown); } catch (_) { /* 保持原样 */ }
+    // Q-04: 基于原始 req.url 的参数结构做白名单脱敏; 只解码路径, 未知/敏感参数值一律 redacted.
+    const shown = sanitizeReqUrlForLog(req.url || '');
     // 分阶段计时(只有主动 mark 过的请求才有):看这一行就知道慢在 readdir / stat / 读尺寸 / 压缩
     const phases = (res.__marks && res.__marks.length) ? ' ' + res.__marks.join(' ') : '';
     const reqLine = `${req.method} ${res.statusCode} ${shown.replace(/[\r\n]/g, '')} ${Date.now() - started}ms${phases}`;
     if (toDiag) diag(reqLine); else log(reqLine);
   });
   handle(req, res).catch((e) => {
-    log('ERROR', req.url, e && e.stack ? e.stack : e);
+    log('ERROR', sanitizeReqUrlForLog(req.url || ''), e && e.stack ? e.stack : e);
     if (!res.headersSent) sendError(res, Number.isInteger(e && e.httpStatus) ? e.httpStatus : 500, (e && e.httpMessage) || '服务器内部错误');
     else res.destroy();
   });

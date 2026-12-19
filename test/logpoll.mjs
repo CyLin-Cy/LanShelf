@@ -27,7 +27,9 @@
    自起临时实例 (不对着正在用的实例跑), stdout 按托盘方式重定向到
    LANSHELF_LOG_DIR/server.out.log, 这样 /api/log 读到的正是被写进去的那份文件.
 
-   用法: node test/logpoll.mjs   (LPORT 8899 / LP_CDP_PORT 9349 可覆盖)
+   用法: node test/logpoll.mjs   (LPORT / LP_CDP_PORT 可覆盖; 未设置时优先 8899 / 9349,
+   被占用则改用系统分配的空闲端口 -- 2026-12-19 全量回归实测 8899 被外部进程瞬时占用,
+   固定端口导致 "服务没起来" 的假失败)
 */
 /* node --test 的默认 glob 会扫 test 目录下全部 .cjs/.mjs/.js, 含子目录. 任何人手敲一次
    `node --test` 就会把本文件当测试拉起 -- 而本套件会自起服务 / 起 Chrome / 连真机,
@@ -43,10 +45,25 @@ import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import net from 'node:net';
 
 const ROOT = path.resolve(import.meta.dirname, '..');
-const PORT = Number(process.env.LPORT || 8899);
-const CDP_PORT = Number(process.env.LP_CDP_PORT || 9349);
+/* T-20261218-12 (Q-09 测试稳定性): 未显式指定端口时, 先尝试沿用原默认端口; 若已被占用
+   (外部进程或 TIME_WAIT 残留), 退回系统分配的空闲端口, 避免自起实例因 EADDRINUSE 假失败. */
+async function pickPort(envValue, preferred) {
+  if (envValue) return Number(envValue);
+  const probe = (port) => new Promise((resolve) => {
+    const srv = net.createServer();
+    srv.once('error', () => resolve(0));
+    srv.listen(port, '127.0.0.1', () => {
+      const got = srv.address().port;
+      srv.close(() => resolve(got));
+    });
+  });
+  return (await probe(preferred)) || (await probe(0));
+}
+const PORT = await pickPort(process.env.LPORT, 8899);
+const CDP_PORT = await pickPort(process.env.LP_CDP_PORT, 9349);
 const BASE = `http://127.0.0.1:${PORT}/`;
 /* A/B 有效性验证用: 指向整改前的 server.js 副本(必须与 server.js 同目录, BASE_DIR=__dirname).
    不设就是当前产品文件. 详见 test/定案-运行日志整改-2026-11-12.md 的 A/B 段. */
@@ -103,7 +120,7 @@ try {
     }),
   });
   let up = false;
-  for (let i = 0; i < 80 && !up; i++) { await sleep(250); try { up = (await fetch(BASE)).ok; } catch (_) {} }
+  for (let i = 0; i < 80 && !up; i++) { await sleep(250); try { up = (await fetch(BASE, { headers: { 'Sec-Fetch-Site': 'same-origin' } })).ok; } catch (_) {} }
   if (!up) throw new Error('服务没起来');
   if (fs.statSync(outFile).size <= 0) throw new Error('stdout 没落到 server.out.log, 无法验证自引用');
 

@@ -49,6 +49,9 @@ function request(port, url, opt) {
   const o = opt || {};
   const src = o.src || '127.0.0.1';
   const headers = { Host: o.host || `${src}:${port}`, ...(o.headers || {}) };
+  if (src === '127.0.0.1' && !headers['sec-fetch-site'] && !headers['Sec-Fetch-Site']
+      && !headers.origin && !headers.Origin && !headers.referer && !headers.Referer
+      && !headers['x-local-token']) headers['sec-fetch-site'] = 'same-origin';
   for (const k of Object.keys(headers)) if (headers[k] === undefined || headers[k] === null) delete headers[k];
   let payload = null;
   if (o.body !== undefined) {

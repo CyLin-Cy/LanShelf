@@ -266,10 +266,10 @@ try {
       && !skipKeys.includes('sridx:lastQuery.at') && !skipKeys.includes('adm:permLog.at'),
       '排除表不误伤 lastQuery.at / permLog.at', skipKeys.join(','));
 
-    // 4) spFetch 写方法成功清 dirty, GET 不清.
-    ok(/o\.method \|\| 'GET'[\s\S]{0,120}!== 'GET'[\s\S]{0,60}spSyncClearAllDirty\(\)/.test(html),
-      'spFetch 写方法成功统一清 dirty');
-    const dirtyCallCount = (html.match(/spSyncClearAllDirty\(\)/g) || []).length;
+    // 4) spFetch 写方法成功只清本次提交域 dirty, GET 不清; Q-07 不再全站清.
+    ok(/o\.method \|\| 'GET'[\s\S]{0,120}!== 'GET'[\s\S]{0,1200}spSyncClearAllDirty\(clearSec\)/.test(html),
+      'spFetch 写方法成功只清本次提交域 dirty');
+    const dirtyCallCount = (html.match(/spSyncClearAllDirty\(/g) || []).length;
     ok(dirtyCallCount <= 3, 'dirty 清除单点收口 (调用点 <= 3)', dirtyCallCount);
 
     // 5) 新域使用专用签名槽, 不拿整份配置当 state.
@@ -288,15 +288,29 @@ try {
       'softGate 只用于 tick, 不挡 invalidate restart');
 
     // 7) playcfg 走轻量端点, 焦点门有 focusout 与超时恢复.
-    ok(html.includes("const PLAY_URL = '/api/thumbcache?cfg=play'") && srv.includes("u.searchParams.get('cfg') === 'play'"),
+    /* Q-06: thumbcache GET 已迁入 src/routes/thumbcache.js. */
+    const thumbcacheRouteSrc = fs.readFileSync(path.join(ROOT, 'src', 'routes', 'thumbcache.js'), 'utf8');
+    ok(html.includes("const PLAY_URL = '/api/thumbcache?cfg=play'") && thumbcacheRouteSrc.includes("u.searchParams.get('cfg') === 'play'"),
       'playcfg 使用轻量取数分支');
     ok(html.includes('focusout') && html.includes('FOCUS_TIMEOUT_MS') && html.includes('spSyncRenderFocusTimeout'),
       '焦点门有 focusout 与超时释放');
 
     // 8) 服务端新端点与管理员单位持久化.
-    for (const t of ["p === '/api/covers'", "p === '/api/roots'", "p === '/api/users'", 'uiUnits', 'evBroadcastIfChanged']) {
+    for (const t of ['uiUnits', 'evBroadcastIfChanged']) {
       ok(srv.includes(t), '服务端具备: ' + t);
     }
+    /* Q-06: /api/roots 已迁入声明式路由模块, 断言改为检查路由声明与 server 接线. */
+    const rootsRouteSrc = fs.readFileSync(path.join(ROOT, 'src', 'routes', 'roots.js'), 'utf8');
+    ok(rootsRouteSrc.includes("path: '/api/roots'") && srv.includes("require('./src/routes/roots')"),
+      '服务端具备: /api/roots 声明式路由 (src/routes/roots.js + server 接线)');
+    /* Q-06: /api/users 已迁入声明式路由模块, 断言改为检查路由声明与 server 接线. */
+    const usersRouteSrc = fs.readFileSync(path.join(ROOT, 'src', 'routes', 'users.js'), 'utf8');
+    ok(usersRouteSrc.includes("path: '/api/users'") && srv.includes("require('./src/routes/users')"),
+      '服务端具备: /api/users 声明式路由 (src/routes/users.js + server 接线)');
+    /* Q-06: /api/covers 已迁入声明式路由模块, 断言改为检查路由声明与 server 接线. */
+    const coversRouteSrc = fs.readFileSync(path.join(ROOT, 'src', 'routes', 'covers.js'), 'utf8');
+    ok(coversRouteSrc.includes("path: '/api/covers'") && srv.includes("require('./src/routes/covers')"),
+      '服务端具备: /api/covers 声明式路由 (src/routes/covers.js + server 接线)');
     ok(/\[COVERS_FILE, \['covercfg'\]\]/.test(srv) && /\[BROWSE_CFG_FILE, \['browse'\]\]/.test(srv),
       'covers 与 browse 已进 FILE_SYNC_KEYS');
 
@@ -335,7 +349,7 @@ try {
   let up = false;
   for (let i = 0; i < 80 && !up; i++) {
     await sleep(250);
-    try { up = (await fetch(LOCAL_BASE + 'api/config')).ok; } catch (_) { /* not ready */ }
+    try { up = (await fetch(LOCAL_BASE + 'api/config', { headers: { 'Sec-Fetch-Site': 'same-origin' } })).ok; } catch (_) { /* not ready */ }
   }
   if (!up) throw new Error('测试服务没起来');
   ok(true, '隔离服务在线: ' + LOCAL_BASE + ' / LAN ' + LAN_BASE);

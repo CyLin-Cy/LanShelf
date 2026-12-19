@@ -132,7 +132,7 @@ try {
   if (!up) throw new Error('服务没起来');
 
   const rel = encodeURIComponent('r/need.mkv');
-  const r1 = await fetch(`${base}/api/play/status?rel=${rel}&retry=1`, { headers: H });
+  const r1 = await fetch(`${base}/api/play/start?rel=${rel}&retry=1`, { method: 'POST', headers: H });
   const d1 = r1.ok ? await r1.json() : null;
   ok(r1.ok, `status 返回 200 (${r1.status})`);
   ok(d1 && d1.refused === true, 'refused: true', d1 ? JSON.stringify(d1).slice(0, 120) : 'null');
@@ -149,7 +149,7 @@ try {
 
   /* ================= 层 3: 副作用 ================= */
   console.log('\n== 层 3: 拒绝不写 playJobs, 不动盘 ==');
-  const r2 = await fetch(`${base}/api/play/status?rel=${rel}&retry=1`, { headers: H });
+  const r2 = await fetch(`${base}/api/play/start?rel=${rel}&retry=1`, { method: 'POST', headers: H });
   const d2 = r2.ok ? await r2.json() : null;
   ok(d2 && d2.refused === true, '第二次请求仍返回 refused(没被负缓存吃掉)',
     d2 ? JSON.stringify(d2).slice(0, 100) : 'null');

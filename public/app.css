@@ -4246,6 +4246,17 @@
   /* 常规档: 动作行到文本窗的间距对齐(2026-10-31): .sp-foot 全局 20px + bd 1px + padding 2px
      = 23px, 而文本窗自己的 margin-top 是 8px, 两边不齐; 收到 5px(1+2+5=8). */
   #spAuditBox .sp-foot{margin-top:5px}
+  /* Q-08: 管理审计写入失败告警条. 由 API 响应里的 audit 健康驱动, 位于审计块顶部;
+     hidden 时零高度, 不改变常规档标题/按钮/文本窗的 8px 间距. */
+  .sp-audit-health{display:flex;flex-wrap:wrap;align-items:baseline;gap:4px 10px;
+    margin:0 0 8px;padding:8px 12px;border:1px solid var(--warn-bd);
+    border-left:3px solid var(--warn);border-radius:8px;background:var(--warn-bg);
+    color:var(--warn-fg);font-size:12.5px;line-height:1.6;flex:0 0 auto}
+  .sp-audit-health b{font-weight:650;color:var(--warn)}
+  .sp-audit-health .ah-meta{font-size:11.5px}
+  .sp-audit-health .ah-err{flex:1 1 100%;min-width:0;overflow-wrap:anywhere;
+    font-family:ui-monospace,Consolas,monospace;font-size:12px}
+  #setPage.auditbig #spAuditBox .sp-audit-health{margin:8px 12px}
   /* 设置页里的浮层(目录选择 / 输入框): 绝对定位盖在整页上, 不新开 z-index 层级 --
      #setPage 自己就是 120, 浮层在它内部, 自然压在内容上而且跟着它一起关. */
   .sp-modal{position:absolute;inset:0;z-index:5;background:rgba(8,11,16,.55);display:flex;
@@ -4797,4 +4808,3 @@
     #vChoose .vc-audio{scrollbar-width:none}
     #vChoose .vc-audio::-webkit-scrollbar{width:0;height:0}
   }
-

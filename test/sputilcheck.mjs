@@ -529,7 +529,7 @@ for (const name of MOVED4_CONST) {
 for (const name of MOVED2) {
   ok(new RegExp('^(?:async\\s+)?function\\s+' + name + '\\b', 'm').test(util), 'sp-util.js 定义 ' + name);
 }
-ok((html.match(/\bspEsc\(/g) || []).length === 169, 'index.html 仍保留 spEsc( 调用点 169 处 (原 173 减 spUsersBrief 体内 3 处, 再减 T-26 spConfirm 体内 1 处)', (html.match(/\bspEsc\(/g) || []).length);
+  ok((html.match(/\bspEsc\(/g) || []).length === 170, 'index.html 仍保留 spEsc( 调用点 170 处 (原 173 减 spUsersBrief 体内 3 处, 再减 T-26 spConfirm 体内 1 处, Q-10 索引触顶告知加 1 处)', (html.match(/\bspEsc\(/g) || []).length);
 ok((html.match(/\bsubCodecName\(/g) || []).length === 1 && (html.match(/\baudioCodecText\(/g) || []).length === 0
   && (html.match(/\bspUsersBrief\(/g) || []).length === 2, 'index.html 保留 subCodecName 1 / audioCodecText 0 / spUsersBrief 2 个调用点');
 const CALL_EXPECT4 = {

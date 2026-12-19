@@ -1,0 +1,17 @@
+# Windows batch / PowerShell keep CRLF.
+*.ps1 text eol=crlf
+*.bat text eol=crlf
+*.cmd text eol=crlf
+*.vbs text eol=crlf
+*.dll binary
+*.mp4 binary
+*.zip binary
+*.png binary
+# Everything else normalize to LF on checkout; public/index.html is kept CRLF
+# explicitly because its line count and syncaliascheck baseline depend on it.
+*.js text eol=lf
+*.mjs text eol=lf
+*.json text eol=lf
+*.md text eol=lf
+*.yml text eol=lf
+public/index.html text eol=crlf

@@ -6,20 +6,29 @@
   "type": "commonjs",
   "private": true,
   "engines": {
-    "node": ">=18"
+    "node": ">=22"
   },
   "scripts": {
     "start": "node server.js",
-    "test": "node test/runall.mjs",
-    "test:all": "node test/runall.mjs",
-    "check": "node test/runall.mjs",
+    "test": "node test/runall.mjs --tier=quick",
+    "test:all": "node test/runall.mjs --iso",
+    "check": "node test/runall.mjs --tier=quick",
     "check:iso": "node test/runall.mjs --iso",
     "check:doc": "node test/runall.mjs --only=doc",
-    "check:fast": "node test/runall.mjs --only=ui",
+    "check:quick": "node test/runall.mjs --tier=quick",
+    "check:full": "node test/runall.mjs --iso --tier=full",
+    "check:device": "node test/runall.mjs --iso --tier=device",
+    "check:live": "node test/runall.mjs --tier=live",
+    "check:shape": "node test/runall.mjs --tier=shape",
+    "gate": "node tools/dev/gate.mjs",
+    "check:fast": "node test/runall.mjs --tier=quick",
     "check:ui": "node test/runall.mjs --only=ui",
     "check:phone": "node test/runall.mjs --only=phone",
     "check:folders": "node test/runall.mjs --only=folders",
     "check:overlay": "node test/runall.mjs --only=overlay",
-    "check:settings": "node test/runall.mjs --only=settings"
+    "check:settings": "node test/runall.mjs --only=settings",
+    "pack:release": "node tools/dev/package.mjs",
+    "pack:release:zip": "node tools/dev/package.mjs --zip",
+    "check:package": "node test/packagesmoke.mjs"
   }
 }

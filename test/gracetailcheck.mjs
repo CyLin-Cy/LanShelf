@@ -94,7 +94,7 @@ function req(port, method, pathname, headers = {}, body = null, host = '127.0.0.
 async function waitUp(port, inst) {
   for (let i = 0; i < 80; i++) {
     await sleep(250);
-    try { const r = await req(port, 'GET', '/favicon.svg'); if (r.status === 200) return true; } catch {}
+    try { const r = await req(port, 'GET', '/favicon.svg', { Host: `127.0.0.1:${port}`, 'Sec-Fetch-Site': 'same-origin' }); if (r.status === 200) return true; } catch {}
     if (inst.exited) return false;
   }
   return false;

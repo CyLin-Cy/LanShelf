@@ -35,6 +35,7 @@ const ok = (cond, label, extra) => {
 };
 
 function get(pathname, headers = {}) {
+  if (!headers['Sec-Fetch-Site'] && !headers['sec-fetch-site']) headers['Sec-Fetch-Site'] = 'same-origin';
   return new Promise((resolve, reject) => {
     const req = http.request({ host: '127.0.0.1', port: PORT, path: pathname, headers }, (res) => {
       const chunks = [];

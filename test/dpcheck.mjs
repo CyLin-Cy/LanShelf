@@ -620,7 +620,7 @@ const npkSrc = sliceBetween('normalizePathKey', 'findCachedThumb');
 const sub = new Function('crypto', 'path', npkSrc + subToolSrc
   + 'return { normStem, tokenPrefixMatch, safeStem, langTag, isStrictUtf8, srtToVtt, vttNormalize, extSubCachePaths };'
 )({ createHash }, path);
-const exp = new Function(sliceBetween('expiredCache', 'cleanOldThumbs')
+const exp = new Function(sliceBetween('expiredCache', 'autoCutoffMs')
   + 'return { expiredCache };')().expiredCache;
 
 ok('字幕-1 srtToVtt: BOM/CRLF/序号有无都能转, 输出是标准 VTT',
@@ -782,23 +782,29 @@ ok('字幕-12 expiredCache: mtime 严格小于 cutoff 才算过期',
      2026-10-17 起任务不再按"没人查看"清扫 -- 任务由用户点 [使用转封装/转码] 显式开始,
      之后页面关掉也不取消; background 字段与 /api/play/background 路由在 T-20261216-27
      整链删除. 钉住: jobs/done 接口仍在 + 无 background 路由/字段读写. */
+  /* Q-06: /api/play/jobs 与 /api/play/done 已迁入声明式路由模块, 改为核对路由声明与 server 接线. */
+  const pjSrc = readFileSync(path.join(ROOT, 'src', 'routes', 'play-jobs.js'), 'utf8');
+  const pdSrc = readFileSync(path.join(ROOT, 'src', 'routes', 'play-done.js'), 'utf8');
+  const jobsDeclared = pjSrc.includes("path: '/api/play/jobs'") && csSrc.includes("require('./src/routes/play-jobs')");
+  const doneDeclared = pdSrc.includes("path: '/api/play/done'") && csSrc.includes("require('./src/routes/play-done')");
   ok('结构-18 后台任务: jobs/done 接口仍在, background 路由与字段已删 (T-20261216-27)',
     csSrc.indexOf('play/background') < 0
     && csSrc.indexOf('.background') < 0
-    && csSrc.indexOf("p === '/api/play/jobs'") >= 0
-    && csSrc.indexOf("p === '/api/play/done'") >= 0
+    && jobsDeclared
+    && doneDeclared
     && /function playJobsSnapshot\(\)/.test(csSrc)
     && /function notePlayDone\(/.test(csSrc),
     'background 残留=' + (csSrc.indexOf('play/background') >= 0 || csSrc.indexOf('.background') >= 0)
-    + ' jobs=' + (csSrc.indexOf("p === '/api/play/jobs'") >= 0)
-    + ' done=' + (csSrc.indexOf("p === '/api/play/done'") >= 0));
+    + ' jobs=' + jobsDeclared
+    + ' done=' + doneDeclared);
+  /* Q-06: /api/list 已迁入 src/routes/list.js, 结构断言改为检查路由模块. */
+  const listSrc = readFileSync(path.join(ROOT, 'src', 'routes', 'list.js'), 'utf8');
   ok('结构-18b /api/list 的 jobs 是**发出去时**追加的(缓存体里不许有, 否则进度会卡住)',
-    (csSrc.match(/\{ \.\.\.(cachedBody|body), \.\.\.playJobsSnapshot\(\) \}/g) || []).length === 2
-    && !/listCachePut\(ckey, dirMtimeMs, \{ \.\.\.body/.test(csSrc),
-    '追加点=' + (csSrc.match(/\{ \.\.\.(cachedBody|body), \.\.\.playJobsSnapshot\(\) \}/g) || []).length);
+    (listSrc.match(/\{ \.\.\.(cachedBody|body), \.\.\.c\.playJobsSnapshot\(\) \}/g) || []).length === 2
+    && !/c\.listCachePut\(ckey, dirMtimeMs, \{ \.\.\.body/.test(listSrc),
+    '追加点=' + (listSrc.match(/\{ \.\.\.(cachedBody|body), \.\.\.c\.playJobsSnapshot\(\) \}/g) || []).length);
 }
 
 console.log(`dpcheck:通过 ${pass} 条,失败 ${fails.length} 条`);
 for (const f of fails) console.log('  ✗ ' + f);
 process.exit(fails.length ? 1 : 0);
-

@@ -7,7 +7,9 @@
 #    1) 定位 node, 日志轮转, 拉起 node server.js, 确认端口真的通了;
 #    2) 协作关闭 (POST /api/shutdown, 只认托盘令牌) 与 taskkill 兜底;
 #    3) 健康探活: 定时打 /api/stats, 连续失败到阈值自动重启, 先留痕再动手;
-#    4) 菜单"重启服务"的落地动作.
+#    4) 菜单"重启服务"的落地动作;
+#    5) 进程退出监督: 非主动退出且退出码非 0 时按退避与上限自动重启,
+#       主动 Stop/Restart 不触发, 与健康探活共用重启互斥.
 #
 #  不做什么: 不建窗口, 不画图标, 不弹气泡, 不碰 WinForms. 需要告诉用户什么时,
 #  一律经 $script:SupUi 里的注入点, 由 tray.ps1 提供真实实现.
@@ -32,6 +34,18 @@
 if (-not (Get-Variable -Name SupUi -Scope Script -ErrorAction SilentlyContinue)) {
   $script:SupUi = $null
 }
+# 退出监督状态. Stopping 标记主动停止/重启窗口; SupervisorRestarting 为健康探活与退出监督共用的重启互斥.
+$script:Stopping = $false
+$script:SupervisorRestarting = $false
+$script:ExitWatchTimer = $null
+$script:ExitRestartTimer = $null
+$script:ExitRestartPending = $false
+$script:RapidExitCount = 0
+$script:LastStartAt = $null
+$script:DiagStartOffset = [long]0
+$script:OutStartOffset = [long]0
+$script:ServerGeneration = 0
+$script:ExitGiveUpWarned = $false
 # --------------------------------------------------------------- 端口 / 日志
 function Test-PortBusy([int]$p) {  $client = New-Object System.Net.Sockets.TcpClient
   try {
@@ -125,6 +139,12 @@ function Start-Server {
   # (文件顶部已经设过一次,这里再设是为了防止 LogDir 在中途被改动过)
   $env:LANSHELF_LOG_DIR = $script:LogDir
 
+  $diagLogPath = Join-Path $script:LogDir 'server.diag.log'
+  $script:DiagStartOffset = Get-FileLengthOrZero $diagLogPath
+  $script:OutStartOffset = Get-FileLengthOrZero $script:OutLog
+  $script:ServerGeneration = [int]$script:ServerGeneration + 1
+  $script:LastStartAt = Get-Date
+
   $script:Proc = Start-Process -FilePath $nodePath `
     -ArgumentList ('"{0}"' -f $script:ServerJs) `
     -WorkingDirectory $script:Root `
@@ -139,6 +159,7 @@ function Start-Server {
     if ($script:Proc.HasExited) { break }
     if (Test-PortBusy $script:Port) {
       $script:Owned = $true
+      $script:LastStartAt = Get-Date
       Write-TrayLog "已启动 node (PID $($script:Proc.Id)),端口 $($script:Port)"
       return $true
     }
@@ -150,66 +171,76 @@ function Start-Server {
   try { if (-not $script:Proc.HasExited) { $script:Proc.Kill() } } catch { }
   $script:Proc = $null
   $script:Owned = $false
+  $script:LastStartAt = $null
   throw "node 启动了但端口 $($script:Port) 一直没通$code.$tail"
 }
 
 function Stop-Server {
-  if ($script:Owned -and $script:Proc -and -not $script:Proc.HasExited) {
-    $pidToKill = $script:Proc.Id
-    $closed = $false
-    # 2026-12-15 第 4 步: 先试协作关闭 -- POST /api/shutdown, 只认托盘令牌 x-local-token.
-    # 服务正常应答后最多等 3 秒让它自己 (drain 后) 退出; 不应答/超时/拒绝走 taskkill 兜底.
-    # 用同步 Invoke-RestMethod: Stop-Server 会在消息循环退出后的 finally 里被调,
-    # 那时不能依赖 WinForms 定时器回调 (Invoke-LocalApiAsync 是给 UI 线程用的).
-    try {
-      $tok = Get-LocalToken
-      if ($tok) {
-        $t0 = Get-Date
-        try {
-          $null = Invoke-RestMethod -Uri "http://127.0.0.1:$($script:Port)/api/shutdown" -Method Post -Headers @{ 'X-Local-Token' = $tok } -TimeoutSec 2 -ErrorAction Stop
-        } catch {
-          Write-TrayLog "优雅关闭请求未成功: $(Get-ErrText $_)"
-        }
-        while (((Get-Date) - $t0).TotalMilliseconds -lt 3000) {
-          if ($script:Proc.HasExited) { $closed = $true; break }
-          Start-Sleep -Milliseconds 100
-        }
-        if ($script:Proc.HasExited) { $closed = $true }
-      }
-    } catch { }
-    if ($closed) {
-      Write-TrayLog "已优雅关闭 node (PID $pidToKill)"
-    } else {
+  $script:Stopping = $true
+  try {
+    Cancel-ExitRestart
+    if ($script:Owned -and $script:Proc -and -not $script:Proc.HasExited) {
+      $pidToKill = $script:Proc.Id
+      $closed = $false
+      # 2026-12-15 第 4 步: 先试协作关闭 -- POST /api/shutdown, 只认托盘令牌 x-local-token.
+      # 服务正常应答后最多等 3 秒让它自己 (drain 后) 退出; 不应答/超时/拒绝走 taskkill 兜底.
+      # 用同步 Invoke-RestMethod: Stop-Server 会在消息循环退出后的 finally 里被调,
+      # 那时不能依赖 WinForms 定时器回调 (Invoke-LocalApiAsync 是给 UI 线程用的).
       try {
-        Write-TrayLog "优雅关闭未在 3 秒内完成, 改为强制结束 node (PID $pidToKill)"
-        # /T 连整棵进程树一起收:node 可能正拉着 ffmpeg / PowerShell 生成缩略图,
-        # 只杀 node 会留下它们占着缓存文件
-        & taskkill.exe /PID $pidToKill /T /F 2>&1 | Out-Null
-        if (-not $script:Proc.WaitForExit(3000)) { $script:Proc.Kill(); $script:Proc.WaitForExit(2000) | Out-Null }
-        Write-TrayLog "已结束 node (PID $pidToKill)"
-      } catch {
-        try { $script:Proc.Kill(); $script:Proc.WaitForExit(2000) | Out-Null; Write-TrayLog "已强制结束 node (PID $($script:Proc.Id))" }
-        catch { Write-TrayLog "结束 node 失败: $(Get-ErrText $_)" }
+        $tok = Get-LocalToken
+        if ($tok) {
+          $t0 = Get-Date
+          try {
+            $null = Invoke-RestMethod -Uri "http://127.0.0.1:$($script:Port)/api/shutdown" -Method Post -Headers @{ 'X-Local-Token' = $tok } -TimeoutSec 2 -ErrorAction Stop
+          } catch {
+            Write-TrayLog "优雅关闭请求未成功: $(Get-ErrText $_)"
+          }
+          while (((Get-Date) - $t0).TotalMilliseconds -lt 3000) {
+            if ($script:Proc.HasExited) { $closed = $true; break }
+            Start-Sleep -Milliseconds 100
+          }
+          if ($script:Proc.HasExited) { $closed = $true }
+        }
+      } catch { }
+      if ($closed) {
+        Write-TrayLog "已优雅关闭 node (PID $pidToKill)"
+      } else {
+        try {
+          Write-TrayLog "优雅关闭未在 3 秒内完成, 改为强制结束 node (PID $pidToKill)"
+          # /T 连整棵进程树一起收:node 可能正拉着 ffmpeg / PowerShell 生成缩略图,
+          # 只杀 node 会留下它们占着缓存文件
+          & taskkill.exe /PID $pidToKill /T /F 2>&1 | Out-Null
+          if (-not $script:Proc.WaitForExit(3000)) { $script:Proc.Kill(); $script:Proc.WaitForExit(2000) | Out-Null }
+          Write-TrayLog "已结束 node (PID $pidToKill)"
+        } catch {
+          try { $script:Proc.Kill(); $script:Proc.WaitForExit(2000) | Out-Null; Write-TrayLog "已强制结束 node (PID $($script:Proc.Id))" }
+          catch { Write-TrayLog "结束 node 失败: $(Get-ErrText $_)" }
+        }
       }
     }
+    $script:Proc = $null
+    $script:Owned = $false
+    $script:LastStartAt = $null
+  } finally {
+    $script:Stopping = $false
   }
-  $script:Proc = $null
-  $script:Owned = $false
 }
 
 function Restart-Server {
+  $script:RapidExitCount = 0
+  $script:ExitGiveUpWarned = $false
   Stop-Server
   Start-Sleep -Milliseconds 600
   return (Start-Server)
 }
 
 <# ---------------- 健康探活 (2026-12-15 第 3 步) ----------------
-   背景: Start-Server 只在启动时探一次端口, 之后再也不检查. 而 server.js 的
-   uncaughtException 处理是"记日志继续跑", 所以服务卡死时托盘一无所知.
+   背景: Start-Server 只在启动时探一次端口, 之后再也不检查. 服务卡死时端口仍通但 HTTP 不应答.
    这里每 HEALTH_INTERVAL_MS (默认 30s) 打一次 /api/stats (短超时 3s),
    连续 HEALTH_FAIL_MAX (默认 3) 次失败 -> 自动重启并留日志.
+   服务进程异常退出由退出监督 (Check-ServerExit) 处理, 健康探活只在端口通且 HTTP 不通时累计.
    四条约束 (草案 3.2):
-     1) 只在端口通且 HTTP 不通时才累计失败 -- 端口都不通是另一回事 (可能用户手动停了), 不计数.
+     1) 只在端口通且 HTTP 不通时才累计失败 -- 端口都不通交给退出监督或外部停止.
      2) 请求要短超时 (HEALTH_TIMEOUT_SEC=3), 不让检测周期被拖长.
      3) 先写 tray.log 再重启, 否则自动重启看起来像无缘无故.
      4) 仅在 $script:Owned 为真时重启 (服务不是本托盘拉起的, 不去动它).
@@ -220,7 +251,6 @@ function Restart-Server {
 $script:HealthFailCount = 0
 $script:HealthTimer = $null
 $script:HealthBusy = $false
-$script:HealthRestarting = $false
 $script:HealthWasFailing = $false
 
 function Get-HealthIntervalMs {
@@ -263,6 +293,15 @@ function Health-Decide([bool]$ok, [bool]$portBusy, [bool]$owned) {
 <# 把一次探活的结果落到托盘动作上.
    默认走 Restart-Server; 单测时可先设 $script:HealthRestartHook = { param($n) ... } 接管. #>
 function Health-OnProbeResult([bool]$ok, [string]$errText) {
+  if ($script:SupervisorRestarting -or $script:ExitRestartPending) { return 'ignore' }
+  if ($script:Owned -and $script:Proc -and -not $script:Stopping) {
+    $procExited = $false
+    try { $procExited = [bool]$script:Proc.HasExited } catch { $procExited = $false }
+    if ($procExited) {
+      $null = Check-ServerExit
+      return 'exited'
+    }
+  }
   $busy = Test-PortBusy $script:Port
   $act = Health-Decide $ok $busy ([bool]$script:Owned)
   if ($act -eq 'ok') {
@@ -270,6 +309,7 @@ function Health-OnProbeResult([bool]$ok, [string]$errText) {
       Write-TrayLog '探活恢复: /api/stats 重新应答, 失败计数清零'
     }
     $script:HealthWasFailing = $false
+    if ($script:Owned) { $script:RapidExitCount = 0 }
     return 'ok'
   }
   if ($act -eq 'ignore') { return 'ignore' }
@@ -281,8 +321,11 @@ function Health-OnProbeResult([bool]$ok, [string]$errText) {
   }
   # restart: 到阈值. 先留痕再动手 (约束 3)
   Write-TrayLog "探活连续 $($script:HealthFailCount) 次失败 (端口通但 /api/stats 未应答: $errText): 自动重启服务"
-  if ($script:HealthRestarting) { return 'restart' }
-  $script:HealthRestarting = $true
+  if ($script:SupervisorRestarting -or $script:ExitRestartPending) {
+    Write-TrayLog '探活判定需要重启, 但退出监督已安排重启或正在重启, 不重复触发'
+    return 'restart'
+  }
+  $script:SupervisorRestarting = $true
   try {
     $fresh = $false
     if ($script:HealthRestartHook) {
@@ -294,6 +337,7 @@ function Health-OnProbeResult([bool]$ok, [string]$errText) {
       Write-TrayLog '探活触发的自动重启成功'
       $script:HealthFailCount = 0
       $script:HealthWasFailing = $false
+      $script:RapidExitCount = 0
       if (-not $script:HealthRestartHook) { try { & $script:SupUi.RestartBalloon } catch { Write-TrayLog "重启后气泡失败: $(Get-ErrText $_)" } }
     } else {
       Write-TrayLog '探活触发的自动重启失败: 服务没有起来'
@@ -302,7 +346,7 @@ function Health-OnProbeResult([bool]$ok, [string]$errText) {
   } catch {
     Write-TrayLog "探活触发的自动重启异常: $(Get-ErrText $_)"
   } finally {
-    $script:HealthRestarting = $false
+    $script:SupervisorRestarting = $false
   }
   return 'restart'
 }
@@ -310,12 +354,14 @@ function Health-OnProbeResult([bool]$ok, [string]$errText) {
 <# 发一次探活请求. 用 Invoke-LocalApiAsync 的短超时 (约束 2).
    不阻塞 UI: 结果在回调里进状态机. 同一时刻最多一个在飞 ($script:HealthBusy). #>
 function Health-ProbeOnce {
-  if ($script:HealthBusy -or $script:HealthRestarting) { return }
+  if ($script:HealthBusy -or $script:SupervisorRestarting -or $script:ExitRestartPending) { return }
   $script:HealthBusy = $true
   $tsec = Get-HealthTimeoutSec
-  Invoke-LocalApiAsync -Path '/api/stats' -TimeoutSec $tsec -OnDone {
+  $gen = $script:ServerGeneration
+  Invoke-LocalApiAsync -Path '/api/stats' -TimeoutSec $tsec -Tag $gen -OnDone {
     param($tag, $res)
     $script:HealthBusy = $false
+    if ($tag -ne $script:ServerGeneration) { return }
     $ok = [bool]($res -and $res.ok)
     $errTxt = if ($ok) { '' } else { if ($res -and $res.error) { [string]$res.error } else { '无响应' } }
     $null = Health-OnProbeResult $ok $errTxt
@@ -331,6 +377,276 @@ function Start-HealthWatch {
   }
   $script:HealthTimer = $tm
   Write-TrayLog "健康探活已启动: 每 $ms ms 一次 /api/stats, 超时 $(Get-HealthTimeoutSec)s, 连续 $(Get-HealthFailMax) 次失败自动重启"
+}
+
+<# ---------------- 退出监督 (T-20261218-09 Q-08) ----------------
+   服务进程非主动退出且退出码非 0 时自动重启, 退出码 0 视为外部正常关闭不重启.
+   主动 Stop-Server/Restart-Server 窗口内由 $script:Stopping 屏蔽退出监听; 重启动作与
+   健康探活共用 $script:SupervisorRestarting 互斥, 退出后延迟重启经 SupUi.NewTimer 调度.
+   快速退出定义: 进程存活不足 Get-ExitStableMs (默认 60s) 即再次退出; 连续快速退出
+   按 1s/2s/4s... 退避, 单次延迟上限 30s; 达到 Get-ExitMaxRestarts (默认 3) 次后停止
+   自动重启并弹一次 Warning 气泡. 进程稳定存活超过阈值或健康探活成功时清零快速退出计数.
+   环境变量: LANSHELF_EXIT_WATCH=0 关闭退出监督; LANSHELF_EXIT_POLL_MS / LANSHELF_EXIT_STABLE_MS /
+   LANSHELF_EXIT_MAX / LANSHELF_EXIT_BACKOFF_MS 可覆盖 (验收用). #>
+function Get-ExitPollMs {
+  $v = 0
+  if ($env:LANSHELF_EXIT_POLL_MS -and [int]::TryParse($env:LANSHELF_EXIT_POLL_MS, [ref]$v) -and $v -ge 100) { return $v }
+  return 1000
+}
+function Get-ExitStableMs {
+  $v = 0
+  if ($env:LANSHELF_EXIT_STABLE_MS -and [int]::TryParse($env:LANSHELF_EXIT_STABLE_MS, [ref]$v) -and $v -ge 100) { return $v }
+  return 60000
+}
+function Get-ExitMaxRestarts {
+  $v = 0
+  if ($env:LANSHELF_EXIT_MAX -and [int]::TryParse($env:LANSHELF_EXIT_MAX, [ref]$v) -and $v -ge 1) { return $v }
+  return 3
+}
+function Get-ExitBackoffMs([int]$rapidCount) {
+  $base = 1000
+  $v = 0
+  if ($env:LANSHELF_EXIT_BACKOFF_MS -and [int]::TryParse($env:LANSHELF_EXIT_BACKOFF_MS, [ref]$v) -and $v -ge 10) { $base = $v }
+  $n = [Math]::Max(0, $rapidCount - 1)
+  $d = $base * [Math]::Pow(2, $n)
+  if ($d -ge 30000) { return 30000 }
+  return [int]$d
+}
+
+<# 纯决策: 退出码, 是否主动停止, 是否本托盘拉起, 当前快速退出计数.
+   返回 'none' (不重启) | 'restart' (允许自动重启) | 'giveup' (达到上限停止并告警). #>
+function Exit-Decide([int]$code, [bool]$stopped, [bool]$owned, [int]$rapidCount) {
+  if ($stopped) { return 'none' }
+  if (-not $owned) { return 'none' }
+  if ($code -eq 0) { return 'none' }
+  if ($rapidCount -ge (Get-ExitMaxRestarts)) { return 'giveup' }
+  return 'restart'
+}
+
+function Get-FileLengthOrZero([string]$path) {
+  try {
+    if (Test-Path -LiteralPath $path) { return [long](Get-Item -LiteralPath $path -ErrorAction Stop).Length }
+  } catch { }
+  return [long]0
+}
+
+function Read-LogSlice([string]$path, [long]$offset) {
+  try {
+    if (-not (Test-Path -LiteralPath $path)) { return '' }
+    $fi = Get-Item -LiteralPath $path -ErrorAction Stop
+    if ($offset -lt 0 -or $offset -gt $fi.Length) { $offset = [long]0 }
+    $fs = [System.IO.File]::Open($path, [System.IO.FileMode]::Open, [System.IO.FileAccess]::Read, [System.IO.FileShare]::ReadWrite)
+    try {
+      if ($offset -gt 0) { [void]$fs.Seek($offset, [System.IO.SeekOrigin]::Begin) }
+      $sr = New-Object System.IO.StreamReader -ArgumentList $fs, ([System.Text.Encoding]::UTF8)
+      try { return $sr.ReadToEnd() } finally { $sr.Dispose() }
+    } finally { $fs.Dispose() }
+  } catch { return '' }
+}
+
+<# 从本次进程启动后新增的日志片段里提取退出原因.
+   优先 server.diag.log 的 fatal/shutdown begin 结构化行, 缺失时回退 server.out.log 的优雅关闭行. #>
+function Get-ServerExitReason {
+  $reason = ''
+  $diagPath = Join-Path $script:LogDir 'server.diag.log'
+  $diagTxt = Read-LogSlice $diagPath ([long]$script:DiagStartOffset)
+  if ($diagTxt) {
+    foreach ($ln in ($diagTxt -split "`r?`n")) {
+      if ($ln -match 'fatal kind=(\S+) reason=(\S+) exitCode=(\d+)') { $reason = $Matches[2] }
+      elseif ($ln -match 'shutdown begin reason=(\S+) exitCode=(\d+)') { if (-not $reason) { $reason = $Matches[1] } }
+    }
+  }
+  if (-not $reason) {
+    $outTxt = Read-LogSlice $script:OutLog ([long]$script:OutStartOffset)
+    if ($outTxt) {
+      foreach ($ln in ($outTxt -split "`r?`n")) {
+        if ($ln -match '开始优雅关闭 \(([^)]+)\)') { $reason = $Matches[1] }
+        elseif ($ln -match '致命未捕获异常 \(([^)]+)\)') { if (-not $reason) { $reason = $Matches[1] } }
+      }
+    }
+  }
+  if (-not $reason) { $reason = 'unknown' }
+  return $reason
+}
+
+<# 提取退出码. Windows PowerShell 5.1 的 Start-Process -PassThru 在同时重定向
+   stdout/stderr 时返回的 Process 对象没有可用句柄, ExitCode 为空, 因此优先采用
+   server.diag.log 的 fatal/shutdown begin 结构化 exitCode, 其次 server.out.log 的
+   退出码行; 只有两者都没有时才回退 Process.ExitCode, 仍未知按非 0 (1) 处理. #>
+function Get-ServerExitCode {
+  $code = $null
+  $diagPath = Join-Path $script:LogDir 'server.diag.log'
+  $diagTxt = Read-LogSlice $diagPath ([long]$script:DiagStartOffset)
+  if ($diagTxt) {
+    foreach ($ln in ($diagTxt -split "`r?`n")) {
+      if ($ln -match 'fatal kind=(\S+) reason=(\S+) exitCode=(\d+)') { $code = [int]$Matches[3] }
+      elseif ($ln -match 'shutdown begin reason=(\S+) exitCode=(\d+)') { if ($null -eq $code) { $code = [int]$Matches[2] } }
+    }
+  }
+  if ($null -eq $code) {
+    $outTxt = Read-LogSlice $script:OutLog ([long]$script:OutStartOffset)
+    if ($outTxt) {
+      foreach ($ln in ($outTxt -split "`r?`n")) {
+        if ($ln -match '退出码 (\d+)') { $code = [int]$Matches[1] }
+      }
+    }
+  }
+  return $code
+}
+
+function Cancel-ExitRestart {
+  $script:ExitRestartPending = $false
+  if ($script:ExitRestartTimer) {
+    $t = $script:ExitRestartTimer
+    $script:ExitRestartTimer = $null
+    try { $t.Stop() } catch { }
+    try { $t.Dispose() } catch { }
+  }
+}
+
+function Schedule-ExitRestart([int]$delayMs) {
+  Cancel-ExitRestart
+  $script:ExitRestartPending = $true
+  try {
+    $tm = & $script:SupUi.NewTimer $delayMs {
+      try { Invoke-ExitRestart } catch {
+        Write-TrayLog "退出后自动重启异常: $(Get-ErrText $_)"
+        $script:ExitRestartPending = $false
+      }
+    }
+    $script:ExitRestartTimer = $tm
+  } catch {
+    $script:ExitRestartPending = $false
+    throw
+  }
+}
+
+function Invoke-ExitRestart {
+  $timer = $script:ExitRestartTimer
+  $script:ExitRestartTimer = $null
+  if ($timer) { try { $timer.Stop() } catch { }; try { $timer.Dispose() } catch { } }
+  if (-not $script:ExitRestartPending) { return }
+  $script:ExitRestartPending = $false
+  if ($script:Stopping) { Write-TrayLog '退出后自动重启已取消: 托盘正在主动停止服务'; return }
+  if ($script:SupervisorRestarting) { Write-TrayLog '退出后自动重启已跳过: 已有重启正在进行'; return }
+  $script:SupervisorRestarting = $true
+  try {
+    $attempt = $script:RapidExitCount
+    Write-TrayLog "退出后自动重启: 第 $attempt 次尝试"
+    $fresh = $false
+    $errText = ''
+    try { $fresh = Start-Server } catch { $errText = Get-ErrText $_ }
+    if ($fresh -and $script:Owned) {
+      $newPid = ''
+      try { $newPid = $script:Proc.Id } catch { }
+      Write-TrayLog "退出后自动重启成功 (PID $newPid)"
+      $script:HealthFailCount = 0
+      $script:HealthWasFailing = $false
+      return
+    }
+    if ($fresh -and -not $script:Owned) {
+      Write-TrayLog '退出后自动重启停止: 端口已被非本托盘的服务占用, 不接管也不继续重启'
+      return
+    }
+    if ($errText) { Write-TrayLog "退出后自动重启失败: $errText" } else { Write-TrayLog '退出后自动重启失败: 服务没有起来' }
+    $max = Get-ExitMaxRestarts
+    $script:RapidExitCount++
+    if ($script:RapidExitCount -ge $max) {
+      Write-TrayLog "连续 $($script:RapidExitCount) 次启动或快速退出, 已达上限 $max, 停止自动重启; 详情见 logs\tray.log"
+      if (-not $script:ExitGiveUpWarned) {
+        $script:ExitGiveUpWarned = $true
+        try { & $script:SupUi.Balloon 4000 'Lan Shelf - 服务启动失败' "服务连续 $max 次快速退出或启动失败, 已停止自动重启. 详情见 logs\tray.log." 'Warning' } catch { }
+      }
+    } else {
+      $delay = Get-ExitBackoffMs $script:RapidExitCount
+      Write-TrayLog "准备再次自动重启: 第 $($script:RapidExitCount) 次快速退出, 延迟 ${delay}ms"
+      Schedule-ExitRestart $delay
+    }
+  } finally {
+    $script:SupervisorRestarting = $false
+  }
+}
+
+function Check-ServerExit {
+  if ($script:Stopping) { return 'stopped' }
+  if ($script:SupervisorRestarting) { return 'busy' }
+  $proc = $script:Proc
+  if (-not $proc) { return 'none' }
+  $exited = $false
+  try { $exited = [bool]$proc.HasExited } catch { return 'none' }
+  if (-not $exited) {
+    if ($script:Owned -and $script:LastStartAt) {
+      $elapsed = ((Get-Date) - $script:LastStartAt).TotalMilliseconds
+      if ($elapsed -ge (Get-ExitStableMs) -and $script:RapidExitCount -ne 0) {
+        $script:RapidExitCount = 0
+        $script:ExitGiveUpWarned = $false
+      }
+    }
+    return 'alive'
+  }
+  $wasOwned = [bool]$script:Owned
+  $procPid = 0
+  try { $procPid = [int]$proc.Id } catch { }
+  $rawCode = $null
+  try { $null = $proc.WaitForExit(1000) } catch { }
+  try { $rawCode = $proc.ExitCode } catch { $rawCode = $null }
+  $loggedCode = Get-ServerExitCode
+  $code = 1
+  if ($null -ne $loggedCode) { $code = [int]$loggedCode }
+  elseif ($null -ne $rawCode) { $code = [int]$rawCode }
+  $reason = Get-ServerExitReason
+  $script:Proc = $null
+  $script:Owned = $false
+  $elapsedMs = -1
+  if ($script:LastStartAt) { $elapsedMs = [int]((Get-Date) - $script:LastStartAt).TotalMilliseconds }
+  if (-not $wasOwned) {
+    Write-TrayLog "非本托盘拉起的进程对象已结束 pid=$procPid exitCode=$code, 不自动重启"
+    return 'none'
+  }
+  $stableMs = Get-ExitStableMs
+  if ($elapsedMs -lt 0 -or $elapsedMs -ge $stableMs) { $rapid = 1 } else { $rapid = $script:RapidExitCount + 1 }
+  $script:RapidExitCount = $rapid
+  $max = Get-ExitMaxRestarts
+  $action = Exit-Decide $code $false $wasOwned $rapid
+  Write-TrayLog "服务进程退出 pid=$procPid exitCode=$code reason=$reason 运行时长=${elapsedMs}ms 快速退出=$rapid/$max"
+  if ($action -eq 'none') {
+    Write-TrayLog '服务正常退出或非异常退出, 不自动重启'
+    if ($code -eq 0) { $script:RapidExitCount = 0 }
+    return 'none'
+  }
+  if ($action -eq 'giveup') {
+    Write-TrayLog "连续 $rapid 次快速退出, 已达上限 $max, 停止自动重启; 详情见 logs\tray.log"
+    if (-not $script:ExitGiveUpWarned) {
+      $script:ExitGiveUpWarned = $true
+      try { & $script:SupUi.Balloon 4000 'Lan Shelf - 服务启动失败' "服务连续 $max 次快速退出, 已停止自动重启. 详情见 logs\tray.log." 'Warning' } catch { }
+    }
+    return 'giveup'
+  }
+  $delay = Get-ExitBackoffMs $rapid
+  Write-TrayLog "准备自动重启服务: 第 $rapid 次快速退出, 延迟 ${delay}ms"
+  Schedule-ExitRestart $delay
+  return 'restart'
+}
+
+function Start-ExitWatch {
+  if ($env:LANSHELF_EXIT_WATCH -eq '0') { Write-TrayLog '退出监督已关闭 (LANSHELF_EXIT_WATCH=0)'; return }
+  if ($script:ExitWatchTimer) { return }
+  $ms = Get-ExitPollMs
+  $tm = & $script:SupUi.NewTimer $ms {
+    try { $null = Check-ServerExit } catch { Write-TrayLog "退出监督调度异常: $(Get-ErrText $_)" }
+  }
+  $script:ExitWatchTimer = $tm
+  Write-TrayLog "退出监督已启动: 每 $ms ms 检查一次服务进程"
+}
+
+function Stop-ExitWatch {
+  if ($script:ExitWatchTimer) {
+    $t = $script:ExitWatchTimer
+    $script:ExitWatchTimer = $null
+    try { $t.Stop() } catch { }
+    try { $t.Dispose() } catch { }
+  }
+  Cancel-ExitRestart
 }
 
 # 菜单里"重启服务"的落地动作.

@@ -173,7 +173,7 @@ try {
   let up = false;
   for (let i = 0; i < 80 && !up; i++) {
     await sleep(250);
-    try { const r = await req({ path: '/api/config' }); up = r.status === 200; } catch { /* 还没起 */ }
+    try { const r = await req({ path: '/api/config', headers: { 'Sec-Fetch-Site': 'same-origin' } }); up = r.status === 200; } catch { /* 还没起 */ }
   }
   if (!up) throw new Error('测试服务没起来');
 
@@ -251,7 +251,12 @@ try {
   ok(r.status === 401, '白名单之外的 Host 仍被拒绝(不是全放行)', r.status + ' ' + String(r.text || '').slice(0, 100));
   /* 防回退: adminHostNames() 不许再引用 lanUrls(). 上面几条验的是**当前行为**,
      而"改回共用展示层"这种回退在今天的机器上照样全绿(所有接口 IP 都还在), 只能读源码拦. */
-  const SRV_SRC = fs.readFileSync(path.join(ROOT, 'server.js'), 'utf8');
+const SRV_SRC = fs.readFileSync(path.join(ROOT, 'server.js'), 'utf8');
+/* Q-06: 设置页/提示类界面串随路由迁移到 src/routes/*.js (如 config.js 顶部黄条, subtitle 文案),
+   界面文案形状断言统一用 server.js + 全部路由模块的拼接文本. */
+const UI_ROUTE_SRC = fs.readdirSync(path.join(ROOT, 'src', 'routes')).filter((f) => f.endsWith('.js'))
+  .map((f) => fs.readFileSync(path.join(ROOT, 'src', 'routes', f), 'utf8')).join('\n');
+const UI_SRC = SRV_SRC + '\n' + UI_ROUTE_SRC;
   const fnHostSrc = (() => {
     const i = SRV_SRC.indexOf('function adminHostNames(');
     if (i < 0) return '';
@@ -317,15 +322,15 @@ try {
   const warnOld = ['没装 sharp,图片缩略图正用', '想要更快:装上 sharp 就行 -- ',
     '程序目录不可写,配置和缩略图缓存', '配置和缩略图缓存已改放在', '点一次保存即可修好',
     '强制走 Windows 自带引擎(排查用)'];
-  ok(warnNew.every((x) => SRV_SRC.indexOf(x) >= 0) && warnOld.every((x) => SRV_SRC.indexOf(x) < 0),
+  ok(warnNew.every((x) => UI_SRC.indexOf(x) >= 0) && warnOld.every((x) => UI_SRC.indexOf(x) < 0),
     '计划B 顺位1: server.js 顶部黄条 5 条已按定案改写',
-    JSON.stringify({ missing: warnNew.filter((x) => !SRV_SRC.includes(x)),
-      left: warnOld.filter((x) => SRV_SRC.includes(x)) }));
+    JSON.stringify({ missing: warnNew.filter((x) => !UI_SRC.includes(x)),
+      left: warnOld.filter((x) => UI_SRC.includes(x)) }));
   const warnPair = [
     'folders.json 损坏, 文件夹列表已停用. 请在设置页的"共享文件夹"中保存一次以修复',
     'users.json 损坏, 已拒绝所有访问. 请在设置页的"用户与账号"中重新保存',
   ];
-  ok(warnPair.every((x) => SRV_SRC.indexOf(x) >= 0 && IDX_SRC.indexOf(x) >= 0),
+  ok(warnPair.every((x) => UI_SRC.indexOf(x) >= 0 && IDX_SRC.indexOf(x) >= 0),
     '计划B 顺位1: 两条损坏提示在 server.js 与前端兜底逐字一致(不再跳字)', '');
   /* 计划B 顺位3 (B3): server.js 下发的界面串同样清掉开发者词.
      只钉界面串原文; 日志 (log / evFallbackNote) 与注释里的同形串按 §3 保留.
@@ -336,10 +341,10 @@ try {
   const b3Old = ['这台电脑没有开启远程管理', '没找到 ffmpeg,抽不了字幕',
     '烧进去 -- 本项目不做', '多半是个空壳轨', '缩略图只能出 jpg',
     '浏览器解不了,需要重编码', '本机未开启远程管理'];
-  ok(b3New.every((x) => SRV_SRC.indexOf(x) >= 0) && b3Old.every((x) => SRV_SRC.indexOf(x) < 0),
-    '计划B 顺位3: server.js 界面串已去开发者词(日志同形串不动)',
-    JSON.stringify({ missing: b3New.filter((x) => !SRV_SRC.includes(x)),
-      left: b3Old.filter((x) => SRV_SRC.includes(x)) }));
+  ok(b3New.every((x) => UI_SRC.indexOf(x) >= 0) && b3Old.every((x) => UI_SRC.indexOf(x) < 0),
+    '计划B 顺位3: server.js 与 src/routes/*.js 界面串已去开发者词(日志同形串不动)',
+    JSON.stringify({ missing: b3New.filter((x) => !UI_SRC.includes(x)),
+      left: b3Old.filter((x) => UI_SRC.includes(x)) }));
   /* 计划B 顺位4 (B2): 服务端空态同口径 (暂无 + 名词 / 尚未 + 动词)
      2026-11-18: 标题句同批收口为"服务器本机管理通道尚未配置管理员账号.". */
   ok(SRV_SRC.indexOf('<title>尚未配置账号</title>') >= 0
@@ -462,7 +467,7 @@ try {
   const admPath = path.join(dataDir, 'admin.json');
   writeAdminJson(admPath, {
     remoteEnabled: true, idleMinutes: 45, maxHours: 2,
-    remotePerms: { log: true, logRaw: true, browseopts: true, roots: true },
+    remotePerms: { log: true, logRaw: true, browseopts: true, roots: true, sharpPath: true, ffmpegPath: true },
   });
   r = await awaitAdminCfg((j) => j && j.maxMinutes === 120 && j.idleMinutes === 45, localHdr);
   ok(r.status === 200 && r.json.maxMinutes === 120 && r.json.maxHours === undefined,
@@ -470,10 +475,18 @@ try {
   ok(r.json.idleMinutes === 45, '迁移: idleMinutes 原样保留(不被 max 的换算牵连)', r.text.slice(0, 200));
   ok(r.json.sessTtl === true, '迁移: 老文件没有 sessTtl -> 缺省 true(升级前后都有时限)', r.text.slice(0, 160));
   ok(r.json.remotePerms.browseopts === false && r.json.remotePerms.sessTtlCtl === false
-    && r.json.remotePerms.kickBatch === false && r.json.remotePerms.perms === false,
+    && r.json.remotePerms.kickBatch === false && r.json.remotePerms.perms === false
+    && r.json.remotePerms.sharpPath === false && r.json.remotePerms.ffmpegPath === false,
     '迁移: 新增项不继承老配置里的残留 true(不留"看不见但开着")', JSON.stringify(r.json.remotePerms));
   ok(r.json.remotePerms.log === true && r.json.remotePerms.roots === true,
     '迁移: 老项照旧继承(只对新项严格)', JSON.stringify(r.json.remotePerms));
+  writeAdminJson(admPath, {
+    remoteEnabled: true, permVer: 2, idleMinutes: 45,
+    remotePerms: { log: true, audit: true, look: true, cache: true, search: true, play: true },
+  });
+  r = await awaitAdminCfg((j) => j && j.remotePerms && j.remotePerms.play === true && j.remotePerms.sharpPath === false, localHdr);
+  ok(r.status === 200 && r.json.remotePerms.sharpPath === false && r.json.remotePerms.ffmpegPath === false,
+    '迁移: permVer=2 旧配置缺 sharpPath/ffmpegPath 时默认关闭', JSON.stringify(r.json && r.json.remotePerms));
 } catch (e) {
   fail++;
   console.log('  XX  异常: ' + (e && e.stack || e));

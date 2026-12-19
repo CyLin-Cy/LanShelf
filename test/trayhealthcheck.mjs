@@ -37,6 +37,7 @@ fs.mkdirSync(app, { recursive: true });
 const logs = path.join(app, 'logs');
 const lapp = path.join(tmp, 'lapp');
 const trigger = path.join(tmp, 'hang-now');
+const crashTrigger = path.join(tmp, 'crash-now');
 const preload = path.join(tmp, 'hang-preload.cjs');
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
@@ -57,6 +58,20 @@ function httpGet(p, pathname, headers = {}, timeoutMs = 2500) {
     const r = net.connect({ host: '127.0.0.1', port: p }, () => {
       r.write(`GET ${pathname} HTTP/1.0\r\nHost: 127.0.0.1:${p}\r\nConnection: close\r\n` +
         Object.entries(headers).map(([k, v]) => k + ': ' + v + '\r\n').join('') + '\r\n');
+    });
+    let buf = '';
+    r.setTimeout(timeoutMs, () => { r.destroy(); resolve({ status: 0, text: buf }); });
+    r.on('data', (d) => { buf += d.toString('utf8'); });
+    r.on('end', () => { const m = /^HTTP\/1\.[01] (\d+)/.exec(buf); resolve({ status: m ? Number(m[1]) : 0, text: buf }); });
+    r.on('error', () => resolve({ status: 0, text: buf }));
+  });
+}
+function httpPost(p, pathname, headers = {}, timeoutMs = 2500) {
+  return new Promise((resolve) => {
+    const hdrs = Object.assign({ Host: `127.0.0.1:${p}`, Connection: 'close', 'Content-Length': '0' }, headers);
+    const r = net.connect({ host: '127.0.0.1', port: p }, () => {
+      r.write(`POST ${pathname} HTTP/1.0\r\n` +
+        Object.entries(hdrs).map(([k, v]) => k + ': ' + v + '\r\n').join('') + '\r\n');
     });
     let buf = '';
     r.setTimeout(timeoutMs, () => { r.destroy(); resolve({ status: 0, text: buf }); });
@@ -97,7 +112,7 @@ try {
     "$script:SupUi = @{",
     "  Balloon = { param($ms,$title,$text,$icon) [void]$script:UiCalls.Add(@{ kind='balloon'; ms=$ms; title=$title; text=$text; icon=$icon }) }",
     "  Alert = { param($title,$text) [void]$script:UiCalls.Add(@{ kind='alert'; title=$title; text=$text }) }",
-    "  NewTimer = { param($ms,$onTick) [void]$script:UiCalls.Add(@{ kind='timer'; ms=$ms; tick=[bool]$onTick }); return [pscustomobject]@{ Interval=$ms; Started=$true; Stopped=$false; Disposed=$false } }",
+    "  NewTimer = { param($ms,$onTick) $t = [pscustomobject]@{ Interval=$ms; Started=$true; Stopped=$false; Disposed=$false; Tick=$onTick }; $t | Add-Member -MemberType ScriptMethod -Name Stop -Value { $this.Stopped = $true }; $t | Add-Member -MemberType ScriptMethod -Name Dispose -Value { $this.Disposed = $true }; [void]$script:UiCalls.Add(@{ kind='timer'; ms=$ms; tick=[bool]$onTick; handle=$t }); return $t }",
     "  RestartBalloon = { [void]$script:UiCalls.Add(@{ kind='restartBalloon' }) }",
     "  OnRestartOk = { [void]$script:UiCalls.Add(@{ kind='onRestartOk' }) }",
     "}",
@@ -169,6 +184,131 @@ try {
     "Start-RestartNow",
     "ok (@($script:UiCalls | Where-Object { $_.kind -eq 'onRestartOk' }).Count -eq 1) '重启成功走注入的 OnRestartOk (清标记 + 刷菜单 + 气泡)'",
     "ok (@($script:UiCalls | Where-Object { $_.kind -eq 'alert' }).Count -eq 0) '重启成功不弹消息框'",
+    /* ---- 1e. 退出监督: 默认值/退避/决策/退出监听/主动停止/快速退出上限/与探活互斥 ---- */
+    "Remove-Item Env:LANSHELF_EXIT_POLL_MS,Env:LANSHELF_EXIT_STABLE_MS,Env:LANSHELF_EXIT_MAX,Env:LANSHELF_EXIT_BACKOFF_MS,Env:LANSHELF_EXIT_WATCH -ErrorAction SilentlyContinue",
+    "ok ((Get-ExitPollMs) -eq 1000) 'exit default poll 1000'",
+    "ok ((Get-ExitStableMs) -eq 60000) 'exit default stable 60000'",
+    "ok ((Get-ExitMaxRestarts) -eq 3) 'exit default max 3'",
+    "ok ((Get-ExitBackoffMs 1) -eq 1000) 'exit backoff 1 -> 1000'",
+    "ok ((Get-ExitBackoffMs 2) -eq 2000) 'exit backoff 2 -> 2000'",
+    "ok ((Get-ExitBackoffMs 3) -eq 4000) 'exit backoff 3 -> 4000'",
+    "ok ((Get-ExitBackoffMs 10) -eq 30000) 'exit backoff capped 30000'",
+    "$env:LANSHELF_EXIT_POLL_MS='250'; ok ((Get-ExitPollMs) -eq 250) 'exit poll env override 250'",
+    "$env:LANSHELF_EXIT_POLL_MS='50'; ok ((Get-ExitPollMs) -eq 1000) 'exit poll below 100 ignored'",
+    "Remove-Item Env:LANSHELF_EXIT_POLL_MS",
+    "$env:LANSHELF_EXIT_STABLE_MS='500'; ok ((Get-ExitStableMs) -eq 500) 'exit stable env override 500'",
+    "Remove-Item Env:LANSHELF_EXIT_STABLE_MS",
+    "$env:LANSHELF_EXIT_MAX='2'; ok ((Get-ExitMaxRestarts) -eq 2) 'exit max env override 2'",
+    "Remove-Item Env:LANSHELF_EXIT_MAX",
+    "$env:LANSHELF_EXIT_BACKOFF_MS='200'; ok ((Get-ExitBackoffMs 1) -eq 200 -and (Get-ExitBackoffMs 3) -eq 800) 'exit backoff env override base 200'",
+    "Remove-Item Env:LANSHELF_EXIT_BACKOFF_MS",
+    "ok ((Exit-Decide 3 $false $true 1) -eq 'restart') 'Exit-Decide code 3 owned -> restart'",
+    "ok ((Exit-Decide 3 $true $true 1) -eq 'none') 'Exit-Decide active stop -> none'",
+    "ok ((Exit-Decide 3 $false $false 1) -eq 'none') 'Exit-Decide not owned -> none'",
+    "ok ((Exit-Decide 0 $false $true 1) -eq 'none') 'Exit-Decide code 0 -> none'",
+    "ok ((Exit-Decide 1 $false $true 1) -eq 'restart') 'Exit-Decide code 1 owned -> restart'",
+    "ok ((Exit-Decide 3 $false $true 3) -eq 'giveup') 'Exit-Decide rapid count at max -> giveup'",
+    "New-Item -ItemType Directory -Force -Path $script:LogDir | Out-Null",
+    "$diagFile = Join-Path $script:LogDir 'server.diag.log'",
+    "$u8 = New-Object System.Text.UTF8Encoding($false)",
+    "[System.IO.File]::WriteAllText($diagFile, '[2026-12-18 00:00:00] fatal kind=old reason=oldReason exitCode=9 error=old' + [Environment]::NewLine, $u8)",
+    "$oldLen = (Get-Item -LiteralPath $diagFile).Length",
+    "[System.IO.File]::AppendAllText($diagFile, '[2026-12-18 00:00:01] fatal kind=uncaughtException reason=uncaughtException exitCode=3 error=boom' + [Environment]::NewLine + '[2026-12-18 00:00:02] shutdown begin reason=uncaughtException exitCode=3 drainMaxMs=3000' + [Environment]::NewLine, $u8)",
+    "$script:DiagStartOffset = [long]$oldLen; $script:OutStartOffset = [long]0",
+    "ok ((Get-ServerExitReason) -eq 'uncaughtException') 'reason parser reads fatal line after start offset only'",
+    "ok ((Get-ServerExitCode) -eq 3) 'exit code parser reads fatal exitCode 3'",
+    "$len2 = (Get-Item -LiteralPath $diagFile).Length",
+    "[System.IO.File]::AppendAllText($diagFile, '[2026-12-18 00:00:03] shutdown begin reason=too-many-errors exitCode=3 drainMaxMs=3000' + [Environment]::NewLine, $u8)",
+    "$script:DiagStartOffset = [long]$len2",
+    "ok ((Get-ServerExitReason) -eq 'too-many-errors') 'reason parser falls back to shutdown begin line'",
+    "ok ((Get-ServerExitCode) -eq 3) 'exit code parser reads shutdown begin exitCode 3'",
+    "$script:StartServerCalls = 0; $script:StartServerMode = 'ok'",
+    "function Start-Server { $script:StartServerCalls++; if ($script:StartServerMode -eq 'ok') { $script:Proc = [pscustomobject]@{ Id = 222; HasExited = $false; ExitCode = 0 }; $script:Owned = $true; $script:LastStartAt = Get-Date; return $true } elseif ($script:StartServerMode -eq 'busy') { $script:Proc = $null; $script:Owned = $false; $script:LastStartAt = $null; return $true } else { $script:Proc = $null; $script:Owned = $false; $script:LastStartAt = $null; throw 'node started but port never opened' } }",
+    "$script:UiCalls.Clear()",
+    "$script:Stopping = $false; $script:SupervisorRestarting = $false; $script:ExitRestartTimer = $null; $script:ExitRestartPending = $false; $script:RapidExitCount = 0; $script:ExitGiveUpWarned = $false; $script:LastStartAt = Get-Date",
+    "$script:DiagStartOffset = (Get-FileLengthOrZero (Join-Path $script:LogDir 'server.diag.log')); $script:OutStartOffset = 0",
+    "$script:Owned = $true; $script:Proc = [pscustomobject]@{ Id = 111; HasExited = $true; ExitCode = 3 }",
+    "$r = Check-ServerExit",
+    "ok ($r -eq 'restart') 'Check-ServerExit code 3 -> restart'",
+    "ok ($null -eq $script:Proc -and -not $script:Owned) 'Check-ServerExit clears exited proc and ownership'",
+    "ok ($script:RapidExitCount -eq 1 -and $script:ExitRestartPending) 'first rapid exit count 1 and restart pending'",
+    "$xt = @($script:UiCalls | Where-Object { $_.kind -eq 'timer' })",
+    "ok ($xt.Count -eq 1 -and $xt[0].ms -eq 1000) 'exit restart scheduled via injected timer at 1000ms'",
+    "ok ($xt[0].handle -ne $null -and $script:ExitRestartTimer -eq $xt[0].handle) 'scheduled timer handle stored'",
+    "& $xt[0].handle.Tick",
+    "ok ($script:StartServerCalls -eq 1) 'delayed timer tick calls Start-Server once'",
+    "ok ($script:Owned -and $script:Proc -and $script:Proc.Id -eq 222) 'auto restart owned new proc'",
+    "ok (-not $script:ExitRestartPending -and $script:ExitRestartTimer -eq $null) 'pending cleared after tick'",
+    "ok ($xt[0].handle.Stopped -and $xt[0].handle.Disposed) 'one-shot timer stopped and disposed'",
+    "ok (-not $script:SupervisorRestarting) 'restart mutex released after auto restart'",
+    "$script:UiCalls.Clear(); $script:Stopping = $true; $script:Owned = $true; $script:Proc = [pscustomobject]@{ Id = 333; HasExited = $true; ExitCode = 3 }",
+    "$r = Check-ServerExit; ok ($r -eq 'stopped' -and $script:Proc -ne $null -and -not $script:ExitRestartPending) 'active stop window suppresses exit restart'",
+    "$script:Stopping = $false",
+    "$script:UiCalls.Clear(); $script:RapidExitCount = 1; $script:LastStartAt = Get-Date; $script:Owned = $true; $script:Proc = [pscustomobject]@{ Id = 333; HasExited = $true; ExitCode = 3 }; $script:Stopping = $false; $script:SupervisorRestarting = $false; $script:ExitRestartPending = $false",
+    "$r = Check-ServerExit; ok ($r -eq 'restart' -and $script:ExitRestartPending) 'second rapid exit schedules restart'",
+    "$xt2 = @($script:UiCalls | Where-Object { $_.kind -eq 'timer' })",
+    "ok ($xt2.Count -eq 1 -and $xt2[0].ms -eq 2000) 'second rapid exit backoff 2000ms'",
+    "Stop-Server",
+    "ok (-not $script:ExitRestartPending -and $script:ExitRestartTimer -eq $null) 'Stop-Server cancels pending exit restart'",
+    "ok ($xt2[0].handle.Stopped -and $xt2[0].handle.Disposed) 'Stop-Server stops and disposes pending timer'",
+    "ok ($null -eq $script:Proc -and -not $script:Owned -and -not $script:Stopping) 'Stop-Server clears proc, ownership and Stopping flag'",
+    "$script:UiCalls.Clear(); $script:RapidExitCount = 1; $script:LastStartAt = Get-Date; $script:Owned = $true; $script:Proc = [pscustomobject]@{ Id = 444; HasExited = $true; ExitCode = 0 }",
+    "$r = Check-ServerExit; ok ($r -eq 'none' -and -not $script:ExitRestartPending -and @($script:UiCalls | Where-Object { $_.kind -eq 'timer' }).Count -eq 0) 'exit code 0 does not auto restart'",
+    "$script:Owned = $true; $script:RapidExitCount = 2; $script:LastStartAt = (Get-Date).AddMilliseconds(-((Get-ExitStableMs) + 500)); $script:Proc = [pscustomobject]@{ Id = 555; HasExited = $false; ExitCode = 0 }",
+    "$r = Check-ServerExit; ok ($r -eq 'alive' -and $script:RapidExitCount -eq 0) 'stable run resets rapid exit count'",
+    "$script:UiCalls.Clear(); $script:StartServerCalls = 0; $script:StartServerMode = 'ok'; $script:RapidExitCount = 0; $script:ExitGiveUpWarned = $false; $script:ExitRestartPending = $false; $script:SupervisorRestarting = $false; $script:Stopping = $false; $script:Owned = $true; $script:LastStartAt = Get-Date; $script:Proc = [pscustomobject]@{ Id = 601; HasExited = $true; ExitCode = 3 }",
+    "$r1 = Check-ServerExit; $t1 = @($script:UiCalls | Where-Object { $_.kind -eq 'timer' }); ok ($r1 -eq 'restart' -and $t1.Count -eq 1 -and $t1[0].ms -eq 1000) 'rapid exit 1 schedules 1000ms'",
+    "& $t1[0].handle.Tick",
+    "$script:Owned = $true; $script:LastStartAt = Get-Date; $script:Proc = [pscustomobject]@{ Id = 602; HasExited = $true; ExitCode = 3 }",
+    "$r2 = Check-ServerExit; $t2 = @($script:UiCalls | Where-Object { $_.kind -eq 'timer' }); ok ($r2 -eq 'restart' -and $script:RapidExitCount -eq 2 -and $t2.Count -eq 2 -and $t2[1].ms -eq 2000) 'rapid exit 2 schedules 2000ms'",
+    "& $t2[1].handle.Tick",
+    "$script:Owned = $true; $script:LastStartAt = Get-Date; $script:Proc = [pscustomobject]@{ Id = 603; HasExited = $true; ExitCode = 3 }",
+    "$script:UiCalls.Clear()",
+    "$r3 = Check-ServerExit",
+    "ok ($r3 -eq 'giveup' -and $script:RapidExitCount -eq 3) 'rapid exit 3 reaches cap -> giveup'",
+    "ok (-not $script:ExitRestartPending -and $script:ExitRestartTimer -eq $null -and @($script:UiCalls | Where-Object { $_.kind -eq 'timer' }).Count -eq 0) 'giveup schedules no further timer'",
+    "$gb = @($script:UiCalls | Where-Object { $_.kind -eq 'balloon' })",
+    "ok ($gb.Count -eq 1 -and $gb[0].icon -eq 'Warning' -and $gb[0].ms -eq 4000 -and $gb[0].title -eq 'Lan Shelf - 服务启动失败' -and $gb[0].text -like '*已停止自动重启*') 'giveup pops one Warning balloon'",
+    "ok ($script:StartServerCalls -eq 2) 'only two auto restarts before giveup'",
+    "$script:UiCalls.Clear(); $script:StartServerCalls = 0; $script:StartServerMode = 'busy'; $script:RapidExitCount = 1; $script:ExitGiveUpWarned = $false; $script:Owned = $true; $script:LastStartAt = Get-Date; $script:Proc = [pscustomobject]@{ Id = 604; HasExited = $true; ExitCode = 3 }",
+    "$r = Check-ServerExit; $tb = @($script:UiCalls | Where-Object { $_.kind -eq 'timer' }); ok ($r -eq 'restart' -and $tb.Count -eq 1 -and $tb[0].ms -eq 2000) 'exit after one rapid schedules retry'",
+    "& $tb[0].handle.Tick",
+    "ok ($script:StartServerCalls -eq 1 -and -not $script:Owned -and -not $script:ExitRestartPending) 'port occupied by external service stops auto restart loop'",
+    "ok (@($script:UiCalls | Where-Object { $_.kind -eq 'balloon' }).Count -eq 0) 'external port stop does not pop crash balloon'",
+    "$script:UiCalls.Clear(); $script:StartServerCalls = 0; $script:StartServerMode = 'fail'; $script:RapidExitCount = 0; $script:ExitGiveUpWarned = $false; $script:Owned = $true; $script:LastStartAt = Get-Date; $script:Proc = [pscustomobject]@{ Id = 605; HasExited = $true; ExitCode = 3 }",
+    "$r = Check-ServerExit; $tf = @($script:UiCalls | Where-Object { $_.kind -eq 'timer' }); ok ($r -eq 'restart' -and $tf.Count -eq 1 -and $tf[0].ms -eq 1000) 'start failure scenario schedules first retry'",
+    "& $tf[0].handle.Tick",
+    "ok ($script:StartServerCalls -eq 1 -and $script:RapidExitCount -eq 2 -and $script:ExitRestartPending) 'failed Start-Server counts toward cap and schedules next retry'",
+    "$tf2 = @($script:UiCalls | Where-Object { $_.kind -eq 'timer' }); ok ($tf2.Count -eq 2 -and $tf2[1].ms -eq 2000) 'retry after failed start uses 2000ms backoff'",
+    "& $tf2[1].handle.Tick",
+    "ok ($script:StartServerCalls -eq 2 -and $script:RapidExitCount -eq 3 -and -not $script:ExitRestartPending -and @($script:UiCalls | Where-Object { $_.kind -eq 'balloon' }).Count -eq 1) 'second failed start reaches cap and warns'",
+    "$script:UiCalls.Clear(); $script:StartServerCalls = 0; $script:StartServerMode = 'ok'; $script:SupervisorRestarting = $false; $script:Stopping = $false; $script:ExitRestartPending = $true; $script:ExitRestartTimer = $null; $script:RapidExitCount = 1; $script:Owned = $true; $script:Proc = $null; $script:HealthFailCount = 2; $script:HealthWasFailing = $true; $script:HealthRestartHook = { param($n) $script:RestartCalls++; return $true }; $script:RestartCalls = 0; $script:TestBusy = $true",
+    "$a = Health-OnProbeResult $false 'timeout'",
+    "ok ($a -eq 'ignore' -and $script:RestartCalls -eq 0) 'health probe ignores result while exit restart pending'",
+    "$script:ExitRestartPending = $false; $script:SupervisorRestarting = $true; $a = Health-OnProbeResult $false 'timeout'",
+    "ok ($a -eq 'ignore' -and $script:RestartCalls -eq 0) 'health probe ignores result while restart mutex held'",
+    "$script:SupervisorRestarting = $false; $script:ExitRestartPending = $false; $script:ExitRestartTimer = $null; $script:RapidExitCount = 0; $script:ExitGiveUpWarned = $false; $script:Owned = $true; $script:LastStartAt = Get-Date; $script:Proc = [pscustomobject]@{ Id = 701; HasExited = $true; ExitCode = 3 }; $script:HealthFailCount = 2; $script:HealthWasFailing = $true; $script:TestBusy = $true; $script:RestartCalls = 0; $script:UiCalls.Clear()",
+    "$a = Health-OnProbeResult $false 'timeout'",
+    "ok ($a -eq 'exited' -and $script:RestartCalls -eq 0 -and $script:ExitRestartPending) 'health probe defers to exit monitor when owned proc exited'",
+    "ok (@($script:UiCalls | Where-Object { $_.kind -eq 'timer' }).Count -eq 1) 'exit monitor schedules one timer, health does not restart'",
+    "$script:SupervisorRestarting = $true; $script:Owned = $true; $script:Proc = [pscustomobject]@{ Id = 702; HasExited = $true; ExitCode = 3 }",
+    "$r = Check-ServerExit; ok ($r -eq 'busy' -and $script:Proc -ne $null) 'exit monitor skips while restart mutex held'",
+    "$script:SupervisorRestarting = $false",
+    "$script:ExitRestartPending = $true; $script:SupervisorRestarting = $true; $script:StartServerCalls = 0; $script:ExitRestartTimer = $null; Invoke-ExitRestart",
+    "ok ($script:StartServerCalls -eq 0 -and -not $script:ExitRestartPending) 'delayed exit restart skipped when another restart is in progress'",
+    "$script:SupervisorRestarting = $false",
+    "$script:Owned = $true; $script:Proc = $null; $script:RapidExitCount = 2; $script:TestBusy = $true; $a = Health-OnProbeResult $true ''",
+    "ok ($a -eq 'ok' -and $script:RapidExitCount -eq 0) 'health success resets rapid exit count'",
+    "$script:UiCalls.Clear(); $script:ExitWatchTimer = $null; $script:ExitRestartPending = $false; $script:ExitRestartTimer = $null; Remove-Item Env:LANSHELF_EXIT_WATCH,Env:LANSHELF_EXIT_POLL_MS -ErrorAction SilentlyContinue",
+    "Start-ExitWatch",
+    "$wt = @($script:UiCalls | Where-Object { $_.kind -eq 'timer' })",
+    "ok ($wt.Count -eq 1 -and $wt[0].ms -eq 1000 -and $wt[0].tick) 'Start-ExitWatch creates one injected timer at default 1000ms'",
+    "ok ($script:ExitWatchTimer -ne $null) 'exit watch timer handle stored'",
+    "$script:UiCalls.Clear(); Start-ExitWatch",
+    "ok (@($script:UiCalls | Where-Object { $_.kind -eq 'timer' }).Count -eq 0) 'Start-ExitWatch idempotent while timer exists'",
+    "Stop-ExitWatch",
+    "ok ($script:ExitWatchTimer -eq $null -and $wt[0].handle.Stopped -and $wt[0].handle.Disposed) 'Stop-ExitWatch stops and disposes timer'",
+    "$script:UiCalls.Clear(); $env:LANSHELF_EXIT_WATCH='0'; Start-ExitWatch; ok ($script:ExitWatchTimer -eq $null -and @($script:UiCalls | Where-Object { $_.kind -eq 'timer' }).Count -eq 0) 'LANSHELF_EXIT_WATCH=0 disables exit watch'; Remove-Item Env:LANSHELF_EXIT_WATCH",
     "Write-Host 'UNIT_DONE'",
   ].join('\n');
   fs.writeFileSync(psTest, unit, 'utf8');
@@ -208,11 +348,15 @@ try {
   ok(/\.\s*\(Join-Path \$script:Root 'tray-supervisor\.ps1'\)/.test(traySrc2), 'tray.ps1 以 dot-source 载入监督器 (同一脚本作用域, $script: 状态共享)');
   const supNames = ['Test-PortBusy', 'Get-ErrLogTail', 'Start-Server', 'Stop-Server', 'Restart-Server',
     'Get-HealthIntervalMs', 'Get-HealthTimeoutSec', 'Get-HealthFailMax', 'Health-Decide',
-    'Health-OnProbeResult', 'Health-ProbeOnce', 'Start-HealthWatch', 'Start-RestartNow'];
+    'Health-OnProbeResult', 'Health-ProbeOnce', 'Start-HealthWatch', 'Start-RestartNow',
+    'Get-ExitPollMs', 'Get-ExitStableMs', 'Get-ExitMaxRestarts', 'Get-ExitBackoffMs', 'Exit-Decide',
+    'Get-FileLengthOrZero', 'Read-LogSlice', 'Get-ServerExitReason', 'Get-ServerExitCode', 'Cancel-ExitRestart',
+    'Schedule-ExitRestart', 'Invoke-ExitRestart', 'Check-ServerExit', 'Start-ExitWatch', 'Stop-ExitWatch'];
   const missingInSup = supNames.filter((n) => !new RegExp('^function\\s+' + n + '\\b', 'm').test(supSrc));
-  ok(missingInSup.length === 0, '13 个监督器函数全部在 tray-supervisor.ps1 内定义', missingInSup.join(','));
+  ok(missingInSup.length === 0, supNames.length + ' 个监督器函数全部在 tray-supervisor.ps1 内定义', missingInSup.join(','));
   const dupInTray = supNames.filter((n) => new RegExp('^function\\s+' + n + '\\b', 'm').test(traySrc2));
-  ok(dupInTray.length === 0, 'tray.ps1 不再重复定义这 13 个函数 (无二义性)', dupInTray.join(','));
+  ok(dupInTray.length === 0, 'tray.ps1 不再重复定义这 ' + supNames.length + ' 个函数 (无二义性)', dupInTray.join(','));
+  ok(/Start-ExitWatch/.test(traySrc2) && /Stop-ExitWatch/.test(traySrc2), 'tray.ps1 主流程启动并停止退出监督定时器');
 
   /* ---------- 2. 真机: 临时目录里的 tray.ps1 + server.js ---------- */
   console.log('\n真托盘 (端口 ' + PORT + ', 临时目录)');
@@ -235,6 +379,18 @@ try {
     "    } catch {}",
     "  }, 80).unref();",
     "}",
+    "const crashTrig = process.env.HEALTH_TEST_CRASH_TRIGGER;",
+    "if (crashTrig) {",
+    "  setInterval(() => {",
+    "    let hit = false;",
+    "    try {",
+    "      if (!fs.existsSync(crashTrig)) return;",
+    "      fs.unlinkSync(crashTrig);",
+    "      hit = true;",
+    "    } catch {}",
+    "    if (hit) { setTimeout(() => { throw new Error('exit3-injected'); }, 10); }",
+    "  }, 80).unref();",
+    "}",
   ].join('\n'), 'utf8');
 
   const tray = spawn('powershell.exe', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-WindowStyle', 'Hidden', '-File', path.join(app, 'tray.ps1')], {
@@ -243,8 +399,10 @@ try {
       ...process.env, PORT: String(PORT), LOCALAPPDATA: lapp,
       LANSHELF_DATA: path.join(tmp, 'data'), LANSHELF_CACHE: path.join(tmp, 'cache'),
       LANSHELF_HEALTH: '1', HEALTH_INTERVAL_MS: '600', HEALTH_TIMEOUT_SEC: '1', HEALTH_FAIL_MAX: '3',
-      TRAY_NO_ERROR_POPUP: '1', TRAY_EXIT_AFTER_SECONDS: '26',
+      LANSHELF_EXIT_POLL_MS: '200', LANSHELF_EXIT_BACKOFF_MS: '200',
+      TRAY_NO_ERROR_POPUP: '1', TRAY_EXIT_AFTER_SECONDS: '32',
       HEALTH_TEST_HANG_TRIGGER: trigger,
+      HEALTH_TEST_CRASH_TRIGGER: crashTrigger,
       NODE_OPTIONS: '--require ' + preload.replace(/\\/g, '/'),
       BROWSE_ROOT: tmp, SEARCH_ENGINE: 'index', SHARP_DISABLE: '1',
     },
@@ -263,6 +421,7 @@ try {
   const t1 = trayText();
   ok(/健康探活已启动: 每 600 ms 一次 \/api\/stats, 超时 1s, 连续 3 次失败自动重启/.test(t1),
     'tray.log 有"健康探活已启动"一行 (节拍/超时/阈值都对)', (t1.split(/\r?\n/).find((l) => l.includes('健康探活已启动')) || '').slice(21));
+  ok(/退出监督已启动: 每 200 ms 检查一次服务进程/.test(t1), 'tray.log 有"退出监督已启动"一行 (轮询节拍取环境变量)');
   ok(!/探活失败|自动重启服务/.test(t1), '正常实例 2.6s 内无误报 (约 4 次探活)');
   let outTxt = '';
   try { outTxt = fs.readFileSync(path.join(logs, 'server.out.log'), 'utf8'); } catch {}
@@ -305,9 +464,64 @@ try {
   const t3 = trayText();
   ok(!/探活失败/.test(t3.slice(t3.lastIndexOf('探活触发的自动重启成功'))), '重启后 1.8s 内探活恢复正常, 不再记失败');
 
-  // 等托盘自己退出 (TRAY_EXIT_AFTER_SECONDS=26)
+  // 让服务以退出码 3 非主动退出: 退出监督应自动重启且健康探活不重复触发
+  fs.writeFileSync(crashTrigger, '1', 'utf8');
+  let crashSeen = false;
+  for (let i = 0; i < 80; i++) {
+    await sleep(250);
+    if (new RegExp('服务进程退出 pid=' + pid2 + ' exitCode=3 reason=uncaughtException').test(trayText())) { crashSeen = true; break; }
+  }
+  ok(crashSeen, '托盘观察到服务以退出码 3 非主动退出 (pid 与 reason=uncaughtException)', (trayText().split(/\r?\n/).find((l) => l.includes('exitCode=3')) || '').slice(21));
+  let exitRestarted = false;
+  for (let i = 0; i < 80; i++) {
+    await sleep(250);
+    if (pidsSeen().length >= 3 && /退出后自动重启成功/.test(trayText())) { exitRestarted = true; break; }
+  }
+  ok(exitRestarted, '退出监督触发真重启: tray.log 出现第三个 "已启动 node (PID ...)" 与"退出后自动重启成功"', JSON.stringify(pidsSeen()));
+  if (!exitRestarted) { console.log('--- tray.log (debug) ---\n' + trayText() + '\n---'); }
+  const t4 = trayText();
+  ok(new RegExp('服务进程退出 pid=' + pid2 + ' exitCode=3 reason=uncaughtException').test(t4), 'tray.log 记录退出 PID, 退出码与原因');
+  ok(/准备自动重启服务: 第 1 次快速退出, 延迟 200ms/.test(t4), 'tray.log 记录快速退出退避与下次延迟');
+  const pid3 = pidsSeen()[pidsSeen().length - 1];
+  ok(pid3 && pid3 !== pid2 && pid3 !== pid1, '退出重启产生新 PID', pid2 + ' -> ' + pid3);
+  let afterCrash = { status: 0 };
+  for (let i = 0; i < 40; i++) {
+    await sleep(250);
+    afterCrash = await httpGet(PORT, '/api/stats', { 'Sec-Fetch-Site': 'same-origin' }, 1500);
+    if (afterCrash.status === 200) break;
+  }
+  ok(afterCrash.status === 200 && /"uptime":\d+/.test(afterCrash.text), '退出自动重启后的新实例 /api/stats 应答 200', 'status=' + afterCrash.status);
+  let diagTxt = '';
+  try { diagTxt = fs.readFileSync(path.join(logs, 'server.diag.log'), 'utf8'); } catch {}
+  ok(/fatal kind=uncaughtException reason=uncaughtException exitCode=3/.test(diagTxt), 'server.diag.log 有 fatal kind=uncaughtException ... exitCode=3');
+  ok(/shutdown begin reason=uncaughtException exitCode=3/.test(diagTxt), 'server.diag.log 有 shutdown begin reason=uncaughtException exitCode=3');
+  ok(!fs.existsSync(crashTrigger), '退出触发文件已被消费 (新实例不会再抛异常)');
+  await sleep(1500);
+  const t5 = trayText();
+  ok(/退出后自动重启成功 \(PID /.test(t5), 'tray.log 记录退出后自动重启成功');
+  ok((t5.match(/退出后自动重启成功/g) || []).length === 1, '退出自动重启只发生一次');
+  ok((t5.match(/探活触发的自动重启成功/g) || []).length === 1, '健康探活自动重启仍只发生一次 (未与退出监督双重启)');
+  ok(pidsSeen().length === 3, '总 PID 数为 3 (初始 + 健康重启 + 退出重启), 无双重启', JSON.stringify(pidsSeen()));
+
+  // 外部正常关闭 (退出码 0) 不应自动重启
+  const tok = (() => { try { return fs.readFileSync(path.join(lapp, 'LanShelf', 'local.token'), 'utf8').trim(); } catch { return ''; } })();
+  ok(!!tok, '找到临时实例 local.token');
+  const sd = await httpPost(PORT, '/api/shutdown', { 'x-local-token': tok }, 3000);
+  ok(sd.status === 200, '外部调用 /api/shutdown 返回 200', 'status=' + sd.status);
+  let zeroSeen = false;
+  for (let i = 0; i < 60; i++) {
+    await sleep(250);
+    if (new RegExp('服务进程退出 pid=' + pid3 + ' exitCode=0').test(trayText())) { zeroSeen = true; break; }
+  }
+  ok(zeroSeen, '托盘观察到服务退出码 0 (外部正常关闭)');
+  ok(/服务正常退出或非异常退出, 不自动重启/.test(trayText()), '退出码 0 不触发自动重启');
+  await sleep(1200);
+  ok(!(await portBusy(PORT)), '退出码 0 后端口保持关闭, 未被自动重启');
+  ok(pidsSeen().length === 3, '退出码 0 后没有新 PID');
+
+  // 等托盘自己退出 (TRAY_EXIT_AFTER_SECONDS=32)
   let trayExited = false;
-  for (let i = 0; i < 60; i++) { await sleep(300); if (!(await portBusy(PORT)) && /托盘已退出/.test(trayText())) { trayExited = true; break; } }
+  for (let i = 0; i < 100; i++) { await sleep(300); if (!(await portBusy(PORT)) && /托盘已退出/.test(trayText())) { trayExited = true; break; } }
   ok(trayExited, '托盘到点退出: 日志有"托盘已退出"且端口释放');
   for (const pid of pidsSeen()) {
     let alive = true;

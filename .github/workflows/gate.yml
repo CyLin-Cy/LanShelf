@@ -1,0 +1,25 @@
+# T-20261218-08 (Q-09 step 6): Windows gate on GitHub Actions.
+# Runs quick/doc/package-smoke on windows-latest (NOT equivalent to local `gate.mjs --full`; does not run iso full suite).
+# This workflow has NOT been executed on GitHub from this workspace; results are
+# recorded only when actually observed in CI.
+name: lanshelf-gate
+on:
+  push:
+    branches: [main, master]
+  pull_request:
+  workflow_dispatch:
+jobs:
+  gate:
+    runs-on: windows-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .node-version
+      - name: Quick static tier
+        run: node test/runall.mjs --tier=quick
+      - name: Documentation tier
+        run: node test/runall.mjs --only=doc
+      - name: Package smoke
+        run: node test/packagesmoke.mjs

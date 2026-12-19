@@ -41,6 +41,10 @@ test/*-output-*
 test/*-result-*
 test/*.log
 
+# ---------------------------------------------------------------- 发布打包产物
+# tools/dev/package.mjs 默认输出到 dist/LanShelf-<version>/ 与同级 manifest/zip.
+dist/
+
 # ---------------------------------------------------------------- 取证大件与改前副本
 # 这五个与 backup/ 的职责完全重复, 但体积占了候选总量的 75%:
 #   test/logcat-decisive-probe.log                    11.95 MB (Android logcat, 61933 行, 无引用)

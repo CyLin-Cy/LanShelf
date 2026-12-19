@@ -36,6 +36,7 @@ function make(opt) {
   };
   const exits = [];
   let beforeExitCalls = 0;
+  const childHandles = o.childHandles || [];
   const lc = createServerLifecycle({
     log: (...a) => { logs.push(a.join(' ')); calls.push('log'); },
     diag: (...a) => { diags.push(a.join(' ')); calls.push('diag'); },
@@ -43,11 +44,12 @@ function make(opt) {
     getSyncClients: () => { calls.push('getSyncClients'); return syncClients; },
     closeSyncClient: (client, reason, endRes) => { calls.push('closeSyncClient:' + client.id); if (o.closeClientThrows) throw new Error('close client boom'); },
     getPlayAborts: () => playAborts,
+    getChildHandles: () => childHandles,
     onBeforeExit: (reason, how, code) => { beforeExitCalls++; calls.push('onBeforeExit'); if (o.beforeExitThrows) throw new Error('sweep boom'); },
     exit: (code) => { exits.push(code); calls.push('exit'); if (o.throwOnExit) throw new Error('exit boom'); },
     drainMaxMs: o.drainMaxMs === undefined ? 3000 : o.drainMaxMs,
   });
-  return { lc, calls, logs, diags, exits, server, syncClients, playAborts, get closeCb() { return closeCb; }, get beforeExitCalls() { return beforeExitCalls; }, get closeCalls() { return closeCalls; }, get idleCalls() { return idleCalls; }, get allCalls() { return allCalls; } };
+  return { lc, calls, logs, diags, exits, server, syncClients, playAborts, childHandles, get closeCb() { return closeCb; }, get beforeExitCalls() { return beforeExitCalls; }, get closeCalls() { return closeCalls; }, get idleCalls() { return idleCalls; }, get allCalls() { return allCalls; } };
 }
 
 /* ---------- 1. 常量与初始状态 ---------- */
@@ -205,6 +207,62 @@ console.log('\n== 空集合 ==');
   await sleep(5);
   ok(t.exits.length === 1 && t.exits[0] === 0, '无 SSE 客户端与 ffmpeg 句柄也能正常关闭');
   ok(t.logs.includes('开始优雅关闭 (), 退出码 0, 最长等待 3000ms'), '空 reason 原样进入日志');
+}
+
+/* ---------- 11b. Q-05 子进程真实退出等待 ---------- */
+{
+  let resolveExit = null;
+  const exitPromise = new Promise((r) => { resolveExit = r; });
+  let aborted = 0;
+  const h = { exited: false, exitPromise, abort(why) { aborted++; h.abortWhy = why; } };
+  const t = make({ childHandles: [h], drainMaxMs: 1000 });
+  t.lc.beginShutdown('waitchild', 0);
+  await sleep(15);
+  ok(aborted === 1 && h.cancelled === '服务正在关闭' && h.abortWhy === '服务正在关闭' && t.exits.length === 0, 'child wait: 子进程句柄先置取消并 abort, exitPromise 未决前即使 server.close 回调已到也不退出');
+  ok(t.beforeExitCalls === 0 && !t.logs.some((l) => l.includes('优雅关闭结束')), 'child wait: 未真实退出前不执行退出前清理/结束日志');
+  h.exited = true;
+  resolveExit();
+  await sleep(5);
+  ok(t.exits.length === 1 && t.exits[0] === 0 && t.logs.some((l) => l.includes('(waitchild/drained)')) && t.beforeExitCalls === 1, 'child wait: exitPromise resolve 后按 drained 退出一次并清理');
+}
+{
+  let aborted = 0;
+  const h = { exited: true, abort() { aborted++; } };
+  const t = make({ childHandles: [h] });
+  t.lc.beginShutdown('alreadyexit', 0);
+  await sleep(10);
+  ok(aborted === 0 && t.exits.length === 1 && t.exits[0] === 0 && t.logs.some((l) => l.includes('(alreadyexit/drained)')), 'child wait: 已 exited 句柄不再 abort 也不阻塞退出');
+  let aborted2 = 0;
+  const legacy = { abort() { aborted2++; } };
+  const t2 = make({ childHandles: [legacy] });
+  t2.lc.beginShutdown('legacyhandle', 0);
+  await sleep(10);
+  ok(aborted2 === 1 && legacy.cancelled === '服务正在关闭' && t2.exits.length === 1 && t2.exits[0] === 0, 'child wait: 无 exitPromise 的旧句柄保持原行为 (abort 后不阻塞)');
+  let resolveExit = null;
+  let forcedKill = 0;
+  const h3 = { exited: false, pid: 4242, exitPromise: new Promise((r) => { resolveExit = r; }), abort() {}, forceKill() { forcedKill++; return true; } };
+  const t3 = make({ childHandles: [h3], drainMaxMs: 120 });
+  t3.lc.beginShutdown('stubborn', 0);
+  await sleep(220);
+  ok(t3.exits.length === 1 && t3.exits[0] === 0 && t3.logs.some((l) => l.includes('(stubborn/timeout)')) && t3.beforeExitCalls === 1 && forcedKill === 1 && t3.logs.includes('关闭超时:强制终止未退出子进程 1 个, leftover PID 4242') && t3.diags.includes('shutdown timeout forceKillChildren=1 pending=1 leftoverPids=4242'), 'child wait: 子进程长期不退出到硬上限先 forceKill 未退出句柄并记日志/leftover PID 诊断, 再 timeout 退出一次');
+  resolveExit();
+  await sleep(10);
+  ok(t3.exits.length === 1 && t3.beforeExitCalls === 1, 'child wait: timeout 后迟到的 exitPromise 不二次退出');
+}
+{
+  let resolveExit = null;
+  const late = { exited: false, exitPromise: new Promise((r) => { resolveExit = r; }), abort() { this.aborted = true; } };
+  const t = make({ neverDrain: true, drainMaxMs: 500 });
+  t.lc.beginShutdown('newchild', 0);
+  await sleep(10);
+  t.childHandles.push(late);
+  t.closeCb();
+  await sleep(5);
+  ok(t.exits.length === 0 && t.childHandles.includes(late) && late.aborted === true && late.cancelled === '服务正在关闭', 'child wait: server.close 回调到达时新登记句柄也先 abort 并进入等待');
+  late.exited = true;
+  resolveExit();
+  await sleep(5);
+  ok(t.exits.length === 1 && t.exits[0] === 0 && t.logs.some((l) => l.includes('(newchild/drained)')), 'child wait: 关闭期间新登记句柄真实退出后才 drained');
 }
 
 /* ---------- 12. 模块独立性 ---------- */

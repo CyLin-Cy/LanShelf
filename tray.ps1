@@ -616,6 +616,8 @@ try {
   $ni.add_BalloonTipClicked({ try { Open-WebPage } catch { Write-TrayLog "点气泡打开网页失败: $(Get-ErrText $_)" } })
   # 健康探活 (2026-12-15): 建完托盘图标就起表, 不等第一次气泡回调; 退出时 finally 里停表.
   try { Start-HealthWatch } catch { Write-TrayLog "启动健康探活失败: $(Get-ErrText $_)" }
+  # 退出监督 (T-20261218-09): 服务进程非主动退出时自动重启; 退出时 finally 里停表并取消待执行的重启.
+  try { Start-ExitWatch } catch { Write-TrayLog "启动退出监督失败: $(Get-ErrText $_)" }
 
   $menu = New-Object System.Windows.Forms.ContextMenuStrip
 
@@ -750,6 +752,7 @@ try {
     [System.Windows.Forms.Application]::Run($ctx)
   } finally {
     try { if ($script:HealthTimer) { $script:HealthTimer.Stop(); $script:HealthTimer.Dispose(); $script:HealthTimer = $null } } catch { }
+    try { Stop-ExitWatch } catch { }
     Stop-Server
     $ni.Visible = $false
     $ni.Dispose()

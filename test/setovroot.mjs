@@ -97,7 +97,7 @@ try {
   let up = false;
   for (let i = 0; i < 60 && !up; i++) {
     await sleep(250);
-    try { const r = await fetch(BASE); up = r.ok; } catch (_) {}
+  try { const r = await fetch(BASE, { headers: { 'Sec-Fetch-Site': 'same-origin' } }); up = r.ok; } catch (_) {}
   }
   if (!up) throw new Error('测试服务没起来');
 

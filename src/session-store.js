@@ -328,10 +328,15 @@ function createSessionStore(deps) {
   }
 
   /* ---------------- SCRAM 挑战记录 ---------------- */
-  /** 保存一次挑战记录. 达到上限先清扫过期记录. */
+  /** 保存一次挑战记录. 达到上限先清扫过期记录; 仍满则拒绝新增 (硬上限 1000).
+   *  返回 true 表示已保存, false 表示表满未写入. 已存在的 snonce 覆盖不算新增. */
   function addChallenge(snonce, rec) {
-    if (adminChallenges.size >= ADMIN_CHALLENGE_MAX) adminSweep();
+    if (!adminChallenges.has(snonce) && adminChallenges.size >= ADMIN_CHALLENGE_MAX) {
+      adminSweep();
+      if (adminChallenges.size >= ADMIN_CHALLENGE_MAX) return false;
+    }
     adminChallenges.set(snonce, rec);
+    return true;
   }
 
   function getChallenge(snonce) {

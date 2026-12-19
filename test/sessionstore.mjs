@@ -349,13 +349,19 @@ console.log('\n== SCRAM 挑战记录 ==');
   s.addChallenge('fresh', { name: 'alice', expires: e.now() + 1000 });
   s.adminSweep();
   ok(s.getChallenge('old') === undefined && s.getChallenge('fresh') !== undefined, 'adminSweep 清过期挑战记录, 保留未过期');
-  // 上限触发清扫
-  for (let i = 0; i < 1000; i++) s.addChallenge('n' + i, { name: 'u', expires: e.now() + 60000 });
-  s.addChallenge('expired-many', { name: 'u', expires: e.now() - 5 });
-  // 当前 1002 条; 再添加会先 sweep 清掉过期的那条
-  s.addChallenge('overflow', { name: 'u', expires: e.now() + 60000 });
-  ok(s.getChallenge('expired-many') === undefined, '达到上限时先清扫过期挑战');
-  ok(s.getChallenge('overflow') !== undefined, '清扫后新挑战可写入');
+  // 上限硬约束: 现有 fresh 1 条, 再加 999 条到 1000; 后续新挑战必须被拒绝, 不得超表.
+  let accepted = 0;
+  for (let i = 0; i < 1000; i++) if (s.addChallenge('n' + i, { name: 'u', expires: e.now() + 60000 })) accepted++;
+  ok(accepted === 999, '已有 1 条时再接受 999 条, 满 1000 后拒绝新增', accepted);
+  ok(s.getChallenge('n998') !== undefined && s.getChallenge('n999') === undefined, '被拒的新挑战不在表中');
+  ok(s.addChallenge('expired-many', { name: 'u', expires: e.now() - 5 }) === false, '满表时新增过期记录同样被拒(不写入)');
+  ok(s.getChallenge('expired-many') === undefined, '被拒的过期记录不存在');
+  // 已有挑战仍可用; 过期后可被清扫并接纳新挑战.
+  ok(s.getChallenge('fresh') !== undefined && s.getChallenge('n0') !== undefined, '满表时已有挑战仍可取用');
+  ok(s.addChallenge('n0', { name: 'u', expires: e.now() + 60000 }) === true, '覆盖已有 snonce 不算新增');
+  e.advance(61000);
+  ok(s.addChallenge('overflow', { name: 'u', expires: e.now() + 60000 }) === true, '过期清扫后新挑战可写入');
+  ok(s.getChallenge('n0') === undefined && s.getChallenge('overflow') !== undefined, '过期记录被清, 新挑战存在');
 }
 
 /* ---------- 12. 定时器默认创建且 unref, timers=false 不创建 ---------- */

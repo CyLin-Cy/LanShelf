@@ -87,7 +87,7 @@ try {
     }),
   });
   let up = false;
-  for (let i = 0; i < 80 && !up; i++) { await sleep(250); try { up = (await fetch(BASE)).ok; } catch (_) {} }
+  for (let i = 0; i < 80 && !up; i++) { await sleep(250); try { up = (await fetch(BASE, { headers: { 'Sec-Fetch-Site': 'same-origin' } })).ok; } catch (_) {} }
   if (!up) throw new Error('服务没起来');
 
   chrome = spawn(CHROME, [`--remote-debugging-port=${CDP_PORT}`, `--user-data-dir=${profile}`,

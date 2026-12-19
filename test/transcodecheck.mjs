@@ -196,8 +196,9 @@ function playTmps() {
 /* ------------------------------------------ HTTP ------------------------------------------ */
 function req(method, pathname, extra) {
   const ex = extra || {};
+  const headers = Object.assign({ Host: '127.0.0.1:' + PORT, 'Sec-Fetch-Site': 'same-origin' }, ex.headers || {});
   return new Promise((resolve, reject) => {
-    const r = http.request({ host: '127.0.0.1', port: PORT, path: pathname, method, headers: ex.headers || {} }, (res) => {
+    const r = http.request({ host: '127.0.0.1', port: PORT, path: pathname, method, headers }, (res) => {
       let n = 0, s = '';
       res.on('data', (c) => { n += c.length; if (s.length < 200000) s += c.toString('utf8'); });
       res.on('end', () => {
@@ -212,6 +213,8 @@ function req(method, pathname, extra) {
 }
 const get = (p, extra) => req('GET', p, extra);
 const post = (p, extra) => req('POST', p, extra);
+/** Q-08: 显式启动/重试转封装任务; GET /api/play/status 只轮询, 不再起任务. */
+const startPlay = (rel, ai = 0, extra = '') => post('/api/play/start?rel=' + q(rel) + '&audio=' + ai + '&retry=1' + extra);
 /** 本机管理接口(POST /api/thumbcache)要 X-Local-Token;令牌落在临时 LOCALAPPDATA 里 */
 function postJson(pathname, obj) {
   const body = JSON.stringify(obj);
@@ -359,7 +362,7 @@ try {
 
   /* ============================ 2. 状态机: converting -> ready ============================ */
   console.log('\n2. 状态机: 起转 -> ready -> 产物可播可拖');
-  const s1 = await get('/api/play/status?rel=' + q(REL('remux.mkv')) + '&audio=0');
+  const s1 = await startPlay(REL('remux.mkv'));
   ok(s1.json && s1.json.converting === true, '第一次问 .mkv 得到 converting=true', head(s1.body));
   const jobs = await get('/api/play/jobs');
   ok(jobs.json && (jobs.json.jobs || []).some((j) => j.rel === REL('remux.mkv')),
@@ -394,9 +397,9 @@ try {
 
   /* ============================ 3. 并发去重: 同一部片只许转一遍 ============================ */
   console.log('\n3. 并发: 同一部片同时被要多次, 只许转一遍');
-  await Promise.all([0, 1, 2, 3].map(() => get('/api/play/status?rel=' + q(REL('clip.ts')) + '&audio=0')));
+  await Promise.all([0, 1, 2, 3].map(() => startPlay(REL('clip.ts'))));
   await waitReady(REL('clip.ts'));
-  ok(countLog(/开始后台转封装:clip\.ts/g) === 1, '并发 4 次 /api/play/status 只起 1 次任务',
+  ok(countLog(/开始后台转封装:clip\.ts/g) === 1, '并发 4 次 POST /api/play/start 只起 1 次任务',
     '实测 ' + countLog(/开始后台转封装:clip\.ts/g));
   ok(countLog(/已转成可播放的 MP4:clip\.ts/g) === 1, '只落一份产物(转换只完成一次)',
     '实测 ' + countLog(/已转成可播放的 MP4:clip\.ts/g));
@@ -411,6 +414,7 @@ try {
 
   /* ============================ 4. 档位: 该跳档就跳, 产物编码要对 ============================ */
   console.log('\n4. 档位: 音轨坏 -> 第 2 档; 视频坏 -> 第 3 档; .ts -> 第 1 档');
+  await startPlay(REL('audio-bad.mkv'));
   const rb = await waitReady(REL('audio-bad.mkv'));
   ok(rb.ready === true, 'audio-bad.mkv 转得出来', head(JSON.stringify(rb)));
   ok(rb.tier === 1, 'ac3 音轨直接从第 2 档开始(不白 copy 一整片)', '实测 tier=' + rb.tier);
@@ -419,6 +423,7 @@ try {
       '第 2 档产物的音轨是 aac', probeOne(playOut('audio-bad.mkv'), 'a:0', 'stream=codec_name'));
   } else ok(false, 'audio-bad.mkv 的产物存在');
 
+  await startPlay(REL('video-bad.mkv'));
   const rv = await waitReady(REL('video-bad.mkv'), 180000);
   ok(rv.ready === true, 'video-bad.mkv 转得出来', head(JSON.stringify(rv)));
   ok(rv.tier === 2, 'mpeg4 视频走第 3 档(libx264 重编码)', '实测 tier=' + rv.tier);
@@ -434,7 +439,9 @@ try {
 
   /* ============================ 5. 音轨维度: -map 0:a:N 要取对那一条 ============================ */
   console.log('\n5. 音轨: 选第 2 条必须真的换到第 2 条');
+  await startPlay(REL('two-audio.mkv'), 0);
   const a0 = await waitReady(REL('two-audio.mkv'), 60000, 0);
+  await startPlay(REL('two-audio.mkv'), 1);
   const a1 = await waitReady(REL('two-audio.mkv'), 60000, 1);
   ok(a0.ready === true && a1.ready === true, '两条音轨都转得出来', `a0=${a0.ready} a1=${a1.ready}`);
   ok(a0.audioIdx === 0 && a1.audioIdx === 1, '状态里如实回报用的是哪条音轨',
@@ -458,7 +465,7 @@ try {
 
   /* ============================ 6. 取消: 慢片跑到一半按取消 ============================ */
   console.log('\n6. 取消: 正在转的片按取消 -> 立刻停,不留产物,不留半成品');
-  const sc = await get('/api/play/status?rel=' + q(REL('slow.mkv')) + '&audio=0');
+  const sc = await startPlay(REL('slow.mkv'));
   ok(sc.json && sc.json.converting === true, 'slow.mkv 起来转(第 3 档)',
     head(JSON.stringify(sc.json)));
   await sleep(900);
@@ -484,7 +491,7 @@ try {
 
   /* ============================ 7. 坏输入: 报错,不落缓存,不带坏别人 ============================ */
   console.log('\n7. 坏输入: junk.mkv(4KB 随机字节)');
-  const bad1 = await get('/api/play/status?rel=' + q(REL('junk.mkv')) + '&audio=0');
+  const bad1 = await startPlay(REL('junk.mkv'));
   ok(bad1.status === 200, '坏文件的状态请求不炸(200)', 'status=' + bad1.status);
   // 第一帧回 converting=true 是允许的(它确实起了个任务去试), 但**必须收敛**:
   // 卡在"正在转封装"上不动的表现就是前端一直转圈, 用户永远等不到一句人话.
@@ -517,7 +524,7 @@ try {
   const n2 = countLog(/开始后台转封装:junk\.mkv/g);
   ok(n2 === n1, '轮询不该把失败的任务反复拉起来(负缓存要挡住)', `之前 ${n1} 次 / 之后 ${n2} 次`);
   // ② 用户点"重新转封装"(前端带 retry=1):必须立刻重试,不许被负缓存挡住
-  await get('/api/play/status?rel=' + q(REL('junk.mkv')) + '&audio=0&retry=1');
+  await startPlay(REL('junk.mkv'));
   await sleep(1500);
   const n3 = countLog(/开始后台转封装:junk\.mkv/g);
   ok(n3 > n2, '"重新转封装"(retry=1)必须真的重试一次(以前被 5 分钟负缓存挡住, 点了没用)',
@@ -600,7 +607,7 @@ try {
   bare.stdout.on('data', (d) => { bareOut += d; });
   bare.stderr.on('data', (d) => { bareOut += d; });
   const bareReq = (method, p) => new Promise((resolve, reject) => {
-    const r = http.request({ host: '127.0.0.1', port: PORT2, path: p, method }, (res) => {
+    const r = http.request({ host: '127.0.0.1', port: PORT2, path: p, method, headers: { Host: '127.0.0.1:' + PORT2, 'Sec-Fetch-Site': 'same-origin' } }, (res) => {
       let s = ''; res.on('data', (c) => { s += c; });
       res.on('end', () => { let j = null; try { j = JSON.parse(s); } catch (_) {} resolve({ status: res.statusCode, json: j, body: s }); });
     });
@@ -642,7 +649,7 @@ try {
   // 遍历不到它, 客户端断开后 ffmpeg 照样转完并落缓存. 前端真会走这条路
   // (waitRemux 的 d===null 分支直接把 v.src 指过来, 用户切走时 abort 掉; 或外部播放器/直链在拉).
   // ① 客户端断开 = **不再取消任务**(2026-10-17 用户规则: 只有显式取消能停; 这条 from=gone 的路已删)
-  const blocker = http.request({ host: '127.0.0.1', port: PORT, path: '/api/play?rel=' + q(REL('slow2.mkv')), method: 'GET' }, (res) => { res.resume(); });
+  const blocker = http.request({ host: '127.0.0.1', port: PORT, path: '/api/play?rel=' + q(REL('slow2.mkv')), method: 'GET', headers: { Host: '127.0.0.1:' + PORT, 'Sec-Fetch-Site': 'same-origin' } }, (res) => { res.resume(); });
   blocker.on('error', () => {});
   blocker.end();
   await sleep(1500);
@@ -659,7 +666,7 @@ try {
   // ② 后面那条要重新起一次任务:先把刚转好的产物删掉(测试目录, 清理是它的职责)
   try { fs.rmSync(playOut('slow2.mkv'), { force: true }); } catch (_) {}
   // ② 任务还在跑时, /api/play/cancel 必须能真的停掉它(以前回 stopped:false 且连 abort 都不做)
-  const blocker2 = http.request({ host: '127.0.0.1', port: PORT, path: '/api/play?rel=' + q(REL('slow2.mkv')), method: 'GET' }, (res) => { res.resume(); });
+  const blocker2 = http.request({ host: '127.0.0.1', port: PORT, path: '/api/play?rel=' + q(REL('slow2.mkv')), method: 'GET', headers: { Host: '127.0.0.1:' + PORT, 'Sec-Fetch-Site': 'same-origin' } }, (res) => { res.resume(); });
   blocker2.on('error', () => {});
   blocker2.end();
   await sleep(1500);
@@ -691,6 +698,7 @@ try {
   ok(hFi.json && hFi.json.videoProfileBad === true,
     '但位深提示要给出(videoProfileBad=true, 老/弱浏览器可能解不了)', 'videoProfileBad=' + (hFi.json && hFi.json.videoProfileBad));
   // 带 AC-3 的那个:只许转音轨(tier=1),**不许**因为位深把视频也重编码
+  await startPlay(REL('high10ac3.mp4'));
   const hb = await waitReady(REL('high10ac3.mp4'), 120000);
   ok(hb.ready === true && hb.tier === 1, '10-bit H.264 + AC-3:只转音轨(tier=1), 视频保持原样',
     `ready=${hb.ready} tier=${hb.tier}`);
@@ -709,6 +717,8 @@ try {
     `size ${ca.size}/${cb.size} mtime ${Math.round(ca.mtimeMs)}/${Math.round(cb.mtimeMs)}`);
   ok(playKey('collide-a.mkv') !== playKey('collide-b.mkv'),
     '两份的键必须不同(内容指纹参与)', playKey('collide-a.mkv').slice(0, 12) + ' vs ' + playKey('collide-b.mkv').slice(0, 12));
+  await startPlay(REL('collide-a.mkv'));
+  await startPlay(REL('collide-b.mkv'));
   const cReadyA = await waitReady(REL('collide-a.mkv'), 60000);
   const cReadyB = await waitReady(REL('collide-b.mkv'), 60000);
   ok(cReadyA.ready === true && cReadyB.ready === true, '两份都转得出来');
@@ -723,6 +733,7 @@ try {
   /* ============================ 13. 时间语义: 看详情 ≠ 看过 ============================ */
   console.log('\n13. 缓存的时间语义: 只读详情不算"看过", 真发过产物才算');
   // ⚠ 第 8 组把 play 桶清空过 -> 这里先把产物重新转出来(顺便当一次"清完还能再转"的回归)
+  await startPlay(REL('remux.mkv'));
   const re = await waitReady(REL('remux.mkv'), 60000);
   ok(re.ready === true, '前提: 清过缓存之后还能把产物重新转出来', head(JSON.stringify(re)));
   const prodPath = playOut('remux.mkv');
@@ -769,7 +780,7 @@ try {
   ok(before.bytes === fSrc, '前提: 不喊 force 时它照旧直出原文件', `bytes=${before.bytes}`);
   const normalKey = playKey(fName), forcedKey = playKeyForce(fName);
   const forcedOut = playPathOf(forcedKey);
-  const f1 = await get('/api/play/status?rel=' + q(REL(fName)) + '&audio=0&force=1');
+  const f1 = await startPlay(REL(fName), 0, '&force=1');
   ok(f1.json && f1.json.native !== true, 'force=1 时不许再回 native:true(那会让前端原地打转)', head(f1.body));
   ok(f1.json && (f1.json.converting === true || f1.json.ready === true), 'force=1 会起一个重编码任务', head(f1.body));
   ok(f1.json && f1.json.lossy === true && f1.json.lossKind === 'video',
@@ -798,7 +809,7 @@ try {
   ok(fs.existsSync(forcedOut) && fServe.bytes === fs.statSync(forcedOut).size,
     '带 force=1 的 /api/play 发的是重编码产物', `bytes=${fServe.bytes}`);
   // 强制任务也必须能被取消, 而且前端取消时**不一定**带 force(靠服务端两个键都找,见 findPlayJob)
-  const fc = await get('/api/play/status?rel=' + q(REL('slow2.mkv')) + '&audio=0&force=1');
+  const fc = await startPlay(REL('slow2.mkv'), 0, '&force=1');
   ok(fc.json && fc.json.converting === true, 'slow2.mkv 起了强制重编码任务', head(fc.body));
   // ★ 跨键互通:不带 force 问同一个文件, 必须**如实回报那一次强制任务**, 而不是
   //   "以为没在转" -> 再起一个普通任务(同一部片白转两遍, 第 3 档就是几十分钟).
@@ -818,7 +829,7 @@ try {
   console.log('\n16. 取消记录: 只认 retry=1(显式重开); 普通轮询 / 阻塞式播放都不许把它拉起来');
   // 16a: slow.mkv 在第 6 节被取消过 -- 改后取消记录**只被显式重试清掉**, 所以它这会儿还在.
   const n16a = countLog(/开始后台转封装:slow\.mkv/g);
-  const r16a = await get('/api/play/status?rel=' + q(REL('slow.mkv')) + '&audio=0&retry=1');
+  const r16a = await startPlay(REL('slow.mkv'));
   ok(r16a.json && r16a.json.cancelled !== true
     && (r16a.json.converting === true || r16a.json.ready === true),
     '取消记录上的显式重试(retry=1)立刻重开(不许再等 10 秒)',
@@ -837,7 +848,7 @@ try {
 
   // 16b: 另一条片: 取消之后**一次 retry 都不发**, 用普通轮询跨过 10 秒 -> 不许复活
   const n16b = countLog(/开始后台转封装:slow2\.mkv/g);
-  const s16b = await get('/api/play/status?rel=' + q(REL('slow2.mkv')) + '&audio=0');
+  const s16b = await startPlay(REL('slow2.mkv'));
   ok(s16b.json && s16b.json.converting === true, 'slow2.mkv 起来转(前提)', head(JSON.stringify(s16b.json)));
   await sleep(900);
   const c16b = await post('/api/play/cancel?rel=' + q(REL('slow2.mkv')) + '&audio=0&from=tray');
@@ -860,7 +871,7 @@ try {
   const p16b = await get('/api/play?rel=' + q(REL('slow2.mkv')) + '&audio=0');
   ok(p16b.status === 410, '取消 12 秒之后, 阻塞式那条路仍然 410', '实测 ' + p16b.status);
   // 只有**显式重试**能把它拉起来
-  const r16b = await get('/api/play/status?rel=' + q(REL('slow2.mkv')) + '&audio=0&retry=1');
+  const r16b = await startPlay(REL('slow2.mkv'));
   ok(r16b.json && r16b.json.converting === true, '显式重试(retry=1)才把它重新拉起来', head(JSON.stringify(r16b.json)));
   for (let i = 0; i < 120; i++) {
     const s = await get('/api/play/status?rel=' + q(REL('slow2.mkv')) + '&audio=0');

@@ -91,7 +91,7 @@ const page = (port) => ({ Host: `127.0.0.1:${port}`, 'Sec-Fetch-Site': 'same-ori
 async function waitUp(port, inst) {
   for (let i = 0; i < 80; i++) {
     await sleep(250);
-    try { const r = await req(port, 'GET', '/favicon.svg'); if (r.status === 200) return true; } catch {}
+    try { const r = await req(port, 'GET', '/favicon.svg', page(port)); if (r.status === 200) return true; } catch {}
     if (inst.exited) return false;
   }
   return false;
@@ -170,7 +170,7 @@ try {
   const rootName = path.basename(B.dir);
   const CRLF = String.fromCharCode(13, 10);
   const s = net.connect({ host: '127.0.0.1', port: BASE_PORT + 1 }, () => {
-    s.write('GET /file?rel=' + encodeURIComponent(rootName + '/' + bigName) + ' HTTP/1.1' + CRLF + 'Host: 127.0.0.1:' + (BASE_PORT + 1) + CRLF + 'Connection: keep-alive' + CRLF + CRLF);
+    s.write('GET /file?rel=' + encodeURIComponent(rootName + '/' + bigName) + ' HTTP/1.1' + CRLF + 'Host: 127.0.0.1:' + (BASE_PORT + 1) + CRLF + 'Sec-Fetch-Site: same-origin' + CRLF + 'Connection: keep-alive' + CRLF + CRLF);
   });
   let raw = Buffer.alloc(0);
   let headDone = false;
@@ -268,7 +268,7 @@ try {
   childC.on('exit', (c) => { cCode = c; cExited = true; });
   instances.push({ close() { try { childC.kill(); } catch {} }, get exited() { return cExited; }, get code() { return cCode; } });
   let upC = false;
-  for (let i = 0; i < 80; i++) { await sleep(250); try { const r = await req(BASE_PORT + 2, 'GET', '/favicon.svg'); if (r.status === 200) { upC = true; break; } } catch {} if (cExited) break; }
+    for (let i = 0; i < 80; i++) { await sleep(250); try { const r = await req(BASE_PORT + 2, 'GET', '/favicon.svg', page(BASE_PORT + 2)); if (r.status === 200) { upC = true; break; } } catch {} if (cExited) break; }
   ok(upC, 'C 实例起来 (带预加载, 端口 ' + (BASE_PORT + 2) + ')');
   fs.writeFileSync(path.join(trigC, 'cmd-1.txt'), '2', 'utf8');
   let exitedC = false;

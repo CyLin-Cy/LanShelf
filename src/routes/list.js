@@ -1,0 +1,141 @@
+'use strict';
+
+/* T-20261218-12 (Q-06): /api/list (main directory listing with caching and recursive media browse).
+   Migrated from the inline branch in server.js handle() (after the global method guard).
+   Only GET/HEAD reach this handler; other methods fall through to that guard and get
+   405 Allow: GET, HEAD (kept by not opting in to onMethodMismatch).
+   Behavior kept identical:
+     - rel=dir||'', kind, recursive=recursive==='1', mediaKind = kind image/video ? kind : null;
+     - virtual root (rel stripped of backslashes/leading slashes === ''):
+       recursive -> iterate rootsFor(user), stop when all.length >= RECURSIVE_LIMIT, try
+       listRecursive(r.path, mediaKind, undefined, user, r.name) (errors skip), sortEntries(all),
+       200 {dir:'', absPath:null, parent:null, virtual:true, recursive:true, kind,
+       truncated: all.length >= RECURSIVE_LIMIT, entries: all.slice(0, RECURSIVE_LIMIT), ...playJobsSnapshot()};
+       otherwise 200 {dir:'', absPath:null, parent:null, virtual:true, recursive:false, kind:'',
+       truncated:false, entries: await listRoots(rootsFor(user), user===null), ...playJobsSnapshot()};
+     - resolvePath fail -> 404 这个文件夹不在列表里,或路径越界; stat fail -> 404 文件夹不存在;
+       !isDirectory -> 400 不是文件夹;
+     - dirMtimeMs = Math.round(st.mtimeMs);
+       ckey = listCacheKey(abs, recursive, mediaKind) + (user===null?'|L':'|R:'+user) + '|c' + getRootsStamp()
+       + '|hs' + (getBrowseOpts().hideSystem ? '1' : '0');
+       etag = listEtag(dirMtimeMs, recursive, mediaKind);
+       markPhase(res,'dirstat'); cachedBody = listCacheGet(ckey, dirMtimeMs);
+       hit -> markPhase(res,'cache-hit') + 200 {...cachedBody, ...playJobsSnapshot()}
+       with {etag, req, cache:'private, no-cache'};
+     - miss: mark = (name)=>markPhase(res,name); entries = recursive ? await listRecursive(abs, mediaKind, mark, user, rel)
+       : await listSingle(abs, mark, user, rel); if (!recursive) idxNoteDir(abs, entries);
+       owner = rootFor(abs); parentRel = (owner && abs === owner.path) ? '' : toRel(path.dirname(abs));
+       limit = recursive ? RECURSIVE_LIMIT : LIST_LIMIT;
+       shown = entries.length > limit ? entries.slice(0, limit) : entries;
+       body = {dir: toRel(abs), absPath: user===null ? abs : undefined, parent: parentRel,
+       recursive, kind, total: entries.length, limit, truncated: recursive ? entries.length >= limit :
+       entries.length > limit, entries: shown}; listCachePut(ckey, dirMtimeMs, body);
+       200 {...body, ...playJobsSnapshot()} with {etag, req, cache:'private, no-cache'}.
+     - rootsStamp is read through the injected getRootsStamp() getter (a module-level let that
+       changes when roots are refreshed). */
+
+const route = {
+  path: '/api/list',
+  methods: ['GET', 'HEAD'],
+  auth: 'content',
+  perm: null,
+  note: 'directory listing: virtual root/recursive media, path/stat checks, cache key+etag, jobs appended outside cache body',
+  async handler(ctx) {
+    const c = ctx || {};
+    const req = c.req;
+    const res = c.res;
+    const u = c.u;
+    const user = c.user;
+    const rel = u.searchParams.get('dir') || '';
+    const kind = u.searchParams.get('kind') || '';
+    const recursive = u.searchParams.get('recursive') === '1';
+    const mediaKind = (kind === 'image' || kind === 'video') ? kind : null;
+
+    // --- 虚拟根 ---
+    if (String(rel).replace(/\\/g, '/').replace(/^\/+/, '') === '') {
+      if (recursive) {
+        // "图片 / 视频"标签页在虚拟根上要跨所有文件夹(只跨这个用户看得见的那些)
+        const all = [];
+        for (const r of c.rootsFor(user)) {
+          if (all.length >= c.RECURSIVE_LIMIT) break;
+          try { all.push(...await c.listRecursive(r.path, mediaKind, undefined, user, r.name)); } catch { /* 跳过离线的 */ }
+        }
+        c.sortEntries(all);
+        return c.sendJson(res, 200, {
+          dir: '', absPath: null, parent: null, virtual: true, recursive: true, kind,
+          truncated: all.length >= c.RECURSIVE_LIMIT,
+          entries: all.slice(0, c.RECURSIVE_LIMIT),
+          // ⚠ 这条早退分支也要带 jobs:以前只有普通目录那两条带, 于是"图片/视频"标签页一点
+          //   就把前端的任务表清空 -> 页面右下角状态条和列表角标凭空消失(2026-10-16 实测 bug).
+          ...c.playJobsSnapshot(),
+        });
+      }
+      return c.sendJson(res, 200, {
+        dir: '', absPath: null, parent: null, virtual: true, recursive: false, kind: '',
+        truncated: false,
+        entries: await c.listRoots(c.rootsFor(user), user === null),
+        // 同上:首页(虚拟根)也要带 jobs, 否则一"返回首页"状态条就没了
+        ...c.playJobsSnapshot(),
+      });
+    }
+
+    const abs = c.resolvePath(rel, user);
+    if (!abs) return c.sendError(res, 404, '这个文件夹不在列表里,或路径越界');
+    let st;
+    try { st = await c.fsp.stat(abs); } catch { return c.sendError(res, 404, '文件夹不存在'); }
+    if (!st.isDirectory()) return c.sendError(res, 400, '不是文件夹');
+    // 目录自己的 mtime:结果缓存与弱 ETag 都以它为准(目录一变就自动不算命中)
+    const dirMtimeMs = Math.round(st.mtimeMs);
+    // 缓存桶按用户分开:本机那份 body 里带 absPath,而且现在条目本身也按权限过滤过了
+    // (局域网两个账号看见的子文件夹可能不一样,共用一份 body 就会把别人的子目录名发出去).
+    // 再挂上配置的 mtime:权限改过之后,同一目录的旧缓存(按旧权限过滤的)必须立刻作废,
+    // 不然改完权限还要等 TTL 过期才生效.
+    const ckey = c.listCacheKey(abs, recursive, mediaKind)
+      + (user === null ? '|L' : '|R:' + user) + '|c' + c.getRootsStamp()
+      // 开关一变, 同一目录的 body 就不同了(系统目录列不列), 必须进缓存键 --
+      // 否则关掉开关后还要等 TTL 过期才看得见
+      + '|hs' + (c.getBrowseOpts().hideSystem ? '1' : '0');
+    const etag = c.listEtag(dirMtimeMs, recursive, mediaKind);
+    c.markPhase(res, 'dirstat');
+    const cachedBody = c.listCacheGet(ckey, dirMtimeMs);
+    if (cachedBody) {
+      c.markPhase(res, 'cache-hit');
+      // ⚠ jobs 必须在**发出去的时候**追加, 不能进缓存体:它每秒都在变,
+      //   进了缓存就会给出一份"卡住的转封装进度"(而列表本身可以缓存几分钟).
+      return c.sendJson(res, 200, { ...cachedBody, ...c.playJobsSnapshot() }, { etag, req, cache: 'private, no-cache' });
+    }
+    // 分阶段计时:每段各记一次,最后跟总耗时一起打进日志(见 markPhase / finish 钩子)
+    const mark = (name) => c.markPhase(res, name);
+    const entries = recursive
+      ? await c.listRecursive(abs, mediaKind, mark, user, rel)
+      : await c.listSingle(abs, mark, user, rel);
+    // 顺手把这一层并进搜索索引(日常浏览就能把索引养热,不必等下一次全量扫描)
+    if (!recursive) c.idxNoteDir(abs, entries);
+    const owner = c.rootFor(abs);
+    const parentRel = (owner && abs === owner.path) ? '' : c.toRel(c.path.dirname(abs));
+    // 单个普通目录也设上限:盘符根上万个文件夹时,几十 MB 的 JSON 会让页面直接卡死.
+    // 超出就截断,页面照旧显示"结果过多已截断".
+    const limit = recursive ? c.RECURSIVE_LIMIT : c.LIST_LIMIT;
+    const shown = entries.length > limit ? entries.slice(0, limit) : entries;
+    const body = {
+      dir: c.toRel(abs),
+      // 本机保留真实盘符路径(本机页面要用),局域网用户不给
+      absPath: (user === null) ? abs : undefined,
+      parent: parentRel,
+      recursive,
+      kind,
+      total: entries.length,
+      limit,
+      // 递归那条路是"凑够 5000 就停",正好等于上限也算截断;
+      // 普通目录是真的列全了再截,只有真的超出才算
+      truncated: recursive ? entries.length >= limit : entries.length > limit,
+      entries: shown,
+    };
+    // 缓存这份结果:同一目录在 TTL 内再被打开就整段跳过(见 listCache 那段注释)
+    c.listCachePut(ckey, dirMtimeMs, body);
+    // 同上:缓存的是"目录内容", jobs 每次现取(见上面 cachedBody 那一段的注释)
+    return c.sendJson(res, 200, { ...body, ...c.playJobsSnapshot() }, { etag, req, cache: 'private, no-cache' });
+  },
+};
+
+module.exports = { route };

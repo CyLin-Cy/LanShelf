@@ -1799,9 +1799,10 @@ try {
   })()`);
   const py = JSON.parse(pyRaw || '{}');
   ok(!!pyRaw, '视频播放页交互块跑完(没有 JS 异常)', pyRaw ? '' : 'EV 返回空');
-  ok((py.needCache || 0) === 0 && (py.needPlay || 0) >= 7
+  ok((py.needCache || 0) === 0 && (py.needPlay || 0) >= 4
+    && (py.needKeys || []).filter((k) => k === 'ffmpegPath').length >= 3
     && (py.needKeys || []).indexOf('browse') >= 0,
-    '视频播放页: 配置控件声明 play, 选文件仍声明 browse, 本页无 cache 锁键',
+    '视频播放页: 转码控件声明 play, FFmpeg 路径控件声明 ffmpegPath, 选文件声明 browse, 无 cache 锁键',
     JSON.stringify({ keys: py.needKeys, cache: py.needCache, play: py.needPlay }));
   const playReqSrc = fnBodyOf('spFfSave') + fnBodyOf('spOnPlay');
   ok((playReqSrc.match(/\/api\/playcfg/g) || []).length === 3
@@ -3238,6 +3239,9 @@ try {
      这里查源码而不是跑接口 -- 跑它要真的切一次引擎, 而 setcheck 可以对着正在用的实例跑,
      不能改人家的 search.json. */
   const SRV_SRC = fs.readFileSync(new URL('../server.js', import.meta.url), 'utf8');
+  /* Q-06: searchcfg POST 已迁到 src/routes/searchcfg-post.js, defaults 动作的源码形状断言
+     跟着读路由模块 (行为不变, 仅迁移位置). */
+  const SRV_SEARCHCFG_POST = fs.readFileSync(new URL('../src/routes/searchcfg-post.js', import.meta.url), 'utf8');
   ok(SRV_SRC.indexOf("停掉 Everything 助手', ''") >= 0,
     '服务端: 配置性停止助手不写界面原因(只进日志)');
   /* SS04: 以"只用 Everything"启动时启动检查整段跳过, 但盘上那份 search.idx 还在 --
@@ -3263,10 +3267,10 @@ try {
   /* SS07(2026-10-30 用户点单): 上限与节奏的[恢复默认]不越级 -- defaults 只把六项数值
      默认并回当前配置, engine 保留用户档. 原来整张 SEARCH_CFG_DEFAULT 写回,
      默认表里的 engine:'auto' 把用户选的档连带抹掉. 同上查源码: 真跑要写 search.json. */
-  const defAt = SRV_SRC.indexOf("if (action === 'defaults')");
-  const defBlk = defAt >= 0 ? SRV_SRC.slice(defAt, defAt + 400) : '';
+  const defAt = SRV_SEARCHCFG_POST.indexOf("if (action === 'defaults')");
+  const defBlk = defAt >= 0 ? SRV_SEARCHCFG_POST.slice(defAt, defAt + 400) : '';
   ok(defBlk.indexOf('delete lim.engine;') >= 0
-    && defBlk.indexOf('setSearchCfg({ ...before, ...lim })') >= 0,
+    && defBlk.indexOf('c.updateSearchCfg((d) => { Object.assign(d, lim); })') >= 0,
     '服务端: searchcfg defaults 只恢复六项数值, engine 保留当前档(不越级)',
     defBlk.slice(0, 60));
   ok(/^内置索引/.test(sr.fellTxt || '') && /Everything 没连上/.test(sr.fellTxt || '')
@@ -3460,10 +3464,12 @@ try {
   ok([].every.call(sr.ffWarn || '', function(ch){ var c = ch.charCodeAt(0);
     return !(c===0xFF0C || c===0xFF1A || c===0xFF08 || c===0xFF09 || c===0xFF1B || c===0x3001 || c===0x2026); }),
     '[FFmpeg] 面板: 警示段不含全角标点(站内全角逗号为 0 处)', sr.ffWarn);
-  ok(/lastTranscode: \{ \.\.\.lastTranscode \}/.test(SRV_SRC)
+  /* Q-06: /api/thumbcache GET 已迁入 src/routes/thumbcache.js (运行时 getter 形式 ...rt.lastTranscode). */
+  const THUMBCACHE_SRC = fs.readFileSync(new URL('../src/routes/thumbcache.js', import.meta.url), 'utf8');
+  ok(/lastTranscode: \{ \.\.\.rt\.lastTranscode \}/.test(THUMBCACHE_SRC)
     && /engine: t\.hardware \? 'hardware'/.test(SRV_SRC),
     '服务端: /api/thumbcache 回 lastTranscode, 三值按实际成功的档记',
-    SRV_SRC.indexOf('lastTranscode: { ...lastTranscode }'));
+    THUMBCACHE_SRC.indexOf('lastTranscode: { ...rt.lastTranscode }'));
   ok(Math.abs(sr.idxOff) <= 2,
     '搜索与索引页: 已索引行标签与值首行齐平(不再低 8px)',
     JSON.stringify([sr.idxOff, sr.idxRowH]));
@@ -6800,9 +6806,10 @@ ok(/仅 sharp 引擎支持生成/.test(HTML_SRC)
 }
 /* 批C (2026-11-22) 服务端身份拆分 + 前端两档弱化: 静态钉住改动形态. */
 {
-  const SRV_C = fs.readFileSync(new URL('../server.js', import.meta.url), 'utf8');
-  const split = SRV_C.indexOf('const isSys = isSysDirName(d.name);') >= 0
-    && SRV_C.indexOf('const hideSys = getBrowseOpts().hideSystem && isSys;') >= 0
+  /* Q-06: /api/browse 已迁入 src/routes/browse.js, 形状断言读路由模块 (上下文注入用 c. 前缀). */
+  const SRV_C = fs.readFileSync(new URL('../src/routes/browse.js', import.meta.url), 'utf8');
+  const split = SRV_C.indexOf('const isSys = c.isSysDirName(d.name);') >= 0
+    && SRV_C.indexOf('const hideSys = c.getBrowseOpts().hideSystem && isSys;') >= 0
     && SRV_C.indexOf('if (isSys) cell.sys = true;') >= 0;
   const oldGone = SRV_C.indexOf('const sys = getBrowseOpts().hideSystem && isSysDirName(d.name);') < 0;
   const oldRowCss = HTML_SRC.indexOf('.sp-fcell.sysonly .sp-fcard,.sp-frow.sysonly{border-style:dashed}') < 0;

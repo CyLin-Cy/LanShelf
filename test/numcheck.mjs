@@ -93,7 +93,7 @@ try {
   let up = false;
   for (let i = 0; i < 100 && !up; i++) {
     await sleep(200);
-    try { up = (await fetch(base)).ok; } catch (_) { /* 还没起来 */ }
+    try { up = (await fetch(base, { headers: { 'Sec-Fetch-Site': 'same-origin' } })).ok; } catch (_) { /* 还没起来 */ }
   }
   if (!up) throw new Error('测试服务没起来: ' + base);
 

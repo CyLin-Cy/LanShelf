@@ -47,7 +47,10 @@ console.log('\n== 常量 ==');
   ok(GEN_QUEUE_MAX === 200 && PLAY_QUEUE_MAX === 20, '队列上限 GEN 200 / PLAY 20');
   ok(PLAY_JOB_TTL_MS === 5 * 60 * 1000 && PLAY_ERR_TTL_MS === 20 * 1000 && PLAY_DONE_MAX === 20, 'TTL 5 分钟 / 负缓存 20 秒 / 完成事件上限 20');
   ok(reg.GEN_CONCURRENCY === 2 && reg.PLAY_CONCURRENCY === 1 && reg.GEN_QUEUE_MAX === 200 && reg.PLAY_QUEUE_MAX === 20, '并发与上限由实例暴露');
-  ok(reg.inFlight instanceof Map && reg.playJobs instanceof Map && reg.playProg instanceof Map && reg.playLoss instanceof Map && reg.playAbort instanceof Map && Array.isArray(reg.playDone), '六份状态容器类型正确');
+  ok(!(reg.inFlight instanceof Map) && !(reg.playJobs instanceof Map) && !(reg.playProg instanceof Map) && !(reg.playLoss instanceof Map) && !(reg.playAbort instanceof Map) &&
+    !Array.isArray(reg.playDone) && [reg.inFlight, reg.playJobs, reg.playProg, reg.playLoss, reg.playDone, reg.playAbort].every((x) => Object.isFrozen(x)) &&
+    typeof reg.getInFlight === 'function' && typeof reg.setPlayJob === 'function' && typeof reg.getPlayLoss === 'function' && typeof reg.playDoneSnapshot === 'function' &&
+    !Object.values(reg).some((v) => v instanceof Map || Array.isArray(v)), '状态容器改为冻结命令门面 (不导出可变 Map/数组), 命令函数齐全');
   let err = null;
   try { createTaskRegistry({}); } catch (e) { err = e; }
   ok(err instanceof TypeError && /缺少依赖/.test(err.message), '缺依赖抛 TypeError', err && err.message);
@@ -76,6 +79,42 @@ console.log('\n== withGenSlot 队列 ==');
   ok(settled[3].status === 'rejected' && settled[3].value === undefined && /boom/.test(settled[3].reason.message), '拒绝原因透传');
   await sleep(0);
   ok(reg.getGenActive() === 0 && reg.getGenWaiting() === 0, '全部结束后 genActive=0 genWaiting=0', `${reg.getGenActive()}/${reg.getGenWaiting()}`);
+}
+
+/* ---------- 2b. withGenSlot 排队取消 (token / key) ---------- */
+console.log('\n== withGenSlot 排队取消 ==');
+{
+  const { reg, logs } = make({ genConcurrency: 1 });
+  const hold = deferred();
+  const started = [];
+  const pA = reg.withGenSlot(() => { started.push('A'); return hold.promise; }, 'key-A', { cancelled: false, reason: '' });
+  await sleep(0);
+  const tokenB = { cancelled: false, reason: '客户端断开' };
+  const pB = reg.withGenSlot(() => { started.push('B'); return 'B'; }, 'key-B', tokenB);
+  const pC = reg.withGenSlot(() => { started.push('C'); return 'C'; }, 'key-C');
+  ok(reg.getGenActive() === 1 && reg.getGenWaiting() === 2, '1 个在跑 + 2 个排队', `${reg.getGenActive()}/${reg.getGenWaiting()}`);
+  ok(reg.cancelGenJob('key-A') === false, '正在跑的任务不在排队, 按 key 取消失败');
+  ok(reg.cancelGenToken(tokenB, '客户端断开') === true, '按 token 取消排队项返回 true');
+  let rejectedB = null;
+  try { await pB; } catch (e) { rejectedB = e; }
+  ok(rejectedB && rejectedB.cancelled === true && rejectedB.cancelReason === '客户端断开' && rejectedB.message === '客户端断开', '按 token 取消的排队 Promise 以 cancelled 错误拒绝', rejectedB && rejectedB.message);
+  ok(reg.getGenWaiting() === 1 && reg.getGenActive() === 1 && reg.cancelGenToken(tokenB) === false, '排队项立即移除, 重复取消返回 false, 运行中计数不变');
+  ok(reg.cancelGenJob('key-C', '管理员清理') === true, '按 key 取消排队项返回 true');
+  let rejectedC = null;
+  try { await pC; } catch (e) { rejectedC = e; }
+  ok(rejectedC && rejectedC.cancelled === true && rejectedC.cancelReason === '管理员清理', '按 key 取消的排队 Promise 带取消原因');
+  ok(reg.getGenWaiting() === 0, '取消后无排队项');
+  const preset = { cancelled: true, reason: '已提前断开' };
+  let ran = false;
+  let rejectedD = null;
+  try { await reg.withGenSlot(() => { ran = true; return 'D'; }, 'key-D', preset); } catch (e) { rejectedD = e; }
+  ok(rejectedD && rejectedD.cancelled === true && rejectedD.message === '已提前断开' && ran === false && reg.getGenWaiting() === 0 && reg.getGenActive() === 1, 'token 在入队前已取消 -> 直接拒绝且不入队不执行');
+  hold.resolve('A');
+  const rs = await Promise.all([pA, reg.withGenSlot(() => { started.push('E'); return 'E'; }, 'key-E')]);
+  ok(rs[0] === 'A' && rs[1] === 'E' && started.join(',') === 'A,E', '取消不影响运行中的 A, 后续 E 正常执行', started.join(','));
+  ok(logs.some((x) => x.includes('取消缩略图任务:key-B(客户端断开)')) && logs.some((x) => x.includes('取消缩略图任务:key-C(管理员清理)')), '取消记录写入日志', logs.join(' | '));
+  await sleep(0);
+  ok(reg.getGenActive() === 0 && reg.getGenWaiting() === 0, '清空后计数归零');
 }
 
 /* ---------- 3. withGenSlot 队列上限拒绝文案 ---------- */
@@ -202,13 +241,16 @@ console.log('\n== notePlayDone ==');
 {
   const { reg } = make();
   reg.notePlayDone('X:\\media\\sub\\Movie.MKV', 1, 'copy', 12345);
-  const e = reg.playDone[0];
+  let snap = reg.playDoneSnapshot();
+  const e = snap[0];
   ok(e.rel === 'sub\\Movie.MKV' && e.name === 'Movie.MKV' && e.ext === '.mkv' && e.tier === 1 && e.stage === 'copy' && e.size === 12345 && typeof e.at === 'number', '事件字段 rel/name/ext/tier/stage/size/at 正确', JSON.stringify(e));
   reg.notePlayDone('X:\\media\\b.mp4', 0, '', '999');
-  ok(reg.playDone[1].size === 999 && reg.playDone[1].stage === '', 'size 转 Number, stage 空串回落');
+  snap = reg.playDoneSnapshot();
+  ok(snap[1].size === 999 && snap[1].stage === '', 'size 转 Number, stage 空串回落');
   for (let i = 0; i < 30; i++) reg.notePlayDone('X:\\media\\f' + i + '.mkv', i, 's', i);
-  ok(reg.playDone.length === PLAY_DONE_MAX, '超过 20 条按 FIFO 淘汰', String(reg.playDone.length));
-  ok(reg.playDone[reg.playDone.length - 1].name === 'f29.mkv' && reg.playDone[0].name === 'f10.mkv', '保留最近 20 条', reg.playDone[0].name + ' .. ' + reg.playDone[reg.playDone.length - 1].name);
+  snap = reg.playDoneSnapshot();
+  ok(snap.length === PLAY_DONE_MAX, '超过 20 条按 FIFO 淘汰', String(snap.length));
+  ok(snap[snap.length - 1].name === 'f29.mkv' && snap[0].name === 'f10.mkv', '保留最近 20 条', snap[0].name + ' .. ' + snap[snap.length - 1].name);
 }
 
 /* ---------- 10. playJobsSnapshot ---------- */
@@ -312,6 +354,51 @@ console.log('\n== cancelPlayJob ==');
   let threw = null;
   try { reg.cancelPlayJob('k3', st, 0, '取消3'); } catch (e) { threw = e; }
   ok(threw === null && rec3.cancelled === '取消3', 'abort 抛错被吞, 取消记录仍写入');
+  // Q-05: rename 提交窗口 (committing/committed) 拒绝取消
+  const absC = 'X:\\media\\kc.mkv';
+  const keyC = absC + '|a0|plain';
+  const recC = { startedAt: Date.now(), lastSeen: 0, error: '', cancelled: '' };
+  let abortedC = 0;
+  const tokC = { cancelled: '', committing: true, committed: false, abort: () => { abortedC++; } };
+  reg.playJobs.set(keyC, recC);
+  reg.playAbort.set(keyC, tokC);
+  ok(reg.cancelPlayJob(absC, st, 0, '取消C', false, 'page') === false && recC.cancelled === '' && tokC.cancelled === '' && abortedC === 0, 'token.committing 为真 (rename 提交中) -> cancelPlayJob 返回 false 且不改记录不 abort');
+  tokC.committing = false; tokC.committed = true;
+  ok(reg.cancelPlayJob(absC, st, 0, '取消C', false, 'page') === false && recC.cancelled === '' && abortedC === 0, 'token.committed 为真 (已提交) -> 取消返回 false 不写记录');
+  tokC.committed = false;
+  ok(reg.cancelPlayJob(absC, st, 0, '取消C', false, 'page') === true && recC.cancelled === '取消C' && abortedC === 1, '提交窗口标记清除后恢复可取消');
+}
+
+/* ---------- 14. Q-05: cancelPlayJob 取消排队中任务 ---------- */
+console.log('\n== cancelPlayJob 移除排队项 ==');
+{
+  const { reg } = make({ playConcurrency: 1 });
+  const hold = deferred();
+  const absA = 'X:\\media\\a.mkv', absB = 'X:\\media\\b.mkv';
+  const keyB = absB + '|a0|plain';
+  const recA = { startedAt: 1, lastSeen: 1, error: '', cancelled: '' };
+  const recB = { startedAt: 1, lastSeen: 1, error: '', cancelled: '' };
+  reg.playJobs.set(absA + '|a0|plain', recA);
+  reg.playJobs.set(keyB, recB);
+  let startedB = 0;
+  let rejected = null;
+  const pA = reg.withPlaySlot(() => hold.promise, absA + '|a0|plain');
+  const pB = reg.withPlaySlot(() => { startedB++; return Promise.resolve('B'); }, keyB);
+  const pC = reg.withPlaySlot(() => Promise.resolve('C'), 'c-key');
+  pB.catch((e) => { rejected = e; });
+  await sleep(0);
+  ok(reg.getPlayActive() === 1 && reg.getPlayWaiting() === 2, '1 运行 + 2 排队');
+  const okCancel = reg.cancelPlayJob(absB, {}, 0, '用户取消', false, 'page');
+  ok(okCancel === true && recB.cancelled === '用户取消' && recB.cancelFrom === 'page', '取消排队中的任务返回 true 并写记录');
+  await sleep(0);
+  ok(rejected && rejected.cancelled === true && rejected.cancelReason === '用户取消' && rejected.message === '用户取消', '排队 Promise 以取消错误拒绝', rejected && rejected.message);
+  ok(reg.getPlayWaiting() === 1 && reg.getPlayActive() === 1, '排队项立即移除, 不占槽位');
+  hold.resolve('A');
+  const rs = await Promise.all([pA, pC]);
+  ok(rs[0] === 'A' && rs[1] === 'C', '后续任务不受影响, 取消项未启动');
+  ok(startedB === 0, '被取消排队任务从未执行');
+  await sleep(0);
+  ok(reg.getPlayActive() === 0 && reg.getPlayWaiting() === 0, '清空后计数归零');
 }
 
 console.log(`\n${pass} 通过 / ${fail} 失败`);

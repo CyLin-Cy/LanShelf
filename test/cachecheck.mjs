@@ -64,6 +64,7 @@ const ok = (cond, label, extra) => {
 };
 
 function get(pathname, headers = {}) {
+  if (!headers['Sec-Fetch-Site'] && !headers['sec-fetch-site']) headers['Sec-Fetch-Site'] = 'same-origin';
   return new Promise((resolve, reject) => {
     const req = http.request({ host: '127.0.0.1', port: PORT, path: pathname, headers }, (res) => {
       let len = 0;
@@ -184,7 +185,7 @@ try {
 
   console.log('缓存数字口径(/api/thumbcache)');
   const jget = (p) => new Promise((resolve, reject) => {
-    http.get({ host: '127.0.0.1', port: PORT, path: p }, (res) => {
+    http.get({ host: '127.0.0.1', port: PORT, path: p, headers: { Host: '127.0.0.1:' + PORT, 'Sec-Fetch-Site': 'same-origin' } }, (res) => {
       let s = '';
       res.on('data', (c) => { s += c; });
       res.on('end', () => { try { resolve(JSON.parse(s)); } catch (e) { reject(new Error('不是 JSON: ' + s.slice(0, 120))); } });
@@ -463,10 +464,10 @@ try {
   ok(c10.prevDir === '' && c10.prevFiles === 0 && c10.prevMove && c10.prevMove.state === 'done',
     'done 之后登记清空(旧位置彻底空了)', c10.prevDir + ' ' + c10.prevFiles);
 
-  /* 空登记自动清(2026-10-29): 面板判据是 prevFiles > 0, 归 0 之后这条登记只会留一颗指向
-     空目录的 [打开旧位置] -- 用户"改过一次缓存目录"这件事就永远清不掉. 读快照时顺手清.
-     用一条从没被统计过的目录当旧位置, 免得撞上 prevStatCached 那 30 秒记忆. */
-  console.log('空登记自动清');
+  /* Q-08: 空登记不再由 GET 自动清 (GET/HEAD 是纯读). 读快照只报告 prevEmpty=true,
+     管理员显式 POST prevClear 才清登记并落盘. 用一条从没被统计过的目录当旧位置,
+     免得撞上 prevStatCached 那 30 秒记忆. */
+  console.log('空登记: GET 纯读报告, POST prevClear 显式清理');
   const seedRoot = path.join(tmp, 'cache4');
   /* ⚠ 分片目录必须是两位十六进制(CACHE_SHARD_RE): 写成 zz 之类不会被遍历到,
      于是 dirHasCache 判 false, 这一趟连登记都立不起来(实测踩过). */
@@ -479,10 +480,15 @@ try {
   ok(cfgOnDisk.prevDir === seedRoot, '登记先立起来(磁盘上的 prevDir)', String(cfgOnDisk.prevDir));
   fs.rmSync(seedOne);                       // 绕过服务端清空(手工删 / 系统清理 / 清理工具)
   const c11 = await jget('/api/thumbcache');
-  ok(c11.prevDir === '' && c11.prevFiles === 0,
-    '旧位置空了, 登记自动清掉(不再留指向空目录的按钮)', c11.prevDir + ' ' + c11.prevFiles);
+  ok(c11.prevDir === seedRoot && c11.prevFiles === 0 && c11.prevEmpty === true,
+    'GET 纯读: 报告旧位置为空(prevEmpty), 不清登记', c11.prevDir + ' ' + c11.prevFiles + ' empty=' + c11.prevEmpty);
+  const cfgAfterGet = JSON.parse(fs.readFileSync(path.join(tmp, 'data', 'thumbs.json'), 'utf8'));
+  ok(cfgAfterGet.prevDir === seedRoot, 'GET 后磁盘上的 prevDir 原样保留', String(cfgAfterGet.prevDir));
+  const pcEmpty = await postJson('/api/thumbcache', { action: 'prevClear' });
+  ok(pcEmpty.status === 200 && pcEmpty.j && pcEmpty.j.prevDir === '',
+    'POST prevClear 显式清理空登记', pcEmpty.raw.slice(0, 120));
   const cfgAfter = JSON.parse(fs.readFileSync(path.join(tmp, 'data', 'thumbs.json'), 'utf8'));
-  ok(cfgAfter.prevDir === '', '清登记落盘(不是只在这次响应里抹掉)', String(cfgAfter.prevDir));
+  ok(cfgAfter.prevDir === '', '显式清理后 prevDir 落盘为空', String(cfgAfter.prevDir));
 
 } catch (e) {
   fail++;

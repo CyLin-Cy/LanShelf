@@ -23,6 +23,10 @@ if (process.env.NODE_TEST_CONTEXT) {
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { createRequire } from 'node:module';
+
+const require = createRequire(import.meta.url);
+const { createCachePolicy } = require('../src/cache-policy.js');
 
 const OUT = path.join(os.tmpdir(), 'lanshelf-trimplan');
 fs.rmSync(OUT, { recursive: true, force: true });
@@ -34,48 +38,14 @@ const ok = (c, label, extra) => {
   else { fail++; console.log('  XX  ' + label + (extra ? '  -> ' + extra : '')); }
 };
 
-/* ---------------- 从 server.js 抽出被测实现 ----------------
-   不 import(server.js 一执行就起服务). 用正则切出三个函数体, 在沙箱里 eval.
-   切的时候断言"恰好切到一个", 切不到就报错 -- 否则测试会静默变成空跑. */
-const SRC = fs.readFileSync(path.join(import.meta.dirname, '..', 'server.js'), 'utf8');
-/* T-20261216-05: 三个策略函数已提取到 src/cache-policy.js (模块内缩进 2 格), 从这里切.
-   沙箱注入的依赖名与模块内引用的自由变量名一致 (PLAY_CACHE_MAX / CACHE_PLAY_RE / fsp /
-   fmtBytes / log / invalidateCacheStat / eachCacheFile / effectiveCapLimit). */
-const POLICY_SRC = fs.readFileSync(path.join(import.meta.dirname, '..', 'src', 'cache-policy.js'), 'utf8');
-
-function sliceFn(name) {
-  const re = new RegExp(`^\\s*async function ${name}\\(`, 'm');
-  const m = re.exec(POLICY_SRC);
-  if (!m) throw new Error(`在 src/cache-policy.js 里找不到 async function ${name}`);
-  // 从函数头开始, 按大括号配平找到结尾
-  let i = POLICY_SRC.indexOf('{', m.index);
-  let depth = 0, j = i;
-  for (; j < POLICY_SRC.length; j++) {
-    if (POLICY_SRC[j] === '{') depth++;
-    else if (POLICY_SRC[j] === '}') { depth--; if (!depth) break; }
-  }
-  return POLICY_SRC.slice(m.index, j + 1);
-}
-
-const FN_PLAN = sliceFn('planTrim');
-const FN_APPLY = sliceFn('applyTrim');
-const FN_TRIM = sliceFn('trimPlayCache');
-ok(Boolean(FN_PLAN && FN_APPLY && FN_TRIM), '三个函数都从 src/cache-policy.js 里切出来了');
-
-/* 沙箱: 注入被测实现需要的全部外部符号.
-   PLAY_CACHE_MAX 用可变闭包, 每个用例自己设. */
+/* Q-09 D2: 直接 require 真实 createCachePolicy 模块 (不再切片/new Function). */
 function makeSandbox(playCacheMax) {
   const logs = [];
-  const mod = { PLAY_CACHE_MAX: playCacheMax };
   const ctx = {
-    PLAY_CACHE_MAX: playCacheMax,
-    effectiveCapLimit: () => playCacheMax > 0 ? playCacheMax : null,
-    CACHE_PLAY_RE: /\.mp4$/i,
     fsp: fs.promises,
     fmtBytes: (n) => `${(n / 1048576).toFixed(1)}MB`,
     log: (...a) => logs.push(a.join(' ')),
     invalidateCacheStat: () => {},
-    /* eachCacheFile 的最小子集: 本套件的桶是扁平的, 不需要 shard 下钻. */
     eachCacheFile: async (root, match, fn) => {
       let items;
       try { items = fs.readdirSync(root, { withFileTypes: true }); } catch { return; }
@@ -85,13 +55,20 @@ function makeSandbox(playCacheMax) {
         await fn(path.join(root, it.name));
       }
     },
-    __mod: mod,
   };
-  const names = Object.keys(ctx);
-  const body = `const effectiveCapMode = () => PLAY_CACHE_MAX > 0 ? 'manual' : 'unlimited';\n${FN_PLAN}\n${FN_APPLY}\n${FN_TRIM}\nreturn { planTrim, applyTrim, trimPlayCache };`;
-  // eslint-disable-next-line no-new-func
-  const factory = new Function(...names, body);
-  return { api: factory(...names.map((n) => ctx[n])), logs, ctx };
+  const api = createCachePolicy({
+    getThumbCfg: () => ({ capMode: playCacheMax > 0 ? 'manual' : 'unlimited', capFixed: 0 }),
+    cacheFreeBytes: () => null,
+    playCacheMax,
+    eachCacheFile: ctx.eachCacheFile,
+    log: ctx.log,
+    invalidateCacheStat: ctx.invalidateCacheStat,
+    fmtBytes: ctx.fmtBytes,
+    fsp: ctx.fsp,
+    playRe: /\.mp4$/i,
+  });
+  ok(typeof api.planTrim === 'function' && typeof api.applyTrim === 'function' && typeof api.trimPlayCache === 'function', '真实 createCachePolicy 模块导出 planTrim/applyTrim/trimPlayCache');
+  return { api, logs, ctx };
 }
 
 /* ---------------- 参考实现: 旧 trimPlayCache 原样 ----------------

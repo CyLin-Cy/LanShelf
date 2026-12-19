@@ -184,7 +184,7 @@ try {
   let up = false;
   for (let i = 0; i < 80 && !up; i++) {
     await sleep(250);
-    try { const r = await fetch(LOCAL_BASE + 'api/config'); up = r.ok; } catch { /* 还没起 */ }
+    try { const r = await fetch(LOCAL_BASE + 'api/config', { headers: { 'Sec-Fetch-Site': 'same-origin' } }); up = r.ok; } catch { /* 还没起 */ }
   }
   if (!up) throw new Error('测试服务没起来');
 
@@ -531,14 +531,15 @@ try {
   console.log('\n== 5c. 远程管理员权限面板(样板 mockup-remote-perms 落码) ==');
   await EV('document.querySelector(\'#spNav [data-sec="admin"]\').click()');
   await sleep(900);
-  ok(await EV('document.querySelectorAll("#spAdminBody [data-acc=\\"perms\\"] .sp-item").length === 19'),
-    '管理员页: 19 项数据与等级徽标渲染(5 敏感 + 8 危险 + 3 致命 + 3 无等级)');
+  ok(await EV('document.querySelectorAll("#spAdminBody [data-acc=\\"perms\\"] .sp-item").length === 21'),
+    '管理员页: 21 项数据与等级徽标渲染(7 敏感 + 8 危险 + 3 致命 + 3 无等级)');
   /* 08:5x 改名逐字对账(契约 APU01-05/57-61): 上面两条只数个数, 改名后还要钉"写的是哪几个字".
      18 个 .nm 的首段文本与名单作多重集比较 -- 顺序由数据定, 名单顺序也照数据排, 逐字不一致即红.
      2026-11-16 新增 4 项; 2026-11-17 议题 C: 15 个旧项统一成"[X]项目,XX权限"(key 不变). */
   const ADM_NAMES = ['[运行日志]项目,查看权限', '[日志原文]项目,查看权限', '[管理审计]项目,查看权限',
     '[当前会话]项目,查看权限', '[封面图]项目,操作权限', '[缓存与清理]项目,操作权限',
-    '[搜索与索引]项目,操作权限', '[视频播放]项目,操作权限', '[共享文件夹]项目,操作权限',
+    '[搜索与索引]项目,操作权限', '[视频播放]项目,操作权限',
+    '[Sharp 路径]项目,操作权限', '[FFmpeg 路径]项目,操作权限', '[共享文件夹]项目,操作权限',
     '[显示服务器磁盘]项目,查看权限',
     '[隐藏系统文件夹]项目,操作权限', '[设置管理员资格]项目,操作权限', '[删除账号]项目,操作权限',
     '[远程管理]项目,操作权限', '[会话时限]项目,操作权限', '[管理审计]项目,删除权限',
@@ -547,8 +548,8 @@ try {
     + 'var n=[].slice.call(document.querySelectorAll(\'#spAdminBody [data-acc="perms"] .sp-item .nm\'));'
     + 'return JSON.stringify(n.map(function(e){return e.childNodes[0].textContent}));})()') || '[]');
   const norm = (a) => a.slice().sort().join('|');
-  ok(renderedNames.length === 19 && norm(renderedNames) === norm(ADM_NAMES),
-    '管理员页: 19 项数据与等级徽标渲染(改名后逐字对账)', JSON.stringify(renderedNames));
+  ok(renderedNames.length === 21 && norm(renderedNames) === norm(ADM_NAMES),
+    '管理员页: 21 项数据与等级徽标渲染(改名后逐字对账)', JSON.stringify(renderedNames));
   const grpShape = JSON.parse(await EV('(function(){'
     + 'var p=document.querySelector(\'#spAdminBody [data-acc="perms"]\');'
     + 'if(!p) return JSON.stringify({miss:true});'
@@ -562,7 +563,7 @@ try {
   ok(await EV('(function(){return document.querySelectorAll("#spAdminBody .lvb.red").length === 8'
     + ' && document.querySelectorAll("#spAdminBody .lvb.deep").length === 3'
     + ' && document.querySelectorAll("#spAdminBody .sp-item.lv3").length === 3})()'),
-    '管理员页: 19 项数据与等级徽标渲染(徽标计数 red=8 / deep=3 / lv3 竖条=3)');
+    '管理员页: 21 项数据与等级徽标渲染(徽标计数 red=8 / deep=3 / lv3 竖条=3)');
   /* 06:01 点单: 等级 3 徽标词由"等同本机"定名为"致命". 上面的计数断言只能证明"有几个红",
      证明不了"写的是哪个词" -- 把它改回原词, 计数照样全绿. 所以单独钉一条词表. */
   ok(await EV('(function(){var w=[].slice.call(document.querySelectorAll("#spAdminBody .lvb"))'
@@ -588,8 +589,8 @@ try {
   ok(await EV('(function(){return document.querySelectorAll("#spAdminBody [data-a=\\"preset\\"]").length === 3'
     + ' && /已开放 /.test(document.querySelector("#spAdminBody [data-acc=\\"perms\\"] .sp-cur").innerText)})()'),
     '管理员页: 预设整档切换与收窄提醒(3 档分段 + 读数行)');
-  ok(await EV('(function(){var b=document.querySelectorAll(\'#spAdminBody [data-a="perm"][aria-disabled="true"]\');return b.length === 38})()'),
-    '管理员页: 远程视角灰化与权限收放(19 项 38 格全灰, 权限只认本机)');
+  ok(await EV('(function(){var b=document.querySelectorAll(\'#spAdminBody [data-a="perm"][aria-disabled="true"]\');return b.length === 42})()'),
+    '管理员页: 远程视角灰化与权限收放(21 项 42 格全灰, 权限只认本机)');
   /* 灰阶收口 A(2026-11-17): 渲染层量两处 computed opacity = .45;
      .vmenu 与 .ap-go 由上面的静态断言覆盖(这两处渲染时未必处于锁态). */
   const lockOps = JSON.parse(await EV('(function(){'
@@ -614,7 +615,7 @@ try {
   await EV('document.querySelector(\'#spAdminBody [data-a="preset"][data-v="all"]\').click()');
   await sleep(400);
   ok(await EV('document.getElementById("spAsk").hidden')
-    && /已开放 6 \/ 19/.test(String(await EV('document.querySelector(\'#spAdminBody [data-acc="perms"] .sp-cur\').innerText'))),
+    && /已开放 6 \/ 21/.test(String(await EV('document.querySelector(\'#spAdminBody [data-acc="perms"] .sp-cur\').innerText'))),
     '远程权限: aria-disabled 的控件点了没反应(处理器拒掉)');
   /* 2026-11-02: 占位钮 #spAskPh 已删(3 档确认键改回右侧), 壳上只剩档位胶囊节点. */
   ok(await EV('(function(){var d=document.getElementById("spAsk");return !!d && !d.querySelector("#spAskPh") && !!d.querySelector("#spAskTier")})()'),
@@ -834,8 +835,8 @@ try {
   await sleep(1200);
   await EV('document.querySelector(\'#spNav [data-sec="admin"]\').click()');
   await sleep(1000);
-  ok(await EV('document.querySelectorAll(\'#spAdminBody [data-acc="perms"] .sp-item\').length === 19'),
-    '本机视角: 19 项可编辑(与远程的 38 格全灰对照)');
+  ok(await EV('document.querySelectorAll(\'#spAdminBody [data-acc="perms"] .sp-item\').length === 21'),
+    '本机视角: 21 项可编辑(与远程的 42 格全灰对照)');
   /* 权限清单(2026-11-16 按账号): 本机看到的是可选版本 + 折叠条.
      折叠是**三态记忆**: 不存在=自动(有账号单独设置过才展开), '0'=手动展开, '1'=手动收起.
      只存布尔会把"自动"这一态吃掉 -- 用户没点过却被记成某一种, 数据一变就跟不上. */
@@ -896,8 +897,8 @@ try {
       items: b.querySelectorAll('[data-acc="perms"] .sp-item').length });})()`) || '{}');
   ok(pick.nm && picked.target === pick.nm && picked.cur.indexOf(pick.nm) > 0
     && picked.reset === '跟随全局'   // 2026-11-16 文案统一: 账号态一律[跟随全局], 不再兼容[取消单独设置]
-    && picked.items === 19,
-    '本机视角: 点账号即切目标(读数行点名 + 恢复默认按继承分叉, 19 项不变)',
+    && picked.items === 21,
+    '本机视角: 点账号即切目标(读数行点名 + 恢复默认按继承分叉, 21 项不变)',
     JSON.stringify([pick, picked]));
   /* 切回全局, 别把选择留给后面的用例(目标只存内存, 但会改变后续渲染). */
   await EV('(function(){var g=document.querySelector(\'#spAdminBody button.prow-g\'); if(g) g.click();})()');
@@ -945,10 +946,10 @@ try {
       return JSON.stringify(out);
     } catch (e) { SP.adm = oldAdm; spRenderAdmin(); return JSON.stringify({ err: e.message }); }
   })()`) || '{}');
-  ok(rowText.row && /^已开放 \d+ \/ 19$/.test(rowText.row) && rowText.row.indexOf('提权') < 0,
-    '管理员页: 账号行只留[已开放 N / 19], 不再叠提权读数', JSON.stringify(rowText.row));
-  ok(rowText.inh === null || /^跟随全局 · \d+ \/ 19$/.test(rowText.inh),
-    '管理员页: 继承行仍是[跟随全局 · N / 19](合并写法没给它多出"已开放")', JSON.stringify(rowText.inh));
+  ok(rowText.row && /^已开放 \d+ \/ 21$/.test(rowText.row) && rowText.row.indexOf('提权') < 0,
+    '管理员页: 账号行只留[已开放 N / 21], 不再叠提权读数', JSON.stringify(rowText.row));
+  ok(rowText.inh === null || /^跟随全局 · \d+ \/ 21$/.test(rowText.inh),
+    '管理员页: 继承行仍是[跟随全局 · N / 21](合并写法没给它多出"已开放")', JSON.stringify(rowText.inh));
   /* 继承账号三处档位显示(2026-11-20 点单): 语义是[跟随全局], 不是回落算出的[全部].
      判定看有没有自己的清单, 不看算出来等于哪一档. 注入 one 个继承账号 + 全局 all,
      还原后不影响后续用例. 三处一起读: 名册行档位胶囊, "当前"行档位胶囊, 权限分段选中态. */
@@ -1232,11 +1233,11 @@ try {
      这里钉渲染出来的 21 个都认这套字. */
   ok(await EV('(function(){'
     + 'var segs=[].slice.call(document.querySelectorAll(\'#spAdminBody .sp-seg.onoff\'));'
-    + 'if(segs.length!==21) return false;'
+    + 'if(segs.length!==23) return false;'
     + 'return segs.every(function(s){'
     + 'var t=[].slice.call(s.querySelectorAll("button")).map(function(b){return b.textContent.trim()});'
     + 'return t.length===2 && t[0]==="关闭" && t[1]==="开启"})})()'),
-    '管理员页: 15 个开关的两格文案都是 关闭/开启(不再是 关/开)',
+    '管理员页: 17 个开关的两格文案都是 关闭/开启(不再是 关/开)',
     String(await EV('JSON.stringify([].slice.call(document.querySelectorAll(\'#spAdminBody .sp-seg.onoff\')).slice(0,2).map(function(s){return s.innerText}))')));
   /* 09:2x 点单: 第 4 组警告段整段移除(契约 APU55/56 改 absent). 契约只能证明源码里那两串字
      不在, 证明不了渲染结果 -- 这里反向读一遍: h3 的下一行必须直接是红框卡, 面板全文里
@@ -1359,7 +1360,7 @@ try {
     + 'if(rows.length<2) return false;'
     + 'return rows[0].querySelector(".lab").textContent==="当前"'
     + ' && rows[1].querySelector(".lab").textContent.indexOf("权限")===0'
-    + ' && /已开放 \\d+ \\/ 19/.test(rows[0].querySelector(".sp-cur").textContent);})()'),
+    + ' && /已开放 \\d+ \\/ 21/.test(rows[0].querySelector(".sp-cur").textContent);})()'),
     '管理员页: 读数行在权限分段上方');
   ok(await EV('(function(){var t=document.getElementById("spAdminBody").innerText;'
     + 'return t.indexOf("始终由你在这里决定")<0;})()'),
@@ -1472,7 +1473,7 @@ try {
     + 'var tw=+t.getBoundingClientRect().width.toFixed(2);'
     + 'var ws=[].slice.call(bs).map(function(x){return +x.getBoundingClientRect().width.toFixed(2)});'
     + 'return JSON.stringify({tw:tw,ws:ws});})()') || '{}');
-  ok(onoffEq.ws && onoffEq.ws.length === 42 && onoffEq.ws.every((w) => Math.abs(w - onoffEq.tw) <= 1),
+  ok(onoffEq.ws && onoffEq.ws.length === 46 && onoffEq.ws.every((w) => Math.abs(w - onoffEq.tw) <= 1),
     '管理员页: 开关两格与档位格同宽(每格差 <= 1px)', JSON.stringify(onoffEq));
   await setView(361, 740, 2, true,
     'Mozilla/5.0 (iPhone; CPU iPhone OS 16_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/16.0 Mobile/15E148 Safari/604.1');

@@ -60,7 +60,8 @@ for (const fn of ['spSyncScheduleRetry', 'spSyncConnect']) {
   ok((b.match(/\bSP\.admin\b/g) || []).length === 0, fn + ' 体内 SP.admin 0 次');
 }
 const bodyAuthLeave = fnBody('spSyncAuthLeave');
-ok((bodyAuthLeave.match(/SP\.admin = false;/g) || []).length === 1, 'spSyncAuthLeave 的 SP.admin = false 写点保留');
+ok(!/SP\.admin\s*=/.test(bodyAuthLeave) && /spAuthClear\(\);/.test(bodyAuthLeave),
+  'spSyncAuthLeave 经 spAuthClear 集中清理管理员态 (Q-07 不再直接写 SP.admin)');
 const bodyFetch = fnBody('spFetch');
 ok((bodyFetch.match(/SP\.admin = false;/g) || []).length === 1 || html.split('\n').filter((l) => /SP\.admin = false;/.test(l)).length >= 1, 'spFetch 的 SP.admin = false 写点存在');
 
@@ -69,7 +70,7 @@ console.log('\n3 全文件计数');
 const totalGateCalls = (html.match(/SyncGate\.isAdmin\(\)/g) || []).length;
 ok(totalGateCalls === 22, '全文 SyncGate.isAdmin() 22 次 (19 代码 + 3 注释)', totalGateCalls);
 const writes = html.split('\n').filter((l) => /SP\.admin\s*=/.test(l)).length;
-ok(writes === 6, 'SP.admin 写点仍 6 处 (未被本步改动)', writes);
+ok(writes === 3, 'SP.admin 写点 3 处 (SP.authClear 集中清理 + 登录/只读切换; Q-07 自踢分支也走 spAuthClear)', writes);
 const oldGate = html.match(/gate: \(\) => !!SP\.admin/g) || [];
 ok(oldGate.length === 0, '无残留 gate: () => !!SP.admin');
 ok(!/!!SP\.admin/.test(html.slice(html.indexOf('function spSyncRegisterSpecs'), html.indexOf('function spSearchSlot'))), 'spSyncRegisterSpecs 区段无 !!SP.admin');

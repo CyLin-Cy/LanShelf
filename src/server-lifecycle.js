@@ -21,6 +21,8 @@
  * @param {function} deps.getSyncClients () => Set 当前 SSE 客户端
  * @param {function} deps.closeSyncClient (client, reason, endRes) => void
  * @param {function} deps.getPlayAborts  () => Map key -> { cancelled, abort }
+ * @param {function} [deps.getChildHandles] () => Map/Set of { cancelled, abort } 已登记的子进程句柄
+ *                                          (可选, 默认空; Q-05 关闭时统一中止缩略图/转封装/字幕等子进程)
  * @param {function} deps.onBeforeExit   (reason, how, code) => void 退出前清理 (sweepOwnCacheTmps 等), 抛错由本模块吞掉并记日志
  * @param {function} deps.exit           (code) => never 进程退出函数, 默认 process.exit
  * @param {number}   [deps.drainMaxMs]   排空硬上限毫秒数 (下限 100), 默认 3000
@@ -33,6 +35,7 @@ function createServerLifecycle(deps) {
   const getSyncClients = d.getSyncClients;
   const closeSyncClient = d.closeSyncClient;
   const getPlayAborts = d.getPlayAborts;
+  const getChildHandles = typeof d.getChildHandles === 'function' ? d.getChildHandles : () => [];
   const onBeforeExit = typeof d.onBeforeExit === 'function' ? d.onBeforeExit : () => {};
   const exit = typeof d.exit === 'function' ? d.exit : (code) => process.exit(code);
   for (const [name, fn] of Object.entries({ log, diag, getServer, getSyncClients, closeSyncClient, getPlayAborts })) {
@@ -78,13 +81,61 @@ function createServerLifecycle(deps) {
           if (tok.abort) tok.abort('服务正在关闭');
         } catch { /* ignore */ }
       }
+      // 6b. 其他已登记子进程 (缩略图 / ffprobe / 字幕提取 / PowerShell): 先置取消文案再 abort.
+      //     Q-05: 句柄带 exitPromise 时, server.close 回调到达后仍要等待子进程真正退出再 finish;
+      //     无 exitPromise 的旧句柄保持原行为 (abort 后不阻塞). 期间新登记句柄同样收口.
+      const seenHandles = new Set();
+      const pendingChildExits = new Set();
+      let serverClosed = false;
+      const abortNewHandles = () => {
+        let changed = false;
+        for (const h of [...getChildHandles()]) {
+          if (!h || seenHandles.has(h)) continue;
+          seenHandles.add(h);
+          if (h.exited) continue;
+          try {
+            h.cancelled = '服务正在关闭';
+            if (h.abort) h.abort('服务正在关闭');
+          } catch { /* ignore */ }
+          if (h.exitPromise && typeof h.exitPromise.then === 'function') {
+            pendingChildExits.add(h);
+            changed = true;
+            Promise.resolve(h.exitPromise).catch(() => {}).then(() => {
+              pendingChildExits.delete(h);
+              if (!exited && serverClosed) maybeFinishDrained();
+            });
+          }
+        }
+        return changed;
+      };
+      const maybeFinishDrained = () => {
+        if (exited || !serverClosed) return;
+        abortNewHandles();
+        if (pendingChildExits.size > 0) return;
+        finish('drained');
+      };
+      abortNewHandles();
       // 3. 停止接受新连接
       const server = getServer();
-      server.close(() => finish('drained'));
+      server.close(() => { serverClosed = true; maybeFinishDrained(); });
       // 4. 放掉空闲的 keep-alive 连接
       if (typeof server.closeIdleConnections === 'function') server.closeIdleConnections();
       // 5. 硬上限
       timer = setTimeout(() => {
+        let forced = 0;
+        const leftoverPids = [];
+        for (const h of [...pendingChildExits]) {
+          if (h && Number(h.pid) > 0) leftoverPids.push(Number(h.pid));
+          try {
+            if (h && typeof h.forceKill === 'function' && h.forceKill()) forced++;
+          } catch { /* ignore */ }
+        }
+        if (forced > 0 || leftoverPids.length > 0) {
+          try { log(`关闭超时:强制终止未退出子进程 ${forced} 个${leftoverPids.length ? ', leftover PID ' + leftoverPids.join(',') : ''}`); } catch { /* ignore */ }
+        }
+        if (forced > 0 || pendingChildExits.size > 0) {
+          try { diag(`shutdown timeout forceKillChildren=${forced} pending=${pendingChildExits.size} leftoverPids=${leftoverPids.join(',')}`); } catch { /* ignore */ }
+        }
         try {
           if (typeof server.closeAllConnections === 'function') server.closeAllConnections();
         } catch { /* ignore */ }

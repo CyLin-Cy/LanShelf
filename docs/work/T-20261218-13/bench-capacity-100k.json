@@ -1,0 +1,87 @@
+{
+  "env": {
+    "node": "v26.15.0",
+    "platform": "win32 10.0.26100",
+    "cpus": 6,
+    "memMB": 16293
+  },
+  "files": 100000,
+  "dirs": 64,
+  "port": 6466,
+  "statsBefore": {
+    "status": 200,
+    "listCache": 0,
+    "memory": {
+      "rssMB": 66.6,
+      "heapUsedMB": 12.55,
+      "heapTotalMB": 20.92,
+      "externalMB": 6.05,
+      "arrayBuffersMB": 3.2
+    },
+    "eventLoop": {
+      "p50Ms": 120.72,
+      "p95Ms": 275.25,
+      "p99Ms": 275.25,
+      "maxMs": 275.25,
+      "meanMs": 197.9
+    }
+  },
+  "listBig": {
+    "ok": 5,
+    "rounds": 5,
+    "truncatedRuns": 0,
+    "status": 0,
+    "error": "",
+    "latencyMs": {
+      "n": 5,
+      "min": 122.7,
+      "p50": 137.3,
+      "p95": 340.9,
+      "max": 340.9
+    }
+  },
+  "listSub": {
+    "ok": 5,
+    "latencyMs": {
+      "n": 5,
+      "min": 108.4,
+      "p50": 126.9,
+      "p95": 3385.5,
+      "max": 3385.5
+    }
+  },
+  "search": {
+    "ok": 5,
+    "latencyMs": {
+      "n": 5,
+      "min": 36.5,
+      "p50": 36.8,
+      "p95": 38.9,
+      "max": 38.9
+    }
+  },
+  "statsAfter": {
+    "status": 200,
+    "listCache": 1181183,
+    "memory": {
+      "rssMB": 139.28,
+      "heapUsedMB": 53.02,
+      "heapTotalMB": 81.57,
+      "externalMB": 7.03,
+      "arrayBuffersMB": 4.18
+    },
+    "eventLoop": {
+      "p50Ms": 62.72,
+      "p95Ms": 72.81,
+      "p99Ms": 120.72,
+      "maxMs": 275.25,
+      "meanMs": 46.28
+    },
+    "search": {
+      "loaded": true,
+      "entries": 100065,
+      "hitLimit": false,
+      "scanLimit": 0
+    }
+  }
+}

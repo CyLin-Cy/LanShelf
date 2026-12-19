@@ -55,10 +55,17 @@ function createTaskRegistry(deps) {
      键分别是各自的 inKey / t.key, 形态不同互不冲突. 同键再次请求共享同一个 Promise. */
   const inFlight = new Map();
 
-  function withGenSlot(fn) {
+  function withGenSlot(fn, key, token) {
     return new Promise((resolve, reject) => {
+      if (token && token.cancelled) {
+        const ce = new Error(token.reason || '缩略图任务已取消');
+        ce.cancelled = true;
+        ce.cancelReason = ce.message;
+        reject(ce);
+        return;
+      }
       if (genQueue.length >= GEN_QUEUE_MAX) { reject(new Error('缩略图任务排队过多,请稍后再试')); return; }
-      genQueue.push({ fn, resolve, reject });
+      genQueue.push({ fn, resolve, reject, key: key || '', token: token || null });
       pump();
     });
   }
@@ -194,15 +201,29 @@ function createTaskRegistry(deps) {
     if (!rec) return false;
     // 已经失败过的记录不许被"取消"改写: 否则真实原因被掩盖, cancelledAt 还会把记录多锁一段.
     if (rec.error) return false;
+    const tok = playAbort.get(t.key);
+    // Q-05: rename 提交已开始/完成时取消失败, 调用方不会收到"已取消"但产物落盘.
+    if (tok && (tok.committing || tok.committed)) return false;
     rec.cancelled = at || '已取消转封装';
     rec.cancelFrom = from;              // 谁取消的: 回包会给出去(见 playStatus 的 cancelled 分支)
     rec.cancelledAt = Date.now();
     rec.lastSeen = Date.now();
     // 正在跑的那一档: 句柄挂在 playAbort, 这里把它杀掉. 光 abort 不够: convertPlayable 读的是 token.cancelled.
-    const tok = playAbort.get(t.key);
     if (tok) {
       tok.cancelled = rec.cancelled;
       if (tok.abort) { try { tok.abort(rec.cancelled); } catch (_) { /* 已经收尾 */ } }
+    }
+    /* Q-05: 还没轮到槽位的任务直接移出队列并拒绝, 不占后面的槽位也不起 ffmpeg.
+       key 由调用方 (ensurePlayable / playStatus) 登记, 只移除匹配的排队项. */
+    const qi = playQueue.findIndex((x) => x && x.key === t.key);
+    if (qi >= 0) {
+      const [job] = playQueue.splice(qi, 1);
+      try {
+        const ce = new Error(rec.cancelled);
+        ce.cancelled = true;
+        ce.cancelReason = rec.cancelled;
+        job.reject(ce);
+      } catch (_) { /* 已经收尾 */ }
     }
     log(`取消转封装:${path.basename(abs)}(${rec.cancelled})`);
     return true;
@@ -224,11 +245,100 @@ function createTaskRegistry(deps) {
     return { thumbActive: genActive, thumbWaiting: genQueue.length, playActive, playWaiting: playQueue.length };
   }
 
+  /* Q-05: command API + frozen facades (no mutable Map/array is exported).
+     Facades keep the historical get/set/delete/has/size call shapes used by existing
+     consumers, but own no storage: every operation goes through the registry, and
+     playLoss trimming stays inside setPlayLoss. */
+  function getInFlight(key) { return inFlight.get(key); }
+  function setInFlight(key, task) { inFlight.set(key, task); }
+  function deleteInFlight(key) { inFlight.delete(key); }
+  function hasInFlight(key) { return inFlight.has(key); }
+  function getPlayJob(key) { return playJobs.get(key); }
+  function setPlayJob(key, rec) { playJobs.set(key, rec); }
+  function deletePlayJob(key) { playJobs.delete(key); }
+  function hasPlayJob(key) { return playJobs.has(key); }
+  function getPlayProg(key) { return playProg.get(key); }
+  function setPlayProg(key, p) { playProg.set(key, p); }
+  function deletePlayProg(key) { playProg.delete(key); }
+  function hasPlayProg(key) { return playProg.has(key); }
+  function getPlayLoss(out) { return playLoss.get(out); }
+  function setPlayLoss(out, rec) {
+    playLoss.set(out, rec);
+    if (playLoss.size > 200) {
+      const oldest = playLoss.keys().next().value;
+      if (oldest !== undefined) playLoss.delete(oldest);
+    }
+  }
+  function deletePlayLoss(out) { playLoss.delete(out); }
+  function playDoneSnapshot() { return playDone.map((e) => Object.assign({}, e)); }
+  function getPlayAbort(key) { return playAbort.get(key); }
+  function setPlayAbort(key, tok) { playAbort.set(key, tok); }
+  function deletePlayAbort(key) { playAbort.delete(key); }
+  /* Q-05: 取消仍在 genQueue 里排队,尚未占槽位的缩略图任务.
+     支持按 token 身份 (HTTP 请求 close) 或按任务键取消; 已开始执行的任务不在队列中返回 false. */
+  function cancelGenEntry(job, at) {
+    const msg = at || '缩略图任务已取消';
+    try {
+      const ce = new Error(msg);
+      ce.cancelled = true;
+      ce.cancelReason = msg;
+      job.reject(ce);
+    } catch (_) { /* 已经收尾 */ }
+    log(`取消缩略图任务:${job.key || ''}(${msg})`);
+  }
+  function cancelGenToken(token, at) {
+    if (!token) return false;
+    const i = genQueue.findIndex((x) => x && x.token === token);
+    if (i < 0) return false;
+    const [job] = genQueue.splice(i, 1);
+    cancelGenEntry(job, at || token.reason);
+    return true;
+  }
+  function cancelGenJob(key, at) {
+    if (!key) return false;
+    const i = genQueue.findIndex((x) => x && x.key === key);
+    if (i < 0) return false;
+    const [job] = genQueue.splice(i, 1);
+    cancelGenEntry(job, at);
+    return true;
+  }
+
+  const inFlightApi = Object.freeze({
+    get: getInFlight, set: setInFlight, delete: deleteInFlight, has: hasInFlight,
+    get size() { return inFlight.size; },
+  });
+  const playJobsApi = Object.freeze({
+    get: getPlayJob, set: setPlayJob, delete: deletePlayJob, has: hasPlayJob,
+    get size() { return playJobs.size; },
+  });
+  const playProgApi = Object.freeze({
+    get: getPlayProg, set: setPlayProg, delete: deletePlayProg, has: hasPlayProg,
+    get size() { return playProg.size; },
+  });
+  const playLossApi = Object.freeze({
+    get: getPlayLoss, set: setPlayLoss, delete: deletePlayLoss,
+    get size() { return playLoss.size; },
+  });
+  const playDoneApi = Object.freeze({
+    filter(fn) { return playDone.filter(fn).map((e) => Object.assign({}, e)); },
+  });
+  const playAbortApi = Object.freeze({
+    get: getPlayAbort, set: setPlayAbort, delete: deletePlayAbort,
+    values() { return playAbort.values(); },
+  });
+
   return {
     GEN_QUEUE_MAX, PLAY_QUEUE_MAX, PLAY_JOB_TTL_MS, PLAY_ERR_TTL_MS, PLAY_DONE_MAX, GEN_CONCURRENCY, PLAY_CONCURRENCY,
     withGenSlot, withPlaySlot, playQueueInfo, runningBlocking, findPlayJob, cancelPlayJob, notePlayDone,
     playJobsSnapshot, countActiveConversions, getGenActive, getGenWaiting, getPlayActive, getPlayWaiting, queueCounts,
-    inFlight, playJobs, playProg, playLoss, playDone, playAbort,
+    cancelGenToken, cancelGenJob,
+    getInFlight, setInFlight, deleteInFlight, hasInFlight,
+    getPlayJob, setPlayJob, deletePlayJob, hasPlayJob,
+    getPlayProg, setPlayProg, deletePlayProg, hasPlayProg,
+    getPlayLoss, setPlayLoss, deletePlayLoss, playDoneSnapshot,
+    getPlayAbort, setPlayAbort, deletePlayAbort,
+    inFlight: inFlightApi, playJobs: playJobsApi, playProg: playProgApi,
+    playLoss: playLossApi, playDone: playDoneApi, playAbort: playAbortApi,
   };
 }
 

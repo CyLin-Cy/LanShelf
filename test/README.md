@@ -8,7 +8,7 @@
 
 > **2026-11-09 归档 (档 2)**: 一次性诊断脚本 / 日志 / 截图 / 过程记录已移到同级
 > `../test-manual/` (**只移不删**, 清单见 `../test-manual/README.md`).
-> ⚠ `package.json` 的 `test` 已改指 `node test/runall.mjs`. 但**别依赖这一点**: `node --test`
+> ⚠ `package.json` 的 `test` 已改指 `node test/runall.mjs --tier=quick` (安全静态档). 但**别依赖这一点**: `node --test`
 > 的默认 glob 是 `**/test/**/*.{cjs,mjs,js}` **含子目录**, 任何人手敲一次它,
 > 常驻服务 (`listen` 不退出) 或连真机/adb 的脚本就会让全量回归挂死或乱连设备 --
 > **放子目录也没用, 必须移出 `test/` 根**. (2026-11-09 实测: 本机 Node v22.22.2 上
@@ -37,7 +37,8 @@
 选 `test/` (单数) 而不是 `tests/` 或 `__tests__/`: 按 Node 官方约定命名. 注意不能因此把
 `node --test` 当全量入口: 它的默认 glob 会扫到本目录及子目录下的全部脚本, 而大量需要
 外部资源 (Chrome / 真机 / 现成服务) 的脚本在 `NODE_TEST_CONTEXT` 下打印 `SKIP` 并退出 0,
-既漏跑回归又会把跳过当成通过. 全量回归只用 `npm test` (= `node test/runall.mjs`).
+既漏跑回归又会把跳过当成通过. 默认入口只用 `npm test` (= `node test/runall.mjs --tier=quick`, 秒级静态体检);
+隔离全量用 `npm run check:iso`; 设备扩展用 `npm run check:device`; 依赖现成 8787 的 live 套件必须显式 `npm run check:live`.
 
 ## 怎么跑
 
@@ -45,8 +46,24 @@
 # 单个跑 (推荐, 输出更完整)
 node test/dpcheck.mjs
 
-# 一把全跑 (串行; 默认跑 runall 静态清单里未标 groupOnly 的套件), 可丢后台
-npm test              # = node test/runall.mjs
+# 默认安全入口: 秒级静态体检 (不起服务, 不碰真实数据)
+npm test              # = node test/runall.mjs --tier=quick (9 支)
+npm run check:quick   # 同上
+npm run check         # 同上 (安全默认)
+
+# 档位: quick 静态体检 / default(未指定 tier) 非 groupOnly 非 device 非 shape 套件 (64 支) / full 全部登记套件 (83 支)
+#       device 仅设备扩展套件 (p1check, 无设备/凭据时按套件规则跳过)
+#       live 仅依赖现成实例的 base 套件 (默认 8787, 可 --base 覆盖; 必须显式运行)
+#       shape 源码形状钉子/切片求值套件 (setcheck/sputilcheck/syncwiringcheck/syncgatecheck/syncaliascheck; 658 函数/CRLF/字面量等); 默认档不包含, 结构重构后显式运行; trimplan 与 admit 已改用真实 createCachePolicy 模块回到默认档; p0fix 已改用真实 createCachePolicy 与 createAutoClean 模块, 仅因 groupOnly 不在默认档
+npm run check:iso     # 隔离默认全量: 临时实例/临时目录, 不碰真实 8787/config/logs
+npm run check:full    # 隔离 full 档 (--iso --tier=full): 全部登记套件, 含 groupOnly/device
+npm run check:device  # 隔离设备档: --iso --tier=device
+npm run check:live    # 现成实例档: --tier=live (默认 8787)
+npm run check:shape   # 形状钉子/切片求值显式档: --tier=shape (默认档不含)
+npm run gate          # 本地发版门禁: quick-static + doc + package-smoke; `node tools/dev/gate.mjs --full` 追加隔离 full 全量
+node test/packagesmoke.mjs   # 白名单打包/解压后启动/托盘 smoke (46 项)
+node test/q09modules.mjs     # 真实 src 模块 require + 真实临时实例 HTTP 契约 (38 项)
+node test/runallscore.mjs    # runall 结果分类/退出码/JSON 计数 (71 项)
 
 # 只跑某一组 (doc / ui / phone / folders / overlay / settings / sec / legacy)
 npm run check -- --only=doc

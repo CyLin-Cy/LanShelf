@@ -97,7 +97,7 @@ try {
     stdio: 'ignore',
   });
   let up = false;
-  for (let i = 0; i < 60 && !up; i++) { await sleep(250); try { up = (await fetch(BASE)).ok; } catch (_) {} }
+  for (let i = 0; i < 60 && !up; i++) { await sleep(250); try { up = (await fetch(BASE, { headers: { 'Sec-Fetch-Site': 'same-origin' } })).ok; } catch (_) {} }
   if (!up) throw new Error('测试服务没起来 (端口 ' + PORT + ')');
 
   chrome = spawn(CHROME, ['--headless=new', `--remote-debugging-port=${CDP}`, `--user-data-dir=${profile}`,

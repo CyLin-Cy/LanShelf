@@ -125,7 +125,7 @@ try {
     let up = false;
     for (let i = 0; i < 80 && !up; i++) {
       await sleep(250);
-      try { up = (await fetch(s.base)).ok; } catch (_) { /* 还没起来 */ }
+      try { up = (await fetch(s.base, { headers: { 'Sec-Fetch-Site': 'same-origin' } })).ok; } catch (_) { /* 还没起来 */ }
     }
     if (!up) throw new Error('测试服务没起来: ' + s.base);
   }

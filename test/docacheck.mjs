@@ -47,6 +47,7 @@ const ok = (cond, label, extra) => {
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 function req(pathname, headers = {}) {
+  if (!headers['Sec-Fetch-Site'] && !headers['sec-fetch-site']) headers['Sec-Fetch-Site'] = 'same-origin';
   return new Promise((resolve, reject) => {
     const t0 = process.hrtime.bigint();
     const r = http.request({ host: '127.0.0.1', port: PORT, path: pathname, headers }, (res) => {

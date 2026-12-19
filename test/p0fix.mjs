@@ -12,6 +12,11 @@ import fs from 'node:fs';
 import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
+import { createRequire } from 'node:module';
+
+const require = createRequire(import.meta.url);
+const { createCachePolicy } = require('../src/cache-policy.js');
+const { createAutoClean } = require('../src/auto-clean.js');
 
 const ROOT = path.resolve(import.meta.dirname, '..');
 const OUT = path.join(os.tmpdir(), 'lanshelf-p0-' + process.pid + '-' + Date.now());
@@ -67,6 +72,9 @@ function req(port, url, opt) {
   const src = o.src || '127.0.0.1';
   const method = o.method || 'GET';
   const headers = { Host: o.host || `${src}:${port}`, ...(o.headers || {}) };
+  if (src === '127.0.0.1' && !headers['sec-fetch-site'] && !headers['Sec-Fetch-Site']
+      && !headers.origin && !headers.Origin && !headers.referer && !headers.Referer
+      && !headers['x-local-token']) headers['sec-fetch-site'] = 'same-origin';
   for (const k of Object.keys(headers)) if (headers[k] === undefined || headers[k] === null) delete headers[k];
   let payload = null;
   if (o.body !== undefined) {
@@ -143,7 +151,7 @@ async function p01() {
     let r = await s.read('/api/thumbcache', { method: 'POST', headers: { 'sec-fetch-site': 'same-origin' }, body: { action: 'cap', capMode: 'manual', capFixed: 1 } });
     ok(r.status === 200 && r.json.capLimit === GB && r.json.capModeEffective === 'manual', '界面手动设为 1 GB 后上限生效', r.text);
     // disk margin may reject any request for a big file only if disk small; 6MB is safe.
-    r = await s.read('/api/play/status?rel=' + rel + '&retry=1', { headers: { 'sec-fetch-site': 'same-origin' } });
+    r = await s.read('/api/play/start?rel=' + rel + '&retry=1', { method: 'POST', headers: { 'sec-fetch-site': 'same-origin' } });
     ok(r.status === 200 && r.json.refused === true && r.json.refuseReason === 'cap', '界面 1GB 上限无环境变量时仍拒绝 1MB 需求 + 6MB 现存缓存', r.text.slice(0, 300));
     ok(fs.readdirSync(play).length === 6, 'cap 拒绝不删除任何缓存', fs.readdirSync(play).join(','));
     // 自动上限 8 GB 地板, 远高于当前缓存 -> 放行且 cacheLimit 来自网页配置.
@@ -172,7 +180,7 @@ async function p01() {
       fs.utimesSync(part, old2, old2);
       remaining -= n; idx++;
     }
-    r = await s.read('/api/play/status?rel=' + encodeURIComponent('夹具/tiny.mkv') + '&retry=1', { headers: { 'sec-fetch-site': 'same-origin' } });
+    r = await s.read('/api/play/start?rel=' + encodeURIComponent('夹具/tiny.mkv') + '&retry=1', { method: 'POST', headers: { 'sec-fetch-site': 'same-origin' } });
     ok(r.status === 200 && !r.json.refused, '网页 1GB 上限下有小片可放行且进入转换', r.text.slice(0, 240));
     let done = r.json;
     for (let i = 0; i < 100 && !(done && (done.ready || done.error || done.refused)); i++) {
@@ -203,26 +211,10 @@ async function p01() {
 }
 
 /* ---------------- P0-1 planTrim 的参数化与 P0-5 单元锁 ---------------- */
-function sliceFn(src, name, isAsync = true) {
-  const re = new RegExp(`^\\s*${isAsync ? 'async ' : ''}function ${name}\\(`, 'm');
-  const m = re.exec(src);
-  if (!m) throw new Error('找不到函数 ' + name);
-  let i = src.indexOf('{', m.index), depth = 0;
-  for (let j = i; j < src.length; j++) {
-    if (src[j] === '{') depth++;
-    else if (src[j] === '}' && !--depth) return src.slice(m.index, j + 1);
-  }
-  throw new Error('函数体不闭合 ' + name);
-}
 async function pUnit() {
   console.log('\n== P0-1 planTrim 使用传入上限 / P0-5 清理互斥合并 ==');
-  const src = fs.readFileSync(path.join(ROOT, 'server.js'), 'utf8');
-  /* T-20261216-05: planTrim / applyTrim / trimPlayCache 已提取到 src/cache-policy.js;
-     cleanOldThumbs / runAutoClean 仍在 server.js. 分别从所在文件切出, 沙箱桩不变. */
-  const policySrc = fs.readFileSync(path.join(ROOT, 'src', 'cache-policy.js'), 'utf8');
-  const names = ['planTrim', 'applyTrim', 'trimPlayCache', 'cleanOldThumbs', 'runAutoClean'];
-  const policyNames = new Set(['planTrim', 'applyTrim', 'trimPlayCache']);
-  const code = names.map((n) => sliceFn(policyNames.has(n) ? policySrc : src, n, true)).join('\n');
+  /* Q-09 D2: planTrim / applyTrim / trimPlayCache 使用真实 createCachePolicy 模块;
+     cleanOldThumbs / runAutoClean 使用真实 src/auto-clean.js 模块 (不再切片/new Function). */
   const dir = path.join(OUT, 'unit-play');
   const logs = [];
   let cfg = { auto: { thumb: { on: false, unit: 'month', value: 1 }, cover: { on: false, unit: 'month', value: 1 }, sub: { on: false, unit: 'month', value: 1 }, play: { on: true, unit: 'month', value: 1 } }, capMode: 'manual', capFixed: 1, lastClean: 0, lastCleanRemoved: 0, lastCleanFreed: 0, lastCleanKept: 0, userValue: 42 };
@@ -233,6 +225,14 @@ async function pUnit() {
     fmtBytes: (n) => String(n), log: (...a) => logs.push(a.join(' ')), invalidateCacheStat: () => {},
     eachCacheFile: async (root, match, fn) => { let items; try { items = fs.readdirSync(root, { withFileTypes: true }); } catch { return; } for (const it of items) if (it.isFile() && match(it.name)) await fn(path.join(root, it.name)); },
     getThumbCfg: () => cfg, setThumbCfg: (next) => { cfg = JSON.parse(JSON.stringify(next)); return cfg; },
+    updateThumbCfg: async (mutator) => {
+      const before = JSON.parse(JSON.stringify(cfg));
+      const d = JSON.parse(JSON.stringify(before));
+      const mr = mutator(d);
+      if (mr && mr.skip) return { before, next: before, skipped: true };
+      cfg = JSON.parse(JSON.stringify(d));
+      return { before, next: cfg };
+    },
     anyAutoOn: (a) => Object.values(a || {}).some((x) => x && x.on === true), cacheDir: () => dir,
     AUTO_KEYS: ['thumb', 'cover', 'sub', 'play'], AUTO_LABELS: { thumb: '图片封面', cover: '视频封面', sub: '字幕缓存', play: '视频缓存' },
     autoCutoffMs: (it) => Date.now() - it.value * 30 * 86400000, expiredCache: (m, c) => m < c,
@@ -241,15 +241,23 @@ async function pUnit() {
     effectiveCapLimit: () => cfg.capMode === 'unlimited' ? null : cfg.capMode === 'manual' ? cfg.capFixed * GB : null,
     Date: { now: () => futureNow },
   };
-  const fnNames = Object.keys(ctx);
-  const api = new Function(...fnNames, 'let cleanSweepInFlight = null;\n' + code + '\nreturn { planTrim, applyTrim, trimPlayCache, cleanOldThumbs };')(...fnNames.map((n) => ctx[n]));
+  const policy = createCachePolicy({
+    getThumbCfg: ctx.getThumbCfg, cacheFreeBytes: () => null, eachCacheFile: ctx.eachCacheFile,
+    log: ctx.log, invalidateCacheStat: ctx.invalidateCacheStat, fmtBytes: ctx.fmtBytes,
+    playCacheMax: 0, fsp: ctx.fsp, playRe: ctx.CACHE_PLAY_RE,
+  });
+  ok(typeof policy.planTrim === 'function' && typeof policy.applyTrim === 'function' && typeof policy.trimPlayCache === 'function', 'p0fix 使用真实 createCachePolicy 模块导出策略函数');
+  const cleanApi = createAutoClean(ctx);
+  ok(typeof cleanApi.cleanOldThumbs === 'function' && typeof cleanApi.runAutoClean === 'function', 'p0fix 使用真实 createAutoClean 模块 (cleanOldThumbs/runAutoClean)');
+  const api = { planTrim: policy.planTrim, applyTrim: policy.applyTrim, trimPlayCache: policy.trimPlayCache, cleanOldThumbs: cleanApi.cleanOldThumbs };
   fs.rmSync(dir, { recursive: true, force: true });
   fs.mkdirSync(path.join(dir, 'play'), { recursive: true });
   const playDir = path.join(dir, 'play');
   for (const n of ['a', 'b', 'c']) {
     const p = path.join(playDir, n.repeat(40) + '.mp4');
     fs.writeFileSync(p, Buffer.alloc(2 * MB, 0x45));
-    const t = new Date(Date.now() - 60000); fs.utimesSync(p, t, t);
+    /* 真实 createCachePolicy 使用真实 Date.now(); 候选需在 5 分钟保护期外. */
+    const t = new Date(Date.now() - 10 * 60 * 1000); fs.utimesSync(p, t, t);
   }
   let p = await api.planTrim(playDir, MB, 1 * GB);
   ok(p.limit === 1 * GB && p.total === 6 * MB && p.need === 0, '网页上限 1GB 经统一入口传入 planTrim, 6MB+1MB 不超限', JSON.stringify({ limit: p.limit, total: p.total, need: p.need, victims: p.victims.length }));

@@ -146,7 +146,7 @@ try {
           ...(MODE === 'queue' ? { waiting: true, ahead: 1, blocking: { rel: out.rel, pct: 46, stage: '音轨转 AAC', seconds: 120, speed: '18.7x' } } : {}),
         }), { status: 200, headers: { 'Content-Type': 'application/json' } }));
       }
-      if (s.indexOf('/api/play/status') === 0) return Promise.resolve(new Response(JSON.stringify(MODE === 'cancel'
+      if (s.indexOf('/api/play/status') === 0 || s.indexOf('/api/play/start') === 0) return Promise.resolve(new Response(JSON.stringify(MODE === 'cancel'
         ? { cancelled: true, cancelledFrom: 'page', error: '你在网页取消了这次的转封装' }
         : MODE === 'queue'
         ? { converting: true, waiting: true, ahead: 1, queue: 1, active: 1, max: 1, tier: null, stage: '排队中', pct: null, speed: '',
@@ -506,4 +506,3 @@ try {
   console.log('\nmobilecheck(' + MODE + '): 通过 ' + pass + ' 条, 失败 ' + fail + ' 条');
   process.exit(fail ? 1 : 0);
 }
-

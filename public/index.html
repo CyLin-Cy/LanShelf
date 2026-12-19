@@ -752,11 +752,10 @@
       </div>
     </div>
   </div>
-</div>
-<!-- /SP:SETDOM -->
-
 <!-- 只在切换视图时给读屏播报一句(状态栏 #status 每次重画都会被覆盖,不能拿它播报) -->
 <div id="srAnnounce" class="sr-only" role="status" aria-live="polite"></div>
+</div>
+<!-- /SP:SETDOM -->
 
 <!-- 一次性提示条:目前用于"浏览器不允许保存主题偏好"这类必须说一句,说完就消失的事 -->
 <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
@@ -4765,7 +4764,7 @@ function showCurrent(opts) {
       setViewerControls(false);
       if (phase === 'converting') {          // 正在转: 取消屏收掉 + 按钮行亮起 + 转圈亮起
         hideViewerCancelled();
-        // ★ 2026-10-17 用户选 A: 转封装态**不再显示那个 34px 的大转圈**, 
+        // ★ 2026-10-17 用户选 A: 转封装态**不再显示那个 34px 的大转圈**,
         //   改成卡片状态行左侧的 14px 小圈(见 showViewerPctParts 的 .sp-spin) --
         //   卡高不变,顶边不再因为它的显隐而跳.
         vSpin.classList.remove('show');
@@ -5136,8 +5135,11 @@ function showCurrent(opts) {
       if (!isCurrent()) return;   // 已经切走了
       // abort 控制器要给**这一次**请求用:startRemux 里 v.src 会另起一个请求(那时取消按钮已收)
       const ctrl = (typeof AbortController === 'function') ? new AbortController() : null;
-      fetch('/api/play/status?rel=' + enc(e.rel) + '&audio=' + vAudioIdx
-        + (isRetry ? '&retry=1' : '') + (forceRemux ? '&force=1' : ''), { cache: 'no-store', signal: ctrl ? ctrl.signal : undefined })
+      /* Q-08: 只有显式意图 (首次/重试/强制重编码) 用 POST /api/play/start 启动任务;
+         后续轮询一律 GET /api/play/status 纯读. */
+      fetch('/api/play/' + (isRetry ? 'start' : 'status') + '?rel=' + enc(e.rel) + '&audio=' + vAudioIdx
+        + (isRetry ? '&retry=1' : '') + (forceRemux ? '&force=1' : ''),
+        { method: isRetry ? 'POST' : 'GET', cache: 'no-store', signal: ctrl ? ctrl.signal : undefined })
         .then((r) => (r.ok ? r.json() : null))
         .then((d) => {
           if (remuxCancelled) return;
@@ -5153,7 +5155,7 @@ function showCurrent(opts) {
             if (!forceRemux) {
               forceRemux = true;                 // 只喊一次(重编码有损且慢)
               showViewerHint('这台浏览器不支持这个文件的编码, 正在让服务端重编码...', { dim: true });
-              pollTimer = setTimeout(() => waitRemux(t0, whyTxt), 300);
+              pollTimer = setTimeout(() => waitRemux(t0, whyTxt, true), 300);
               return;
             }
             revealOpenBtn(e.rel, d);
@@ -8471,6 +8473,9 @@ const SP = {
     /* 放大前的滚动位置: 进放大态要回顶(放大块钉在 padding-box 顶), 还原时退回这里.
        只在一次点击的两步之间有用, 不落盘. */
     preScroll: 0,
+    /* Q-08: 最近一次 /api/admin/audit 响应里的 audit 健康快照; null = 尚未读到.
+       只由真实响应写入, 供告警条显示与重画回填. */
+    health: null,
     el: 'spAuditText', missing: '(暂无审计记录)', fail: '读不到审计: ',
   },
   dlg: { resolve: null, read: null },   // 通用对话框当前那一次的状态
@@ -8564,18 +8569,30 @@ async function spFetch(path, opts) {
     // 2026-10-31 冒烟抓到: 光清 auth 不够 -- SP.admin 还挂在 true, spAuthRender 会走进
     // "SP.admin && !SP.auth" 分支把登录条整个藏掉, 页面残挂在管理员态
     // (实测: 远程点[下线]踢自己, 服务端会话已删, 界面却不退登只挂一个错误盒).
-    if (r.status === 401 && SP.auth) {
+    /* 只有原本带着身份(或残留管理员态)时才按"会话失效"重画登录条;
+       未登录状态下提交错误口令也会 401, 此时重画会销毁 spOnLogin 正在写 #apErr 的节点. */
+    if (r.status === 401 && (SP.auth || SP.admin)) {
       spAuthClear();
       spSyncDisconnect('401');
-      SP.admin = false;
       spAuthRender();
       if (SP.sec) spShowSec(SP.sec);   // 当前分区立刻按只读重画(异步, 不影响下面的抛错)
     }
     throw err;
   }
-  /* 写请求成功统一清 dirty (16 轮定案 R6 单点收口): 仅 o.method !== 'GET', GET 成功绝不清,
-     否则远端广播触发的自动 GET 会在用户未提交时误清并重画. 保存回调不再各自清. */
-  if ((o.method || 'GET').toUpperCase() !== 'GET') spSyncClearAllDirty();
+  /* Q-07: 写请求成功只清与本次提交域相关的 dirty, 不再清全站未提交草稿.
+     GET 成功绝不清; 未知域的写只释放渲染, 不清任何草稿. */
+  if ((o.method || 'GET').toUpperCase() !== 'GET') {
+    const wp = String(path || '').split('?')[0];
+    let clearSec = '';
+    if (wp.indexOf('/api/searchcfg') === 0) clearSec = 'search';
+    else if (wp.indexOf('/api/playcfg') === 0) clearSec = 'play';
+    else if (wp.indexOf('/api/thumbcache') === 0 || wp.indexOf('/api/covers') === 0) clearSec = 'cache';
+    else if (wp.indexOf('/api/users') === 0) clearSec = 'users';
+    else if (wp.indexOf('/api/admin/config') === 0) clearSec = 'admin';
+    else if (wp.indexOf('/api/roots') === 0 || wp.indexOf('/api/browseopts') === 0) clearSec = 'folders';
+    if (clearSec) spSyncClearAllDirty(clearSec);
+    else spSyncRenderRelease();
+  }
   return data;
 }
 
@@ -8839,25 +8856,27 @@ function spSyncMarkDirty(el) {
   if (!el || el.hasAttribute('data-sync-dirty')) return;
   el.setAttribute('data-sync-dirty', '1');
   const key = el.id || (el.name || '') || String(Math.random());
+  el.setAttribute('data-sync-dirty-key', key);
   SyncBus.dirtyAt[key] = Date.now();
-  setTimeout(() => {
-    if (el.hasAttribute('data-sync-dirty')) spSyncClearDirty(el);
-  }, DIRTY_TIMEOUT_MS);
+  /* Q-07: 未提交草稿不再因 30 秒定时器自动失去保护; 只在提交/域清理/身份重置时解除. */
 }
 function spSyncClearDirty(el) {
   if (!el) return;
   el.removeAttribute('data-sync-dirty');
-  const key = el.id || (el.name || '') || '';
+  const key = el.id || (el.name || '') || el.getAttribute('data-sync-dirty-key') || '';
+  el.removeAttribute('data-sync-dirty-key');
   delete SyncBus.dirtyAt[key];
   spSyncRenderRelease();
 }
-function spSyncClearAllDirty() {
-  for (const box of Object.values(SyncWiring.containers).flat()) {
+function spSyncClearAllDirty(onlySec) {
+  const all = SyncWiring.containers;
+  const boxes = onlySec ? (all[onlySec] || []) : Object.values(all).flat();
+  for (const box of boxes) {
     const root = SyncDom.querySelector(box);
     if (!root) continue;
     for (const el of root.querySelectorAll('[data-sync-dirty="1"]')) spSyncClearDirty(el);
   }
-  SyncBus.dirtyAt = {};
+  if (!onlySec) SyncBus.dirtyAt = {};
   spSyncRenderRelease();
 }
 /* 事件委托: 五个分区容器内的输入框输入即打标.
@@ -8940,6 +8959,8 @@ function spSyncTick() {
     if (spSyncFrozen(spec)) continue;
     /* manual 域 (thumb / searchcfg) 不进 tick 自动调度, 只由首帧 restart / 显式 kick 触发. */
     if (spec.manual) continue;
+    /* Q-07: 域失败后的退避窗口内跳过本轮, 避免每 250ms 重试一次. */
+    if (spec.mode !== 'stream' && spec.retryAt && now < spec.retryAt) continue;
     /* ★ stream 跳过 !spec.busy 判重, 委托 st.busy (第 7 节双 busy 口径). */
     if (spec.mode !== 'stream' && spec.busy) continue;
     if (now - spec.lastRun >= spec.interval) spSyncRun(spec).catch(() => {});
@@ -8986,6 +9007,7 @@ function spSyncRun(spec, opt) {
       const d = await data;
       /* 验号点 1 (fetch await 之后) + 冻结兜底: 号变即退, 不写数据不画画面. */
       if (spSyncFrozen(spec) || g !== SyncBus.gen || s !== spec.seq) return;
+      spec.fail = null; spec.retryAt = 0;
       if (isStream) return;                       /* stream 自己完成增量追加与画 DOM */
       if (isOnce) {
         /* once 复用 fetch/pick/apply 写回状态, 但不定义独立 sig/render.
@@ -9014,12 +9036,59 @@ function spSyncRun(spec, opt) {
         spec.immediateRender = false;
       }
     } catch (e) {
-      /* 异常兜底: fetch 失败静默 return, 不 toast 不重画, 下一轮心跳自然重试.
-         once 域按退避推进 nextAt, 不让 pending 每 250ms 狂重试. */
+      /* Q-07: 记录域级失败状态并退避重试. once 仍按 nextAt 退避; snapshot 置 retryAt,
+         下一轮 tick 在退避窗口内跳过本域; stream 由自身 guard 处理. */
+      const msg = String((e && e.message) || e || 'load-failed');
+      const count = (spec.fail && spec.fail.count ? spec.fail.count : 0) + 1;
+      spec.fail = { msg, count, at: Date.now() };
       if (isOnce) spSyncBackoff(spec);
+      else if (!isStream) {
+        const back = Math.min(15000, 1000 * Math.pow(2, Math.min(4, count - 1)));
+        spec.retryAt = Date.now() + back;
+      }
     } finally {
       /* busy 生命周期: 只在 seq 未变时复位, 旧轮 finally 不清掉 restart 后新轮的 busy. */
       if (!isStream && s === spec.seq) spec.busy = false;
+      /* Q-07: 设置页内可见的域失败提示与重试入口. 状态变化才改 DOM; 非浏览器宿主忽略. */
+      if (!isStream) {
+        try {
+          const mainEl = document.querySelector('#setPage .sp-main');
+          let el = document.getElementById('spSyncFail');
+          if (mainEl && !el) {
+            el = document.createElement('div');
+            el.id = 'spSyncFail';
+            el.className = 'sp-warn';
+            el.setAttribute('role', 'status');
+            mainEl.insertBefore(el, mainEl.firstChild);
+          }
+          if (el) {
+            const bad = Object.keys(SyncBus.specs).filter((k) => SyncBus.specs[k].fail && SyncBus.specs[k].fail.msg);
+            const sig = bad.map((k) => k + ':' + SyncBus.specs[k].fail.msg).join('|');
+            if (el.dataset.sig !== sig) {
+              el.dataset.sig = sig;
+              el.textContent = '';
+              if (!bad.length) { el.hidden = true; }
+              else {
+                el.hidden = false;
+                el.appendChild(document.createTextNode('部分设置数据加载失败: ' + bad.map((k) => k + ' (' + SyncBus.specs[k].fail.msg + ')').join('; ') + ' '));
+                const btn = document.createElement('button');
+                btn.type = 'button';
+                btn.className = 'sp-btn';
+                btn.textContent = '重试';
+                btn.onclick = () => {
+                  for (const k of bad) {
+                    const sp = SyncBus.specs[k];
+                    if (!sp) continue;
+                    sp.fail = null; sp.retryAt = 0;
+                    spSyncKick(k).catch(() => {});
+                  }
+                };
+                el.appendChild(btn);
+              }
+            }
+          }
+        } catch (_) { /* 非浏览器宿主 (vm 测试) 忽略 */ }
+      }
     }
   })();
   if (!isStream) spec.running = task;             /* kick/restart 返回此 Promise */
@@ -9080,13 +9149,16 @@ function spSyncLeave(key) {
     for (const k of Object.keys(SyncBus.specs)) {
       const sp = SyncBus.specs[k];
       sp.active = false;
+      sp.fail = null; sp.retryAt = 0;
       if (sp.mode === 'once') { sp.pending = false; sp.nextAt = 0; sp.retryMs = 300; }
     }
+    try { const el = document.getElementById('spSyncFail'); if (el) { el.hidden = true; el.textContent = ''; if (el.dataset) el.dataset.sig = ''; } } catch (_) {}
     return;
   }
   const spec = SyncBus.specs[key];
   if (!spec) return;
   spec.active = false;
+  spec.fail = null; spec.retryAt = 0;
   if (spec.mode === 'once') { spec.pending = false; spec.nextAt = 0; spec.retryMs = 300; }
   spec.seq++;
   spec.busy = false;
@@ -9101,6 +9173,7 @@ function spSyncStop() {
   for (const k of Object.keys(SyncBus.specs)) {
     const sp = SyncBus.specs[k];
     sp.active = false;
+    sp.fail = null; sp.retryAt = 0;
     if (sp.mode === 'once') { sp.pending = false; sp.nextAt = 0; }
   }
   SyncBus.dedup = {};
@@ -9149,8 +9222,7 @@ function spSyncScheduleRetry(delay) {
 function spSyncAuthLeave() {
   spSyncDisconnect('auth');
   SyncBus.retryMs = 1000;
-  if (SP.auth) spAuthClear();
-  SP.admin = false;
+  spAuthClear();
   spAuthRender();
   if (SP.sec) spShowSec(SP.sec);
 }
@@ -9324,7 +9396,13 @@ function spSearchSlot() {
 
 function spIdxHtml() {
   /* 索引面板唯一 HTML 来源: 整页渲染与 sridx 局部刷新共用, 避免两处按钮登记漂移. */
-  const st = spSearchSlot().status;
+  const slot = spSearchSlot();
+  const st = slot.status;
+  /* Q-10: 运行指标来自 /api/stats 的真实快照 (spLoadSearch 写入 slot.stats); 未取到不显示. */
+  const rt = slot.stats && typeof slot.stats === 'object' ? slot.stats : null;
+  const rtRss = rt && rt.memory ? Number(rt.memory.rssMB) || 0 : 0;
+  const rtP95 = rt && rt.eventLoop ? Number(rt.eventLoop.p95Ms) || 0 : 0;
+  const rtBytes = rt && rt.cacheBytes && rt.cacheBytes.listCache ? Number(rt.cacheBytes.listCache) || 0 : 0;
   const srRO = spIsRemotePage() && !spPerm('search');
   const roBtn = srRO ? ' aria-disabled="true" data-lock="' + LOCK_DENIED + '"' : '';
   const scanning = !!st.scanning;
@@ -9335,6 +9413,7 @@ function spIdxHtml() {
   const idxBytes = Number(st.indexBytes) || 0;
   const idxFiles = Number(st.indexed) || 0;
   const idxDirs = Number(st.dirs) || 0;
+  const limitUsed = Number(st.limitUsed) || 0;
   const hasIdx = idxBytes > 0 || idxFiles > 0 || idxDirs > 0;
   let counted;
   if (scanning && maintained) {
@@ -9366,7 +9445,14 @@ function spIdxHtml() {
       ? '<p class="sp-warn">索引范围和当前共享文件夹不一致, 建议重建.</p>' : '')
     + '<div class="sp-linerow toplab"><span class="lab">已索引</span>'
     + '<div class="grow sp-cur">' + counted + '</div></div>'
+    + (st.hitLimit
+      ? '<p class="sp-warn">索引达到文件上限 ' + spEsc(String(limitUsed))
+        + ' 个, 扫描已提前停止, 结果可能不完整. 请调高上方[文件上限] (0 表示不限) 后重建索引.</p>'
+      : '')
     + (st.scanError ? '<p class="sp-warn">' + spEsc(st.scanError) + '</p>' : '')
+    + (rt
+      ? '<p class="sp-note">运行指标: 内存占用 ' + rtRss.toFixed(1) + ' MB; 主线程延迟 P95 ' + rtP95.toFixed(1) + ' ms; 列表缓存 ' + spSize(rtBytes) + '</p>'
+      : '')
     + '<div class="sp-foot">'
     + '<button type="button" class="sp-btn lv2" data-a="sr-reindex"' + (reDis || roBtn)
     + '>重建索引</button>'
@@ -9703,6 +9789,22 @@ function spAuthSave(a) {
 function spAuthClear() {
   SP.auth = null;
   try { sessionStorage.removeItem('fb-admin'); } catch (_) { /* 隐私模式 */ }
+  /* Q-07: 清掉全部身份派生状态, 防止换号/401/登出后沿用上一身份的权限快照. */
+  SP.admin = false;
+  SP.adm = null;
+  SP.sess = [];
+  /* Q-08: 审计健康快照随身份清理; 重登后由 /api/admin/audit 的真实响应重新写入. */
+  SP.audit.health = null;
+  SP.admTarget = '';
+  SP.admUnit = '';
+  /* 只丢弃身份派生的权限快照; remoteEnabled 是登录表单能否出现的公共配置, 不能随身份一起清掉. */
+  if (SP.cfg && SP.cfg.admin) {
+    SP.cfg.admin = { remoteEnabled: Boolean(SP.cfg.admin.remoteEnabled) };
+  }
+  /* Q-07: me 也是身份快照; 保留 viaLocal 传输属性, 清掉上一身份的 user/role/admin. */
+  if (SP.cfg && SP.cfg.me) {
+    SP.cfg.me = Object.assign({}, SP.cfg.me, { user: null, role: null, admin: false });
+  }
 }
 
 /** 随机 nonce. getRandomValues 在明文 HTTP 下**也**有(它不属于 SubtleCrypto),
@@ -9865,7 +9967,8 @@ async function spOnLogin(form) {
     spShowSec(SP.sec);
     toast('已登录: ' + (SP.auth ? SP.auth.user : ''));
   } catch (e) {
-    if (errEl) { errEl.textContent = (e && e.message) || '登录失败'; errEl.classList.add('show'); }
+    const liveErr = $('apErr') || errEl;
+    if (liveErr) { liveErr.textContent = (e && e.message) || '登录失败'; liveErr.classList.add('show'); }
   } finally {
     if (btn) { btn.disabled = false; btn.textContent = '登录'; }
   }
@@ -9873,11 +9976,12 @@ async function spOnLogin(form) {
 
 async function spLogout() {
   const a = SP.auth;
+  /* Q-07: 先用当前 sid 撤销服务端会话, 再清本地凭据并断开旧 SSE 连接. */
+  try { if (a) await spFetch('/api/admin/logout', { method: 'POST' }); } catch (_) { /* 会话早就没了 */ }
+  try { spSyncDisconnect('logout'); } catch (_) {}
   spAuthClear();
-  try { await spFetch('/api/admin/logout', { method: 'POST' }); } catch (_) { /* 会话早就没了 */ }
   try {
     SP.cfg = await spFetch('/api/config');
-    SP.admin = false;
   } catch (_) { /* 连基础配置都读不到: 保持现状, 至少别崩 */ }
   spAuthRender();
   spShowSec(SP.sec);
@@ -10136,6 +10240,8 @@ const EXC_WORD = { both: '隐藏·规则', hidden: '已隐藏' };
 const LK_CACHE = '当前账号没有[缓存与清理]操作权限, 请联系管理员开放';
 const LK_LOOK = '当前账号没有[封面图]操作权限, 请联系管理员开放';
 const LK_PLAY = '当前账号没有[视频播放]操作权限, 请联系管理员开放';
+const LK_SHARP = '当前账号没有[Sharp 路径]操作权限, 请联系管理员开放';
+const LK_FFMPEG = '当前账号没有[FFmpeg 路径]操作权限, 请联系管理员开放';
 /* webp 置灰的状态锁原因 (2026-11-22): 与权限锁 LK_CACHE 分开, 一处定义两处消费 --
    分段属性的 data-lock 与点击 toast 都用它, 不再借权限文案. */
 const FMT_WHY = 'webp 仅 sharp 引擎支持生成';
@@ -15018,7 +15124,7 @@ function spRenderThumb() {
       + '<div class="pathrow">'
       + '<input class="sp-in mono pathbox" id="spSharpPath" value="' + spEsc(it.sharpActive || it.sharpPath || '') + '"'
       + ' placeholder="留空 = 自动查找 sharp" spellcheck="false" aria-label="Sharp 位置"'
-      + spNeedInput('cache', LK_CACHE) + '>'
+      + spNeedInput('sharpPath', LK_SHARP) + '>'
       /* 中性(2026-11-02 改): 复制路径是辅助动作, 蓝留给本行的[保存]. 尺寸仍各自跟随本行 --
          两处的路径框高度不同, 按钮跟着框走. */
       + (it.sharpActive ? '<button type="button" class="sp-btn" data-a="sharp-copy">复制路径</button>' : '')
@@ -15030,13 +15136,13 @@ function spRenderThumb() {
       + '<p class="sp-sub">来源 · ' + spEsc(it.sharpActive ? spSharpSource(it.sharpSource)
         : '未生效') + '</p>'
       + '<div class="btnrow"><button type="button" class="sp-btn" data-a="sharp-pick"' + disPick + '>选择目录...</button>'
-      + '<button type="button" class="sp-btn pri" data-a="sharp-save"' + spNeed('cache', LK_CACHE) + '>保存</button>'
+      + '<button type="button" class="sp-btn pri" data-a="sharp-save"' + spNeed('sharpPath', LK_SHARP) + '>保存</button>'
       /* [恢复默认](2026-10-30 用户点单): 与缓存目录那颗同款(dgr push), 容器也从 sp-foot 换成
          btnrow(用户确认), 两行才真正同排. 置灰判据 = 手填的 sharpPath 为空(已经是自动探测,
          没什么可恢复); 不能拿 sharpActive 判 -- 自动找到的那份也算"默认态", 但它不该灰.
          2026-11-17: 权限锁优先 -- 两种原因同时成立时只报权限那一条(它不会自己消失). */
-      + '<button type="button" class="sp-btn lv2 push" data-a="sharp-reset" data-need="cache"'
-      + (spSecDenied('cache') ? spPermLock(LK_CACHE)
+      + '<button type="button" class="sp-btn lv2 push" data-a="sharp-reset" data-need="sharpPath"'
+      + (spSecDenied('sharpPath') ? spPermLock(LK_SHARP)
         : (it.sharpPath ? '' : spDefaultLock('当前已是默认位置'))) + '>恢复默认</button></div>'
       + '</div></div>', { warn: !it.sharpActive })
     + spAcc('src', '浏览图源',
@@ -15751,7 +15857,7 @@ function spRenderPlay() {
     + '<div class="pathrow">'
     + '<input class="sp-in mono pathbox" id="spFfmpegPath" value="' + spEsc(ffActive || t.ffmpeg || '') + '"'
     + ' placeholder="留空 = 自动查找 ffmpeg" spellcheck="false" aria-label="FFmpeg 位置"'
-    + spNeedInput('play', LK_PLAY) + '>'
+    + spNeedInput('ffmpegPath', LK_FFMPEG) + '>'
     /* 复制的是生效路径, 与缓存位置/Sharp 位置同款(中性); 没有生效路径就没东西可复制, 整颗不画. */
     + (ffActive ? '<button type="button" class="sp-btn" data-a="ff-copy">复制路径</button>' : '')
     + '</div>'
@@ -15771,12 +15877,12 @@ function spRenderPlay() {
     + (t.ffmpegShadowed ? '<p class="sp-note">另有一份在 ' + spEsc(t.ffmpegShadowed) + ', 但没被用上.</p>' : '')
     + '<div class="btnrow">'
     + '<button type="button" class="sp-btn" data-a="ff-pick"' + disPick + '>选择文件...</button>'
-    + '<button type="button" class="sp-btn pri" data-a="ff-save"' + spNeed('play', LK_PLAY) + '>保存</button>'
+    + '<button type="button" class="sp-btn pri" data-a="ff-save"' + spNeed('ffmpegPath', LK_FFMPEG) + '>保存</button>'
     /* [恢复默认](2026-10-30 对标缓存页): 常驻 + dgr push(不再"有生效路径才画"),
        置灰判据 = 手填的 t.ffmpeg 为空(已是自动查找), 与 Sharp/缓存同一把尺子.
        2026-11-17: 权限锁优先 -- 两种原因同时成立时只报权限那条. */
-    + '<button type="button" class="sp-btn lv2 push" data-a="ff-auto" data-need="play"'
-    + (spSecDenied('play') ? spPermLock(LK_PLAY)
+    + '<button type="button" class="sp-btn lv2 push" data-a="ff-auto" data-need="ffmpegPath"'
+    + (spSecDenied('ffmpegPath') ? spPermLock(LK_FFMPEG)
       : (t.ffmpeg ? '' : spDefaultLock('当前已是默认位置'))) + '>恢复默认</button>'
     + '</div></div></div>';
 
@@ -15889,6 +15995,11 @@ async function spLoadSearch() {
     spSyncRestart('sridx'),
     spSyncRestart('everything'),
   ]);
+  /* Q-10: 取一次真实 /api/stats 作为容量指标展示; 失败不影响搜索面板本身. */
+  try {
+    const statsObj = await spFetch('/api/stats');
+    if (statsObj && SP.search) SP.search.stats = statsObj;
+  } catch (_) { /* 指标只作展示 */ }
 }
 
 /* spEvSig 已删 (16 轮定案 R6): sig 由 spSyncReg 从 state 整槽派生,
@@ -16632,6 +16743,12 @@ async function spStreamPull(st, path, query, reset, onDenied, guard) {
        await 返回后若 gen/seq 已变 (切分区/restart), 本轮不写 st.off 与 pre, 防旧数据
        追加到已作废画面上. finally 仍复位 st.busy. */
     if (guard && !guard()) return;
+    /* Q-08: 审计健康快照来自本次真实响应, 必须在 missing 早退之前写入状态并刷新告警条.
+       只更新 #spAuditHealth, 不重建 #spAuditText, 不碰 off / 滚动 / 全屏. */
+    if ('health' in st) {
+      if (d && d.audit && typeof d.audit === 'object' && !Array.isArray(d.audit)) st.health = d.audit;
+      spAuditHealthSync();
+    }
     const pre = $(st.el);
     if (reset) st.text = '';
     if (d.missing) {
@@ -16743,6 +16860,46 @@ function spAuditSnap() {
   };
 }
 
+/* Q-08: 管理审计写入失败告警条. 只读 SP.audit.health (最近一次真实 API 响应),
+   不重建审计块, 不改 pre 节点, 所以增量轮询更新告警条时不会打断选区, 滚动或全屏态.
+   失败判据: ok === false, 或 pending > 0, 或 lastError 且尚未恢复. */
+const spAuditHealthSync = () => {
+  const el = $('spAuditHealth');
+  if (!el) return;
+  const h = SP.audit.health;
+  let bad = false, pending = 0, wf = 0, errTxt = '';
+  if (h && typeof h === 'object') {
+    pending = Math.max(0, Number(h.pending) || 0);
+    const lastFailAt = Number(h.lastFailAt) || 0;
+    const recoveredAt = Number(h.recoveredAt) || 0;
+    const recovered = recoveredAt > 0 && recoveredAt >= lastFailAt;
+    bad = h.ok === false || pending > 0 || (!!h.lastError && !recovered);
+    wf = Number(h.writeFails) || 0;
+    errTxt = h.lastError ? String(h.lastError) : '(未提供错误信息)';
+  }
+  const sig = bad ? JSON.stringify([pending, wf, errTxt]) : '';
+  if (el.__ahSig === sig) return;
+  el.__ahSig = sig;
+  if (!bad) {
+    el.hidden = true;
+    el.textContent = '';
+    return;
+  }
+  el.hidden = false;
+  el.textContent = '';
+  const title = document.createElement('b');
+  title.textContent = '管理审计写入失败';
+  const meta = document.createElement('span');
+  meta.className = 'ah-meta';
+  meta.textContent = '待重试 ' + pending + ' 条' + (wf > 0 ? ', 累计失败 ' + wf + ' 次' : '');
+  const err = document.createElement('span');
+  err.className = 'ah-err';
+  err.textContent = '错误: ' + errTxt;
+  el.appendChild(title);
+  el.appendChild(meta);
+  el.appendChild(err);
+};
+
 function spRenderAudit(snap) {
   const box = $('spAuditBox');
   if (!box) return;
@@ -16793,6 +16950,8 @@ function spRenderAudit(snap) {
   const follow = spFollowBtn('au', SP.audit.follow);
   const clearBtn = '<button type="button" class="sp-btn lv2" data-a="au-clear"'
     + (clearLock ? spPermLock(clearLock) : '') + '>清空</button>';
+  /* Q-08: 告警条容器恒在 (hidden 时零布局); 内容由 spAuditHealthSync 按 SP.audit.health 填. */
+  const healthHtml = '<div id="spAuditHealth" class="sp-audit-health" role="status" aria-live="polite" hidden></div>';
   if (SP.audit.big) {
     /* 与运行日志共用 spFsBar(2026-11-12 抽出): 只有标题 / 分组名 / 键名前缀与[清空]不同 */
     box.innerHTML = spFsBar({
@@ -16802,10 +16961,11 @@ function spRenderAudit(snap) {
       k: 'au',
       clear: clearBtn,
       followBar: follow,
-    }) + spPreWrap('spAuditText');
+    }) + healthHtml + spPreWrap('spAuditText');
   } else {
     box.innerHTML =
       '<h3 class="sp-audit-h">管理审计</h3>'
+      + healthHtml
       + '<div class="sp-foot">'
       + '<button type="button" class="sp-btn" data-a="au-big">全屏 文本区</button>'
       + '<button type="button" class="sp-btn" data-a="au-reload">重新载入</button>'
@@ -16820,6 +16980,7 @@ function spRenderAudit(snap) {
      spRenderAdmin 每次改配置都会整块重画, 这里回填等于"重画不丢内容/不跳滚动". */
   /* 窄档菜单的键盘与失焦收起(2026-11-12): 只在全屏态存在, 常规档传 null 由守卫挡掉 */
   spBindMenuKey($('auMenu'), 'au');
+  spAuditHealthSync();
   const pre = $('spAuditText');
   if (pre) {
     pre.textContent = SP.audit.text || '(读取中)';
@@ -17007,7 +17168,15 @@ async function spLoadSec(sec) {
       await Promise.all([spSyncRestart('thumb', { noRender: true }),
         spSyncRestart('cleancfg', { noRender: true }),
         spSyncRestart('conv', { noRender: true })]);
-      SP.acc = spAccLoad(); spRenderCache(); return;
+      SP.acc = spAccLoad();
+      /* Q-07: 手动切回分区同样经过 dirty 门; 有未提交输入时挂起重画, 待提交/清标后由
+         spSyncRenderRelease 补画, 不能用服务端新值覆盖草稿并遗留 dirtyAt. */
+      if (spSyncRenderHeld('cache')) {
+        const q = SyncBus.renderQ.cache;
+        if (q) { q.held = true; if (!q.heldAt) q.heldAt = Date.now(); }
+        return;
+      }
+      spRenderCache(); return;
     }
     if (sec === 'play') {
       await spLoadThumb();
@@ -17151,6 +17320,16 @@ const ADMIN_GROUPS = [
        这样高危档仍然正好 2 个"危险", 那条既有不变量不用改. */
     { key:'play', warn:1, name:'[视频播放]项目,操作权限', level:1,
       desc:'调整转码器档位, 指定 FFmpeg 位置, 或重新检测硬件编码' },
+    { key:'sharpPath', warn:1, name:'[Sharp 路径]项目,操作权限', level:1,
+      desc:'指定或清除 Sharp 模块位置; 只接受可信目录内结构完整的 sharp 包',
+      confirm:{ q:'要开放[Sharp 路径]项目,操作权限吗?',
+        note:'本项允许修改服务器加载的 Sharp 模块位置. 路径会先经过可信目录与包身份校验, 但指定模块仍会在服务器进程中加载.' +
+             ' 默认关闭; 本机管理通道始终可用.' } },
+    { key:'ffmpegPath', warn:1, name:'[FFmpeg 路径]项目,操作权限', level:1,
+      desc:'指定或清除 FFmpeg 位置; 只接受可信目录内的 ffmpeg.exe',
+      confirm:{ q:'要开放[FFmpeg 路径]项目,操作权限吗?',
+        note:'本项允许修改服务器执行的 FFmpeg 程序位置. 路径会先经过可信目录与文件身份校验, 但指定程序仍会在服务器上运行.' +
+             ' 默认关闭; 本机管理通道始终可用.' } },
   ]},
   { id:'content', items:[
     { key:'roots', warn:2, name:'[共享文件夹]项目,操作权限', level:2,
@@ -18306,8 +18485,8 @@ async function spOnAdmin(b) {
     } else {
       // 远程: 自己那条也被清 -> sid 作废. 不再 spLoadAdmin/spRenderAdmin/toast(会错乱:
       // 401 退回登录条后还画管理员面板 + 弹管理员 toast). 直接走 spLogout 同款退出三件套.
+      spSyncDisconnect('logout');
       spAuthClear();
-      SP.admin = false;
       spAuthRender();
       if (SP.sec) spShowSec(SP.sec);
       toast('所有会话已下线, 请重新登录');
@@ -18327,7 +18506,11 @@ async function spOnAdmin(b) {
     if (!(await spPermAsk('清空管理审计', '把整份管理审计清空? 清空后只留一条"谁清空了审计"的记录.',
         '', '清空', 2))) return;
     const r = await spAct(b, () => spFetch('/api/admin/audit', { method: 'DELETE' }));
-    if (!r.ok) return;
+    if (!r.ok) {
+      /* Q-08: DELETE 失败后立即重拉审计, 让响应里的 audit 健康快照驱动告警条. */
+      await spSyncRestart('audit');
+      return;
+    }
     SP.audit.off = 0;
     await spSyncRestart('audit');   // 清空后走总线 restart, 保持先拉到新帧再 toast
     toast('已清空(留一条删除记录)');
@@ -21465,6 +21648,7 @@ if ($('findDir')) $('findDir').onclick = () => { const v = ($('q').value || '').
 if ($('findFile')) $('findFile').onclick = () => { const v = ($('q').value || '').trim(); if (!v) return $('q').focus(); runSearch(v, 'file'); };
 
 document.addEventListener('keydown', (ev) => {
+  if (SET_DOC) return;   // Q-07: 设置页不挂主页快捷键; F5 走浏览器原生刷新
   if (viewer.open) {
     const k = ev.key;
     // 上一张:<- / a / w / ⬆️  下一张:-> / d / s / ⬇️(WASD 那套手感)

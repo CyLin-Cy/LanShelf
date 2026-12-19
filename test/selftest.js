@@ -319,12 +319,12 @@ const waitBox = { on: false };
       // ⚠ **只答 RMXVID 那一部**: 别的趟(字幕/切音轨那趟会切到音轨 2 -> triedRemux=true)依赖
       //   "这个接口不存在 -> 前端退回直出 /api/play?audio=N" 那条老路; 一答就等于把它们改走轮询,
       //   "播放地址带上 audio=1" 与"复制链接的提示不带出按钮行"两条会当场变红(实测踩过).
-      if (u.pathname === '/api/play/status') {
+      if (u.pathname === '/api/play/status' || u.pathname === '/api/play/start') {
         const rel = u.searchParams.get('rel') || '';
         if (rel !== RMXVID.rel) return send(404, 'application/json', '{}');
         const audioIdx = Number(u.searchParams.get('audio')) || 0;
         const isRetry = u.searchParams.get('retry') === '1';
-        hits.push('/api/play/status?audio=' + audioIdx + (isRetry ? '&retry=1' : '')
+        hits.push(u.pathname + '?audio=' + audioIdx + (isRetry ? '&retry=1' : '')
           + (u.searchParams.get('force') === '1' ? '&force=1' : ''));
         if (isRetry) statusBox.cancelled = false;
         // 失败卡(2026-10-18): 真的回一条 error, 让前端走 finalFail 那条路 -- 不直接调渲染原语,
@@ -1323,7 +1323,7 @@ const RMX_PROBE = `(async function(){
     out.a = snap();                                  // ⓪① 选择框(此时还没起任务; 应已预选默认轨=第 3 条)
     var aHits = await (await fetch('/api/__test/hits?from=' + passMark.total)).json();
     out.planHits = (aHits.slice || []).filter(function (h) { return h.indexOf('/api/play/plan') === 0; });
-    out.statusHitsSoFar = (aHits.slice || []).filter(function (h) { return h.indexOf('/api/play/status') === 0; });
+    out.statusHitsSoFar = (aHits.slice || []).filter(function (h) { return h.indexOf('/api/play/status') === 0 || h.indexOf('/api/play/start') === 0; });
     // ①b 点第 2 条(中文 AAC): 只该换选中态 + 重取 plan, **一次 status 都不许发**
     var stMark = await (await fetch('/api/__test/hits')).json();
     var rows0 = document.querySelectorAll('#vcAudios [data-audio]');
@@ -1333,7 +1333,7 @@ const RMX_PROBE = `(async function(){
     out.a2 = snap();
     var stAfter = await (await fetch('/api/__test/hits?from=' + stMark.total)).json();
     out.pickHits = (stAfter.slice || []).filter(function (h) {
-      return h.indexOf('/api/play/status') === 0 || h.indexOf('/api/play?') === 0;
+      return h.indexOf('/api/play/status') === 0 || h.indexOf('/api/play/start') === 0 || h.indexOf('/api/play?') === 0;
     });
     out.pickPlanHits = (stAfter.slice || []).filter(function (h) { return h.indexOf('/api/play/plan') === 0; });
     var use = document.getElementById('vcUse');
@@ -1387,7 +1387,7 @@ const RMX_PROBE = `(async function(){
     await sleep(1500);
     out.e3 = snap();
     var mkA3 = await (await fetch('/api/__test/hits?from=' + mkA2.total)).json();
-    out.e3Hits = (mkA3.slice || []).filter(function (h) { return h.indexOf('/api/play/status') === 0; });
+    out.e3Hits = (mkA3.slice || []).filter(function (h) { return h.indexOf('/api/play/status') === 0 || h.indexOf('/api/play/start') === 0; });
     /* ⑪ 失败卡三颗按钮: 让 status 真回一条 error -> 前端走 finalFail(不是直接调渲染原语),
        所以"三颗按钮确实是 finalFail 挂上去的"这条才有意义. 再点 [返回列表] -> 退灯箱, 不发请求. */
     await fetch('/api/__test/playfail?on=1', { method: 'POST' });
@@ -2000,10 +2000,10 @@ const RMX_PROBE = `(async function(){
     });
     const rp = rmxRun.probe || {};
     if (process.env.SELFTEST_SHOW_RMX) console.log('RMX=' + JSON.stringify(rp));
-    const stHits = (rmxRun.hits || []).filter((h) => h.indexOf('/api/play/status') === 0);
+    const stHits = (rmxRun.hits || []).filter((h) => h.indexOf('/api/play/status') === 0 || h.indexOf('/api/play/start') === 0);
     const planHits = (rmxRun.hits || []).filter((h) => h.indexOf('/api/play/plan') === 0);
     // 桩里第 2 条是 AAC(= audio=1, 能原样复制), 第 3 条是默认轨(= audio=2)
-    const PICK = '/api/play/status?audio=1&retry=1';
+    const PICK = '/api/play/start?audio=1&retry=1';
     ck('转封装:那一趟的清单里确实有 native=false 的视频(否则下面几条是空跑)',
       rp.idx >= 0 && (rp.rels || []).some((r) => /native=false/.test(r)),
       JSON.stringify(rp.rels));
@@ -2104,7 +2104,7 @@ const RMX_PROBE = `(async function(){
       JSON.stringify(f1b) + ' fail=' + f1.canFail);
     ck('失败卡 [返回列表] -> 灯箱退出去, 而且不发任何 status 请求',
       (rp.f2 || {}).viewerOpen === false && (rp.f2 || {}).cancelledShown === false
-      && (rp.f2Hits || []).filter((h) => h.indexOf('/api/play/status') === 0).length === 0,
+      && (rp.f2Hits || []).filter((h) => h.indexOf('/api/play/status') === 0 || h.indexOf('/api/play/start') === 0).length === 0,
       JSON.stringify({ f2: rp.f2, 那一刻的请求: rp.f2Hits }));
     ck('C1: 取消记录还在时重新打开这部片 -> 落取消卡(不是选择屏)',
       (rp.g1 || {}).cancelled === true && (rp.g1 || {}).choose === false,
@@ -2195,5 +2195,4 @@ const RMX_PROBE = `(async function(){
   if (fails.length) { fails.forEach((f) => console.log('  FAIL ' + f)); process.exit(1); }
   process.exit(0);
 })().catch((e) => { console.error('自检跑不起来: ' + (e && e.stack || e)); process.exit(1); });
-
 

@@ -33,7 +33,7 @@ function freePort() {
 }
 function request(port, url, opt) {
   const o = opt || {};
-  const headers = { Host: `127.0.0.1:${port}`, ...(o.headers || {}) };
+  const headers = { Host: `127.0.0.1:${port}`, Origin: `http://127.0.0.1:${port}`, Referer: `http://127.0.0.1:${port}/`, ...(o.headers || {}) };
   for (const k of Object.keys(headers)) if (headers[k] === undefined || headers[k] === null) delete headers[k];
   let payload = null;
   if (o.body !== undefined) {

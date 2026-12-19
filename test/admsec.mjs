@@ -154,7 +154,7 @@ try {
   let up = false;
   for (let i = 0; i < 80 && !up; i++) {
     await sleep(250);
-    try { const r = await req({ path: '/api/config' }); up = r.status === 200; } catch { /* 还没起 */ }
+    try { const r = await req({ path: '/api/config', headers: { 'Sec-Fetch-Site': 'same-origin' } }); up = r.status === 200; } catch { /* 还没起 */ }
   }
   if (!up) throw new Error('测试服务没起来');
 
@@ -194,7 +194,7 @@ try {
 
   // ============================================================ 1
   console.log('\n== 1. 出厂状态: 默认关闭 + 不发明文 ==');
-  let r = await req({ path: '/api/config' });
+  let r = await req({ path: '/api/config', headers: H });
   ok(r.status === 200 && r.json.admin && r.json.admin.remoteEnabled === false,
     '没配过 admin.json 时远程管理是关的(fail closed)', r.text.slice(0, 160));
   ok(!fs.existsSync(admFile), '不预先生成 admin.json(写配置时才落盘)');
@@ -325,7 +325,7 @@ try {
   ok(r.status === 401, '字段全缺 -> 401', r.status);
   r = await req({ method: 'POST', path: '/api/admin/login', src: '127.0.0.2', headers: H, raw: '{坏JSON' });
   ok(r.status === 400 || r.status === 401, '坏 JSON -> 4xx, 服务仍活着', r.status);
-  r = await req({ path: '/api/config' });
+  r = await req({ path: '/api/config', headers: H });
   ok(r.status === 200, '上面这一串之后服务仍然正常响应');
 
   // ============================================================ 7
@@ -635,8 +635,8 @@ try {
     const PLAY_BODIES = [
       { action: 'transcoder', transcoder: 'auto' },
       { action: 'probe' },
-      { action: 'ffmpeg', path: '' },
     ];
+    const FFMPEG_BODY = { action: 'ffmpeg', path: '' };
     r = await req({ method: 'POST', path: '/api/admin/config', headers: H, body: { perms: { play: false } } });
     ok(r.status === 200 && r.json.remotePerms.play === false,
       '远程权限: play 关 → 全局清单落盘 false', r.text.slice(0, 160));
@@ -647,7 +647,9 @@ try {
         bad.push(b.action + ':' + q.status + ':' + ((q.json && q.json.error) || ''));
       }
     }
-    ok(bad.length === 0, '远程权限: playcfg 三个 action 在 play=false 时全部 403(不是只挡一两个)', bad.join(' | '));
+    ok(bad.length === 0, '远程权限: playcfg 非路径 action 在 play=false 时全部 403', bad.join(' | '));
+    let q = await R13({ method: 'POST', path: '/api/playcfg', body: FFMPEG_BODY });
+    ok(q.status === 403, '远程权限: play=false 且 ffmpegPath 默认关时 ffmpeg 路径 403', q.status + ':' + ((q.json && q.json.error) || ''));
 
     r = await req({ method: 'POST', path: '/api/admin/config', headers: H, body: { perms: { play: true } } });
     ok(r.status === 200 && r.json.remotePerms.play === true,
@@ -657,7 +659,15 @@ try {
       const q = await R13({ method: 'POST', path: '/api/playcfg', body: b });
       if (q.status !== 200) bad.push(b.action + ':' + q.status + ':' + q.text.slice(0, 80));
     }
-    ok(bad.length === 0, '远程权限: playcfg 三个 action 在 play=true 时全部 200', bad.join(' | '));
+    ok(bad.length === 0, '远程权限: playcfg 非路径 action 在 play=true 时全部 200', bad.join(' | '));
+    q = await R13({ method: 'POST', path: '/api/playcfg', body: FFMPEG_BODY });
+    ok(q.status === 403 && /\[FFmpeg 路径\]/.test((q.json && q.json.error) || ''), '远程权限: play=true 但 ffmpegPath 默认关时路径动作 403', q.status + ':' + ((q.json && q.json.error) || ''));
+    r = await req({ method: 'POST', path: '/api/admin/config', headers: H, body: { perms: { ffmpegPath: true } } });
+    ok(r.status === 200 && r.json.remotePerms.ffmpegPath === true, '远程权限: ffmpegPath 显式开启落盘 true', r.text.slice(0, 160));
+    q = await R13({ method: 'POST', path: '/api/playcfg', body: FFMPEG_BODY });
+    ok(q.status === 200, '远程权限: ffmpegPath=true 时路径动作 200', q.status + ':' + q.text.slice(0, 80));
+    r = await req({ method: 'POST', path: '/api/admin/config', headers: H, body: { perms: { ffmpegPath: false } } });
+    ok(r.status === 200 && r.json.remotePerms.ffmpegPath === false, '远程权限: ffmpegPath 关闭落盘 false', r.text.slice(0, 160));
 
     r = await req({ method: 'POST', path: '/api/admin/config', headers: H,
       body: { perms: { cache: false, play: true } } });
@@ -667,19 +677,29 @@ try {
     /* 2026-11-17: reindex 已从 thumbcache 收归 /api/searchcfg(吃 [搜索与索引] 闸),
        不再属于这组"必须吃 cache 闸"的 action. */
     for (const a of ['clear', 'setDir', 'prevClear', 'prevOpen', 'prevMove',
-      'auto', 'video', 'browse', 'engine', 'format', 'sharp']) {
+      'auto', 'video', 'browse', 'engine', 'format']) {
       const q = await R13({ method: 'POST', path: '/api/thumbcache', body: { action: a } });
       if (q.status !== 403 || !/未开放\[缓存与清理\]操作权限/.test((q.json && q.json.error) || '')) {
         bad.push(a + ':' + q.status);
       }
     }
-    ok(bad.length === 0, '远程权限: thumbcache 余下 11 个 action 在 cache=false 时仍全部 403', bad.join(' | '));
+    ok(bad.length === 0, '远程权限: thumbcache 非路径 action 在 cache=false 时仍全部 403', bad.join(' | '));
+    q = await R13({ method: 'POST', path: '/api/thumbcache', body: { action: 'sharp', path: '' } });
+    ok(q.status === 403, '远程权限: cache=false 且 sharpPath 默认关时 sharp 路径 403', q.status + ':' + ((q.json && q.json.error) || ''));
+    r = await req({ method: 'POST', path: '/api/admin/config', headers: H, body: { perms: { sharpPath: true } } });
+    ok(r.status === 200 && r.json.remotePerms.sharpPath === true, '远程权限: sharpPath 显式开启落盘 true', r.text.slice(0, 160));
+    q = await R13({ method: 'POST', path: '/api/thumbcache', body: { action: 'sharp', path: '' } });
+    ok(q.status === 200, '远程权限: cache=false 但 sharpPath=true 时 sharp 路径动作 200', q.status + ':' + q.text.slice(0, 80));
+    q = await R13({ method: 'POST', path: '/api/thumbcache', body: { action: 'clear' } });
+    ok(q.status === 403, '远程权限: sharpPath=true 不连带开放 cache 动作', q.status);
+    r = await req({ method: 'POST', path: '/api/admin/config', headers: H, body: { perms: { sharpPath: false } } });
+    ok(r.status === 200 && r.json.remotePerms.sharpPath === false, '远程权限: sharpPath 关闭落盘 false', r.text.slice(0, 160));
     bad = [];
     for (const b of PLAY_BODIES) {
       const q = await R13({ method: 'POST', path: '/api/playcfg', body: b });
       if (q.status !== 200) bad.push(b.action + ':' + q.status);
     }
-    ok(bad.length === 0, '远程权限: cache=false 但 play=true 时 playcfg 三个 action 仍 200', bad.join(' | '));
+    ok(bad.length === 0, '远程权限: cache=false 但 play=true 时 playcfg 非路径 action 仍 200', bad.join(' | '));
     r = await req({ method: 'POST', path: '/api/admin/config', headers: H,
       body: { perms: { cache: true, play: true } } });
   }
@@ -956,13 +976,13 @@ try {
   r = await RA({ path: '/api/config' });
   ok(r.status === 200 && r.json.admin && r.json.admin.myPerms
     && r.json.admin.myPerms.roots === true && r.json.admin.myPerms.play === true
-    && Object.keys(r.json.admin.myPerms).length === 19,
-    '首屏清单: Beta_A 的 /api/config 带自己那份(19 键, roots=true, play=true)',
+    && Object.keys(r.json.admin.myPerms).length === 21,
+    '首屏清单: Beta_A 的 /api/config 带自己那份(21 键, roots=true, play=true)',
     JSON.stringify(r.json && r.json.admin && r.json.admin.myPerms));
   r = await RB({ path: '/api/config' });
   ok(r.status === 200 && r.json.admin && r.json.admin.myPerms === null,
     '首屏清单: 没单独设置的账号 myPerms=null(继承全局)', JSON.stringify(r.json && r.json.admin));
-  r = await req({ path: '/api/config' });
+  r = await req({ path: '/api/config', headers: H });
   ok(r.status === 200 && r.json.admin && r.json.admin.myPerms === null,
     '首屏清单: 本机 myPerms=null(没有登录人)', JSON.stringify(r.json && r.json.admin));
   r = await req({ path: '/api/config', src: '127.0.0.23', host: LAN_HOST, headers: H });
@@ -975,6 +995,21 @@ try {
   ok(r.status === 200 && r.json.userPerms.Beta_B.sessionsView === true
     && r.json.userPerms.Beta_A.sessionsView !== true,
     '按账号: 改 Beta_B 不会连带动到 Beta_A', JSON.stringify(Object.keys(r.json.userPerms || {})));
+  /* sessionsView 必须走 admPerm 的"自己那份优先"口径: 全局关时, 单独给 A 开 -> A 看全量,
+     B 单独关 -> B 只看自己. 旧实现直接读全局 remotePerms, 按账号开关完全无效. */
+  r = await req({ method: 'POST', path: '/api/admin/config', headers: H,
+    body: { permTarget: 'Beta_A', perms: { sessionsView: true } } });
+  ok(r.status === 200 && r.json.userPerms.Beta_A.sessionsView === true, '按账号: 单独给 Beta_A 开 sessionsView', r.text.slice(0, 120));
+  r = await req({ method: 'POST', path: '/api/admin/config', headers: H,
+    body: { permTarget: 'Beta_B', perms: { sessionsView: false } } });
+  ok(r.status === 200 && r.json.userPerms.Beta_B.sessionsView === false, '按账号: 单独关 Beta_B 的 sessionsView', r.text.slice(0, 120));
+  const sessA = await RA({ path: '/api/admin/sessions' });
+  const sessB = await RB({ path: '/api/admin/sessions' });
+  ok(sessA.status === 200 && sessB.status === 200
+    && Array.isArray(sessA.json.sessions) && Array.isArray(sessB.json.sessions)
+    && sessA.json.sessions.length > sessB.json.sessions.length && sessB.json.sessions.length >= 1,
+    '按账号: sessionsView 自己那份生效(A 看全量, B 只看自己), 不读全局旁路',
+    JSON.stringify({ a: sessA.json && sessA.json.sessions && sessA.json.sessions.length, b: sessB.json && sessB.json.sessions && sessB.json.sessions.length }));
   /* 目标必须真是一只管理员: 否则会凭空造出一条永远匹配不上任何人的清单. */
   r = await req({ method: 'POST', path: '/api/admin/config', headers: H,
     body: { permTarget: 'nobody_here', perms: { log: true } } });
@@ -1002,8 +1037,8 @@ try {
     const PLAY_BODIES = [
       { action: 'transcoder', transcoder: 'auto' },
       { action: 'probe' },
-      { action: 'ffmpeg', path: '' },
     ];
+    const FFMPEG_BODY = { action: 'ffmpeg', path: '' };
     for (const [who, R, tag] of [['Beta_A', RA, 'A'], ['Beta_B', RB, 'B']]) {
       r = await req({ method: 'POST', path: '/api/admin/config', headers: H,
         body: { permTarget: who, perms: { play: false } } });
@@ -1016,7 +1051,9 @@ try {
           bad.push(b.action + ':' + q.status);
         }
       }
-      ok(bad.length === 0, '按账号: ' + tag + ' play=false 时 playcfg 三个 action 全部 403', bad.join(' | '));
+      ok(bad.length === 0, '按账号: ' + tag + ' play=false 时 playcfg 非路径 action 全部 403', bad.join(' | '));
+      let q = await R({ method: 'POST', path: '/api/playcfg', body: FFMPEG_BODY });
+      ok(q.status === 403, '按账号: ' + tag + ' play=false 且 ffmpegPath 未开时路径动作 403', q.status);
 
       r = await req({ method: 'POST', path: '/api/admin/config', headers: H,
         body: { permTarget: who, perms: { play: true } } });
@@ -1027,7 +1064,17 @@ try {
         const q = await R({ method: 'POST', path: '/api/playcfg', body: b });
         if (q.status !== 200) bad.push(b.action + ':' + q.status);
       }
-      ok(bad.length === 0, '按账号: ' + tag + ' play=true 时 playcfg 三个 action 全部 200', bad.join(' | '));
+      ok(bad.length === 0, '按账号: ' + tag + ' play=true 时 playcfg 非路径 action 全部 200', bad.join(' | '));
+      q = await R({ method: 'POST', path: '/api/playcfg', body: FFMPEG_BODY });
+      ok(q.status === 403, '按账号: ' + tag + ' play=true 但 ffmpegPath 未开时路径动作 403', q.status);
+      r = await req({ method: 'POST', path: '/api/admin/config', headers: H,
+        body: { permTarget: who, perms: { ffmpegPath: true } } });
+      ok(r.status === 200 && r.json.userPerms[who].ffmpegPath === true,
+        '按账号: ' + tag + ' 单独开 ffmpegPath 后落盘 true', r.text.slice(0, 160));
+      q = await R({ method: 'POST', path: '/api/playcfg', body: FFMPEG_BODY });
+      ok(q.status === 200, '按账号: ' + tag + ' ffmpegPath=true 时路径动作 200', q.status);
+      r = await req({ method: 'POST', path: '/api/admin/config', headers: H,
+        body: { permTarget: who, perms: { ffmpegPath: false, play: true } } });
     }
   }
 

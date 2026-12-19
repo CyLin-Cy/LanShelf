@@ -103,7 +103,7 @@ function playOut(name) {
 
 function req(method, pathname, body) {
   return new Promise((resolve, reject) => {
-    const headers = body === undefined ? {} : { 'Content-Type': 'application/json' };
+    const headers = Object.assign({ 'Sec-Fetch-Site': 'same-origin' }, body === undefined ? {} : { 'Content-Type': 'application/json' });
     const r = http.request({ host: '127.0.0.1', port: PORT, path: pathname, method, headers }, (res) => {
       let s = '';
       res.on('data', (c) => { s += c; });
@@ -182,7 +182,8 @@ try {
   ok(!fs.existsSync(playOut('remux.mkv')), 'play 桶里不许出现这份副本');
   ok(!startedLine('remux.mkv'), '服务端日志里不许出现"开始后台转封装:remux.mkv"');
 
-  console.log('\n③ 正常路径不许被修死: 走 /api/play/status 时 .mkv 必须照旧转出来');
+  console.log('\n③ 正常路径不许被修死: POST /api/play/start 时 .mkv 必须照旧转出来');
+  await post('/api/play/start?rel=' + q(REL('remux.mkv')) + '&audio=0&retry=1');
   let ready = false;
   for (let i = 0; i < 40; i++) {
     const s = await get('/api/play/status?rel=' + q(REL('remux.mkv')) + '&audio=0');
@@ -204,7 +205,7 @@ try {
     '实测 ' + bad.status + ' ' + bad.body.slice(0, 90));
 
   // force=1 走重编码, 8 秒 720p 才留得出"任务在跑"的窗口; 转封装是一瞬间, 按不到取消
-  await get('/api/play/status?rel=' + q(REL('long.mkv')) + '&audio=0&force=1&retry=1');
+  await post('/api/play/start?rel=' + q(REL('long.mkv')) + '&audio=0&force=1&retry=1');
   let running = false;
   for (let i = 0; i < 40; i++) {
     const s = await get('/api/play/status?rel=' + q(REL('long.mkv')) + '&audio=0&force=1');

@@ -82,7 +82,7 @@ try {
   let up = false;
   for (let i = 0; i < 60; i++) {
     await sleep(250);
-    try { await req('GET', '/favicon.svg'); up = true; break; } catch {}
+    try { await req('GET', '/favicon.svg', page); up = true; break; } catch {}
   }
   if (!up) throw new Error('服务没起来(15s). 输出:\n' + serverOut);
 
@@ -107,10 +107,10 @@ try {
   /* ---------- 2. 授权 ---------- */
   console.log('\n授权');
   const no = await req('GET', '/api/stats');
-  ok(no.status === 401 && no.json && no.json.code === 'admin-required', '不带凭据 -> 401 admin-required',
+  ok((no.status === 401 || no.status === 403) && (!no.json || !('rss' in no.json)), '无来源头无凭据 -> 401/403 且不返回统计',
     no.status + ' ' + (no.json && no.json.code));
   const bad = await req('GET', '/api/stats', { 'x-local-token': 'not-the-token' });
-  ok(bad.status === 401 && bad.json && bad.json.code === 'admin-required', '错令牌 -> 401, 与无凭据相同',
+  ok((bad.status === 401 || bad.status === 403) && (!bad.json || !('rss' in bad.json)), '错令牌无来源 -> 401/403 且不返回统计',
     bad.status + ' ' + (bad.json && bad.json.code));
   ok(tok().length >= 32, '临时本地令牌已生成');
   const good = await req('GET', '/api/stats', { 'x-local-token': tok() });
@@ -119,10 +119,10 @@ try {
   /* ---------- 3. 计数与归并 ---------- */
   console.log('\n计数');
   const before = (await req('GET', '/api/stats', page)).json;
-  await req('GET', '/favicon.svg');
-  await req('GET', '/api/log?src=out&sec=stream');
-  await req('GET', '/api/log?src=err&sec=stream');
-  await req('GET', '/api/log?sec=other');
+  await req('GET', '/favicon.svg', page);
+  await req('GET', '/api/log?src=out&sec=stream', page);
+  await req('GET', '/api/log?src=err&sec=stream', page);
+  await req('GET', '/api/log?sec=other', page);
   const mid = (await req('GET', '/api/stats', page)).json;
   ok(mid.reqTotal >= before.reqTotal + 4, 'reqTotal 随请求上涨', before.reqTotal + ' -> ' + mid.reqTotal);
   const kLog = '/api/log';
@@ -134,7 +134,9 @@ try {
 
   /* ---------- 4. 有界: 任意路径归并 ---------- */
   console.log('\n有界');
-  const odd = ['/api/zz' + Math.random().toString(36).slice(2) + '/etc', '/api/x' + Math.random().toString(36).slice(2),
+  /* 随机段必须以数字结尾: 服务端白名单正则 ^/api/[a-z]+(?:/[a-z]+)?$ 只匹配纯字母段,
+     纯字母随机串会偶发命中而单独成 key; 结尾固定加 9 让未知路径必然落入 (其他). */
+  const odd = ['/api/zz' + Math.random().toString(36).slice(2) + '9/etc', '/api/x' + Math.random().toString(36).slice(2) + '9',
     '/nope-' + Math.random().toString(36).slice(2)];
   for (const o of odd) await req('GET', o);
   const aft = (await req('GET', '/api/stats', page)).json;

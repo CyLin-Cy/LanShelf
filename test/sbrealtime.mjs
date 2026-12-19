@@ -184,7 +184,7 @@ async function pokeAudit(marker) {
   try {
     await fetch(BASE + '/api/admin/challenge', {
       method: 'POST',
-      headers: { 'content-type': 'application/json' },
+      headers: { 'content-type': 'application/json', 'Sec-Fetch-Site': 'same-origin' },
       body: JSON.stringify({ user: marker }),
       cache: 'no-store',
     });

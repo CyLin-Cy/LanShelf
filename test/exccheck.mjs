@@ -118,7 +118,7 @@ const page = (port) => ({ Host: `127.0.0.1:${port}`, 'Sec-Fetch-Site': 'same-ori
 async function waitUp(port, inst) {
   for (let i = 0; i < 60; i++) {
     await sleep(250);
-    try { const r = await req(port, 'GET', '/favicon.svg'); if (r.status === 200) return true; } catch {}
+    try { const r = await req(port, 'GET', '/favicon.svg', page(port)); if (r.status === 200) return true; } catch {}
     if (inst.exited) return false;
   }
   return false;
@@ -172,7 +172,7 @@ try {
   await sleep(500);
   ok(!C.exited, '1 次异常后还活着');
   // 发 6 个成功请求: 第 5 个之后窗口里那次异常被减掉 -> 再抛 1 次只有 1 次, 不到 2
-  for (let i = 0; i < 6; i++) await req(8806, 'GET', '/favicon.svg');
+  for (let i = 0; i < 6; i++) await req(8806, 'GET', '/favicon.svg', page(8806));
   await sleep(200);
   C.trigger('1');
   await sleep(900);

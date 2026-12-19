@@ -2,6 +2,7 @@
 
 局域网文件浏览 / 在线播放服务, 配一个 Windows 托盘宿主. 零第三方依赖, 只用 Node 内置模块.
 所有配置都在网页的"设置"页里改, 托盘只负责启动服务 / 开机自启 / 打开网页.
+运行时与测试要求 Node.js 22 或更高 (`package.json` 的 `engines.node`); 本工作区实际全量/门禁验证版本为 v26.15.0 (`.node-version` 已固定到该实测版本); 测试使用全局 `WebSocket` 与 `import.meta.dirname`.
 
 ## 快速开始
 
@@ -16,14 +17,14 @@
    要钉死其中一份, 用环境变量 `LANSHELF_NODE` 指定 `node.exe` 的完整路径 (带引号也认).
    本次实际用了哪份会写进 `logs\tray.log`: `node (LANSHELF_NODE): C:\...\node.exe [v24.21.0]`.
    注意托盘由 `启动托盘.vbs` 拉起, 继承的是系统级 `PATH`, 不是某个终端窗口里改过的 `PATH`.
-8. 开发时也可以用 `npm start` 启动服务, `npm test` 跑完整回归 (`node test/runall.mjs`); 只跑缩略图版式自检用 `node test/selftest.js`.
+8. 开发时也可以用 `npm start` 启动服务; `npm test` 是安全的秒级静态体检 (`node test/runall.mjs --tier=quick`), 隔离全量回归用 `npm run check:iso` (临时实例/临时目录, 不碰真实数据), 完整档位与设备/现成实例入口见 `test/README.md`; 只跑缩略图版式自检用 `node test/selftest.js`.
 
 > 网页里的设置分 9 个分区: 字幕样式 / 共享文件夹 / 用户与账号 / 封面图 / 缓存 / 视频播放 /
 > 搜索与索引 / 运行日志 / 管理员与远程访问(封面图与缓存原是一页"缩略图与缓存", 2026-10-25 拆开).
 > 除"字幕样式"(只影响本机这个浏览器)外, 都是这台电脑上的服务配置,
 > 默认**只能在本机改** (手机从局域网打开时这些分区是只读的, 页面上会写明).
 > 开了"允许远程管理"并在远端用管理员账号登录后, 可改的范围由设置页的"远程管理员权限"清单逐项决定
-> (默认开启 6 项, 默认关闭 13 项); 逐项权限表见 [ARCHITECTURE.md 第 4.1 节](docs/current/ARCHITECTURE.md), 常用限制见后面"远程管理员"一节.
+> (默认开启 6 项, 默认关闭 15 项); 逐项权限表见 [ARCHITECTURE.md 第 4.1 节](docs/current/ARCHITECTURE.md), 常用限制见后面"远程管理员"一节.
 
 ## 目录里都有什么
 
@@ -36,8 +37,9 @@
 | `tray.ps1` | 托盘宿主 (PowerShell + Windows Forms): 拉起 node / 日志重定向 / 开机自启 / 菜单. 不含任何设置界面 |
 | `tray-supervisor.ps1` | 托盘侧的服务进程监督层: 定位 node / 拉起 / 协作关闭 / 健康探活与自动重启. 不含 WinForms, UI 能力由 `tray.ps1` 注入. 由 `tray.ps1` dot-source 载入, 两者必须同目录 |
 | `启动托盘.vbs` | 无控制台窗口地拉起托盘 |
-| `public/index.html` | 网页界面 (含全部设置页) |
-| `tools/` | 运行时资产: `everything/` (可选搜索后端) 与 `thumb.ps1` (缩略图兜底引擎). 这两个不能删. `tools/dev/` 是开发辅助脚本 (快照/比对), 可排除 |
+| `src/` | 服务端运行时模块 (共 56 个文件, 必须随包带上): 顶层 12 个 `auto-clean.js` `cache-policy.js` `config-store.js` `config-update.js` `memory-guard.js` `rate-limit.js` `route-table.js` `server-lifecycle.js` `session-store.js` `stats-snapshot.js` `subtitle-job-waiters.js` `task-registry.js`; `src/routes/` 44 个声明式路由模块 (admin/session/config/play/thumbcache/search/subtitle/users/roots/file 等). 完整清单以 `tools/dev/package.mjs` 的 `RELEASE_FILES` 白名单为准, 新增运行时模块时需同步 |
+| `public/` | 网页运行资产: `index.html`, `app.css`, `sp-util.js`, `favicon.svg`, `cue-preview.mp4`, `cue-preview.vtt`. `public/parts.json` 是开发期函数归属清单, 不进发布包 |
+| `tools/` | 运行时资产: `thumb.ps1` (缩略图兜底引擎) 与 `everything/ev-helper.ps1`, `everything/Everything64.dll` (可选搜索后端). 这些不能删. `tools/dev/` 是开发辅助脚本 (打包/快照/比对), 不进发布包 |
 
 > 发版注意: `package.json` 的 `version` 与 `server.js` 里的 `APP_VERSION` 是两处独立定义
 > (JSON 无法引用 JS 常量), 改版本号时两处一起改.
@@ -70,13 +72,20 @@
 
 | 路径 | 作用 |
 | --- | --- |
-| `test/` | 开发期自检脚本, 不参与运行. 全量回归入口是 `npm test` (= `node test/runall.mjs`), 分组入口见 `test/README.md`; 不要用 `node --test` 当全量结果. 网页设置页只读检查: `node test/setcheck.mjs` (分区渲染) / `node test/sethash.mjs` (托盘 "打开设置..." 的入口) / `node test/setovroot.mjs` (子文件夹规则先选根); 规则体检两支: `node test/commentlint.mjs` (注释里的全角标点 / 本机路径 / 真实片名 / 已删菜单名 / 行号锚点 / 空头引用 / 不存在的文件路径 / 不存在的函数名) 与 `node test/fwlint.mjs` (全项目零全角, 零容忍: 代码 / 注释 / 界面文案 / 测试夹具 / 文档, 运行时数据除外); 远程管理四支: `admcheck` (协议与授权) / `admsec` (CSRF / rebinding / 枚举 / 限速) / `admcrypto` (纯 JS 密码学对拍) / `admui` (真浏览器登录流程). 套件清单与默认分组以 `test/runall.mjs` 和 `test/README.md` 为准 |
+| `test/` | 开发期自检脚本, 不参与运行. 默认安全入口 `npm test` (= `node test/runall.mjs --tier=quick`), 隔离回归 `npm run check:iso`, 隔离全量档 `npm run check:full`, 设备/现成实例显式入口 `npm run check:device` / `npm run check:live`, 本地发版门禁 `npm run gate`, 分组入口见 `test/README.md`; 不要用 `node --test` 当全量结果. 网页设置页只读检查: `node test/setcheck.mjs` (分区渲染) / `node test/sethash.mjs` (托盘 "打开设置..." 的入口) / `node test/setovroot.mjs` (子文件夹规则先选根); 规则体检两支: `node test/commentlint.mjs` (注释里的全角标点 / 本机路径 / 真实片名 / 已删菜单名 / 行号锚点 / 空头引用 / 不存在的文件路径 / 不存在的函数名) 与 `node test/fwlint.mjs` (全项目零全角, 零容忍: 代码 / 注释 / 界面文案 / 测试夹具 / 文档, 运行时数据除外); 远程管理四支: `admcheck` (协议与授权) / `admsec` (CSRF / rebinding / 枚举 / 限速) / `admcrypto` (纯 JS 密码学对拍) / `admui` (真浏览器登录流程). 套件清单与默认分组以 `test/runall.mjs` 和 `test/README.md` 为准 |
 
 ### 发布打包清单
 
-| 带上 | 排除 |
+| 带上 (白名单) | 排除 |
 | --- | --- |
-| `server.js` `package.json` `tray.ps1` `启动托盘.vbs` `public/` `tools/` `README.md` | `test/` `logs/` `.workbuddy/` `desktop.ini` `tools/dev/` `backup/` 以及"运行时生成"那张表里的全部文件 |
+| `server.js` `package.json` `tray.ps1` `tray-supervisor.ps1` `启动托盘.vbs` `README.md`; `src/config-store.js` `src/config-update.js` `src/session-store.js` `src/task-registry.js` `src/subtitle-job-waiters.js` `src/memory-guard.js` `src/auto-clean.js` `src/server-lifecycle.js` `src/route-table.js` `src/routes/admin-sessions.js` `src/routes/admin-config.js` `src/routes/admin-logout.js` `src/routes/admin-session.js` `src/routes/admin-audit-clear.js` `src/routes/admin-audit-read.js` `src/routes/admin-challenge.js` `src/routes/admin-login.js` `src/routes/login.js` `src/routes/sync-events.js` `src/routes/logout.js` `src/routes/play-plan.js` `src/routes/cover.js` `src/routes/dims.js` `src/routes/probe.js` `src/routes/fileinfo.js` `src/routes/thumb.js` `src/routes/log.js` `src/routes/playcfg.js` `src/routes/searchcfg.js` `src/routes/searchcfg-post.js` `src/routes/subtitle.js` `src/routes/subtitle-ext.js` `src/routes/subtitle-ext-file.js` `src/routes/subtitle-file.js` `src/routes/shutdown.js` `src/routes/users.js` `src/routes/browse.js` `src/routes/config.js` `src/routes/list.js` `src/routes/search.js` `src/routes/thumbcache.js` `src/routes/thumbcache-post.js` `src/routes/roots.js` `src/routes/play-status.js` `src/routes/play.js` `src/routes/file.js` `src/routes/play-jobs.js` `src/routes/play-done.js` `src/routes/browseopts.js` `src/routes/play-ack.js` `src/routes/covers.js` `src/routes/play-cancel.js` `src/routes/stats.js` `src/stats-snapshot.js` `src/cache-policy.js`; `public/index.html` `public/app.css` `public/sp-util.js` `public/favicon.svg` `public/cue-preview.mp4` `public/cue-preview.vtt`; `tools/thumb.ps1` `tools/everything/ev-helper.ps1` `tools/everything/Everything64.dll` | `config/` `logs/` `test/` `docs/` `backup/` `.git/` `.workbuddy/` `desktop.ini` `test-manual/` `tools/dev/` `public/parts.json` 以及"运行时生成"那张表里的全部文件 |
+
+打包与 smoke 入口 (在仓库根执行):
+
+- `npm run pack:release`: 按白名单生成 `dist/LanShelf-<version>/` 与同级 `.manifest.json`, 不修改产品文件. 缺白名单文件, 版本不一致, DLL 哈希不一致或输出目录混入禁止项都会非零退出.
+- `npm run pack:release:zip`: 同上并额外生成 `dist/LanShelf-<version>.zip`.
+- `npm run check:package`: 生成发布包, 解压到临时目录, 隔离启动 `server.js` 检查 `/` `/settings` 与静态资源, 用真实 `tray.ps1` 检查托盘拉起/退出与端口/PID 回收, 并验证缺 `src/config-store.js` 或 `tray-supervisor.ps1` 时打包失败.
+- `dist/` 是打包产物, 已被 `.gitignore` 忽略. 白名单定义在 `tools/dev/package.mjs` 的 `RELEASE_FILES`; 新增运行时模块或静态资产时需同步该清单.
 
 ### 文档在哪
 
@@ -257,11 +266,11 @@
 
 - 默认**开启** 6 项: `log` (运行日志脱敏版) / `audit` (管理审计) / `look` (封面图) /
   `cache` (缓存与清理) / `search` (搜索与索引) / `play` (视频播放).
-- 默认**关闭** 13 项: `logRaw` (日志原文) / `sessionsView` (查看全部会话) / `roots` (共享文件夹) /
+- 默认**关闭** 15 项: `logRaw` (日志原文) / `sessionsView` (查看全部会话) / `roots` (共享文件夹) /
   `browse` (显示服务器磁盘) / `browseopts` (隐藏系统文件夹) / `grantRole` (设置管理员资格) /
   `adminAcct` (修改或删除管理员账号) / `chanCtl` (开关远程管理) / `sessTtlCtl` (会话时限) /
   `auditDel` (删除审计) / `kickOthers` (下线其他会话) / `kickBatch` (批量下线其他会话) /
-  `perms` (修改权限清单).
+  `perms` (修改权限清单) / `sharpPath` (Sharp 路径) / `ffmpegPath` (FFmpeg 路径).
 
 默认关闭时的限制:
 
@@ -274,6 +283,7 @@
 - 远程读运行日志默认**脱敏**: 盘符绝对路径抹成 `...\文件名`, 与账号相关的那几行整行去掉; 开启 `logRaw` 后看原文.
 - 远程默认只能看到并踢掉**自己那条**会话: 看全部走 `sessionsView` (该单项直接读全局 `remotePerms`, 不按账号覆盖), 踢别人的走 `kickOthers`, `?others=1` 批量走 `kickBatch`; 本机能看到全部并踢任何人.
 - 审计默认只追加; 删除 (截断当前审计文件) 走 `auditDel`, 默认关闭, 且清空时补一条留痕.
+- 远程管理员默认**不能配置 Sharp/FFmpeg 路径**: 两个动作分别走独立权限 `sharpPath` / `ffmpegPath`, 默认关闭, 即使 `cache` / `play` 开启也不连带放行. 仅允许可信本地目录内的结构完整 sharp 包与 `ffmpeg.exe`; UNC, 相对路径, 临时目录, 不可信目录, 任意 JS 与伪装程序在执行前拒绝. 路径变更写细粒度审计 (`sharp.path` / `ffmpeg.path`). 本机同源页面与托盘令牌仍可配置合法路径.
 
 安全说明 (为什么可以放心打开):
 

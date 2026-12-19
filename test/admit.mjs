@@ -24,6 +24,10 @@ import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { createRequire } from 'node:module';
+
+const require = createRequire(import.meta.url);
+const { createCachePolicy } = require('../src/cache-policy.js');
 
 const ROOT = path.resolve(import.meta.dirname, '..');
 const PORT = Number(process.env.ADM_PORT || 8941);
@@ -36,36 +40,22 @@ const ok = (c, label, extra) => {
   else { fail++; console.log('  XX  ' + label + (extra ? '  -> ' + extra : '')); }
 };
 
-const SRC = fs.readFileSync(path.join(ROOT, 'server.js'), 'utf8');
-/* T-20261216-05: admitPlay 已提取到 src/cache-policy.js (模块内缩进 2 格), 从这里切;
-   沙箱注入的 effectiveCapLimit / cacheFreeBytes / planTrim 与模块内引用的自由变量同名. */
-const POLICY_SRC = fs.readFileSync(path.join(ROOT, 'src', 'cache-policy.js'), 'utf8');
-function sliceFn(name) {
-  const re = new RegExp(`^\\s*async function ${name}\\(`, 'm');
-  const m = re.exec(POLICY_SRC);
-  if (!m) throw new Error(`在 src/cache-policy.js 里找不到 async function ${name}`);
-  let i = POLICY_SRC.indexOf('{', m.index);
-  let depth = 0, j = i;
-  for (; j < POLICY_SRC.length; j++) {
-    if (POLICY_SRC[j] === '{') depth++;
-    else if (POLICY_SRC[j] === '}') { depth--; if (!depth) break; }
-  }
-  return POLICY_SRC.slice(m.index, j + 1);
-}
-const FN_ADMIT = sliceFn('admitPlay');
-
-/** 沙箱: admitPlay 只依赖四个外部符号, 全部注入成可控的替身. */
+/* Q-09 D2: 直接 require 真实 createCachePolicy 模块 (不再切片/new Function).
+   capLimit 通过 playCacheMax/getThumbCfg 注入, freeBytes 通过 cacheFreeBytes 注入,
+   plan 作为 admitPlay 第三参传入 (不读盘). */
 function makeAdmit({ capLimit, freeBytes, plan }) {
-  const ctx = {
-    effectiveCapLimit: () => capLimit,
+  const api = createCachePolicy({
+    getThumbCfg: () => ({ capMode: capLimit === null ? 'unlimited' : 'manual', capFixed: 0 }),
     cacheFreeBytes: () => freeBytes,
-    planTrim: async () => plan,
+    eachCacheFile: async () => {},
+    log: () => {},
+    invalidateCacheStat: () => {},
     fmtBytes: (n) => `${Math.round(n / 1048576)}MB`,
-  };
-  const names = Object.keys(ctx);
-  // eslint-disable-next-line no-new-func
-  const f = new Function(...names, `${FN_ADMIT}\nreturn admitPlay;`);
-  return f(...names.map((n) => ctx[n]));
+    playCacheMax: capLimit === null ? 0 : capLimit,
+    fsp: fs.promises,
+    playRe: /^[0-9a-f]{40}\.mp4$/,
+  });
+  return (root, needBytes) => api.admitPlay(root, needBytes, plan);
 }
 
 const MB = 1024 * 1024;
@@ -205,7 +195,7 @@ try {
     const rel = encodeURIComponent('夹具/need-remux.mkv');
     let d = null;
     try {
-      const r = await fetch(`${base}/api/play/status?rel=${rel}&retry=1`, { headers: H });
+      const r = await fetch(`${base}/api/play/start?rel=${rel}&retry=1`, { method: 'POST', headers: H });
       ok(r.ok, `status 返回 200 (${r.status})`);
       if (r.ok) d = await r.json();
     } catch (e) { ok(false, 'status 请求没抛错', e.message); }
@@ -231,7 +221,7 @@ try {
     /* 再来一次: 重复拒绝也不许动盘, 而且不许留下任务记录
        (留下的话第二次会读到 error 负缓存, 前端那颗"重新转封装"点不动). */
     try {
-      const r2 = await fetch(`${base}/api/play/status?rel=${rel}&retry=1`, { headers: H });
+      const r2 = await fetch(`${base}/api/play/start?rel=${rel}&retry=1`, { method: 'POST', headers: H });
       const d2 = r2.ok ? await r2.json() : null;
       ok(d2 && d2.refused === true, '第二次请求仍返回 refused(没被负缓存吃掉)',
         d2 ? JSON.stringify(d2).slice(0, 120) : 'null');
