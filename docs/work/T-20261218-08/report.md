@@ -266,3 +266,4 @@
 - 处置: 为 M4 缺口新增 `test/autocleanunit.mjs` (真实 createAutoClean + 临时缓存树: thumb/cover/play/sub 的过期文件与 .meta 配对删除, 新鲜文件保留, 全部关闭时不再工作, 统计合并, 单条汇总日志), 已登记 runall SUITES; 实测 12/0, 注入 M4 后失败并能恢复.
 - 注入 A 行后的恢复核对: 两文件 SHA256 与备份一致, `git diff --name-only -- src/cache-policy.js src/auto-clean.js` 为空.
 - 结论: trimplan/admit/p0fix 对上限/清理/准入/单飞类故障有检出能力; auto-clean 过期删除此前无检出能力, 已补测试并通过注入复验. Q-09 A4 的"未做迁移故障注入对照"至此已执行 (trimplan/admit/p0fix), 真实检出缺口如 M4 已修复测试; M4 之外的自动清理统计/配对 .meta 失败路径未逐一注入.
+- 2026-12-20 04:14 +08:00 续记: P1 收尾提交 `7f3cd4c9` (Q-05 B1-B4 + Q-09 A4) 推送后 GitHub Actions run 50534687102 结论 success (job gate success: checkout, setup-node, quick static tier, documentation tier, package smoke 各步成功). 详见 T-20261218-11 report 第 13 节.

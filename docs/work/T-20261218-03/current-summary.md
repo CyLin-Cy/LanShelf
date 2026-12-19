@@ -2,7 +2,7 @@
 
 说明: 本文件为 T-20261218-03 的收口快照, 按时间顺序的完整流水见同目录 `status.md` 与 `batch2-progress.md`; 各任务包细节见 `docs/work/T-20261218-xx/{report,status,verdict}.md`.
 
-基线: HEAD `cc8be69796ed5b3ebed92c9c53f32f0f8fcba4e2` (2026-12-20 03:36), C0 检查点 `1afe4a684eb9a7b2e2d8546eb115e63acc5c789d` 及 CI 修复已推送 `origin/main` (https://github.com/CyLin-Cy/LanShelf). 工作区干净. Q-09 A1 的 GitHub Actions 实跑 (run 50530518065 success) 与 Node 22 quick/doc/packagesmoke 实测已完成.
+基线: HEAD `7f3cd4c9dfedf3c61b57a794172149da77d47409` (C1, 2026-12-20 04:14) (2026-12-20 03:36), C0 检查点 `1afe4a684eb9a7b2e2d8546eb115e63acc5c789d` 及 CI 修复已推送 `origin/main` (https://github.com/CyLin-Cy/LanShelf). 工作区干净. Q-09 A1 的 GitHub Actions 实跑 (run 50530518065 success) 与 Node 22 quick/doc/packagesmoke 实测已完成.
 
 ## 总体结论
 
@@ -16,7 +16,7 @@
 | Q-02 收口可执行路径与可加载模块配置 | T-20261218-05 | 已关闭 | q02pathguard 29/0; verdict | 无 (计划范围内) |
 | Q-03 统一配置原子更新接口 | T-20261218-07 | 已关闭 | q03atomiccfg 19/0; verdict | 无 (计划范围内) |
 | Q-04 清洗直链令牌并隔离活动文件内容 | T-20261218-06 | 已关闭 | q04privacy 51/0; verdict | 无 (计划范围内) |
-| Q-05 收口所有后台任务状态机 | T-20261218-11 | accepted with notes | verdict.md; taskregistry 95->98/0, serverlifecycle 70/0, q06routes 948/0, shutdowncheck 46/0, q05taskstate 16/0, transcodecheck 131/0 | 任务计数清零输出; 3 分钟长字幕计量; prevMove 未入注册表/稳定错误码; task-registry 为冻结门面非完整状态机 |
+| Q-05 收口所有后台任务状态机 | T-20261218-11 | accepted with notes + P1 收尾 (待独立复验) | verdict.md; taskregistry 95->98/0, serverlifecycle 70/0, q06routes 948/0, shutdowncheck 46/0, q05taskstate 16/0, transcodecheck 131/0 | 任务计数清零输出; 3 分钟长字幕计量; prevMove 未入注册表/稳定错误码; task-registry 为冻结门面非完整状态机 |
 | Q-06 拆分声明式路由与服务边界 | T-20261218-12 | 部分完成 (路由迁移主体完成) | mainRouteTable 33 条 + adminRouteTable 6 条 + preAuthRouteTable 4 条 + publicRouteTable 2 条; 全部 /api/ 业务内联分支迁入 src/routes/*.js; q06routes 948/0; ARCHITECTURE.md 与 C-30 | 领域模块与独立服务提取 (ensurePlayable/convertPlayable/字幕/搜索/缓存服务化); C-30 open |
 | Q-07 拆分双宿主并建立显式状态所有权 | T-20261218-10 | 部分完成 | 先行修复 + SyncBus 域失败态/退避/告警条重试; q07behavior 125/0, q07syncfail 14/0; 服务端显式宿主外壳: HOST_SHELL_NODES + validateHostShell/validateHostShellOnce, serveSettings 缺必需节点 500 并显式搬 #srAnnounce; docacheck 36/0 | 前端独立域 store 模块; 分区内错误空态; 完整显式宿主外壳 (HOST 调度/事件拆分); 独立验收; C-35 open |
 | Q-08 统一异常, 审计, 方法与能力声明 | T-20261218-09 | 已关闭 (有条件接受已书面确认) | q08reliability 29/0, q08methods 81/0, q08auditui 29/0, admsec 233/0; verdict + lead-acceptance | 无 (计划范围内) |
