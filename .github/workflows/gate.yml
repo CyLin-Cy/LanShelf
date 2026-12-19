@@ -22,4 +22,18 @@ jobs:
       - name: Documentation tier
         run: node test/runall.mjs --only=doc
       - name: Package smoke
-        run: node test/packagesmoke.mjs
+        shell: pwsh
+        run: |
+          $log = Join-Path $env:RUNNER_TEMP 'packagesmoke.log'
+          node test/packagesmoke.mjs *>&1 | Tee-Object -FilePath $log
+          $code = $LASTEXITCODE
+          if ($code -ne 0) {
+            $lines = @(Get-Content -LiteralPath $log -ErrorAction SilentlyContinue)
+            $important = @($lines | Where-Object { $_ -match '\[XX\]|异常|PACKAGE_FAIL|FAIL|exit=' })
+            if ($important.Count -eq 0) { $important = @($lines | Select-Object -Last 10) }
+            foreach ($l in ($important | Select-Object -First 10)) {
+              $t = ($l -replace '%', '%25' -replace '\r', '%0D' -replace '\n', '%0A')
+              Write-Output "::error::$t"
+            }
+          }
+          exit $code
