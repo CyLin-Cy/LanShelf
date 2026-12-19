@@ -147,10 +147,10 @@ const route = {
 
       if (action === 'prevMove') {
         const pdir = c.prevSafe();
-        if (!pdir) return c.sendError(res, 400, '旧位置已经没有了');
+        if (!pdir) return c.sendError(res, 400, '旧位置已经没有了', 'prev_move_no_source');
         const rt0 = c.getThumbPostRuntime();
         if ((rt0.prevJob && rt0.prevJob.state === 'running') || rt0.prevMoveReserved) {
-          return c.sendError(res, 409, '已经在搬了, 等这一趟结束');
+          return c.sendError(res, 409, '已经在搬了, 等这一趟结束', 'prev_move_busy');
         }
         c.setPrevMoveReserved(true);
         let list;
@@ -162,7 +162,7 @@ const route = {
             if (need > free) {
               c.setPrevMoveReserved(false);
               return c.sendError(res, 400, '目标盘可用空间不够(需要 '
-                + c.fmtBytes(need) + ', 只有 ' + c.fmtBytes(free) + '), 先清理或换更大的盘');
+                + c.fmtBytes(need) + ', 只有 ' + c.fmtBytes(free) + '), 先清理或换更大的盘', 'prev_move_no_space');
             }
           }
         } catch (e) {

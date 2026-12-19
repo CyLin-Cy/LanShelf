@@ -116,6 +116,41 @@ function createTaskRegistry(deps) {
   const playDone = [];
   // key -> runChild 给的句柄 (见 ensurePlayable); 显式取消与关闭时靠它 abort 正在跑的那一次 ffmpeg.
   const playAbort = new Map();
+  /* Q-05 B3: prevMove (上一个缓存位置搬运) 的单飞所有权.
+     预检有多个 await, 同步占位 prevMoveReserved 挡住并发第二个请求; 预检成功后由 startPrevMove
+     把 job 登记进来 (beginPrevMove), 运行中的 job 同样挡住后续请求 (prevMoveBusy).
+     失败/完成不覆盖别人的 job: setPrevMoveJobError 只改仍属于当前运行中的那一条. */
+  let prevMoveReserved = false;
+  let prevMoveJob = null;
+  function prevMoveBusy() {
+    return prevMoveReserved || !!(prevMoveJob && prevMoveJob.state === 'running');
+  }
+  /** 原子地占用 prevMove (同步, 无 await): true=已占用, false=已有搬运或预检在进行. */
+  function tryReservePrevMove() {
+    if (prevMoveBusy()) return false;
+    prevMoveReserved = true;
+    return true;
+  }
+  function releasePrevMoveReserve() { prevMoveReserved = false; }
+  function isPrevMoveReserved() { return prevMoveReserved; }
+  function setPrevMoveReserved(v) { prevMoveReserved = !!v; }
+  /** 预检成功后登记新 job. 仍有 running 的旧 job 时拒绝并返回 false (不覆盖). */
+  function beginPrevMove(job) {
+    if (prevMoveJob && prevMoveJob.state === 'running') return false;
+    prevMoveJob = job;
+    return true;
+  }
+  /** 只把当前这条 running job 置为 error; 已被替换/未登记时为 no-op. */
+  function setPrevMoveJobError(msg) {
+    if (prevMoveJob && prevMoveJob.state === 'running') {
+      prevMoveJob.state = 'error';
+      prevMoveJob.error = msg;
+    }
+  }
+  function getPrevMoveJob() { return prevMoveJob; }
+  function prevMoveSnapshot() {
+    return { reserved: prevMoveReserved, busy: prevMoveBusy(), job: prevMoveJob };
+  }
 
   /** 记一条"转好了"事件. 带 rel(页面据此知道是哪部片)与后缀(源文件的, 按用户要求). */
   function notePlayDone(abs, tier, stage, size) {
@@ -203,7 +238,7 @@ function createTaskRegistry(deps) {
     if (rec.error) return false;
     const tok = playAbort.get(t.key);
     // Q-05: rename 提交已开始/完成时取消失败, 调用方不会收到"已取消"但产物落盘.
-    if (tok && (tok.committing || tok.committed)) return false;
+    if (isPlayCommitLocked(tok)) return false;
     rec.cancelled = at || '已取消转封装';
     rec.cancelFrom = from;              // 谁取消的: 回包会给出去(见 playStatus 的 cancelled 分支)
     rec.cancelledAt = Date.now();
@@ -227,6 +262,24 @@ function createTaskRegistry(deps) {
     }
     log(`取消转封装:${path.basename(abs)}(${rec.cancelled})`);
     return true;
+  }
+  /* Q-05 B4: 提交窗口 (rename 前后) 的命令接口. 任务在 rename 前调用 beginPlayCommit(token)
+     同步置 committing; rename 失败 endPlayCommit(token, false) 复位; 成功后 endPlayCommit(token, true)
+     置 committed. cancelPlayJob 见到 committing/committed 一律拒绝取消. 状态仍保存在 token 上,
+     与 convertPlayable 既有调用点兼容; 注册表只是把状态转换收成显式命令, 不导出内部容器. */
+  function beginPlayCommit(token) {
+    if (!token) return false;
+    token.committing = true;
+    return true;
+  }
+  function endPlayCommit(token, ok) {
+    if (!token) return false;
+    token.committing = false;
+    if (ok) token.committed = true;
+    return true;
+  }
+  function isPlayCommitLocked(token) {
+    return !!(token && (token.committing || token.committed));
   }
 
   /* ---------------- 计数/查询 (供路由, 状态与统计使用) ---------------- */
@@ -324,6 +377,7 @@ function createTaskRegistry(deps) {
   });
   const playAbortApi = Object.freeze({
     get: getPlayAbort, set: setPlayAbort, delete: deletePlayAbort,
+    get size() { return playAbort.size; },
     values() { return playAbort.values(); },
   });
 
@@ -337,6 +391,9 @@ function createTaskRegistry(deps) {
     getPlayProg, setPlayProg, deletePlayProg, hasPlayProg,
     getPlayLoss, setPlayLoss, deletePlayLoss, playDoneSnapshot,
     getPlayAbort, setPlayAbort, deletePlayAbort,
+    beginPlayCommit, endPlayCommit, isPlayCommitLocked,
+    prevMoveBusy, tryReservePrevMove, releasePrevMoveReserve, isPrevMoveReserved, setPrevMoveReserved,
+    beginPrevMove, setPrevMoveJobError, getPrevMoveJob, prevMoveSnapshot,
     inFlight: inFlightApi, playJobs: playJobsApi, playProg: playProgApi,
     playLoss: playLossApi, playDone: playDoneApi, playAbort: playAbortApi,
   };

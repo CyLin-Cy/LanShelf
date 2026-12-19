@@ -408,6 +408,10 @@ const SUITES = [
   { id: 'q04privacy', file: 'q04privacy.mjs', base: false, note: 'Q-04 日志脱敏与活动内容: URL 白名单/审计清洗/强制附件与安全头' },
   /* T-20261218-11 (Q-05 竞态/单飞/取消专项, 需 ffmpeg). */
   { id: 'q05taskstate', file: 'q05taskstate.mjs', base: false, note: 'Q-05 任务状态机: 并发 prevMove 409/内嵌与外挂字幕单飞/原子落盘' },
+  /* T-20261218-11 (Q-05 B2 字幕 3 分钟计时, 注入时钟纯函数). */
+  { id: 'subtitlegrace', file: 'subtitlegrace.mjs', base: false, note: 'Q-05 字幕清扫 3 分钟计时: 注入时钟纯函数 + 生产默认值接线' },
+  /* T-20261218-11 (Q-09 A4 收口): auto-clean 过期删除/保留 真实模块行为 (p0fix 只覆盖单飞合并). */
+  { id: 'autocleanunit', file: 'autocleanunit.mjs', base: false, note: 'Q-09 A4: src/auto-clean.js 过期删除与新鲜保留真实模块行为' },
   /* T-20261218-12 (Q-06 声明式路由表与首个迁移路由). */
   { id: 'q06routes', file: 'q06routes.mjs', base: false, note: 'Q-06 路由表: 校验/元数据/匹配, /api/admin/sessions 迁移后行为与接线' },
   /* T-20261218-09 (Q-08 整改专项). */

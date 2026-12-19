@@ -2076,7 +2076,7 @@ const ok = (cond, label, extra) => {
       authCache: { clear: () => { calls.authClear++; } },
       makeUserRecord: (name, password, role) => { calls.mk = [name, password, role]; return { name, password, role }; },
       getRoots: () => o.roots || [],
-      sendError: (r, status, msg) => { calls.err.push([status, msg]); return 'err'; },
+      sendError: (r, status, msg, code) => { calls.err.push([status, msg, code]); return 'err'; },
       sendJson: (r, status, obj) => { calls.json.push([status, obj]); return 'json'; },
     };
     const out = () => (calls.json.length ? calls.json[calls.json.length - 1][1] : null);
@@ -3354,7 +3354,7 @@ const ok = (cond, label, extra) => {
     const ctx = {
       req, res,
       requireAdmin: (r) => ({ ok: o.admOk === undefined ? true : Boolean(o.admOk) }),
-      sendError: (r, status, msg) => { calls.err.push([status, msg]); return 'err'; },
+      sendError: (r, status, msg, code) => { calls.err.push([status, msg, code]); return 'err'; },
       sendJson: (r, status, obj) => { calls.json.push([status, cloneTP(obj)]); return 'json'; },
       admPerm: (r, key) => { calls.perm.push(key); return o.perms ? Boolean(o.perms[key]) : false; },
       readJsonBody: async () => { calls.read++; if (o.bodyErr) throw new Error(o.bodyErr); return o.body === undefined ? {} : o.body; },
@@ -3483,11 +3483,11 @@ const ok = (cond, label, extra) => {
   ok(await g.run() === 'err' && g.calls.err[0][0] === 500 && g.calls.err[0][1] === '打不开: spawn fail', 'thumbcache-post: prevOpen spawn 抛错 -> 500 打不开:<msg>');
 
   g = mkTP({ perms: { cache: true }, prevDir: '', body: { action: 'prevMove' } });
-  ok(await g.run() === 'err' && g.calls.err[0][0] === 400 && g.calls.err[0][1] === '旧位置已经没有了', 'thumbcache-post: prevMove 无旧位置 -> 400');
+  ok(await g.run() === 'err' && g.calls.err[0][0] === 400 && g.calls.err[0][1] === '旧位置已经没有了' && g.calls.err[0][2] === 'prev_move_no_source', 'thumbcache-post: prevMove 无旧位置 -> 400 code=prev_move_no_source');
   g = mkTP({ perms: { cache: true }, prevDir: 'C:\\prev', prevReserved: true, body: { action: 'prevMove' } });
-  ok(await g.run() === 'err' && g.calls.err[0][0] === 409 && g.calls.err[0][1] === '已经在搬了, 等这一趟结束' && g.calls.collect === null, 'thumbcache-post: prevMove prevMoveReserved -> 409 已经在搬了');
+  ok(await g.run() === 'err' && g.calls.err[0][0] === 409 && g.calls.err[0][1] === '已经在搬了, 等这一趟结束' && g.calls.err[0][2] === 'prev_move_busy' && g.calls.collect === null, 'thumbcache-post: prevMove prevMoveReserved -> 409 code=prev_move_busy');
   g = mkTP({ perms: { cache: true }, prevDir: 'C:\\prev', free: 100, need: 500, body: { action: 'prevMove' } });
-  ok(await g.run() === 'err' && g.calls.err[0][0] === 400 && g.calls.err[0][1] === '目标盘可用空间不够(需要 FMT(500), 只有 FMT(100)), 先清理或换更大的盘' && g.state.prevMoveReserved === false && g.calls.start === null, 'thumbcache-post: prevMove 空间前检不足 -> 400 原文案, 释放 prevMoveReserved 不启动搬运');
+  ok(await g.run() === 'err' && g.calls.err[0][0] === 400 && g.calls.err[0][1] === '目标盘可用空间不够(需要 FMT(500), 只有 FMT(100)), 先清理或换更大的盘' && g.calls.err[0][2] === 'prev_move_no_space' && g.state.prevMoveReserved === false && g.calls.start === null, 'thumbcache-post: prevMove 空间前检不足 -> 400 原文案 code=prev_move_no_space, 释放 prevMoveReserved 不启动搬运');
   g = mkTP({ perms: { cache: true }, prevDir: 'C:\\prev', collectErr: true, body: { action: 'prevMove' } });
   ok(await g.run() === 'cfgErr' && g.calls.cfgErr && g.calls.cfgErr.message === 'collect fail' && g.state.prevMoveReserved === false && g.calls.start === null, 'thumbcache-post: prevMove collectPrevFiles 抛错 -> 释放 reserved 后交 sendCfgSaveError');
   g = mkTP({ perms: { cache: true }, prevDir: 'C:\\prev', onStart: (state) => { state.prevJob = { id: 'mj', state: 'running' }; }, body: { action: 'prevMove' } });
@@ -3698,7 +3698,7 @@ function invoke(method, opts) {
   ok(src.includes('scheduleSearchRebuild, getRootsLive: () => roots,'), 'mainRouteTable 分派注入索引重建调度与 roots 实时 getter');
   ok(!/if \(p === '\/api\/roots'\) \{/.test(src), '旧内联 /api/roots 分支已移除');
   ok(src.includes("require('./src/routes/thumbcache')") && src.includes('anyAutoOn, STARTED_AT, CLEAN_BOOT_DELAY_MS, CLEAN_INTERVAL_MS, DEFAULT_CACHE_DIR, CACHE_ROOT_SOURCE,'), 'server 引用 thumbcache 路由并注入自动清理判定/时间常量/默认缓存目录/根来源');
-  ok(src.includes('CACHE_ROOT, PLAY_CACHE_MAX, cacheStatCached, prevSafe, prevStatCached, readCapState, coverCacheStat,') && src.includes('effectiveThumbFormat,') && src.includes('getThumbcacheRuntime: () => ({ prevJob, lastTranscode, ffmpegSource, ffmpegShadowed }),'), 'mainRouteTable 分派注入缓存统计/旧位置/容量状态/封面缓存/格式与 thumbcache 可变运行时 getter');
+  ok(src.includes('CACHE_ROOT, PLAY_CACHE_MAX, cacheStatCached, prevSafe, prevStatCached, readCapState, coverCacheStat,') && src.includes('effectiveThumbFormat,') && src.includes('getThumbcacheRuntime: () => ({ prevJob: taskRegistry.getPrevMoveJob(), lastTranscode, ffmpegSource, ffmpegShadowed }),'), 'mainRouteTable 分派注入缓存统计/旧位置/容量状态/封面缓存/格式与 thumbcache 可变运行时 getter (prevJob 经 task-registry)');
   ok(!/if \(p === '\/api\/thumbcache'\) \{/.test(src) && !/if \(p === '\/api\/thumbcache' && req.method === 'POST'\) \{/.test(src), '旧内联 /api/thumbcache GET 与 POST 分支均已移除');
   ok(src.includes("require('./src/routes/play')") && src.includes('ensurePlayable, forgetAudioInfo, touchPlayCache,'), 'server 引用 play 路由并注入 ensurePlayable/forgetAudioInfo/touchPlayCache');
   ok(!/if \(p === '\/api\/play'\) \{/.test(src), '旧内联 /api/play 分支已移除');
@@ -3706,7 +3706,7 @@ function invoke(method, opts) {
   ok(!src.includes("return serveRaw(req, res, abs, u.searchParams.get('download') === '1');"), '旧内联 /file 直出分支已移除');
   ok(src.includes("require('./src/routes/thumbcache-post')") && src.includes('fs, spawn, clearCache, CLEAR_SCOPES, normalizePathKey, dirHasCache, invalidateCacheStat, invalidatePrevStat,'), 'server 引用 thumbcache-post 路由并注入 fs/spawn/清缓存/路径归一/缓存失效函数与常量');
   ok(src.includes('isLocalPageRequest, collectPrevFiles, cacheFreeBytes, prevCopyBytes, startPrevMove, AUTO_KEYS, AUTO_LABELS,') && src.includes('cleanOldThumbs, CAP_MODES, SOURCE_MAX_MB_MIN, SOURCE_MAX_MB_MAX, thumbSourceMaxMB, clearThumbFailures,') && src.includes('resetLegacyUsable, purgeVideoThumbs, BROWSE_SOURCES, IMAGE_ENGINES, THUMB_FORMATS, samePath, sharpActivePath,') && src.includes('inspectSharpCandidate, resetSharp, loadSharpFrom, isSharpLike,'), 'mainRouteTable 分派注入 thumbcache POST 旧位置/自动清理/上限/浏览/引擎/格式/sharp 依赖');
-  ok(src.includes('setPrevMoveReserved: (v) => { prevMoveReserved = v; },') && src.includes('setSharpSource: (v) => { sharpSource = v; },') && src.includes('setPrevJobError: (msg) => { if (prevJob) { prevJob.state = \'error\'; prevJob.error = msg; } },') && src.includes('getThumbPostRuntime: () => ({ prevJob, prevMoveReserved, sharpMod, sharpLoadedFrom, sharpSource }),'), 'mainRouteTable 分派注入 thumbcache POST 可变状态 getter 与三个 setter');
+  ok(src.includes('setPrevMoveReserved: (v) => { taskRegistry.setPrevMoveReserved(v); },') && src.includes('setSharpSource: (v) => { sharpSource = v; },') && src.includes('setPrevJobError: (msg) => { taskRegistry.setPrevMoveJobError(msg); },') && src.includes('getThumbPostRuntime: () => ({ prevJob: taskRegistry.getPrevMoveJob(), prevMoveReserved: taskRegistry.isPrevMoveReserved(), sharpMod, sharpLoadedFrom, sharpSource }),'), 'mainRouteTable 分派注入 thumbcache POST 可变状态 getter 与三个 setter (prevMove 经 task-registry)');
 }
 
 console.log('\n' + pass + ' 通过 / ' + fail + ' 失败');

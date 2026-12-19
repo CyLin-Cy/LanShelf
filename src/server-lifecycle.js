@@ -23,6 +23,8 @@
  * @param {function} deps.getPlayAborts  () => Map key -> { cancelled, abort }
  * @param {function} [deps.getChildHandles] () => Map/Set of { cancelled, abort } 已登记的子进程句柄
  *                                          (可选, 默认空; Q-05 关闭时统一中止缩略图/转封装/字幕等子进程)
+ * @param {function} [deps.getTaskCounts] () => object 任务/子进程计数快照 (可选; Q-05 收口后输出诊断:
+ *                                        queueCounts, pending/child 句柄数, 常驻助手等). 不提供时无额外日志.
  * @param {function} deps.onBeforeExit   (reason, how, code) => void 退出前清理 (sweepOwnCacheTmps 等), 抛错由本模块吞掉并记日志
  * @param {function} deps.exit           (code) => never 进程退出函数, 默认 process.exit
  * @param {number}   [deps.drainMaxMs]   排空硬上限毫秒数 (下限 100), 默认 3000
@@ -36,6 +38,7 @@ function createServerLifecycle(deps) {
   const closeSyncClient = d.closeSyncClient;
   const getPlayAborts = d.getPlayAborts;
   const getChildHandles = typeof d.getChildHandles === 'function' ? d.getChildHandles : () => [];
+  const getTaskCounts = typeof d.getTaskCounts === 'function' ? d.getTaskCounts : null;
   const onBeforeExit = typeof d.onBeforeExit === 'function' ? d.onBeforeExit : () => {};
   const exit = typeof d.exit === 'function' ? d.exit : (code) => process.exit(code);
   for (const [name, fn] of Object.entries({ log, diag, getServer, getSyncClients, closeSyncClient, getPlayAborts })) {
@@ -59,6 +62,16 @@ function createServerLifecycle(deps) {
       if (exited) return;
       exited = true;
       if (timer) { clearTimeout(timer); timer = null; }
+      /* Q-05: 收口诊断. 在 drained/timeout/error 三路 finish 后输出任务/子进程计数, 便于确认清零.
+         取不到或抛错都不影响退出. */
+      if (getTaskCounts) {
+        try {
+          const counts = getTaskCounts() || {};
+          const body = JSON.stringify(counts);
+          try { log(`关闭时任务计数 (${how}): ${body}`); } catch { /* ignore */ }
+          try { diag(`shutdown counts how=${how} ${body}`); } catch { /* ignore */ }
+        } catch { /* ignore */ }
+      }
       /* 退出前精确清掉本次进程写的缓存半成品 (带本进程 pid 的缩略图/转封装 .tmp + 字幕半成品).
          被占用删不掉的留给下次启动. 清理或日志失败不拦退出. */
       try {

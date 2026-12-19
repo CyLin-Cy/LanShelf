@@ -1477,20 +1477,22 @@ let driveVolCache = { at: 0, map: new Map() };
 function readDriveVolumes() {
   return new Promise((resolve) => {
     if (process.platform !== 'win32') return resolve(new Map());
-    execFile('powershell.exe', [
+    /* Q-05: 经 runChild 统一登记 childHandles. 关闭时 abort 并等待真实退出, 不再是一个游离的 execFile.
+       任何失败 (非 Windows / 超时 / 退出码非 0) 都回空表, 调用方退回纯盘符, 不因此报错. */
+    runChild(POWERSHELL, [
       '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass',
       '-Command',
       'Get-CimInstance -ClassName Win32_LogicalDisk | ForEach-Object { "$($_.DeviceID)|$($_.DriveType)|$($_.VolumeName)" }',
-    ], { encoding: 'utf8', timeout: 6000, windowsHide: true }, (err, out) => {
+    ], 'readDriveVolumes', 6000, { out: true }).then((out) => {
       const map = new Map();
-      if (!err && out) {
+      if (out) {
         for (const line of String(out).split(/\r?\n/)) {
           const m = /^([A-Za-z]:)\|(\d+)\|(.*)$/.exec(line.trim());
           if (m) map.set(m[1].toUpperCase(), { label: m[3].trim(), type: Number(m[2]) });
         }
       }
       resolve(map);
-    });
+    }, () => resolve(new Map()));
   });
 }
 
@@ -1971,10 +1973,10 @@ function cacheFreeBytes() {
      终态   -- 没有 conflict 态: 同名同大 = 同一份缓存(同一套命名算法), 跳过并删源;
                同名不同大 = 来路不明(可能一边是坏文件), 不覆盖也不删(保守处理),
                留在原处计入 remain -> 面板停在 partial, 用户用[删除]自己裁决. */
-let prevJob = null;
-/* 预检(列目录/算字节/查空间)期间的同步占位: 预检有多个 await, 只靠 prevJob.state
-   会让两个并发 prevMove 都通过检查. 占位在进入首个 await 前置位, 失败路径复位. */
-let prevMoveReserved = false;
+/* Q-05 B3: prevMove 的单飞所有权与 job 记录已收口到 task-registry
+   (tryReservePrevMove/beginPrevMove/setPrevMoveJobError/getPrevMoveJob).
+   本文件不再持有模块级 prevJob/prevMoveReserved 变量; 路由经 getThumbPostRuntime 读取快照,
+   经 setPrevMoveReserved/setPrevJobError 转发到注册表. */
 
 /* 收集 prevDir 里搬运/删除口径内的全部文件. 相对路径保留, 搬运目标 = cacheDir()/rel,
    桶结构原样对应(源 play/ab/cd.mp4 -> 目标 play/ab/cd.mp4).
@@ -2112,14 +2114,18 @@ async function runPrevMove(list, job) {
 }
 
 async function startPrevMove(list) {
-  if (prevJob && prevJob.state === 'running') throw new Error('已经在搬了');
   const job = {
     id: Date.now().toString(36), state: 'running', total: list.length, done: 0,
     totalBytes: 0, movedBytes: 0, moved: 0, same: 0, kept: 0, keptBytes: 0,
     removedTmp: 0, error: '', undeleted: 0, undeletedBytes: 0,
     remainFiles: 0, remainBytes: 0, startedAt: Date.now(),
   };
-  prevJob = job;
+  /* 登记到注册表: 仍有 running 的 job 时拒绝且不覆盖 (并发第二个请求的 job 不会改写别人的记录). */
+  if (!taskRegistry.beginPrevMove(job)) {
+    const e = new Error('已经在搬了');
+    e.code = 'prev_move_busy';
+    throw e;
+  }
   /* job 挂上之后的第一个 await: 路由"不 await 先回 {job}"的不变式要求这样排序. */
   job.totalBytes = await prevCopyBytes(list);
   await runPrevMove(list, job);
@@ -4599,6 +4605,8 @@ function evFallbackNote() {
 function evScheduleRestart() {
   // 只用内置索引时不碰 Everything;另外两种模式(auto / 只用 Everything)都要把它拉起来
   if (searchEngineMode() === 'index') return;
+  /* Q-05: 关闭中不再安排重启, 避免托盘/服务退出时又拉起一个新的助手进程. */
+  if (isDraining()) return;
   if (evRestartTimer) return;
   if (evRestarts >= EV_RESTART_MAX) {
     log(`Everything:助手连续 ${EV_RESTART_MAX} 次没起来,这次运行不再尝试(继续用自建索引)`);
@@ -4641,6 +4649,8 @@ function evInterrupt(reason, uiReason) {
 
 function startEverything() {
   if (searchEngineMode() === 'index') return;
+  /* Q-05: 服务进入排空/关闭后不再启动新的常驻子进程. */
+  if (isDraining()) return;
   evCheckDll();
   if (!fs.existsSync(EV_DLL) || !fs.existsSync(EV_HELPER)) {
     const miss = !fs.existsSync(EV_DLL) ? 'Everything64.dll' : 'ev-helper.ps1';
@@ -4657,14 +4667,45 @@ function startEverything() {
     const sys = path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
     if (fs.existsSync(sys)) ps = sys;
   } catch (_) {}
+  let child;
   try {
-    evProc = spawn(ps, ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', EV_HELPER], {
+    child = spawn(ps, ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', EV_HELPER], {
       cwd: EV_DIR, windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'],
     });
   } catch (e) {
     evInterrupt('启动失败: ' + (e && e.message || e));
     return;
   }
+  evProc = child;
+  /* Q-05: Everything 助手是常驻子进程, 统一登记进 childHandles.
+     关闭时 lifecycle 会把句柄 abort (走 evInterrupt 停进程并清队列), 并等 exitPromise 真实退出后才 drained;
+     硬上限到点仍未退出时由 forceKill 强制终止. 正常退出/错误在此注销句柄, 不随重启次数累积. */
+  let evHandleKey = 'everything#' + (++childHandleSeq);
+  let evResolveExit = null;
+  const evHandle = {
+    cancelled: null, exited: false, pid: child.pid || 0,
+    exitPromise: new Promise((res) => { evResolveExit = res; }),
+    abort(why) {
+      if (evHandle.exited) return false;
+      evHandle.cancelled = why || '服务正在关闭';
+      try {
+        if (evProc === child) evInterrupt(why || '服务正在关闭', '');
+        else child.kill();
+      } catch (_) { /* 已经收尾 */ }
+      return true;
+    },
+    forceKill() {
+      if (evHandle.exited) return false;
+      try { child.kill('SIGKILL'); return true; } catch (_) { return false; }
+    },
+  };
+  const markEvExited = () => {
+    if (evHandle.exited) return;
+    evHandle.exited = true;
+    if (childHandles.get(evHandleKey) === evHandle) childHandles.delete(evHandleKey);
+    if (evResolveExit) { const r = evResolveExit; evResolveExit = null; r(); }
+  };
+  childHandles.set(evHandleKey, evHandle);
   /* 进程起来了: 从现在起算"启动中", 并把上一次留下的 error 清掉.
      不清的表现(2026-10-29 实测): 从"只用内置索引"切回"只用 Everything"时, 新助手要起
      一秒, 这一秒里状态卡仍拿着上一次 evInterrupt 的旧话(那时写的是"搜索引擎改为使用内置
@@ -4687,8 +4728,14 @@ function startEverything() {
     }
   });
   evProc.stderr.on('data', (d) => { const s = d.toString().trim(); if (s) log('Everything 助手 stderr: ' + s.slice(0, 300)); });
-  evProc.on('exit', (code) => { if (evProc) evInterrupt('助手进程退出(code ' + code + ')'); });
-  evProc.on('error', (e) => evInterrupt('助手进程错误: ' + (e && e.message || e)));
+  child.on('exit', (code) => {
+    markEvExited();
+    if (evProc === child) evInterrupt('助手进程退出(code ' + code + ')');
+  });
+  child.on('error', (e) => {
+    if (!child.pid || child.exitCode !== null) markEvExited();
+    if (evProc === child) evInterrupt('助手进程错误: ' + (e && e.message || e));
+  });
   // 就绪行
   evQueue.push({ resolve: (line) => {
     try {
@@ -7886,14 +7933,14 @@ async function convertPlayable(ff, abs, st, shard, out, onProgress, token, audio
     }
     /* Q-05 原子提交窗口: rename 前同步标 committing; 期间 cancelPlayJob 直接返回 false,
        不会再出现"取消返回 true 但产物随后落盘". rename 失败复位, 成功后标 committed. */
-    if (token) token.committing = true;
+    taskRegistry.beginPlayCommit(token);
     try {
       await fsp.rename(tmp, out);
     } catch (e) {
-      if (token) token.committing = false;
+      taskRegistry.endPlayCommit(token, false);
       throw e;
     }
-    if (token) { token.committing = false; token.committed = true; }
+    taskRegistry.endPlayCommit(token, true);
     if (commitInfo) {
       const { t, tier, okSize, spd, lastSpeed } = commitInfo;
       // 记一条"转好了":页面下次打开时补一条 toast(用户要求:页面关着时转好的也要说一声)
@@ -8478,18 +8525,24 @@ function readSubCache(meta, rootDir) {
 }
 
 /** 正在跑的字幕抽取:key -> { abort, at }.用户中途关页面(请求断开)时要能停下 ffmpeg --
- *  没有这一手,"点一下又要提取两小时的字幕"就再也没人管了(和转封装同一个问题). */
+ *  没有这一手,"点一下又要提取两小时的字幕"就再也没人管了(和转封装同一个问题).
+ *  Q-05 B2: 清扫判定抽到 src/subtitle-grace.js (纯函数, 可注入时钟/阈值), 此处只保留生产默认值与接线:
+ *  SUB_GRACE_MS 默认 3 分钟不变; 有 waiters 或未满 grace 的任务不中止; 最后一个等待者离开后才可能被清扫. */
+const { createGraceSweeper } = require('./src/subtitle-grace');
 const subJobs = new Map();
 const SUB_GRACE_MS = 3 * 60 * 1000;      // 超过这么久没有请求来问,就当成"人走了"
+const SUB_SWEEP_MS = 30 * 1000;          // 清扫器轮询间隔
 
-setInterval(() => {
-  const now = Date.now();
-  for (const [key, rec] of subJobs) {
-    if (now - rec.at < SUB_GRACE_MS || rec.waiters > 0) continue;
-    try { rec.abort('已经很久没有人查看提取进度,已自动停止'); } catch (_) {}
-    log(`字幕提取超过 ${Math.round(SUB_GRACE_MS / 1000)} 秒没人管,已自动停止:${key.split('|')[0]}`);
-  }
-}, 30 * 1000).unref();
+// 导出给 test/subtitlegrace.mjs 做确定性计时测试 (只读对象, 不改生产行为).
+const subGraceSweeper = createGraceSweeper({
+  jobs: subJobs,
+  graceMs: SUB_GRACE_MS,
+  now: () => Date.now(),
+  abort: (rec, key, reason) => { try { rec.abort(reason); } catch (_) { /* ignore */ } },
+  logLine: (key, graceMs) => `字幕提取超过 ${Math.round(graceMs / 1000)} 秒没人管,已自动停止:${key.split('|')[0]}`,
+  log: (...a) => log(...a),
+});
+setInterval(() => subGraceSweeper.sweep(), SUB_SWEEP_MS).unref();
 
 /** 把第 track 条字幕抽成 WebVTT.返回 { ready, file, bytes, cancelled } 或抛错.
  *  用 runChild 而不是 spawn:超时/停滞/取消这三件事那儿已经写好了一遍(见 runChild 的 hooks),
@@ -10288,8 +10341,12 @@ function sendJson(res, status, obj, opts) {
   res.end(raw);
 }
 
-function sendError(res, status, msg) {
-  sendJson(res, status, { error: msg });
+function sendError(res, status, msg, code) {
+  /* Q-05 B3: 可选稳定错误码 (例如 prevMove 的 prev_move_busy / prev_move_no_source / prev_move_no_space).
+     不带 code 的调用点回包形状与以前完全一致. */
+  const body = { error: msg };
+  if (code) body.code = code;
+  sendJson(res, status, body);
 }
 
 /* 405 必须同时声明 Allow, 调用方据此区分"路径不存在"和"方法不允许". */
@@ -10801,17 +10858,17 @@ async function handle(req, res) {
         anyAutoOn, STARTED_AT, CLEAN_BOOT_DELAY_MS, CLEAN_INTERVAL_MS, DEFAULT_CACHE_DIR, CACHE_ROOT_SOURCE,
         CACHE_ROOT, PLAY_CACHE_MAX, cacheStatCached, prevSafe, prevStatCached, readCapState, coverCacheStat,
         effectiveThumbFormat,
-        getThumbcacheRuntime: () => ({ prevJob, lastTranscode, ffmpegSource, ffmpegShadowed }),
+        getThumbcacheRuntime: () => ({ prevJob: taskRegistry.getPrevMoveJob(), lastTranscode, ffmpegSource, ffmpegShadowed }),
         ensurePlayable, forgetAudioInfo, touchPlayCache,
         fs, spawn, clearCache, CLEAR_SCOPES, normalizePathKey, dirHasCache, invalidateCacheStat, invalidatePrevStat,
         isLocalPageRequest, collectPrevFiles, cacheFreeBytes, prevCopyBytes, startPrevMove, AUTO_KEYS, AUTO_LABELS,
         cleanOldThumbs, CAP_MODES, SOURCE_MAX_MB_MIN, SOURCE_MAX_MB_MAX, thumbSourceMaxMB, clearThumbFailures,
         resetLegacyUsable, purgeVideoThumbs, BROWSE_SOURCES, IMAGE_ENGINES, THUMB_FORMATS, samePath, sharpActivePath,
         inspectSharpCandidate, resetSharp, loadSharpFrom, isSharpLike,
-        setPrevMoveReserved: (v) => { prevMoveReserved = v; },
+        setPrevMoveReserved: (v) => { taskRegistry.setPrevMoveReserved(v); },
         setSharpSource: (v) => { sharpSource = v; },
-        setPrevJobError: (msg) => { if (prevJob) { prevJob.state = 'error'; prevJob.error = msg; } },
-        getThumbPostRuntime: () => ({ prevJob, prevMoveReserved, sharpMod, sharpLoadedFrom, sharpSource }),
+        setPrevJobError: (msg) => { taskRegistry.setPrevMoveJobError(msg); },
+        getThumbPostRuntime: () => ({ prevJob: taskRegistry.getPrevMoveJob(), prevMoveReserved: taskRegistry.isPrevMoveReserved(), sharpMod, sharpLoadedFrom, sharpSource }),
       });
     }
   }
@@ -11338,6 +11395,25 @@ const lifecycle = createServerLifecycle({
   closeSyncClient: (client, reason, endRes) => syncCloseClient(client, reason, endRes),
   getPlayAborts: () => playAbort,
   getChildHandles: () => childHandles.values(),
+  /* Q-05 B1: 收口诊断 (drained/timeout/error 三路 finish 后进 out/diag 日志). */
+  getTaskCounts: () => {
+    const qc = taskRegistry.queueCounts();
+    const handles = [...childHandles.values()];
+    const pids = handles.map((h) => (h && Number(h.pid) > 0 ? Number(h.pid) : 0)).filter((n) => n > 0);
+    let subWaiters = 0;
+    for (const rec of subJobs.values()) subWaiters += (rec && rec.waiters) || 0;
+    return {
+      queues: qc,
+      childHandles: handles.length,
+      childPids: pids,
+      subJobs: subJobs.size,
+      subWaiters,
+      extSubJobs: extSubJobs.size,
+      inFlight: inFlight.size,
+      playJobs: playJobs.size,
+      playAbort: playAbort.size,
+    };
+  },
   onBeforeExit: (reason, how, code) => {
     const gp = sweepOwnCacheTmps();
     if (gp.removed) log(`关闭时清掉本次进程写的半成品 ${gp.removed} 个 (${fmtBytes(gp.freed)})`);

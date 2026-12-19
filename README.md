@@ -37,7 +37,7 @@
 | `tray.ps1` | 托盘宿主 (PowerShell + Windows Forms): 拉起 node / 日志重定向 / 开机自启 / 菜单. 不含任何设置界面 |
 | `tray-supervisor.ps1` | 托盘侧的服务进程监督层: 定位 node / 拉起 / 协作关闭 / 健康探活与自动重启. 不含 WinForms, UI 能力由 `tray.ps1` 注入. 由 `tray.ps1` dot-source 载入, 两者必须同目录 |
 | `启动托盘.vbs` | 无控制台窗口地拉起托盘 |
-| `src/` | 服务端运行时模块 (共 56 个文件, 必须随包带上): 顶层 12 个 `auto-clean.js` `cache-policy.js` `config-store.js` `config-update.js` `memory-guard.js` `rate-limit.js` `route-table.js` `server-lifecycle.js` `session-store.js` `stats-snapshot.js` `subtitle-job-waiters.js` `task-registry.js`; `src/routes/` 44 个声明式路由模块 (admin/session/config/play/thumbcache/search/subtitle/users/roots/file 等). 完整清单以 `tools/dev/package.mjs` 的 `RELEASE_FILES` 白名单为准, 新增运行时模块时需同步 |
+| `src/` | 服务端运行时模块 (共 57 个文件, 必须随包带上): 顶层 13 个 `auto-clean.js` `cache-policy.js` `config-store.js` `config-update.js` `memory-guard.js` `rate-limit.js` `route-table.js` `server-lifecycle.js` `session-store.js` `stats-snapshot.js` `subtitle-grace.js` `subtitle-job-waiters.js` `task-registry.js`; `src/routes/` 44 个声明式路由模块 (admin/session/config/play/thumbcache/search/subtitle/users/roots/file 等). 完整清单以 `tools/dev/package.mjs` 的 `RELEASE_FILES` 白名单为准, 新增运行时模块时需同步 |
 | `public/` | 网页运行资产: `index.html`, `app.css`, `sp-util.js`, `favicon.svg`, `cue-preview.mp4`, `cue-preview.vtt`. `public/parts.json` 是开发期函数归属清单, 不进发布包 |
 | `tools/` | 运行时资产: `thumb.ps1` (缩略图兜底引擎) 与 `everything/ev-helper.ps1`, `everything/Everything64.dll` (可选搜索后端). 这些不能删. `tools/dev/` 是开发辅助脚本 (打包/快照/比对), 不进发布包 |
 

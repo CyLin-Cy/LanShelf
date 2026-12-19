@@ -31,6 +31,7 @@ export const RELEASE_FILES = [
   'src/session-store.js',
   'src/task-registry.js',
   'src/subtitle-job-waiters.js',
+  'src/subtitle-grace.js',
   'src/memory-guard.js',
   'src/auto-clean.js',
   'src/server-lifecycle.js',

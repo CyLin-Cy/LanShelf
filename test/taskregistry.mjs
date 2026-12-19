@@ -401,5 +401,50 @@ console.log('\n== cancelPlayJob 移除排队项 ==');
   ok(reg.getPlayActive() === 0 && reg.getPlayWaiting() === 0, '清空后计数归零');
 }
 
+/* ---------- 15. Q-05 B3: prevMove 单飞所有权收进注册表 ---------- */
+console.log('\n== prevMove 所有权 (Q-05 B3) ==');
+{
+  const { reg } = make({});
+  ok(reg.prevMoveBusy() === false && reg.isPrevMoveReserved() === false && reg.getPrevMoveJob() === null, '初始: 不忙, 未占位, 无 job');
+  ok(reg.tryReservePrevMove() === true && reg.isPrevMoveReserved() === true && reg.prevMoveBusy() === true, 'tryReservePrevMove 同步占位成功');
+  ok(reg.tryReservePrevMove() === false && reg.isPrevMoveReserved() === true, '占位期间第二个 tryReservePrevMove 返回 false (并发第二请求被挡)');
+  reg.releasePrevMoveReserve();
+  ok(reg.prevMoveBusy() === false && reg.isPrevMoveReserved() === false, '预检失败 release 后恢复可占用');
+  const job1 = { id: 'j1', state: 'running' };
+  ok(reg.beginPrevMove(job1) === true && reg.getPrevMoveJob() === job1 && reg.prevMoveBusy() === true, 'beginPrevMove 登记 running job 后 busy');
+  const job2 = { id: 'j2', state: 'running' };
+  ok(reg.beginPrevMove(job2) === false && reg.getPrevMoveJob() === job1, '已有 running job 时 beginPrevMove 拒绝且不覆盖原 job');
+  ok(reg.tryReservePrevMove() === false, 'running job 期间 tryReservePrevMove 返回 false');
+  reg.setPrevMoveJobError('boom');
+  ok(job1.state === 'error' && job1.error === 'boom' && reg.getPrevMoveJob() === job1, 'setPrevMoveJobError 只改当前 running job');
+  reg.setPrevMoveJobError('later');
+  ok(job1.error === 'boom', '终态 job 不再被后来的 setPrevMoveJobError 覆盖');
+  ok(reg.prevMoveBusy() === false, 'job error 后不再 busy');
+  const job3 = { id: 'j3', state: 'running' };
+  ok(reg.beginPrevMove(job3) === true && reg.getPrevMoveJob() === job3, '上一趟终态后允许登记新一趟');
+  const snap = reg.prevMoveSnapshot();
+  ok(snap.busy === true && snap.job === job3 && snap.reserved === false, 'prevMoveSnapshot 暴露 reserved/busy/job');
+  // completed job 不被错误写回
+  job3.state = 'done';
+  reg.setPrevMoveJobError('late');
+  ok(job3.state === 'done' && job3.error === undefined, '已完成 job 不被迟到的失败回调改成 error');
+  ok(reg.playAbort.size === 0, 'playAbort 门面暴露只读 size');
+}
+
+/* ---------- 16. Q-05 B4: 提交窗口显式命令 beginPlayCommit/endPlayCommit ---------- */
+console.log('\n== 提交窗口命令 (Q-05 B4) ==');
+{
+  const { reg } = make({});
+  const tok = { cancelled: '', committing: false, committed: false, abort: () => {} };
+  ok(reg.isPlayCommitLocked(tok) === false, '初始未锁');
+  ok(reg.beginPlayCommit(tok) === true && tok.committing === true && reg.isPlayCommitLocked(tok) === true, 'beginPlayCommit 置 committing 并锁定');
+  ok(reg.endPlayCommit(tok, false) === true && tok.committing === false && tok.committed === false && reg.isPlayCommitLocked(tok) === false, 'endPlayCommit(false) 复位 committing (rename 失败可重试/可取消)');
+  ok(reg.beginPlayCommit(tok) === true && reg.endPlayCommit(tok, true) === true && tok.committing === false && tok.committed === true && reg.isPlayCommitLocked(tok) === true, 'endPlayCommit(true) 置 committed 并继续锁定');
+  ok(reg.beginPlayCommit(null) === false && reg.endPlayCommit(null, true) === false && reg.isPlayCommitLocked(null) === false, 'null token 安全返回 false');
+  const srv = fs.readFileSync(path.join(ROOT, 'server.js'), 'utf8');
+  ok(srv.includes('taskRegistry.beginPlayCommit(token);') && srv.includes('taskRegistry.endPlayCommit(token, false);') && srv.includes('taskRegistry.endPlayCommit(token, true);'), 'server convertPlayable 提交窗口使用注册表命令');
+  ok(!/if \(token\) token\.committing = true;/.test(srv) && !/if \(token\) \{ token\.committing = false; token\.committed = true; \}/.test(srv), 'server 不再直接写 committing/committed 标记');
+}
+
 console.log(`\n${pass} 通过 / ${fail} 失败`);
 process.exit(fail ? 1 : 0);

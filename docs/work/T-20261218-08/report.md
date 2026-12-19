@@ -251,3 +251,18 @@
 - 影响: 上述修复属于 Q-09 第 2 步 packagesmoke 在远端 Windows runner 上的真实可运行性缺陷; 修正后 CI 通过. 副作用备注: workflow 对 actions/checkout@v4 与 actions/setup-node@v4 在 Node 20 弃用警告下由 runner 强制跑在 Node 24, 不影响结果; workflow 仍只跑 quick/doc/package-smoke, 不等同 gate --full.
 - Node 22.24.0 实测: 独立 zip 安装到 C:\Users\CyLin\tools\node-v22.24.0-win-x64, quick 9/9, doc 6/6, packagesmoke 46/0 (修复前后均通过). A1 的 CI 实跑与 Node 22 quick 级实测至此完成; Node 22 gate --full 与 A2/A4 仍待.
 - 新提交: `7e07c80` (被 amend), `b336a9e3`, `cc8be697`; 推送到 origin main. 本机 git remote 已配置 origin.
+## 25. P1 期间 A4 故障注入对照 (2026-12-20 03:45-03:52 +08:00, lead)
+
+对 Q-09 A4 的迁移后真实模块做 5 次故障注入 (均先备份到 %TEMP%\ls-a4-backup, 注入后运行对应套件, 无论结果如何按文件字节原样恢复并核对 hash 与 git diff; 当前 src/cache-policy.js 与 src/auto-clean.js 无未提交改动):
+
+| 注入 | 位置 | 套件 | 结果 |
+| --- | --- | --- | --- |
+| M1 applyTrim 到 need 后继续循环 | src/cache-policy.js applyTrim `if (left <= 0) break;` | trimplan | 首版改成 `continue` 属等价变异 (left 已 <=0 仍在 break 处), 退出 0/71 通过, 不构成反证; 改为 `if (left <= -1000000000)` 后 trimplan 失败 (exit 1, 如 "只删了 2 个就够 -> 实际 3", "01-不够上限: 删掉个数一致") |
+| M2 准入放行条件反向 | src/cache-policy.js admitPlay `if (p.total + need <= capLimit)` 改 `>` | admit | exit 1, 10 通过 / 11 失败 |
+| M3 auto-clean 单飞失效 | src/auto-clean.js cleanOldThumbs `if (cleanSweepInFlight)` 短路为 false | p0fix | exit 1, 75 通过 / 2 失败 |
+| M4 auto-clean 过期删除判断失效 (漏删) | src/auto-clean.js runAutoClean `if (expiredCache(st.mtimeMs, cutoffMs))` 短路为 false | p0fix 与 q04privacy | 均 exit 0 (未检出: p0fix 单飞夹具无过期文件, 属于覆盖缺口) |
+| M4 复测 (新增测试后) | 同上 | 新增 test/autocleanunit.mjs | exit 1, 12 通过中 6 条失败 (removed=0 kept=8 等); 恢复后 12/0 |
+
+- 处置: 为 M4 缺口新增 `test/autocleanunit.mjs` (真实 createAutoClean + 临时缓存树: thumb/cover/play/sub 的过期文件与 .meta 配对删除, 新鲜文件保留, 全部关闭时不再工作, 统计合并, 单条汇总日志), 已登记 runall SUITES; 实测 12/0, 注入 M4 后失败并能恢复.
+- 注入 A 行后的恢复核对: 两文件 SHA256 与备份一致, `git diff --name-only -- src/cache-policy.js src/auto-clean.js` 为空.
+- 结论: trimplan/admit/p0fix 对上限/清理/准入/单飞类故障有检出能力; auto-clean 过期删除此前无检出能力, 已补测试并通过注入复验. Q-09 A4 的"未做迁移故障注入对照"至此已执行 (trimplan/admit/p0fix), 真实检出缺口如 M4 已修复测试; M4 之外的自动清理统计/配对 .meta 失败路径未逐一注入.

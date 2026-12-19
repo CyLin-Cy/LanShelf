@@ -32,3 +32,4 @@
 
 
 最新续做 (2026-12-20 03:36): GitHub Actions 已实跑 (run 50530518065 success, 见 report 24): 首次推送 run 50529580981 与诊断增强 run 50530246647 均因 packagesmoke 在 windows-latest PowerShell 5.1 解压报 `Expand-Archive Cannot find an overload for ExtractToDirectory and the argument count: 3` 失败; 已修 packagesmoke 改用 ZipFile.ExtractToDirectory 两参重载并推送 cc8be697, CI 通过. A1 的 CI 与 Node 22 quick/doc/packagesmoke 实测已完成; 仍余 Node 22 gate --full 与 A2/A4. 提交: 1afe4a68(C0) -> b336a9e3 -> cc8be697, 均推送 origin main.
+最新续做 (2026-12-20 03:52, A4): 对 trimplan/admit/p0fix 迁移后的真实模块做了故障注入对照 (详见 report 第 25 节): M1b applyTrim 不再够了就停 -> trimplan exit 1; M2 admit 放行条件反向 -> admit 10/11 失败; M3 auto-clean 单飞失效 -> p0fix 75/2; M4 auto-clean 过期判断失效 -> p0fix/q04privacy 未检出, 补 test/autocleanunit.mjs (12/0) 后复注入 exit 1 检出. 所有注入均按字节恢复并核对 hash/diff. 仍余: shape 档 5 支未迁行为测试 (A2), 默认档 6 支+dpcheck new Function 未迁真实模块 (A3), Node 22 gate --full 未跑.
