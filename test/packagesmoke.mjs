@@ -3,7 +3,7 @@
    用法: node test/packagesmoke.mjs [--keep]
    流程:
      1. 调 tools/dev/package.mjs --zip 生成发布目录, manifest 和 zip.
-     2. 用 PowerShell Expand-Archive 解压到临时目录, 核对文件集合与白名单.
+     2. 用 PowerShell 调 .NET System.IO.Compression.ZipFile 解压到临时目录, 核对文件集合与白名单.
      3. 在解压目录直接启动 server.js (PORT/DATA/CACHE/LOG_DIR/LOCALAPPDATA 全隔离),
         检查 /, /settings, 静态资源, /api/config 版本, 并用 local.token 走 /api/shutdown 干净退出.
      4. 在解压目录用 Windows PowerShell 5.1 启动真实 tray.ps1, 检查托盘拉起服务,
@@ -155,10 +155,15 @@ async function main() {
   /* ---------- 2. 解压 + 文件集合 ---------- */
   log('\n[2] 解压与文件核对');
   const esc = (s) => s.replace(/'/g, "''");
-  const ex = spawnSync('powershell.exe', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-Command',
-    "$ErrorActionPreference='Stop'; Expand-Archive -LiteralPath '" + esc(zipPath) + "' -DestinationPath '" + esc(unpackDir) + "' -Force"],
+  /* GitHub Actions windows-latest 的 PowerShell 5.1 里 Expand-Archive -Force 报
+     "Cannot find an overload for ExtractToDirectory and the argument count: 3"
+     (其 .NET Framework 没有 3 参重载). 直接调 ZipFile 的静态 2 参重载
+     ExtractToDirectory(zip, dir), 不依赖 Expand-Archive 的重载探测.
+     unpackDir 是 mkdtemp 新建的空目录, 2 参重载可写入; 已存在非空目录会抛 IOException. */
+  const exScript = "$ErrorActionPreference='Stop'; Add-Type -AssemblyName System.IO.Compression.FileSystem; [System.IO.Compression.ZipFile]::ExtractToDirectory('" + esc(zipPath) + "', '" + esc(unpackDir) + "')";
+  const ex = spawnSync('powershell.exe', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-Command', exScript],
   { encoding: 'utf8', timeout: 120000, windowsHide: true });
-  check('Expand-Archive 解压 zip 成功', ex.status === 0, (ex.stderr || ex.stdout || '').trim().slice(0, 240));
+  check('ZipFile.ExtractToDirectory 解压 zip 成功', ex.status === 0, (ex.stderr || ex.stdout || '').trim().slice(0, 240));
   if (ex.status !== 0) throw new Error('解压失败');
   const appDir = findAppDir(unpackDir);
   log('  解压 app 目录 ' + appDir);
