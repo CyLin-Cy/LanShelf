@@ -151,12 +151,14 @@ console.log('== 3. shell helpers (public/sp-shell.js) ==');
   const el = nodes.get('secNotice-search');
   ok(el && el.hidden === false && el.dataset.kind === 'error' && el.className.indexOf('sp-sec-notice') >= 0, 'notice inserts #secNotice-<sec> after header');
   ok(el.textContent.indexOf('加载失败: boom') >= 0, 'notice text contains label and message', el.textContent);
+  ok(el.textContent.indexOf('undefined') < 0, 'notice text has no undefined label prefix (D2-1 regression)', el.textContent);
   const btn = el.children[el.children.length - 1];
   ok(btn && btn.tagName === 'BUTTON' && btn.textContent === '重试', 'notice has retry button');
   btn.onclick();
   ok(retried.join(',') === 'search' && el.hidden === true && !shell.secState('search'), 'clicking retry clears notice and calls retry callback');
   shell.notice('folders', '刷新失败: x', 'stale');
   ok(nodes.get('secNotice-folders').dataset.kind === 'stale' && nodes.get('secNotice-folders').hidden === false, 'stale notice painted on another section');
+  ok(nodes.get('secNotice-folders').textContent.indexOf('undefined') < 0 && nodes.get('secNotice-folders').textContent.indexOf('刷新失败') >= 0, 'stale notice uses refresh-failure label without undefined', nodes.get('secNotice-folders').textContent);
   shell.clear('folders');
   ok(nodes.get('secNotice-folders').hidden === true && shell.secState('folders') === null, 'clear hides notice');
   // index.html / server wiring static checks

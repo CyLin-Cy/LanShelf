@@ -48,7 +48,10 @@ function createShell(deps) {
     el.textContent = '';
     el.hidden = false;
     el.dataset.kind = rec.kind;
-    el.appendChild(doc.createTextNode(rec.label + ': ' + rec.msg + ' '));
+    /* Q-07 P2 复验修正 (D2-1): rec 自带 label, 不会出现 "undefined: ..." 文本.
+       调用方可以只传原始消息, 也可以传带前缀的完整文案 (已含 label+': ' 时不重复拼). */
+    const body = rec.msg.indexOf(rec.label + ': ') === 0 ? rec.msg : rec.label + ': ' + rec.msg;
+    el.appendChild(doc.createTextNode(body + ' '));
     const btn = doc.createElement('button');
     btn.type = 'button';
     btn.className = 'sp-btn';
@@ -59,7 +62,9 @@ function createShell(deps) {
 
   function notice(sec, text, kind) {
     if (!sec) return;
-    const rec = { sec: sec, msg: String(text || ''), kind: kind === 'stale' ? 'stale' : 'error' };
+    const k = kind === 'stale' ? 'stale' : 'error';
+    /* label 由 kind 决定并对调用方友好: 首次加载失败 -> 加载失败; 有旧数据时刷新失败 -> 刷新失败提示. */
+    const rec = { sec: sec, msg: String(text || ''), kind: k, label: firstFailure(k === 'stale').label };
     state[sec] = rec;
     const el = ensureNotice(sec);
     if (el) paint(el, rec);
