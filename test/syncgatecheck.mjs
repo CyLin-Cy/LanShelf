@@ -70,7 +70,7 @@ console.log('\n3 全文件计数');
 const totalGateCalls = (html.match(/SyncGate\.isAdmin\(\)/g) || []).length;
 ok(totalGateCalls === 22, '全文 SyncGate.isAdmin() 22 次 (19 代码 + 3 注释)', totalGateCalls);
 const writes = html.split('\n').filter((l) => /SP\.admin\s*=/.test(l)).length;
-ok(writes === 3, 'SP.admin 写点 3 处 (SP.authClear 集中清理 + 登录/只读切换; Q-07 自踢分支也走 spAuthClear)', writes);
+ok(writes === 2, 'SP.admin 写点 2 处 in index.html (登录/只读切换; 清理收口到 SP_DOMAINS.identity.reset 在 sp-stores.js)', writes);
 const oldGate = html.match(/gate: \(\) => !!SP\.admin/g) || [];
 ok(oldGate.length === 0, '无残留 gate: () => !!SP.admin');
 ok(!/!!SP\.admin/.test(html.slice(html.indexOf('function spSyncRegisterSpecs'), html.indexOf('function spSearchSlot'))), 'spSyncRegisterSpecs 区段无 !!SP.admin');

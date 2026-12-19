@@ -7,3 +7,5 @@
 未解决事项: 独立域 store 模块/对象未提取; 各分区内部专属错误空态未逐个实现; 显式宿主外壳完整化未做; 独立验收未出具; C-35 open.
 下一步: 按 `analysis.md` 提取域 store 与显式外壳; 大改后复跑全量并出具独立验收.
 最后更新时间: 2026-12-19 21:24 +08:00
+
+最新续做 (2026-12-20 05:00, P2 D1-D3 第 1 步): 新增 public/sp-stores.js (8 域显式 store: config/cache/search/admin/folders/users/audit/identity; index.html SyncBus spec apply 与 spAuthClear 改走 SP_DOMAINS) 与 public/sp-shell.js (resolveHost/firstFailure/createShell 分区状态条 #secNotice-<sec> 带重试); index.html 宿主分支统一为显式 `HOST = resolveHost(SET_DOC)`; spSyncRun/spLoadSec 失败时按 hadData 区分首次/刷新失败并画分区状态条. 新测试 q07stores 36/0, q07behavior 125/0, q07syncfail 14/0, setcheck 658/0, syncaliascheck 58/0 (CRLF 21920), syncgatecheck 31/0, syncwiringcheck 40/0, sputilcheck 301/0, docacheck 36/0, synclive 120/0, quick 9/9, packagesmoke 46/0, fwlint 675 零全角. 完整 gate --full exit 0 (gate-full-2026-12-20d.log): quick 9/9, doc 6/6, package-smoke 46/0, iso-full 85/86 通过 1 skipped (p1check). 已提交/待提交见 git log. 仍余: 独立验收; Q-10/Q-06/P3-P5.

@@ -1,0 +1,79 @@
+/* LanShelf 前端显式宿主外壳辅助 (T-20261218-10 Q-07 D2/D3 第 1 步).
+   纯工厂, DOM 与重试回调由调用方注入, 便于 Node 单测. 由 index.html 在主脚本前以经典 script 载入.
+   - resolveHost(settingsFlag): 显式宿主标识 'settings' | 'home'.
+   - createShell({ doc, byId, getSectionEl, retry }):
+       notice(sec, text, kind)  在某分区顶部显示状态条 (kind: 'error' | 'stale');
+       clear(sec)               清除该分区状态条;
+       secState(sec)            当前状态文本 (无则 '');
+     状态条元素 id 为 secNotice-<sec>, class 'sp-warn sp-sec-notice', role='status'.
+     每个状态条带一个 [重试] 按钮, 文案与回调由调用方提供.
+   - firstFailure(priorHadData): 首次失败(false) 与 刷新失败(true) 的文案/类型判定. */
+'use strict';
+
+function resolveHost(settingsFlag) {
+  return settingsFlag ? 'settings' : 'home';
+}
+
+function firstFailure(priorHadData) {
+  return priorHadData
+    ? { kind: 'stale', label: '刷新失败, 显示的是上次数据' }
+    : { kind: 'error', label: '加载失败' };
+}
+
+function createShell(deps) {
+  const d = deps || {};
+  const doc = d.doc;
+  const getSectionEl = typeof d.getSectionEl === 'function' ? d.getSectionEl : () => null;
+  const retry = typeof d.retry === 'function' ? d.retry : () => {};
+  const state = {};
+
+  function ensureNotice(sec) {
+    let el = doc.getElementById('secNotice-' + sec);
+    if (!el) {
+      const box = getSectionEl(sec);
+      if (!box) return null;
+      el = doc.createElement('div');
+      el.id = 'secNotice-' + sec;
+      el.className = 'sp-warn sp-sec-notice';
+      el.setAttribute('role', 'status');
+      const head = box.querySelector('.sp-sechd');
+      if (head && head.nextSibling) box.insertBefore(el, head.nextSibling);
+      else if (head) box.appendChild(el);
+      else box.insertBefore(el, box.firstChild);
+    }
+    return el;
+  }
+
+  function paint(el, rec) {
+    el.textContent = '';
+    el.hidden = false;
+    el.dataset.kind = rec.kind;
+    el.appendChild(doc.createTextNode(rec.label + ': ' + rec.msg + ' '));
+    const btn = doc.createElement('button');
+    btn.type = 'button';
+    btn.className = 'sp-btn';
+    btn.textContent = '重试';
+    btn.onclick = () => { clear(rec.sec); retry(rec.sec); };
+    el.appendChild(btn);
+  }
+
+  function notice(sec, text, kind) {
+    if (!sec) return;
+    const rec = { sec: sec, msg: String(text || ''), kind: kind === 'stale' ? 'stale' : 'error' };
+    state[sec] = rec;
+    const el = ensureNotice(sec);
+    if (el) paint(el, rec);
+  }
+
+  function clear(sec) {
+    delete state[sec];
+    const el = doc.getElementById('secNotice-' + sec);
+    if (el) { el.hidden = true; el.textContent = ''; }
+  }
+
+  function secState(sec) { return state[sec] || null; }
+
+  return { notice: notice, clear: clear, secState: secState, ensureNotice: ensureNotice };
+}
+
+if (typeof module !== 'undefined' && module.exports) module.exports = { resolveHost, firstFailure, createShell };

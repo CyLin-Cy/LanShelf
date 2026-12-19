@@ -1,0 +1,175 @@
+/* T-20261218-10 (Q-07 D1/D2/D3): explicit domain stores (public/sp-stores.js) and
+   host shell helpers (public/sp-shell.js) unit tests. Pure Node, no browser.
+   Covers:
+     - createSpDomains apply/reset/signature for config/cache/search/admin/folders/users/audit;
+     - identity reset clears identity-derived fields and keeps remoteEnabled/me.viaLocal;
+     - resolveHost + firstFailure labels; createShell notice/clear with a tiny fake DOM.
+   Usage: node test/q07stores.mjs */
+import fs from 'node:fs';
+import path from 'node:path';
+import { createRequire } from 'node:module';
+
+const require = createRequire(import.meta.url);
+const ROOT = path.resolve(import.meta.dirname, '..');
+const { createSpDomains } = require(path.join(ROOT, 'public', 'sp-stores.js'));
+const { resolveHost, firstFailure, createShell } = require(path.join(ROOT, 'public', 'sp-shell.js'));
+
+let pass = 0, fail = 0;
+const ok = (c, label, extra) => {
+  if (c) { pass++; console.log('  OK  ' + label); }
+  else { fail++; console.log('  XX  ' + label + '  -> ' + String(extra === undefined ? '' : extra).slice(0, 300)); }
+};
+
+const merge = (slot, patch) => {
+  if (!slot || !patch) return slot;
+  for (const k of Object.keys(patch)) {
+    if (k === 'auto' && patch.auto && typeof patch.auto === 'object' && slot.auto && typeof slot.auto === 'object') {
+      for (const kk of Object.keys(patch.auto)) slot.auto[kk] = Object.assign({}, slot.auto[kk] || {}, patch.auto[kk] || {});
+    } else slot[k] = patch[k];
+  }
+  return slot;
+};
+const stable = (v, domain, skip, pfx) => {
+  if (v === null || v === undefined) return '~';
+  if (Array.isArray(v)) return '[' + v.map((x) => stable(x, domain, skip, pfx)).join(',') + ']';
+  if (typeof v === 'object') {
+    const out = [];
+    for (const k of Object.keys(v).sort()) {
+      const child = pfx ? pfx + '.' + k : k;
+      if (skip && skip.has(domain + ':' + child)) continue;
+      out.push(JSON.stringify(k) + ':' + stable(v[k], domain, skip, child));
+    }
+    return '{' + out.join(',') + '}';
+  }
+  return String(v);
+};
+const skip = new Set(['everything:checkedAt']);
+
+function freshSp() {
+  return { cfg: null, admin: false, sec: 'cue', thumb: {}, search: null, audit: { health: null }, adm: null, sess: [], admTarget: '', admUnit: '' };
+}
+
+console.log('== 1. config / cache / search / admin / folders / users / audit stores ==');
+{
+  const sp = freshSp();
+  const D = createSpDomains({ sp, merge, stable, skip: () => skip });
+  ok(Object.keys(D).join(',') === 'config,cache,search,admin,folders,users,audit,identity', 'eight domain stores exported', Object.keys(D).join(','));
+
+  D.config.applyCfg({ folders: [], overrides: {} });
+  D.config.setAdmin(true);
+  ok(sp.cfg && sp.admin === true && D.config.getCfg() === sp.cfg, 'config store writes cfg/admin');
+
+  D.cache.applyThumb({ a: 1, auto: { thumb: { on: true, value: 2 }, cover: { on: false } } });
+  D.cache.applyThumb({ auto: { thumb: { value: 5 } } });
+  ok(sp.thumb.a === 1 && sp.thumb.auto.thumb.on === true && sp.thumb.auto.thumb.value === 5 && sp.thumb.auto.cover.on === false, 'cache.applyThumb deep-merges auto per class and keeps siblings');
+  D.cache.applyPlaycfg({ transcoder: 'software' });
+  ok(sp.thumb.transcoder === 'software' && sp.playcfg.transcoder === 'software', 'cache.applyPlaycfg writes thumb and playcfg');
+  D.cache.applyCovercfg({ covers: ['a.jpg'], auto: true });
+  ok(sp.cfg.covers.join(',') === 'a.jpg' && sp.cfg.coverAuto === true && sp.covercfg.auto === true, 'cache.applyCovercfg writes cfg.covers/coverAuto and covercfg');
+
+  D.search.applySearchCfg({ resultMax: 100 });
+  ok(sp.search && sp.search.resultMax === 100 && sp.search.status && sp.searchCfgSig.resultMax === 100, 'search.applySearchCfg creates search slot/status and sig');
+  D.search.applySridx({ scanning: true });
+  ok(sp.search.status.scanning === true, 'search.applySridx merges into status');
+  D.search.applyEverything({ ready: true, checkedAt: 1 });
+  ok(sp.search.status.everything.ready === true && sp.search.status.everything.checkedAt === 1, 'search.applyEverything merges everything sub-slot');
+  ok(D.search.signature('everything').indexOf('checkedAt') < 0, 'search.skip path omits everything:checkedAt from signature', D.search.signature('everything'));
+  D.search.reset();
+  ok(sp.search === null && sp.searchCfgSig === undefined, 'search.reset restores initial');
+
+  D.admin.applyAdm({ remoteEnabled: true });
+  D.admin.applySess({ sessions: [{ sid: 's1' }] });
+  ok(sp.adm.remoteEnabled === true && sp.sess.length === 1 && sp.sess[0].sid === 's1', 'admin store writes adm/sess');
+
+  D.folders.applyRoots({ folders: [{ path: 'G:\\' }], overrides: { 'G:\\': {} } });
+  ok(sp.cfg.folders.length === 1 && sp.cfg.overrides && sp.foldersSig.folders.length === 1, 'folders.applyRoots writes cfg.folders/overrides and foldersSig');
+  D.folders.applyBrowse({ hideSystem: true });
+  ok(sp.hideSystem === true && sp.browseSig.hideSystem === true, 'folders.applyBrowse writes hideSystem and browseSig');
+
+  D.users.apply({ users: [{ name: 'u1' }] });
+  ok(sp.cfg.users.length === 1 && sp.usersSig.users.length === 1, 'users.apply writes cfg.users and usersSig');
+
+  D.audit.applyHealth({ fails: 2 });
+  ok(sp.audit.health.fails === 2, 'audit.applyHealth writes health snapshot');
+  D.audit.reset();
+  ok(sp.audit.health === null, 'audit.reset clears only health');
+}
+
+console.log('== 2. identity store reset matches spAuthClear semantics ==');
+{
+  const sp = freshSp();
+  sp.auth = { sid: 'x', user: 'alice' };
+  sp.admin = true;
+  sp.adm = { remoteEnabled: true, userPerms: { a: true } };
+  sp.sess = [{ sid: 'x' }];
+  sp.admTarget = 'bob';
+  sp.admUnit = { idle: 'minute' };
+  sp.audit.health = { fails: 0 };
+  sp.cfg = { admin: { remoteEnabled: true, remotePerms: { a: true } }, me: { viaLocal: true, user: 'alice', role: 'admin', admin: true }, folders: [{ path: 'G:\\' }] };
+  const D = createSpDomains({ sp, merge, stable });
+  D.identity.reset();
+  ok(sp.auth === null && sp.admin === false && sp.adm === null && sp.sess.length === 0 && sp.admTarget === '' && sp.admUnit === '', 'identity fields cleared');
+  ok(sp.audit.health === null, 'audit health cleared with identity');
+  ok(sp.cfg.admin.remoteEnabled === true && Object.keys(sp.cfg.admin).join(',') === 'remoteEnabled', 'cfg.admin keeps only remoteEnabled');
+  ok(sp.cfg.me.user === null && sp.cfg.me.role === null && sp.cfg.me.admin === false && sp.cfg.me.viaLocal === true, 'cfg.me keeps viaLocal and clears user/role/admin');
+  ok(sp.cfg.folders.length === 1, 'non-identity cfg fields kept');
+}
+
+console.log('== 3. shell helpers (public/sp-shell.js) ==');
+{
+  ok(resolveHost(true) === 'settings' && resolveHost(false) === 'home', 'resolveHost maps settings flag to explicit host name');
+  ok(firstFailure(false).kind === 'error' && firstFailure(true).kind === 'stale', 'firstFailure distinguishes first failure and refresh failure');
+  ok(firstFailure(true).label.indexOf('上次') >= 0 && firstFailure(false).label.indexOf('失败') >= 0, 'labels describe stale data vs failure');
+
+  // tiny fake DOM
+  const nodes = new Map();
+  function mkEl(tag) {
+    const el = { tagName: tag.toUpperCase(), id: '', className: '', dataset: {}, attributes: {}, children: [], hidden: false, _text: '', parentNode: null,
+      setAttribute(k, v) { this.attributes[k] = v; }, getAttribute(k) { return this.attributes[k]; },
+      appendChild(c) { c.parentNode = this; this.children.push(c); return c; },
+      insertBefore(c, ref) { c.parentNode = this; const i = this.children.indexOf(ref); if (i < 0) this.children.push(c); else this.children.splice(i, 0, c); if (c && c.id) nodes.set(c.id, c); return c; },
+      get firstChild() { return this.children[0] || null; }, get nextSibling() { if (!this.parentNode) return null; const a = this.parentNode.children; return a[a.indexOf(this) + 1] || null; },
+      set textContent(v) { this._text = String(v); this.children = []; }, get textContent() { return this._text + this.children.map((c) => c.textContent).join(''); },
+      addEventListener() {},
+    };
+    return el;
+  }
+  const doc = { createElement: (t) => mkEl(t), createTextNode: (s) => ({ textContent: String(s), children: [] }), getElementById: (id) => nodes.get(id) || null };
+  const sections = {};
+  for (const sec of ['search', 'folders']) {
+    const wrap = mkEl('section');
+    const head = mkEl('div'); head.className = 'sp-sechd';
+    const body = mkEl('div'); body.id = 'sp' + sec + 'Body';
+    wrap.appendChild(head); wrap.appendChild(body);
+    const el = mkEl('div'); el.id = sec + 'Wrap';
+    wrap.querySelector = (sel) => (sel === '.sp-sechd' ? head : null);
+    sections[sec] = wrap;
+  }
+  let retried = [];
+  const shell = createShell({ doc, getSectionEl: (sec) => sections[sec] || null, retry: (sec) => retried.push(sec) });
+  shell.notice('search', '加载失败: boom', 'error');
+  const el = nodes.get('secNotice-search');
+  ok(el && el.hidden === false && el.dataset.kind === 'error' && el.className.indexOf('sp-sec-notice') >= 0, 'notice inserts #secNotice-<sec> after header');
+  ok(el.textContent.indexOf('加载失败: boom') >= 0, 'notice text contains label and message', el.textContent);
+  const btn = el.children[el.children.length - 1];
+  ok(btn && btn.tagName === 'BUTTON' && btn.textContent === '重试', 'notice has retry button');
+  btn.onclick();
+  ok(retried.join(',') === 'search' && el.hidden === true && !shell.secState('search'), 'clicking retry clears notice and calls retry callback');
+  shell.notice('folders', '刷新失败: x', 'stale');
+  ok(nodes.get('secNotice-folders').dataset.kind === 'stale' && nodes.get('secNotice-folders').hidden === false, 'stale notice painted on another section');
+  shell.clear('folders');
+  ok(nodes.get('secNotice-folders').hidden === true && shell.secState('folders') === null, 'clear hides notice');
+  // index.html / server wiring static checks
+  const html = fs.readFileSync(path.join(ROOT, 'public', 'index.html'), 'utf8');
+  ok(html.indexOf('<script src="/sp-stores.js"></script>') > 0 && html.indexOf('<script src="/sp-shell.js"></script>') > 0, 'index.html loads sp-stores.js and sp-shell.js');
+  ok(html.indexOf('const SP_DOMAINS = createSpDomains(') > 0 && html.indexOf('const SHELL = createShell(') > 0 && html.indexOf('const HOST = resolveHost(SET_DOC)') > 0, 'index.html wires SP_DOMAINS/SHELL/HOST');
+  ok(html.indexOf('SP_DOMAINS.identity.reset();') > 0, 'spAuthClear routes identity reset through store');
+  ok(html.indexOf('SP.thumb = spSyncMerge(SP.thumb || {}, patch)') < 0, 'spec apply bodies no longer write SP directly');
+  const srv = fs.readFileSync(path.join(ROOT, 'server.js'), 'utf8');
+  ok(srv.indexOf("'/sp-stores.js'") > 0 && srv.indexOf("'/sp-shell.js'") > 0 && srv.indexOf('<script src="/sp-stores.js"></script>') > 0 && srv.indexOf('<script src="/sp-shell.js"></script>') > 0, 'server.js serves and injects new scripts');
+  const pkg = fs.readFileSync(path.join(ROOT, 'tools', 'dev', 'package.mjs'), 'utf8');
+  ok(pkg.indexOf("'public/sp-stores.js'") > 0 && pkg.indexOf("'public/sp-shell.js'") > 0, 'package whitelist includes new public scripts');
+}
+
+console.log(`\nq07stores: ${pass} 通过 / ${fail} 失败`);
+process.exit(fail ? 1 : 0);

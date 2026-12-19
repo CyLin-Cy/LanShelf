@@ -10893,6 +10893,9 @@ async function handle(req, res) {
   /* 前端纯工具函数 (T-20261216-16 从 index.html 迁出). 与 app.css 同类: 随包静态资源,
      无权限或路径校验需求, 不进 /api. 缓存头与 app.css 相同 (no-cache + ETag, 可 304). */
   if (p === '/sp-util.js') return serveStatic(res, path.join(PUBLIC_DIR, 'sp-util.js'), 'text/javascript; charset=utf-8', 'no-cache', req);
+  /* Q-07 D1/D3: 前端域 store 与显式宿主外壳静态模块 (与 sp-util.js 同类). */
+  if (p === '/sp-stores.js') return serveStatic(res, path.join(PUBLIC_DIR, 'sp-stores.js'), 'text/javascript; charset=utf-8', 'no-cache', req);
+  if (p === '/sp-shell.js') return serveStatic(res, path.join(PUBLIC_DIR, 'sp-shell.js'), 'text/javascript; charset=utf-8', 'no-cache', req);
   // 设置页"字幕样式"预览窗的两个素材(2026-10-21): 9 秒三段纯色静音 mp4(约 5KB) + 一条密笔画中文 vtt.
   // 为什么走 serveRaw 而不是 serveStatic: 预览要按场景 seek(0.15 / 3.15 / 6.15 秒),
   // 没有 Range 支持的话浏览器只能整份重下, seek 会卡住; serveRaw 本来就带 Range / ETag / 304.
@@ -11224,6 +11227,8 @@ function serveSettings(req, res) {
       + pick(/<div id="toast"[^>]*><\/div>/i) + '\n'
       + srAnnounceHtml + '\n'
       + '<script src="/sp-util.js"></script>\n'
+      + '<script src="/sp-shell.js"></script>\n'
+      + '<script src="/sp-stores.js"></script>\n'
       + mainJs + '\n</body>\n</html>\n';
     // 主题注入: 与 serveIndex 相同的占位符替换 + 亮暗可确定时改 theme-color
     const tagRe = /<html\b[^>]*__FB_THEME_ATTRS__[^>]*>/i;

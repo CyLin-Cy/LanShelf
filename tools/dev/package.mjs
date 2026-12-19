@@ -85,6 +85,8 @@ export const RELEASE_FILES = [
   'public/index.html',
   'public/app.css',
   'public/sp-util.js',
+  'public/sp-shell.js',
+  'public/sp-stores.js',
   'public/favicon.svg',
   'public/cue-preview.mp4',
   'public/cue-preview.vtt',

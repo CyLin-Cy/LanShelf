@@ -854,6 +854,8 @@
 </div>
 
 <script src="/sp-util.js"></script>
+<script src="/sp-shell.js"></script>
+<script src="/sp-stores.js"></script>
 <script>
 'use strict';
 
@@ -863,6 +865,8 @@ const $ = (id) => document.getElementById(id);
    同一段脚本跑在两种文档里: 设置页文档跳过一切主页专属初始化(书架/搜索/灯箱
    绑定的宿主元素都不存在), 只走设置页自己的 boot; 主页上永远为 false, 行为零变化. */
 const SET_DOC = !!(document.body && document.body.dataset.page === 'settings');
+/* Q-07 D3: 显式宿主标识 (public/sp-shell.js 的 resolveHost; 在顶层最早的宿主分支之前定义, 避免 TDZ). */
+const HOST = resolveHost(SET_DOC);
 // view = 形式(grid/list);gridSize / listSize = 各形式自己的档位,分别记着(切回去还是上次那一档)
 const state = { dir: '', filter: 'all', sort: 'name:asc', view: 'grid', q: '', cfg: null,
   items: [], truncated: false, gridSize: 's', listSize: 'm',
@@ -6637,7 +6641,7 @@ function vSeekAbort() {
    手指左右滑照旧翻页 -- 用户点名"关于灯箱的侧边按钮设置别牵扯到快捷按键".
    (开着"关闭"时 CSS 的 body.lbnv-off #viewer .nav 已经给了 pointer-events:none,按钮也是 disabled
     -- 点事件根本不会到这两行;这里再挡一道是明写意图,不靠"样式 + 属性"两处间接的约束.) */
-if (SET_DOC) { /* 设置页独立文档: 没有灯箱, 下面这串灯箱事件绑定整体跳过 */ } else {
+if (HOST === 'settings') { /* 设置页独立文档: 没有灯箱, 下面这串灯箱事件绑定整体跳过 */ } else {
 $('vPrev').onclick = () => { if (state.lbNavMode === 'off') return; step(-1); };
 $('vNext').onclick = () => { if (state.lbNavMode === 'off') return; step(1); };
 /* 鼠标 / 手指按下时不让这两条按钮拿到焦点.浏览器给 <button> 的默认焦点圈是一条蓝色细边,
@@ -6814,7 +6818,7 @@ window.addEventListener('popstate', (ev) => {
          ⚠ 刻意用"补压条目"而不是"原地改写当前条目": 原地改写会让指针留在链顶, 用户那一击
            由 Chromium 处理时可能把本文档自己压的一串条目一起跳过(实测刷新场景 7 -> 1,
            直接跨文档离开), 而脚本发起的 back() 不受这条干预影响. */
-      if (!ours && SET_DOC && kind !== 'out' && spOpen()) spGuardPush('set');
+      if (!ours && HOST === 'settings' && kind !== 'out' && spOpen()) spGuardPush('set');
     } else { try { history.back(); } catch (_) { spClosing = null; } }
     return;
   }
@@ -6950,7 +6954,7 @@ window.addEventListener('popstate', (ev) => {
        下面没有守卫条目站脚, 这一击落在 boot 上就按子层语义被放行了.
        所以: 第一击只提示(画面完全不动, 连子层都不收), 第二击才整页退出 --
        子层跟着页面一起走, 不留一个"关了一半"的中间态. */
-    if (SET_DOC) {
+    if (HOST === 'settings') {
       if (!spGuardHit('set')) return;   // 双击守卫(页面出口): 第一击只提示
       closeSetPage(false);              // 第二击: 收子层 + 跨文档回主页
       return;
@@ -6978,7 +6982,7 @@ function onCrumbClick(e) {
   e.preventDefault();      // href="#..." 只作可访问性/新标签用,导航交给 load()(里面会 pushState)
   load(a.dataset.d);
 }
-if (SET_DOC) { /* 设置页独立文档: 没有面包屑 / 标签页, 跳过绑定 */ } else {
+if (HOST === 'settings') { /* 设置页独立文档: 没有面包屑 / 标签页, 跳过绑定 */ } else {
 $('crumbs').addEventListener('click', onCrumbClick);
 $('crumbsM').addEventListener('click', onCrumbClick);
 
@@ -7622,7 +7626,7 @@ function spGuardClear() { spGuardArmed = false; spGuardTop = ''; }
     if (!spGuardArmed) return;
     if (e && e.isTrusted === false) return;   // 程序化点击不算(脚本/调试注入)
     spGuardClear();
-    if (SET_DOC && spCurrentTop()) spGuardHeal();   // 补回被第一击消费掉的影子条目
+    if (HOST === 'settings' && spCurrentTop()) spGuardHeal();   // 补回被第一击消费掉的影子条目
   };
   ['pointerdown', 'touchstart', 'mousedown'].forEach((t) => {
     document.addEventListener(t, onGesture, true);
@@ -7808,7 +7812,7 @@ function spGuardRecheck() {
 }
 /* 离开守卫界面(含刷新)打点: 只有界面真开着才写, 正常 navigate 进设置页不会误写. */
 window.addEventListener('pagehide', () => {
-  if (!SET_DOC) return;
+  if (HOST === 'home') return;
   try { if (spOpen() || SP.add || SP.dir || SP.browse) sessionStorage.setItem(SP_RESUME_KEY, '1'); } catch (_) {}
 });
 /* bfcache 恢复后作废"链完整"标志(2026-11-07 用户真机报: 进 G 盘三层子目录 -> 页内[< 返回]
@@ -7833,8 +7837,8 @@ window.addEventListener('pageshow', (e) => {
   spSyncStart();
   spSyncConnect();                            // pagehide 已断连, bfcache 复活必须重建
   spSyncCatchUp();
-  if (!SET_DOC) spSyncKick('bgchip');
-  if (SET_DOC) spResumeMaybeShow('pageshow:bfcache');
+  if (HOST === 'home') spSyncKick('bgchip');
+  if (HOST === 'settings') spResumeMaybeShow('pageshow:bfcache');
 });
 window.addEventListener('visibilitychange', () => {
   if (document.visibilityState === 'visible') {
@@ -8518,6 +8522,23 @@ const SP = {
   sess: [],                             // /api/admin/sessions
 };
 
+/* Q-07 D1: 显式域 store (public/sp-stores.js). 字段级写回/身份清理经此对象; SyncBus 只负责调度.
+   merge/stable 为函数声明 (提升可用); SIG_SKIP_PATHS 在 signature 调用时才读取. */
+const SP_DOMAINS = createSpDomains({ sp: SP, merge: spSyncMerge, stable: spSyncStable, skip: () => SIG_SKIP_PATHS });
+
+/* Q-07 D2/D3: 分区状态条外壳 (public/sp-shell.js); HOST 已在 SET_DOC 之后定义.
+   SHELL.notice(sec, text, kind) 在分区顶部画错误/过期状态条并带 [重试]; SHELL.clear(sec) 清除.
+   SECTION_RETRY 把分区映射到应重跑的加载入口. */
+const SECTION_RETRY = {
+  folders: () => spLoadSec("folders"), users: () => spLoadSec("users"), cache: () => spLoadSec("cache"),
+  play: () => spLoadSec("play"), search: () => spLoadSec("search"), admin: () => spLoadSec("admin"),
+};
+const SHELL = createShell({
+  doc: document,
+  getSectionEl: (sec) => { const id = SP_EL[sec]; return id ? document.getElementById(id) : null; },
+  retry: (sec) => { const fn = SECTION_RETRY[sec]; if (fn) fn(); },
+});
+
 /* 运行日志[全屏 文本区]的驻留(2026-10-30 18:29 点单: 刷新会丢).
    2026-11-12 改口径 localStorage -> sessionStorage: 用户实测"关掉网页再开, 一进分区就自动
    全屏", 看着像 bug. 原意只是"刷新别丢", 不是"记住一辈子" -- sessionStorage 正好是这个语义:
@@ -9047,6 +9068,20 @@ function spSyncRun(spec, opt) {
         spec.retryAt = Date.now() + back;
       }
     } finally {
+      /* Q-07 D2: 分区状态条. 失败 (含 stream 自身标记 fail) 时按首次/刷新区分文案; 本分区全部 spec 都无失败时才清除提示. */
+      if (!isStream) {
+        try {
+          if (spec.fail && spec.fail.msg) {
+            const prior = !!spec.hadData;
+            const cls = firstFailure(prior);
+            SHELL.notice(spec.sec, cls.label + ': ' + spec.fail.msg, cls.kind);
+          } else {
+            const secBad = Object.keys(SyncBus.specs).some((k) => { const sp2 = SyncBus.specs[k]; return sp2 && sp2.sec === spec.sec && sp2.fail && sp2.fail.msg; });
+            if (!secBad) SHELL.clear(spec.sec);
+          }
+        } catch (_) { /* 非浏览器宿主 (vm 测试) 忽略 */ }
+      }
+      if (!isStream && !(spec.fail && spec.fail.msg) && spec.apply) spec.hadData = true;
       /* busy 生命周期: 只在 seq 未变时复位, 旧轮 finally 不清掉 restart 后新轮的 busy. */
       if (!isStream && s === spec.seq) spec.busy = false;
       /* Q-07: 设置页内可见的域失败提示与重试入口. 状态变化才改 DOM; 非浏览器宿主忽略. */
@@ -9475,7 +9510,7 @@ function spBgChipApply(patch) {
 }
 
 function spBgChipRender() {
-  if (SET_DOC) return;
+  if (HOST === 'settings') return;
   renderBgChip();
   patchJobBadges();
 }
@@ -9521,9 +9556,7 @@ function spSyncRegisterSpecs() {
       gate: () => SyncGate.isAdmin(),
       fetch: () => spFetch('/api/thumbcache?cfg=1'),
       pick: (d) => { const p = {}; for (const k of CFG_KEYS) if (k in d) p[k] = d[k]; return p; },
-      apply: (patch) => {
-        SP.thumb = spSyncMerge(SP.thumb || {}, patch);
-      },
+      apply: (patch) => SP_DOMAINS.cache.applyThumb(patch),
       /* 16 轮定案 R6: sig 由 spSyncReg 从 state 整槽派生, 自动清理统计字段
          (lastClean* / scope 等) 全在 SP.thumb 内, 默认纳入, 不再手写白名单. */
       state: () => SP.thumb || {},
@@ -9536,7 +9569,7 @@ function spSyncRegisterSpecs() {
       gate: () => true,
       fetch: () => spFetch('/api/thumbcache'),
       pick: spThumbPick,
-      apply: (patch) => { SP.thumb = spSyncMerge(SP.thumb || {}, patch); },
+      apply: (patch) => SP_DOMAINS.cache.applyThumb(patch),
       state: () => SP.thumb || {},
     });
 
@@ -9547,12 +9580,7 @@ function spSyncRegisterSpecs() {
       gate: () => SyncGate.isAdmin(),
       fetch: () => spFetch(COVERS_URL),
       pick: (d) => ({ covers: Array.isArray(d && d.covers) ? d.covers : [], auto: !!(d && d.auto) }),
-      apply: (patch) => {
-        SP.cfg = SP.cfg || {};
-        SP.cfg.covers = patch.covers;
-        SP.cfg.coverAuto = patch.auto;
-        SP.covercfg = patch;
-      },
+      apply: (patch) => SP_DOMAINS.cache.applyCovercfg(patch),
       state: () => SP.covercfg || {},
     });
 
@@ -9570,10 +9598,7 @@ function spSyncRegisterSpecs() {
         }
         return p;
       },
-      apply: (patch) => {
-        SP.thumb = spSyncMerge(SP.thumb || {}, patch);
-        SP.playcfg = patch;
-      },
+      apply: (patch) => SP_DOMAINS.cache.applyPlaycfg(patch),
       state: () => SP.playcfg || {},
     });
 
@@ -9588,7 +9613,7 @@ function spSyncRegisterSpecs() {
         if (d && 'engine' in d) p.engine = d.engine;
         return p;
       },
-      apply: (patch) => { spSyncMerge(spSearchSlot(), patch); SP.searchCfgSig = patch; },
+      apply: (patch) => SP_DOMAINS.search.applySearchCfg(patch),
       state: () => SP.searchCfgSig || {},
     });
 
@@ -9599,7 +9624,7 @@ function spSyncRegisterSpecs() {
       gate: () => SyncGate.isAdmin(),
       fetch: () => spFetch(SEARCH_URL),
       pick: spSridxPick,
-      apply: (patch) => spSyncMerge(spSearchSlot().status, patch),
+      apply: (patch) => SP_DOMAINS.search.applySridx(patch),
       state: () => spSearchSlot().status,
     });
     spSyncReg('everything', 'search', {
@@ -9614,7 +9639,7 @@ function spSyncRegisterSpecs() {
       },
       fetch: () => spFetch(SEARCH_URL),
       pick: spEverythingPick,
-      apply: (patch) => spSyncMerge(spSearchSlot().status.everything || (spSearchSlot().status.everything = {}), patch),
+      apply: (patch) => SP_DOMAINS.search.applyEverything(patch),
       state: () => (spSearchSlot().status.everything || {}),
     });
 
@@ -9625,7 +9650,7 @@ function spSyncRegisterSpecs() {
       gate: () => SyncGate.isAdmin(),
       fetch: () => spFetch('/api/thumbcache'),
       pick: spThumbPick,
-      apply: (patch) => { SP.thumb = spSyncMerge(SP.thumb || {}, patch); },
+      apply: (patch) => SP_DOMAINS.cache.applyThumb(patch),
       done: (d) => { const j = (d && d.prevMove) || null; return !j || j.state !== 'running'; },
       retryMs: 500,
     });
@@ -9637,7 +9662,7 @@ function spSyncRegisterSpecs() {
       gate: () => SyncGate.isAdmin() && !spSecDenied('search'),
       fetch: () => spFetch(SEARCH_URL),
       pick: spEverythingPick,
-      apply: (patch) => spSyncMerge(spSearchSlot().status.everything || (spSearchSlot().status.everything = {}), patch),
+      apply: (patch) => SP_DOMAINS.search.applyEverything(patch),
       done: spEverythingDone,
       retryMs: 300,
     });
@@ -9669,7 +9694,7 @@ function spSyncRegisterSpecs() {
       gate: () => SyncGate.isAdmin(),
       fetch: () => spFetch('/api/admin/config'),
       pick: spAdmPick,
-      apply: (patch) => { SP.adm = spSyncMerge(SP.adm || {}, patch); },
+      apply: (patch) => SP_DOMAINS.admin.applyAdm(patch),
       state: () => SP.adm || {},
     });
     spSyncReg('sess', 'admin', {
@@ -9678,7 +9703,7 @@ function spSyncRegisterSpecs() {
       gate: () => SyncGate.isAdmin(),
       fetch: () => spFetch('/api/admin/sessions'),
       pick: spSessPick,
-      apply: (patch) => { SP.sess = patch.sessions; },
+      apply: (patch) => SP_DOMAINS.admin.applySess(patch),
       state: () => SP.sess || [],
     });
 
@@ -9689,12 +9714,7 @@ function spSyncRegisterSpecs() {
       gate: () => SyncGate.isAdmin(),
       fetch: () => spFetch(ROOTS_URL),
       pick: (d) => ({ folders: Array.isArray(d && d.folders) ? d.folders : [], overrides: (d && d.overrides) || {} }),
-      apply: (patch) => {
-        SP.cfg = SP.cfg || {};
-        SP.cfg.folders = patch.folders;
-        SP.cfg.overrides = patch.overrides;
-        SP.foldersSig = patch;
-      },
+      apply: (patch) => SP_DOMAINS.folders.applyRoots(patch),
       state: () => SP.foldersSig || {},
     });
     spSyncReg('browse', 'folders', {
@@ -9703,7 +9723,7 @@ function spSyncRegisterSpecs() {
       gate: () => SyncGate.isAdmin(),
       fetch: () => spFetch(BROWSE_URL),
       pick: (d) => ({ hideSystem: !!(d && d.hideSystem) }),
-      apply: (patch) => { SP.hideSystem = patch.hideSystem; SP.browseSig = patch; },
+      apply: (patch) => SP_DOMAINS.folders.applyBrowse(patch),
       state: () => SP.browseSig || {},
     });
     spSyncReg('users', 'users', {
@@ -9712,7 +9732,7 @@ function spSyncRegisterSpecs() {
       gate: () => SyncGate.isAdmin(),
       fetch: () => spFetch(USERS_URL),
       pick: (d) => ({ users: Array.isArray(d && d.users) ? d.users : [] }),
-      apply: (patch) => { SP.cfg = SP.cfg || {}; SP.cfg.users = patch.users; SP.usersSig = patch; },
+      apply: (patch) => SP_DOMAINS.users.apply(patch),
       state: () => SP.usersSig || {},
     });
 
@@ -9747,7 +9767,7 @@ function spSyncRegisterSpecs() {
       },
     });
   }
-  if (!SET_DOC) {
+  if (HOST === 'home') {
     /* bgchip 只属于主文档. 它写 jobsByRel / bgTotals 这两个模块级槽, 设置页文档不注册. */
     spSyncReg('bgchip', 'global', {
       mode: 'snapshot', interval: 1500,
@@ -9787,24 +9807,9 @@ function spAuthSave(a) {
   try { sessionStorage.setItem('fb-admin', JSON.stringify(a)); } catch (_) { /* 隐私模式 */ }
 }
 function spAuthClear() {
-  SP.auth = null;
   try { sessionStorage.removeItem('fb-admin'); } catch (_) { /* 隐私模式 */ }
-  /* Q-07: 清掉全部身份派生状态, 防止换号/401/登出后沿用上一身份的权限快照. */
-  SP.admin = false;
-  SP.adm = null;
-  SP.sess = [];
-  /* Q-08: 审计健康快照随身份清理; 重登后由 /api/admin/audit 的真实响应重新写入. */
-  SP.audit.health = null;
-  SP.admTarget = '';
-  SP.admUnit = '';
-  /* 只丢弃身份派生的权限快照; remoteEnabled 是登录表单能否出现的公共配置, 不能随身份一起清掉. */
-  if (SP.cfg && SP.cfg.admin) {
-    SP.cfg.admin = { remoteEnabled: Boolean(SP.cfg.admin.remoteEnabled) };
-  }
-  /* Q-07: me 也是身份快照; 保留 viaLocal 传输属性, 清掉上一身份的 user/role/admin. */
-  if (SP.cfg && SP.cfg.me) {
-    SP.cfg.me = Object.assign({}, SP.cfg.me, { user: null, role: null, admin: false });
-  }
+  /* Q-07 D1: 身份派生字段清理收口到 SP_DOMAINS.identity.reset() (public/sp-stores.js), 字段集合与清理规则不变. */
+  SP_DOMAINS.identity.reset();
 }
 
 /** 随机 nonce. getRandomValues 在明文 HTTP 下**也**有(它不属于 SubtleCrypto),
@@ -17202,6 +17207,8 @@ async function spLoadSec(sec) {
       return;
     }
   } catch (e) {
+    /* Q-07 D2: 分区显示错误与 [重试], 不把失败画成空数据. */
+    try { SHELL.notice(sec, '加载失败: ' + (e && e.message ? e.message : e), 'error'); } catch (_) {}
     const box = $(SP_EL[sec]);
     const body = box ? box.querySelector('div[id$="Body"]') : null;
     if (body) body.innerHTML = '<div class="sp-empty">' + spEsc(e.message) + '</div>';
@@ -20423,7 +20430,7 @@ function openSetPage(anchor, restore) {
   // replace 那条分支: 设置页没关就又开一次时再 push 会留下多余记录, 而手动关只收栈一次,
   // 用户下次按后退会觉得"按了没反应"(详情面板那条注释里踩过同一个坑).
   try {
-    if (SET_DOC) {
+    if (HOST === 'settings') {
       /* 独立设置页文档: 不压本体条目(返回 / 刷新本来就是跨文档语义), 双击守卫
          需要的那条影子条目由下面统一压. */
     } else if (spHistPushed) spFrameReplace({ setpage: 1, spWho: 'set' });
@@ -20446,7 +20453,7 @@ function openSetPage(anchor, restore) {
       if (!nav || nav.type !== 'reload') sessionStorage.removeItem('fb-sp-night');
     }
   } catch (_) {}
-  setPageEl.classList.toggle('night', (spNight || (!SET_DOC && !!viewer.open)));
+  setPageEl.classList.toggle('night', (spNight || (HOST === 'home' && !!viewer.open)));
   spPrevOverflow = document.body.style.overflow;   // 见 spPrevOverflow 的注释
   setPageEl.classList.add('show');
   document.body.style.overflow = 'hidden';
@@ -20464,7 +20471,7 @@ function openSetPage(anchor, restore) {
 function closeSetPage(focusBack, fromHistory) {
   if (!spOpen()) return;
   spGuardClear();
-  if (SET_DOC && !fromHistory) {
+  if (HOST === 'settings' && !fromHistory) {
     /* [‹ 返回] = 回主页(2026-11-09 推翻重做, 真机 A/B 实测后定案).
        旧实现把"回主页"做成 spExitOn 步进退栈: 置标志 -> 最多 60 次 history.back()
        -> 等 popstate 结算. 它假设本文档历史链里一定有主页可退; 而 Via 对非
@@ -20510,7 +20517,7 @@ function closeSetPage(focusBack, fromHistory) {
   if (SP.multi) spLpExit();
   if (focusBack && spBtn && spBtn.isConnected && typeof spBtn.focus === 'function') spBtn.focus();
   spBtn = null;
-  if (SET_DOC) {
+  if (HOST === 'settings') {
     /* 独立设置页文档: 关页 = 真实的跨文档导航回主页. 优先 history.back()(来路就是
        主页, bfcache 能原样恢复书架和滚动位置); 深链直达没有来路时兜底跳主页. */
     if (history.length > 1) { try { history.back(); return; } catch (_) {} }
@@ -21267,7 +21274,7 @@ function closeAllMenus(focusBack) {
   closeMoreMenu(focusBack);
 }
 
-if (SET_DOC) { /* 设置页独立文档: 没有排序 / 查看 / 搜索这些主页控件, 跳过绑定 */ } else {
+if (HOST === 'settings') { /* 设置页独立文档: 没有排序 / 查看 / 搜索这些主页控件, 跳过绑定 */ } else {
 sortBtn.onclick = (e) => {
   e.stopPropagation();
   closeViewMenu(false);                       // 三份菜单不能同时开着
@@ -21648,7 +21655,7 @@ if ($('findDir')) $('findDir').onclick = () => { const v = ($('q').value || '').
 if ($('findFile')) $('findFile').onclick = () => { const v = ($('q').value || '').trim(); if (!v) return $('q').focus(); runSearch(v, 'file'); };
 
 document.addEventListener('keydown', (ev) => {
-  if (SET_DOC) return;   // Q-07: 设置页不挂主页快捷键; F5 走浏览器原生刷新
+  if (HOST === 'settings') return;   // Q-07: 设置页不挂主页快捷键; F5 走浏览器原生刷新
   if (viewer.open) {
     const k = ev.key;
     // 上一张:<- / a / w / ⬆️  下一张:-> / d / s / ⬇️(WASD 那套手感)
@@ -21791,7 +21798,7 @@ function adoptThemePref() {
     spSyncRegisterSpecs();            // 注册本文档的数据域 spec
     spSyncStart();                    // 统一总线心跳 (每文档一份, 幂等)
     spSyncConnect();                  // 本机 admin 未定时内部 gate 早退, 设置页文档随后由 spEnter 补建
-    if (!SET_DOC) spSyncKick('bgchip');  // 主文档角标域激活; 无任务时 gate 自然挡住
+    if (HOST === 'home') spSyncKick('bgchip');  // 主文档角标域激活; 无任务时 gate 自然挡住
     try {
       state.cfg = await (await fetch('/api/config')).json();
       showConfigWarning(state.cfg);
@@ -21826,7 +21833,7 @@ function adoptThemePref() {
     // 分区还原(上次停在哪个分区) + 入口点名的分区(spGoSettings 塞的 fb-sp-goto-sec,
     // 优先级更高) + 开页. 主页那套(视图档位 / 灯箱设置 / 菜单同步 / 书架加载)在这个
     // 文档里全部不跑 -- 宿主元素不存在, 也不需要.
-    if (SET_DOC) {
+    if (HOST === 'settings') {
       let gotoSec = '';
       try {
         gotoSec = sessionStorage.getItem('fb-sp-goto-sec') || '';
@@ -21905,7 +21912,7 @@ function adoptThemePref() {
     load(start, { fromHistory: true });
   }
   await bootShared();
-  if (SET_DOC) { await bootSettings(); return; }
+  if (HOST === 'settings') { await bootSettings(); return; }
   await bootHome();
 })();
 </script>

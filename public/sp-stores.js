@@ -1,0 +1,138 @@
+/* LanShelf 前端显式域 store (T-20261218-10 Q-07 D1 第 1 步).
+   纯数据层模块: 为主要数据域声明字段与初值, 提供读取, 字段级 apply(服务端 patch 写回),
+   reset(域/身份清理) 与 signature(稳定签名). 不触达 DOM, 不发请求, 不调度定时器;
+   调度/去重/生命周期仍归 SyncBus. 由 public/index.html 在主脚本前经经典 script 载入,
+   Node 测试可直接 require (文件末尾有 module.exports 守卫).
+   依赖注入: deps.sp (SP 对象), deps.merge (与 spSyncMerge 同语义的字段级合并),
+   deps.stable (稳定序列化, 可选; 缺省 signature 返回 ''), deps.skip (返回易变字段排除集的函数, 可选). */
+'use strict';
+
+function createSpDomains(deps) {
+  const d = deps || {};
+  const sp = d.sp;
+  if (!sp || typeof sp !== 'object') throw new TypeError('createSpDomains: 缺少 sp 对象');
+  const merge = typeof d.merge === 'function' ? d.merge : (slot, patch) => {
+    if (!slot || !patch) return slot;
+    for (const k of Object.keys(patch)) slot[k] = patch[k];
+    return slot;
+  };
+  function signatureOf(value, domain) {
+    if (typeof d.stable !== 'function') return '';
+    const skip = typeof d.skip === 'function' ? d.skip() : d.skip;
+    return d.stable(value, domain, skip || null, '');
+  }
+  function searchSlot() {
+    if (!sp.search) sp.search = {};
+    if (!sp.search.status) sp.search.status = {};
+    return sp.search;
+  }
+
+  /* config: 设置页引导配置与管理员态. 字段/初值与 SP 字面量一致. */
+  const config = {
+    fields: ['cfg', 'admin'],
+    initial() { return { cfg: null, admin: false }; },
+    getCfg() { return sp.cfg; },
+    applyCfg(cfg) { sp.cfg = cfg; },
+    setAdmin(v) { sp.admin = !!v; },
+    state() { return { cfg: sp.cfg, admin: sp.admin }; },
+    signature(key) { return signatureOf(config.state(), key || 'config'); },
+    reset() { const i = config.initial(); sp.cfg = i.cfg; sp.admin = i.admin; },
+  };
+
+  /* cache: 缓存分区与缩略图/封面/播放配置. 写回语义与 SyncBus 各 spec 的 apply 逐一对应. */
+  const cache = {
+    fields: ['thumb', 'playcfg', 'covercfg'],
+    initial() { return { thumb: {}, playcfg: undefined, covercfg: undefined }; },
+    applyThumb(patch) { sp.thumb = merge(sp.thumb || {}, patch); },
+    applyPlaycfg(patch) { sp.thumb = merge(sp.thumb || {}, patch); sp.playcfg = patch; },
+    applyCovercfg(patch) { sp.cfg = sp.cfg || {}; sp.cfg.covers = patch.covers; sp.cfg.coverAuto = patch.auto; sp.covercfg = patch; },
+    state() { return sp.thumb || {}; },
+    signature(key) { return signatureOf(sp.thumb || {}, key || 'thumb'); },
+    reset() { const i = cache.initial(); sp.thumb = i.thumb; sp.playcfg = i.playcfg; sp.covercfg = i.covercfg; },
+  };
+
+  /* search: 搜索配置与两项状态子槽 (sridx / everything). */
+  const search = {
+    fields: ['search', 'searchCfgSig'],
+    initial() { return { search: null, searchCfgSig: undefined }; },
+    applySearchCfg(patch) { merge(searchSlot(), patch); sp.searchCfgSig = patch; },
+    applySridx(patch) { merge(searchSlot().status, patch); },
+    applyEverything(patch) { const st = searchSlot().status; merge(st.everything || (st.everything = {}), patch); },
+    state() { return sp.search || {}; },
+    /* 与 SyncBus 的域签名同口径: everything 域只看 status.everything 子槽 (路径 'checkedAt'),
+       sridx 域看 status; 其它键回落到整个 search 槽. */
+    signature(key) {
+      const k = key || 'sridx';
+      if (k === 'everything') return signatureOf((sp.search && sp.search.status && sp.search.status.everything) || {}, 'everything');
+      if (k === 'sridx') return signatureOf((sp.search && sp.search.status) || {}, 'sridx');
+      return signatureOf(sp.search || {}, k);
+    },
+    reset() { const i = search.initial(); sp.search = i.search; sp.searchCfgSig = i.searchCfgSig; },
+  };
+
+  /* admin: 远程管理配置快照, 会话清单与管理员页的界面选择态. */
+  const admin = {
+    fields: ['adm', 'sess', 'admTarget', 'admUnit'],
+    initial() { return { adm: null, sess: [], admTarget: '', admUnit: '' }; },
+    applyAdm(patch) { sp.adm = merge(sp.adm || {}, patch); },
+    applySess(patch) { sp.sess = patch.sessions; },
+    state() { return { adm: sp.adm || {}, sess: sp.sess || [] }; },
+    signature() { return signatureOf(admin.state(), 'adm'); },
+    reset() { const i = admin.initial(); sp.adm = i.adm; sp.sess = i.sess; sp.admTarget = i.admTarget; sp.admUnit = i.admUnit; },
+  };
+
+  /* folders: 共享文件夹清单/覆盖规则与系统项隐藏开关. */
+  const folders = {
+    fields: ['foldersSig', 'browseSig', 'hideSystem'],
+    initial() { return { foldersSig: undefined, browseSig: undefined, hideSystem: undefined }; },
+    applyRoots(patch) { sp.cfg = sp.cfg || {}; sp.cfg.folders = patch.folders; sp.cfg.overrides = patch.overrides; sp.foldersSig = patch; },
+    applyBrowse(patch) { sp.hideSystem = patch.hideSystem; sp.browseSig = patch; },
+    state() { return { foldersSig: sp.foldersSig || {}, browseSig: sp.browseSig || {} }; },
+    signature(key) { return signatureOf(sp.foldersSig || {}, key || 'roots'); },
+    reset() { const i = folders.initial(); sp.foldersSig = i.foldersSig; sp.browseSig = i.browseSig; sp.hideSystem = i.hideSystem; },
+  };
+
+  /* users: 账号清单 (写回 cfg.users). */
+  const users = {
+    fields: ['usersSig'],
+    initial() { return { usersSig: undefined }; },
+    apply(patch) { sp.cfg = sp.cfg || {}; sp.cfg.users = patch.users; sp.usersSig = patch; },
+    state() { return sp.usersSig || {}; },
+    signature() { return signatureOf(sp.usersSig || {}, 'users'); },
+    reset() { sp.usersSig = undefined; },
+  };
+
+  /* audit: 管理审计流状态; 健康快照是身份派生数据, reset 时清空. */
+  const audit = {
+    fields: ['audit.health'],
+    initial() { return { health: null }; },
+    applyHealth(h) { sp.audit.health = h; },
+    getHealth() { return sp.audit.health; },
+    state() { return sp.audit || {}; },
+    signature() { return signatureOf(sp.audit || {}, 'audit'); },
+    reset() { sp.audit.health = null; },
+  };
+
+  /* identity: 跨域身份清理 (等价于 spAuthClear 原先逐字段清理; sessionStorage 仍由调用方处理). */
+  const identity = {
+    fields: ['auth', 'admin', 'adm', 'sess', 'audit.health', 'admTarget', 'admUnit', 'cfg.admin', 'cfg.me'],
+    initial() { return { auth: null, admin: false, adm: null, sess: [], health: null, admTarget: '', admUnit: '' }; },
+    reset() {
+      sp.auth = null;
+      sp.admin = false;
+      sp.adm = null;
+      sp.sess = [];
+      sp.audit.health = null;
+      sp.admTarget = '';
+      sp.admUnit = '';
+      /* 只丢弃身份派生的权限快照; remoteEnabled 是登录表单能否出现的公共配置, 不随身份清掉. */
+      if (sp.cfg && sp.cfg.admin) sp.cfg.admin = { remoteEnabled: Boolean(sp.cfg.admin.remoteEnabled) };
+      /* me 也是身份快照; 保留 viaLocal 传输属性, 清掉上一身份的 user/role/admin. */
+      if (sp.cfg && sp.cfg.me) sp.cfg.me = Object.assign({}, sp.cfg.me, { user: null, role: null, admin: false });
+    },
+  };
+
+  return { config: config, cache: cache, search: search, admin: admin, folders: folders, users: users, audit: audit, identity: identity };
+}
+
+if (typeof module !== 'undefined' && module.exports) module.exports = { createSpDomains };

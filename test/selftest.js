@@ -151,6 +151,12 @@ const waitBox = { on: false };
       }
       if (u.pathname === '/sp-util.js') {
         return send(200, 'text/javascript; charset=utf-8', fs.readFileSync(SP_UTIL));
+      }      /* Q-07: 壳与域 store 也是静态脚本, 桩服务同样要回. */
+      if (u.pathname === '/sp-shell.js') {
+        return send(200, 'text/javascript; charset=utf-8', fs.readFileSync(path.join(ROOT, 'public', 'sp-shell.js')));
+      }
+      if (u.pathname === '/sp-stores.js') {
+        return send(200, 'text/javascript; charset=utf-8', fs.readFileSync(path.join(ROOT, 'public', 'sp-stores.js')));
       }
       if (u.pathname === '/' || u.pathname === '/index.html') {
         return send(200, 'text/html; charset=utf-8', fs.readFileSync(INDEX));

@@ -399,6 +399,8 @@ const SUITES = [
   { id: 'q07behavior', file: 'q07behavior.mjs', base: false, note: 'Q-07: /settings 原生刷新与快捷键隔离/dirty 跨分区与切回保留/域保存/登出401自踢清身份与重登 SSE/#srAnnounce' },
   /* T-20261218-10 (Q-07 续): SyncBus 域失败态/退避/可见告警与重试恢复, 真实 headless Chrome + 临时实例. */
   { id: 'q07syncfail', file: 'q07syncfail.mjs', base: false, note: 'Q-07: 域拉取失败状态/retryAt 退避/可见告警条/点击重试恢复与清错' },
+  /* T-20261218-10 (Q-07 D1/D2/D3): 显式域 store (sp-stores.js) 与宿主外壳辅助 (sp-shell.js) 纯单元. */
+  { id: 'q07stores', file: 'q07stores.mjs', base: false, note: 'Q-07: 域 store apply/identity reset/signature + 分区状态条外壳 + 接线静态核对' },
   /* T-20261218-08 (Q-09 第 3 步): runall 结果分类纯函数: passed/failed/skipped 与断言/跳过文本识别, 无服务无浏览器. */
   { id: 'runallscore', file: 'runallscore.mjs', base: false, note: 'runall 结果分类: exit code/显式 SKIP/执行摘要/断言行, skipped 不计 passed 也不判失败' },
   /* T-20261218-04..07 (Q-01..Q-04 整改专项, 隔离临时实例, 无真实配置). */

@@ -6281,7 +6281,7 @@ try {
        3) 主页深链 #set 换到 /settings; 唯一入口 spGoSettings = 真实导航;
        4) 换壳脚本 / 次数闸(fb-sp-reflash / fb-sp-ritn)字面消失. */
   ok(/const SET_DOC = !!\(document\.body && document\.body\.dataset\.page === 'settings'\);/.test(HTML_SRC)
-    && /if \(SET_DOC\) \{/.test(HTML_SRC)
+    && /if \(HOST === 'settings'\) \{/.test(HTML_SRC)
     && /spApplySec\(SP\.sec\);\s*\n\s*openSetPage\(null, true\);/.test(HTML_SRC)
     && /if \(wantSet\) \{ location\.replace\('\/settings'\); return; \}/.test(HTML_SRC)
     && /function spGoSettings\(sec\)/.test(HTML_SRC)
@@ -6317,7 +6317,7 @@ try {
        (b) 全文**不许**再出现 `spExitOn = true`(旧实现靠它驱动, 一加回来就是老路);
        (c) popstate 里的消费分支还留着, 且仍排在 spClosing 之前(死分支保留不删,
            见 closeSetPage 上方那段注释 -- 删它要连这条断言一起改). */
-  ok(/if \(SET_DOC && !fromHistory\) \{[\s\S]{0,4000}?location\.replace\('\/'\)/.test(HTML_SRC)
+  ok(/if \(HOST === 'settings' && !fromHistory\) \{[\s\S]{0,4000}?location\.replace\('\/'\)/.test(HTML_SRC)
     && !/spExitOn = true;/.test(HTML_SRC)
     && /if \(spExitOn\) \{/.test(HTML_SRC)
     && HTML_SRC.indexOf('if (spExitOn) {') < HTML_SRC.indexOf('if (spClosing) {'),
@@ -7262,7 +7262,7 @@ await sleep(500);
     const guardPushInPop = (POP.match(/spGuardPush/g) || []).length;
     ok(POP.indexOf('history.pushState(') < 0
       && guardPushInPop === 1
-      && POP.indexOf("if (!ours && SET_DOC && kind !== 'out' && spOpen()) spGuardPush('set');") >= 0,
+      && POP.indexOf("if (!ours && HOST === 'settings' && kind !== 'out' && spOpen()) spGuardPush('set');") >= 0,
       '双击守卫: popstate 里不 pushState, 只允许"设置页守卫自愈"这一处 spGuardPush',
       'spGuardPush=' + guardPushInPop);
     ok(FLOOR.indexOf('if (!spGuardHit(top)) return;') >= 0
