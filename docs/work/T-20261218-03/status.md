@@ -188,3 +188,4 @@ C10 提交 `0278080` (0278080598e2627c9baf65df7d6c7edb836b818c, Node 22 全量�
 
 - public/sp-stores.js 新增 createSyncBus 工厂并导出; index.html 改为调用 (CRLF 21735 -> 21720, 裸 LF 0); 行为等价. syncaliascheck 重写为真实模块行为测试 11/0; q07behavior 增加 3 条真实页面断言 (128/0); runall 移除 syncaliascheck shape:true (默认档 68 支, shape 仅剩 setcheck 1 支); test/README 同步.
 - 完整门禁 e [实测] (gate-full-2026-12-21e.log, 2026-12-21 06:01:17-06:22:39, 1282679ms/21m23s, exit 0, node 26.15.0): quick-static 9/9, doc 6/6, package-smoke 48/0, iso-full 1256.2s selected=92 passed=91 failed=0 skipped=1 (skip p1check 按设计), gate done failed=0; fwlint 711 文件零全角. 提交/CI 见后续补记.
+- 提交与 CI: Q-09 A2 SyncBus 工厂化提交 aa02a9b (aa02a9b02a6ca316f22bb2b3adb7a062cbd0124d) 已推送 origin/main; GitHub Actions lanshelf-gate run 50688094302 对该提交 completed/success (2026-12-21 06:26 +08:00). 更早 docs-only bdcd5a5 的 CI run 50685465359 success. 本行由随后的 docs-only 提交补记.
