@@ -272,11 +272,18 @@ try {
     const dirtyCallCount = (html.match(/spSyncClearAllDirty\(/g) || []).length;
     ok(dirtyCallCount <= 3, 'dirty 清除单点收口 (调用点 <= 3)', dirtyCallCount);
 
-    // 5) 新域使用专用签名槽, 不拿整份配置当 state.
-    const dedicated = ['SP.covercfg', 'SP.playcfg', 'SP.foldersSig', 'SP.browseSig', 'SP.usersSig', 'SP.searchCfgSig'];
-    for (const token of dedicated) ok(html.includes('state: () => ' + token), '专用签名槽存在: ' + token);
+    // 5) 新域签名走 SP_DOMAINS 按 key 的专用签名槽, 不拿整份配置当 state.
+    const dedicated = [
+      ["cache.signature('covercfg')", 'covercfg'],
+      ["cache.signature('playcfg')", 'playcfg'],
+      ["folders.signature('roots')", 'foldersSig'],
+      ["folders.signature('browse')", 'browseSig'],
+      ["users.signature('users')", 'usersSig'],
+      ["search.signature('searchcfg')", 'searchCfgSig'],
+    ];
+    for (const [call, label] of dedicated) ok(html.includes('sig: () => SP_DOMAINS.' + call), '专用签名槽存在: ' + label);
     const scBlock = (html.match(/spSyncReg\('searchcfg'[\s\S]*?\n    \}\);/) || [''])[0];
-    ok(scBlock.includes('SP.searchCfgSig') && !scBlock.includes('state: () => spSearchSlot()'),
+    ok(scBlock.includes("SP_DOMAINS.search.signature('searchcfg')") && !scBlock.includes('state: () => spSearchSlot()'),
       'searchcfg 不用整份 SP.search 当签名', scBlock.slice(-200));
 
     // 6) everything gate 不再读 wanted, 软闸只在 tick 执行.

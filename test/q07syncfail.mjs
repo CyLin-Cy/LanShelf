@@ -199,7 +199,88 @@ try {
   const parsedBefore = JSON.parse(beforeClick);
   ok(o2.search && typeof o2.search === 'object' && (parsedBefore.search === null || typeof parsedBefore.search === 'object'), 'SP.search populated from real server after retry', afterClick);
 
-  console.log('\n== 4. no page errors ==');
+  console.log('\n== 4. roots baseline and per-section refresh failure notice ==');
+  await EV('(function(){ if (!window.__origFetch) window.__origFetch = window.fetch; window.__failRoots = false;'
+    + ' window.fetch = function(u, o){ var s = String(u && u.url ? u.url : u);'
+    + ' if (window.__failRoots && s.indexOf("/api/roots") === 0) return Promise.reject(new Error("simulated roots failure"));'
+    + ' return window.__origFetch.apply(this, arguments); }; return true; })()');
+  await EV('(async function(){ try { spShowSec("folders"); } catch (_) {}'
+    + ' try { await spSyncRestart("roots", { noRender: true }); } catch (_) {} return true; })()');
+  ms = await waitFor(async () => EV('Boolean(SyncBus.specs.roots && SyncBus.specs.roots.hadData) && !!SP.foldersSig'), 8000);
+  ok(ms >= 0, 'roots baseline loaded (hadData true, foldersSig present)', ms);
+  const oldSig = await EV('JSON.stringify(SP.foldersSig || null)');
+
+  await EV('window.__failRoots = true');
+  await EV('(async function(){ try { await spSyncRestart("roots", { noRender: true }); } catch (_) {} return true; })()');
+  ms = await waitFor(async () => EV('!!(SyncBus.specs.roots.fail && SyncBus.specs.roots.fail.msg === "simulated roots failure")'), 5000);
+  ok(ms >= 0, 'roots refresh failure recorded after rejected fetch', ms);
+  const rootsFailRaw = await EV('JSON.stringify((function(){ var el = document.getElementById("secNotice-folders"); var sec = document.getElementById("spFolders");'
+    + ' return { hadData: !!SyncBus.specs.roots.hadData, fail: SyncBus.specs.roots.fail || null, retryAt: SyncBus.specs.roots.retryAt || 0, now: Date.now(),'
+    + ' hidden: el ? el.hidden : null, kind: el ? el.dataset.kind : null, role: el ? el.getAttribute("role") : null,'
+    + ' text: el ? el.textContent : "", buttons: el ? el.querySelectorAll("button").length : 0,'
+    + ' inSec: !!(el && sec && sec.contains(el)), sig: SP.foldersSig || null, shell: SHELL.secState("folders") }; })())');
+  const rf = JSON.parse(rootsFailRaw);
+  ok(rf.hadData === true && rf.fail && rf.fail.count >= 1, 'roots spec keeps hadData and records refresh failure', rootsFailRaw);
+  ok(rf.retryAt > rf.now, 'roots refresh failure schedules retryAt in the future', 'retryAt=' + rf.retryAt + ' now=' + rf.now);
+  ok(rf.hidden === false && rf.kind === 'stale' && rf.role === 'status' && rf.inSec && rf.buttons === 1, 'folders section notice is visible stale status with one retry button', rootsFailRaw);
+  ok(rf.text.indexOf('刷新失败, 显示的是上次数据') >= 0 && rf.text.indexOf('simulated roots failure') >= 0 && rf.text.indexOf('undefined') < 0, 'refresh failure notice names stale data and real error', rf.text);
+  ok(rf.shell && rf.shell.kind === 'stale' && rf.shell.sec === 'folders', 'SHELL.secState(folders) mirrors stale notice', rootsFailRaw);
+  ok(JSON.stringify(rf.sig) === oldSig, 'old foldersSig retained during refresh failure', JSON.stringify(rf.sig));
+
+  await EV('window.__failRoots = false');
+  await EV('document.querySelector("#secNotice-folders button").click()');
+  ms = await waitFor(async () => EV('!SyncBus.specs.roots.fail && SyncBus.specs.roots.hadData === true'
+    + ' && (!document.getElementById("secNotice-folders") || document.getElementById("secNotice-folders").hidden === true)'
+    + ' && SHELL.secState("folders") === null'), 8000);
+  ok(ms >= 0, 'clicking per-section retry succeeds, fail cleared and notice hidden', ms);
+  const retryStateRaw = await EV('JSON.stringify((function(){ var el = document.getElementById("secNotice-folders");'
+    + ' return { fail: SyncBus.specs.roots.fail || null, retryAt: SyncBus.specs.roots.retryAt || 0, hadData: !!SyncBus.specs.roots.hadData,'
+    + ' hidden: el ? el.hidden : null, text: el ? el.textContent : "", hasSig: !!SP.foldersSig, shell: SHELL.secState("folders") }; })())');
+  const rs = JSON.parse(retryStateRaw);
+  ok(rs.fail === null && rs.retryAt === 0 && rs.hadData === true && rs.hasSig, 'roots state clean after per-section retry', retryStateRaw);
+  ok(rs.hidden === true && rs.text === '' && rs.shell === null, 'per-section notice hidden and cleared after retry', retryStateRaw);
+
+  /* Keep a visible stale notice before identity cleanup so the hide assertion below is not vacuous. */
+  await EV('window.__failRoots = true');
+  await EV('(async function(){ try { await spSyncRestart("roots", { noRender: true }); } catch (_) {} return true; })()');
+  ms = await waitFor(async () => EV('!!(SyncBus.specs.roots.fail && SyncBus.specs.roots.fail.msg === "simulated roots failure")'
+    + ' && document.getElementById("secNotice-folders") && document.getElementById("secNotice-folders").hidden === false'), 5000);
+  ok(ms >= 0, 'visible stale notice established before identity cleanup', ms);
+  const preClearRaw = await EV('JSON.stringify((function(){ var el = document.getElementById("secNotice-folders");'
+    + ' return { hadData: !!SyncBus.specs.roots.hadData, hidden: el ? el.hidden : null, kind: el ? el.dataset.kind : null, shell: SHELL.secState("folders") }; })())');
+  const pc = JSON.parse(preClearRaw);
+  ok(pc.hadData === true && pc.hidden === false && pc.kind === 'stale' && pc.shell && pc.shell.kind === 'stale', 'stale notice is visible before identity cleanup', preClearRaw);
+
+  console.log('\n== 5. identity cleanup resets hadData and hides notices; first failure uses error label ==');
+  const resetRaw = await EV('(async function(){ spAuthClear(); var before = { noHad: Object.keys(SyncBus.specs).every(function(k){ var s = SyncBus.specs[k]; return !s || !Object.prototype.hasOwnProperty.call(s, "hadData"); }),'
+    + ' hidden: (function(){ var el = document.getElementById("secNotice-folders"); return el ? el.hidden : true; })(), shell: SHELL.secState("folders") };'
+    + ' await spLoadConfig(); before.admin = !!SP.admin; before.rootsHadAfterConfig = Object.prototype.hasOwnProperty.call(SyncBus.specs.roots, "hadData"); return JSON.stringify(before); })()');
+  const ri = JSON.parse(resetRaw);
+  ok(ri.noHad === true && ri.rootsHadAfterConfig === false, 'spAuthClear removes hadData from all specs', resetRaw);
+  ok(ri.hidden === true && ri.shell === null, 'spAuthClear hides existing section notices', resetRaw);
+  ok(ri.admin === true, 'local page reloads admin config after identity cleanup', resetRaw);
+
+  await EV('window.__failRoots = true');
+  await EV('(async function(){ try { await spSyncRestart("roots", { noRender: true }); } catch (_) {} return true; })()');
+  ms = await waitFor(async () => EV('!!(SyncBus.specs.roots.fail && SyncBus.specs.roots.fail.msg === "simulated roots failure")'), 5000);
+  ok(ms >= 0, 'roots first failure after identity cleanup recorded', ms);
+  const firstFailRaw = await EV('JSON.stringify((function(){ var el = document.getElementById("secNotice-folders");'
+    + ' return { hasHad: Object.prototype.hasOwnProperty.call(SyncBus.specs.roots, "hadData"), hadData: !!SyncBus.specs.roots.hadData,'
+    + ' hidden: el ? el.hidden : null, kind: el ? el.dataset.kind : null, text: el ? el.textContent : "", buttons: el ? el.querySelectorAll("button").length : 0,'
+    + ' shell: SHELL.secState("folders") }; })())');
+  const ff = JSON.parse(firstFailRaw);
+  ok(ff.hasHad === false && ff.hadData === false, 'first failure after identity cleanup has no hadData', firstFailRaw);
+  ok(ff.hidden === false && ff.kind === 'error' && ff.buttons === 1, 'first failure uses error notice with one retry button', firstFailRaw);
+  ok(ff.text.indexOf('加载失败') >= 0 && ff.text.indexOf('刷新失败') < 0 && ff.text.indexOf('simulated roots failure') >= 0 && ff.text.indexOf('undefined') < 0, 'first failure notice uses error label and real error', ff.text);
+  ok(ff.shell && ff.shell.kind === 'error' && ff.shell.sec === 'folders', 'SHELL.secState(folders) mirrors error notice', firstFailRaw);
+
+  await EV('window.__failRoots = false');
+  await EV('document.querySelector("#secNotice-folders button").click()');
+  ms = await waitFor(async () => EV('!SyncBus.specs.roots.fail && SyncBus.specs.roots.hadData === true'
+    + ' && (!document.getElementById("secNotice-folders") || document.getElementById("secNotice-folders").hidden === true)'), 8000);
+  ok(ms >= 0, 'first-failure notice retry clears and loads real folders', ms);
+
+  console.log('\n== 6. no page errors ==');
   const errs = await EV('JSON.stringify(window.__errs || [])');
   ok(errs === '[]', 'no uncaught page errors during scenario', errs);
 } catch (e) {

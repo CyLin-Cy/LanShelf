@@ -187,3 +187,9 @@
 | 编号 | 问题 | 处置 | 验证 | 状态 |
 | --- | --- | --- | --- | --- |
 | C-37 | 独立验收条件: 显式审计 (登录/登出/挑战/会话下线/工具路径) 在 append 失败时仍返回 200; GET play/status 缓存命中 touch mtime 与 `/api/play` 懒转封装不在两个端点零写范围. | 独立验收 `verdict.md` 有条件通过; lead 在 `lead-acceptance.md` 书面接受两项范围: 显式审计保持 best-effort (健康计数/重试/告警可见, 操作真实成功不属假成功; 主要配置写入口已严格); Q-08 GET 收口为 `/api/thumbcache` 与 `/api/play/status` 两个端点, touch mtime 为访问时间维护, `/api/play` 懒转封装另属媒体端点设计. 补充: 截断失败也累计审计健康计数; 清理过时注释. | 独立验收实测 `q08reliability` 29/0, `q08methods` 81/0, `q08auditui` 29/0, `trayhealthcheck` 156/0, 定向 adm 6/6, exccheck/shutdowncheck/cachecheck/sessionstore 4/4, 独立探测 1001 次挑战 429 与真实视频 GET status 纯读; lead 截断健康改动后 `q08reliability` 复跑 29/0. | fixed (accepted) |
+
+## Q-07 C-35 收口补记 (T-20261218-10, 2026-12-21 02:55 +08:00)
+
+| 编号 | 问题 | 处置 | 验证 | 状态 |
+| --- | --- | --- | --- | --- |
+| C-35 | 单脚本双宿主域 store / SyncBus 失败态 / 显式宿主外壳 / 形状断言残留. | 收口: cache store 新增 applyJobs/applyConv (jobs/conv spec 不再直写 SP); cache/search/admin/folders signature(key) 按域 key 拆分并接入 14 个 snapshot spec 的 sig; spAuthClear 清 hadData 后遍历 SP_EL 调 SHELL.clear; test/q07syncfail.mjs 真实 Chrome 扩展覆盖 roots 首次/刷新失败,旧数据保留,分区重试,清理前可见 stale 条隐藏与清理后首次失败 error 标签. D3 最终取舍经 admin-gate (lead) 根据甲方授权书面接受: 统一 HOST = resolveHost(SET_DOC) 显式分流, 主要宿主专属绑定按 HOST 跳过, 通用 document/window 委托共享, 不物理拆两份事件注册文件; 后续新增监听器须显式 HOST 守卫. | [实测] q07stores 70/0, q07syncfail 36/0, q07behavior 125/0, synclive 120/0, syncaliascheck 58/0, 验收者隔离 setcheck 658/0; 完整门禁 gate-full-2026-12-21a.log exit 0 (quick-static 9/9, doc 6/6, package-smoke 46/0, iso-full selected=92 passed=91 failed=0 skipped=1, gate done failed=0); fwlint 705 文件零全角. 独立验收 docs/work/T-20261218-10/verdict-c35.md [PASS] accepted with notes, 附注已补测并记录. | fixed |

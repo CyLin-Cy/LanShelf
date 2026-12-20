@@ -54,14 +54,23 @@ function createSpDomains(deps) {
 
   /* cache: 缓存分区与缩略图/封面/播放配置. 写回语义与 SyncBus 各 spec 的 apply 逐一对应. */
   const cache = {
-    fields: ['thumb', 'playcfg', 'covercfg'],
-    initial() { return { thumb: {}, playcfg: undefined, covercfg: undefined }; },
+    fields: ['thumb', 'playcfg', 'covercfg', 'jobs'],
+    initial() { return { thumb: {}, playcfg: undefined, covercfg: undefined, jobs: undefined }; },
     applyThumb(patch) { sp.thumb = merge(sp.thumb || {}, patch); },
     applyPlaycfg(patch) { sp.thumb = merge(sp.thumb || {}, patch); sp.playcfg = patch; },
     applyCovercfg(patch) { sp.cfg = sp.cfg || {}; sp.cfg.covers = patch.covers; sp.cfg.coverAuto = patch.auto; sp.covercfg = patch; },
+    applyJobs(patch) { sp.jobs = patch.jobs; },
+    applyConv(patch) { sp.thumb = sp.thumb || {}; sp.thumb.convActive = patch.convActive; },
     state() { return sp.thumb || {}; },
-    signature(key) { return signatureOf(sp.thumb || {}, key || 'thumb'); },
-    reset() { const i = cache.initial(); sp.thumb = i.thumb; sp.playcfg = i.playcfg; sp.covercfg = i.covercfg; },
+    signature(key) {
+      const k = key || 'thumb';
+      if (k === 'covercfg') return signatureOf(sp.covercfg || {}, k);
+      if (k === 'playcfg') return signatureOf(sp.playcfg || {}, k);
+      if (k === 'jobs') return signatureOf(sp.jobs || [], k);
+      if (k === 'conv') return signatureOf(sp.thumb || {}, k);
+      return signatureOf(sp.thumb || {}, k);
+    },
+    reset() { const i = cache.initial(); sp.thumb = i.thumb; sp.playcfg = i.playcfg; sp.covercfg = i.covercfg; sp.jobs = i.jobs; },
   };
 
   /* search: 搜索配置与两项状态子槽 (sridx / everything). */
@@ -76,6 +85,7 @@ function createSpDomains(deps) {
        sridx 域看 status; 其它键回落到整个 search 槽. */
     signature(key) {
       const k = key || 'sridx';
+      if (k === 'searchcfg') return signatureOf(sp.searchCfgSig || {}, 'searchcfg');
       if (k === 'everything') return signatureOf((sp.search && sp.search.status && sp.search.status.everything) || {}, 'everything');
       if (k === 'sridx') return signatureOf((sp.search && sp.search.status) || {}, 'sridx');
       return signatureOf(sp.search || {}, k);
@@ -90,7 +100,11 @@ function createSpDomains(deps) {
     applyAdm(patch) { sp.adm = merge(sp.adm || {}, patch); },
     applySess(patch) { sp.sess = patch.sessions; },
     state() { return { adm: sp.adm || {}, sess: sp.sess || [] }; },
-    signature() { return signatureOf(admin.state(), 'adm'); },
+    signature(key) {
+      const k = key || 'adm';
+      if (k === 'sess') return signatureOf(sp.sess || [], 'sess');
+      return signatureOf(sp.adm || {}, 'adm');
+    },
     reset() { const i = admin.initial(); sp.adm = i.adm; sp.sess = i.sess; sp.admTarget = i.admTarget; sp.admUnit = i.admUnit; },
   };
 
@@ -101,7 +115,11 @@ function createSpDomains(deps) {
     applyRoots(patch) { sp.cfg = sp.cfg || {}; sp.cfg.folders = patch.folders; sp.cfg.overrides = patch.overrides; sp.foldersSig = patch; },
     applyBrowse(patch) { sp.hideSystem = patch.hideSystem; sp.browseSig = patch; },
     state() { return { foldersSig: sp.foldersSig || {}, browseSig: sp.browseSig || {} }; },
-    signature(key) { return signatureOf(sp.foldersSig || {}, key || 'roots'); },
+    signature(key) {
+      const k = key || 'roots';
+      if (k === 'browse') return signatureOf(sp.browseSig || {}, 'browse');
+      return signatureOf(sp.foldersSig || {}, 'roots');
+    },
     reset() { const i = folders.initial(); sp.foldersSig = i.foldersSig; sp.browseSig = i.browseSig; sp.hideSystem = i.hideSystem; },
   };
 

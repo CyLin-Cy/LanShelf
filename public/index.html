@@ -9557,9 +9557,9 @@ function spSyncRegisterSpecs() {
       fetch: () => spFetch('/api/thumbcache?cfg=1'),
       pick: (d) => { const p = {}; for (const k of CFG_KEYS) if (k in d) p[k] = d[k]; return p; },
       apply: (patch) => SP_DOMAINS.cache.applyThumb(patch),
-      /* 16 轮定案 R6: sig 由 spSyncReg 从 state 整槽派生, 自动清理统计字段
-         (lastClean* / scope 等) 全在 SP.thumb 内, 默认纳入, 不再手写白名单. */
-      state: () => SP.thumb || {},
+      /* Q-07 C-35: sig 走 SP_DOMAINS.cache.signature('cleancfg') 单一来源, 字段范围不变
+         (自动清理统计字段 lastClean* / scope 等仍全在 SP.thumb 内, 默认纳入). */
+      sig: () => SP_DOMAINS.cache.signature('cleancfg'),
     });
 
     /* thumb: 事件驱动域. manual=true 只让首帧 restart 与显式 kick 触发, 不进 tick. */
@@ -9570,7 +9570,7 @@ function spSyncRegisterSpecs() {
       fetch: () => spFetch('/api/thumbcache'),
       pick: spThumbPick,
       apply: (patch) => SP_DOMAINS.cache.applyThumb(patch),
-      state: () => SP.thumb || {},
+      sig: () => SP_DOMAINS.cache.signature('thumb'),
     });
 
     /* covercfg: 封面名单与自动寻找封面开关. 专用签名槽避免 SP.cfg 其他字段带动缓存页重画. */
@@ -9581,7 +9581,7 @@ function spSyncRegisterSpecs() {
       fetch: () => spFetch(COVERS_URL),
       pick: (d) => ({ covers: Array.isArray(d && d.covers) ? d.covers : [], auto: !!(d && d.auto) }),
       apply: (patch) => SP_DOMAINS.cache.applyCovercfg(patch),
-      state: () => SP.covercfg || {},
+      sig: () => SP_DOMAINS.cache.signature('covercfg'),
     });
 
     /* playcfg: 播放页配置与运行时读数. 走轻量端点, 不拖整份缓存统计. */
@@ -9599,7 +9599,7 @@ function spSyncRegisterSpecs() {
         return p;
       },
       apply: (patch) => SP_DOMAINS.cache.applyPlaycfg(patch),
-      state: () => SP.playcfg || {},
+      sig: () => SP_DOMAINS.cache.signature('playcfg'),
     });
 
     /* searchcfg: 顶层字段只在首帧和 401 重登拉, 不常驻. lastQuery 归 status 域. */
@@ -9614,7 +9614,7 @@ function spSyncRegisterSpecs() {
         return p;
       },
       apply: (patch) => SP_DOMAINS.search.applySearchCfg(patch),
-      state: () => SP.searchCfgSig || {},
+      sig: () => SP_DOMAINS.search.signature('searchcfg'),
     });
 
     /* sridx / everything: 同一响应按字段拆分, 各自 merge 自己的 status 子槽. */
@@ -9625,7 +9625,7 @@ function spSyncRegisterSpecs() {
       fetch: () => spFetch(SEARCH_URL),
       pick: spSridxPick,
       apply: (patch) => SP_DOMAINS.search.applySridx(patch),
-      state: () => spSearchSlot().status,
+      sig: () => SP_DOMAINS.search.signature('sridx'),
     });
     spSyncReg('everything', 'search', {
       mode: 'snapshot', interval: 20000,
@@ -9640,7 +9640,7 @@ function spSyncRegisterSpecs() {
       fetch: () => spFetch(SEARCH_URL),
       pick: spEverythingPick,
       apply: (patch) => SP_DOMAINS.search.applyEverything(patch),
-      state: () => (spSearchSlot().status.everything || {}),
+      sig: () => SP_DOMAINS.search.signature('everything'),
     });
 
     /* prevmove: once. 搬运由 kick 启动, tick 推进, 状态回写走 thumb 字段归属. */
@@ -9674,8 +9674,8 @@ function spSyncRegisterSpecs() {
       gate: () => SyncGate.isAdmin(),
       fetch: () => spFetch(JOBS_URL),
       pick: spJobsPick,
-      apply: (patch) => { SP.jobs = patch.jobs; },
-      state: () => SP.jobs || [],
+      apply: (patch) => SP_DOMAINS.cache.applyJobs(patch),
+      sig: () => SP_DOMAINS.cache.signature('jobs'),
     });
     spSyncReg('conv', 'cache', {
       mode: 'snapshot', interval: 1500,
@@ -9683,8 +9683,8 @@ function spSyncRegisterSpecs() {
       gate: () => SyncGate.isAdmin(),
       fetch: () => spFetch(JOBS_URL),
       pick: spConvPick,
-      apply: (patch) => { SP.thumb = SP.thumb || {}; SP.thumb.convActive = patch.convActive; },
-      state: () => SP.thumb || {},
+      apply: (patch) => SP_DOMAINS.cache.applyConv(patch),
+      sig: () => SP_DOMAINS.cache.signature('conv'),
     });
 
     /* adm / sess: 拆成两条独立域, 各自 gate / pause / render. */
@@ -9695,7 +9695,7 @@ function spSyncRegisterSpecs() {
       fetch: () => spFetch('/api/admin/config'),
       pick: spAdmPick,
       apply: (patch) => SP_DOMAINS.admin.applyAdm(patch),
-      state: () => SP.adm || {},
+      sig: () => SP_DOMAINS.admin.signature('adm'),
     });
     spSyncReg('sess', 'admin', {
       mode: 'snapshot', interval: 10000,
@@ -9704,7 +9704,7 @@ function spSyncRegisterSpecs() {
       fetch: () => spFetch('/api/admin/sessions'),
       pick: spSessPick,
       apply: (patch) => SP_DOMAINS.admin.applySess(patch),
-      state: () => SP.sess || [],
+      sig: () => SP_DOMAINS.admin.signature('sess'),
     });
 
     /* folders: 共享文件夹整段清单与可见用户规则. */
@@ -9715,7 +9715,7 @@ function spSyncRegisterSpecs() {
       fetch: () => spFetch(ROOTS_URL),
       pick: (d) => ({ folders: Array.isArray(d && d.folders) ? d.folders : [], overrides: (d && d.overrides) || {} }),
       apply: (patch) => SP_DOMAINS.folders.applyRoots(patch),
-      state: () => SP.foldersSig || {},
+      sig: () => SP_DOMAINS.folders.signature('roots'),
     });
     spSyncReg('browse', 'folders', {
       mode: 'snapshot', interval: 15000,
@@ -9724,7 +9724,7 @@ function spSyncRegisterSpecs() {
       fetch: () => spFetch(BROWSE_URL),
       pick: (d) => ({ hideSystem: !!(d && d.hideSystem) }),
       apply: (patch) => SP_DOMAINS.folders.applyBrowse(patch),
-      state: () => SP.browseSig || {},
+      sig: () => SP_DOMAINS.folders.signature('browse'),
     });
     spSyncReg('users', 'users', {
       mode: 'snapshot', interval: 15000,
@@ -9733,7 +9733,7 @@ function spSyncRegisterSpecs() {
       fetch: () => spFetch(USERS_URL),
       pick: (d) => ({ users: Array.isArray(d && d.users) ? d.users : [] }),
       apply: (patch) => SP_DOMAINS.users.apply(patch),
-      state: () => SP.usersSig || {},
+      sig: () => SP_DOMAINS.users.signature('users'),
     });
 
     /* stream 域: 只保留 key / sec / mode / interval / gate / fetch.
@@ -9812,6 +9812,7 @@ function spAuthClear() {
   SP_DOMAINS.identity.reset();
   /* Q-07 D2 续: 清掉 SyncBus 各 spec 的 hadData, 新身份首次失败不复用上一身份的已加载状态. */
   try { resetSpecHadData(SyncBus.specs); } catch (_) { /* 非浏览器/vm 宿主忽略 */ }
+  try { if (typeof SP_EL !== 'undefined' && typeof SHELL !== 'undefined') for (const s of Object.keys(SP_EL)) SHELL.clear(s); } catch (_) { /* 身份清理一并隐藏分区状态条 */ }
 }
 
 /** 随机 nonce. getRandomValues 在明文 HTTP 下**也**有(它不属于 SubtleCrypto),
