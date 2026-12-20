@@ -89,6 +89,7 @@ export const RELEASE_FILES = [
   'src/thumb-service.js',
   'src/search-service.js',
   'src/theme-resolve.js',
+  'src/mkv-parse.js',
   'public/index.html',
   'public/app.css',
   'public/sp-util.js',

@@ -1,22 +1,17 @@
 /* MKV/WebM 两段式读取的纯解析函数自检 (2026-12-15).
-   被测对象: server.js 里的 mkvElement / mkvSeekIndex / mkvSeekTarget.
-   做法与 dpcheck 相同: 从 server.js 抠出 ebmlId..mkvTracks 的源码在沙箱里求值, 不启动服务.
+   被测对象: src/mkv-parse.js 的 createMkvParser 返回的 mkvElement / mkvSeekIndex / mkvSeekTarget (Q-09 A3: 不再从 server.js 切片求值), 不启动服务.
    覆盖: 正常 SeekHead / 没有 SeekHead / SeekHead 在窗口外 / 错误 SeekID / 偏移越界 /
    SeekPosition 相对 Segment 负载起点 / 元素跨出窗口 / 元素长度超过文件或 Segment /
    未知长度 Segment / 截断的 EBML 头 / 重复条目只认第一个.
    跑法: node test/mkvseek.mjs */
 import fs from 'node:fs';
 import path from 'node:path';
+import { createRequire } from 'node:module';
 
 const ROOT = path.resolve(import.meta.dirname, '..');
-const src = fs.readFileSync(path.join(ROOT, 'server.js'), 'utf8');
-const a = src.indexOf('function ebmlId');
-const b = src.indexOf('function mkvReadTracks');
-if (a < 0 || b < 0) throw new Error('server.js 里找不到 ebmlId..mkvReadTracks 区间');
-const code = src.slice(a, b);
-const mod = new Function(code
-  + '; return { mkvElement, mkvSeekIndex, mkvSeekTarget, MKV_HEAD_WINDOW, MKV_FAST_ELEMENT_MAX,'
-  + ' MKV_TRACKS, MKV_INFO, MKV_SEEKHEAD, MKV_SEGMENT };')();
+const require = createRequire(import.meta.url);
+const { createMkvParser } = require(path.join(ROOT, 'src', 'mkv-parse.js'));
+const mod = createMkvParser({ path });
 
 let pass = 0;
 const fails = [];

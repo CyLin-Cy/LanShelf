@@ -1,6 +1,6 @@
 /* mkvmerge 真机对拍 (2026-12-15, 方案 A 补测).
    做什么: 用 MKVToolNix 的 mkvmerge 从真实样本重新封装出若干变体, 再用
-   "改动前 (a5fa86c) 的 server.js" 与 "当前 server.js" 的 Matroska 段逐文件对拍
+   "改动前 (a5fa86c) 的 server.js" 与 "当前 src/mkv-parse.js 真实模块" 逐文件对拍 (Q-09 A3 起当前侧不再切片)
    mkvTracks 输出与 probeMkv 时长, 并统计 readChunkSync 的实际读取字节数.
 
    用法: node tools/dev/mkvmergecheck.mjs [--big] [--unknown] [源样本目录]
@@ -19,8 +19,11 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { execFileSync, spawnSync } from 'node:child_process';
+import { createRequire } from 'node:module';
 
 const ROOT = path.resolve(import.meta.dirname, '..', '..');
+const require = createRequire(import.meta.url);
+const { createMkvParser } = require(path.join(ROOT, 'src', 'mkv-parse.js'));
 const argv = process.argv.slice(2);
 const flags = new Set(argv.filter((a) => a.startsWith('--')));
 const positional = argv.filter((a) => !a.startsWith('--'));
@@ -139,9 +142,8 @@ function segmentUnknown(file) {
   return null;
 }
 
-/* ---- 取出改动前 (a5fa86c) 与当前的 Matroska 源码, 在沙箱里求值 ---- */
+/* ---- 改动前 (a5fa86c) 仍从旧 server.js 切片求值; 当前侧直接 require src/mkv-parse.js ---- */
 const oldSrc = execFileSync('git', ['-C', ROOT, 'show', 'a5fa86c:server.js'], { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 });
-const curSrc = fs.readFileSync(path.join(ROOT, 'server.js'), 'utf8');
 function slice(src, endMark) {
   const a = src.indexOf('function ebmlId');
   const b = src.indexOf(endMark);
@@ -160,17 +162,22 @@ function load(code, wantProbe) {
       return buf.subarray(0, n);
     } catch { return null; } finally { if (fd !== undefined) { try { fs.closeSync(fd); } catch (_) {} } }
   }
-  const exports = wantProbe ? '{ mkvTracks, mkvHeaderDuration, probeMkv }' : '{ mkvTracks, mkvHeaderDuration, mkvCache }';
-  const mod = new Function('readChunkSync', 'evictOldest', 'path', 'rawPlayable', 'isNativeVideoExt', code
-    + '; return ' + exports + ';')(
-    readChunkSync, (m, n) => { while (m.size > n) m.delete(m.keys().next().value); },
-    path, () => false, () => false);
+  const evictOldest = (m, n) => { while (m.size > n) m.delete(m.keys().next().value); };
+  let mod;
+  if (code === null) {
+    mod = createMkvParser({ readChunkSync, evictOldest, path, rawPlayable: () => false });
+  } else {
+    const exports = wantProbe ? '{ mkvTracks, mkvHeaderDuration, probeMkv }' : '{ mkvTracks, mkvHeaderDuration, mkvCache }';
+    mod = new Function('readChunkSync', 'evictOldest', 'path', 'rawPlayable', 'isNativeVideoExt', code
+      + '; return ' + exports + ';')(
+      readChunkSync, evictOldest, path, () => false, () => false);
+  }
   return { mod, st, reset() { st.bytes = 0; st.calls = 0; } };
 }
 const oldTracks = load(slice(oldSrc, 'function tsToMp4'));
-const newTracks = load(slice(curSrc, 'function tsToMp4'));
+const newTracks = load(null, false);
 const oldTime = load(slice(oldSrc, 'function probeFile'), true);
-const newTime = load(slice(curSrc, 'function probeFile'), true);
+const newTime = load(null, true);
 
 function trackEmpty(t) {
   return !t || (t.video === null && t.audio === null && !t.subCount && !t.width);

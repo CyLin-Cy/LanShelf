@@ -1,5 +1,5 @@
 /* MKV/WebM 两段式读取: mkvTracks 快路径与旧 8MB 路径的对拍 (2026-12-15, 第 3 步).
-   被测对象: server.js 里的 mkvTracks / mkvFastElement (从 server.js 抠 ebmlId..tsToMp4 求值).
+   被测对象: src/mkv-parse.js 的 createMkvParser 返回的 mkvTracks / mkvFastElement (Q-09 A3: 不再从 server.js 切片求值).
    readChunkSync 注入计数桩, 统计实际读取字节数与调用次数; 夹具是进程内拼出来的 EBML 缓冲写到临时文件.
    覆盖: 快路径只读 64KB / Tracks 超过 64KB 时二次读完整元素 / 超过 1MB 退回旧路径 /
    没有 SeekHead 退回旧路径 / SeekHead 在窗口外退回旧路径 / 错误 SeekID 退回旧路径 /
@@ -8,13 +8,11 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { createRequire } from 'node:module';
 
 const ROOT = path.resolve(import.meta.dirname, '..');
-const src = fs.readFileSync(path.join(ROOT, 'server.js'), 'utf8');
-const a = src.indexOf('function ebmlId');
-const b = src.indexOf('function tsToMp4');
-if (a < 0 || b < 0) throw new Error('server.js 里找不到 ebmlId..tsToMp4 区间');
-const code = src.slice(a, b);
+const require = createRequire(import.meta.url);
+const { createMkvParser } = require(path.join(ROOT, 'src', 'mkv-parse.js'));
 
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'fb-mkvread-'));
 let pass = 0;
@@ -131,9 +129,12 @@ function load() {
       return buf.subarray(0, n);
     } catch { return null; } finally { if (fd !== undefined) { try { fs.closeSync(fd); } catch (_) {} } }
   }
-  const mod = new Function('readChunkSync', 'evictOldest', code
-    + '; return { mkvTracks, mkvCache, mkvFastElement, MKV_HEAD_WINDOW, MKV_FAST_ELEMENT_MAX };')(
-    readChunkSync, (m, n) => { while (m.size > n) m.delete(m.keys().next().value); });
+  const mod = createMkvParser({
+    readChunkSync,
+    evictOldest: (m, n) => { while (m.size > n) m.delete(m.keys().next().value); },
+    path,
+    rawPlayable: () => false,
+  });
   return { mod, st, reset() { st.bytes = 0; st.calls = 0; st.log.length = 0; } };
 }
 const run = (fx) => { const p = writeFixture(fx.file); const st = fs.statSync(p); return { p, st }; };

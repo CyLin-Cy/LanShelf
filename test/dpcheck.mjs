@@ -8,11 +8,14 @@
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
+import { createRequire } from 'node:module';
 // 项目根一律从脚本自己所在的位置推(__dirname 在 .mjs 里没有,用 import.meta.dirname),
 // 和 cachecheck.mjs / perfcheck.mjs 同一套写法.⚠ 以前这里写死了 C:\Program Files\LanShelf:
 // 换台机器/换个目录直接 ENOENT;而这台机器**恰好**就有那个安装目录,于是校验的是安装目录里的
 // 旧源码,当前工作目录的改动根本没被看过 -- "通过 N 条"是假阳性(踩过).
 const ROOT = path.resolve(import.meta.dirname, '..');
+const require = createRequire(import.meta.url);
+const { createMkvParser } = require(path.join(ROOT, 'src', 'mkv-parse.js'));
 const SRC = path.join(ROOT, 'server.js');
 const src = readFileSync(SRC, 'utf8');
 /* Q-06 C1: 播放领域实现 (convertPlayable 等) 已提取到 src/play-service.js. */
@@ -45,14 +48,9 @@ function findFn(name) {
 function sliceBetween(aName, bName) { return src.slice(findFn(aName), findFn(bName)); }
 
 const dimsSrc = sliceBetween('parseTkhdDims', 'mp4Tracks');
-// 顺序与源码一致:EBML 小工具 -> 编码表 + MKV 常量 -> Matroska 轨道解析
-const ebmlSrc = sliceBetween('ebmlId', 'mkvFindTracks');
-// constsSrc:MKV_* 常量与 MKV_CODECS 正好夹在 ebmlId..mkvFindTracks 这段里,不必单独取
-const mkvParseSrc = sliceBetween('mkvTrackSpots', 'mkvTracks');   // 含 mkvTrackSpots / readEbmlUint / mkvReadTracks
-once('function mkvTracks');
-
-const mod = new Function(ebmlSrc + mkvParseSrc +
-  'return { readEbmlUint, mkvReadTracks, mkvTrackSpots, eachEbml, ebmlId, ebmlSize, mkvCodecId, mkvHeaderDuration };')();
+/* Q-09 A3 (P6 续做 round 12): Matroska 纯解析函数已迁入 src/mkv-parse.js, dpcheck 直接 require
+   真实模块 (工厂只注入纯函数不需要的 IO 桩), 不再从 server.js 切片 new Function. */
+const mod = createMkvParser({ readChunkSync: () => null, evictOldest: () => {}, path, rawPlayable: () => false });
 
 // parseTkhdDims 在另一段,单独求值(它只依赖 Buffer)
 const dims = new Function(dimsSrc + 'return { parseTkhdDims };')().parseTkhdDims;
@@ -451,7 +449,7 @@ ok('mkv spot 越界(长度撒谎)不抛异常',
 
 {
   // AVI / ASF / FLV 三个读头函数:单独抠一段求值(它们只依赖 Buffer 与 path)
-  const durSrc = sliceBetween('riffDuration', 'probeMkv');
+  const durSrc = sliceBetween('riffDuration', 'probeHeaderOnly');
   if (!durSrc) throw new Error('riffDuration..probeMkv 那段没抠到');
   const dm = new Function(durSrc + 'return { riffDuration, asfDuration, flvDuration };')();
   const le = (n) => { const b = Buffer.alloc(4); b.writeUInt32LE(n); return b; };

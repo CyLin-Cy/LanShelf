@@ -1,6 +1,6 @@
 /* MKV/WebM 时长读取: probeMkv 两段式路径与 mkvHeaderDuration 窗口语义 (2026-12-15, 第 4 步).
-   被测对象: server.js 里的 probeMkv / mkvInfoDuration / mkvHeaderDuration.
-   做法: 从 server.js 抠 ebmlId..probeFile 求值, 注入计数版 readChunkSync 与 rawPlayable 桩.
+   被测对象: src/mkv-parse.js 的 createMkvParser 返回的 probeMkv / mkvInfoDuration / mkvHeaderDuration (Q-09 A3: 不再从 server.js 切片求值).
+   做法: 工厂注入计数版 readChunkSync 与 rawPlayable 桩.
    覆盖:
      - probeMkv 快路径只读 min(大小, 64KB), 时长与 Info 里的 Duration 一致
      - Info 元素超过 64KB 时补读完整元素, 时长仍正确
@@ -13,13 +13,11 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { createRequire } from 'node:module';
 
 const ROOT = path.resolve(import.meta.dirname, '..');
-const src = fs.readFileSync(path.join(ROOT, 'server.js'), 'utf8');
-const a = src.indexOf('function ebmlId');
-const b = src.indexOf('function probeFile');
-if (a < 0 || b < 0) throw new Error('server.js 里找不到 ebmlId..probeFile 区间');
-const code = src.slice(a, b);
+const require = createRequire(import.meta.url);
+const { createMkvParser } = require(path.join(ROOT, 'src', 'mkv-parse.js'));
 
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'fb-mkvtime-'));
 let pass = 0;
@@ -113,10 +111,12 @@ function load() {
       return buf.subarray(0, n);
     } catch { return null; } finally { if (fd !== undefined) { try { fs.closeSync(fd); } catch (_) {} } }
   }
-  const mod = new Function('readChunkSync', 'evictOldest', 'path', 'rawPlayable', 'isNativeVideoExt', code
-    + '; return { probeMkv, mkvHeaderDuration, mkvInfoDuration, mkvElement, mkvSeekIndex, mkvSeekTarget };')(
-    readChunkSync, (m, n) => { while (m.size > n) m.delete(m.keys().next().value); },
-    path, () => false, () => false);
+  const mod = createMkvParser({
+    readChunkSync,
+    evictOldest: (m, n) => { while (m.size > n) m.delete(m.keys().next().value); },
+    path,
+    rawPlayable: () => false,
+  });
   return { mod, st, reset() { st.bytes = 0; st.calls = 0; st.log.length = 0; } };
 }
 function writeFile(file) { const p = path.join(tmp, 't' + (seq++) + '.mkv'); fs.writeFileSync(p, file); return p; }

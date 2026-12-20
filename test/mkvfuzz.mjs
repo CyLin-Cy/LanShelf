@@ -1,5 +1,5 @@
 /* MKV/WebM 两段式读取的异常面验收 (2026-12-15, 第 5 步).
-   被测对象: server.js 里的 mkvTracks 与 probeMkv (抠 ebmlId..probeFile 求值).
+   被测对象: src/mkv-parse.js 的 createMkvParser 返回的 mkvTracks 与 probeMkv (Q-09 A3: 不再从 server.js 切片求值).
    做法: 对一份小夹具做逐字节截断 (长度 0 .. 文件末尾) 与头部逐字节破坏 (前 160 字节逐字节取反),
    每一轮都调 mkvTracks 与 probeMkv, 断言不抛异常且返回结构形状合法.
    另外验证超大 Tracks (>1MB) 与超大 Info (>1MB) 走旧路径时输出仍正确, 不抛异常.
@@ -7,13 +7,11 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { createRequire } from 'node:module';
 
 const ROOT = path.resolve(import.meta.dirname, '..');
-const src = fs.readFileSync(path.join(ROOT, 'server.js'), 'utf8');
-const a = src.indexOf('function ebmlId');
-const b = src.indexOf('function probeFile');
-if (a < 0 || b < 0) throw new Error('server.js 里找不到 ebmlId..probeFile 区间');
-const code = src.slice(a, b);
+const require = createRequire(import.meta.url);
+const { createMkvParser } = require(path.join(ROOT, 'src', 'mkv-parse.js'));
 
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'fb-mkvfuzz-'));
 let pass = 0;
@@ -98,10 +96,12 @@ function load() {
       return buf.subarray(0, n);
     } catch { return null; } finally { if (fd !== undefined) { try { fs.closeSync(fd); } catch (_) {} } }
   }
-  const mod = new Function('readChunkSync', 'evictOldest', 'path', 'rawPlayable', 'isNativeVideoExt', code
-    + '; return { mkvTracks, mkvCache, probeMkv };')(
-    readChunkSync, (m, n) => { while (m.size > n) m.delete(m.keys().next().value); },
-    path, () => false, () => false);
+  const mod = createMkvParser({
+    readChunkSync,
+    evictOldest: (m, n) => { while (m.size > n) m.delete(m.keys().next().value); },
+    path,
+    rawPlayable: () => false,
+  });
   return { mod, st, reset() { st.bytes = 0; st.calls = 0; } };
 }
 const TRACK_KEYS = ['video', 'audio', 'width', 'height', 'subs', 'subCount', 'audioCount'];
