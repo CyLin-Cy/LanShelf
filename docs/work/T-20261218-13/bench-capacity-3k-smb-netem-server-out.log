@@ -1,0 +1,62 @@
+[2026-12-21 01:44:07] sharp 被 SHARP_DISABLE 关掉,图片缩略图走 PowerShell + System.Drawing
+[2026-12-21 01:44:09] 已创建文件夹配置: Z:\lanshelf-bench-tmp\lanshelf-bench-KtS9WN\data\folders.json(来自环境变量 BROWSE_ROOT:Z:\lanshelf-bench-tmp\lanshelf-bench-KtS9WN\browse)
+[2026-12-21 01:44:09] 已创建缩略图名单: Z:\lanshelf-bench-tmp\lanshelf-bench-KtS9WN\data\covers.json(名单为空,自动用文件夹里第一张图片)
+[2026-12-21 01:44:10] 已创建缩略图设置: Z:\lanshelf-bench-tmp\lanshelf-bench-KtS9WN\data\thumbs.json
+[2026-12-21 01:44:10] 已创建主题设置: Z:\lanshelf-bench-tmp\lanshelf-bench-KtS9WN\data\theme.json
+[2026-12-21 01:44:11] 已创建搜索设置: Z:\lanshelf-bench-tmp\lanshelf-bench-KtS9WN\data\search.json
+[2026-12-21 01:44:12] --------------------------------------------------------
+[2026-12-21 01:44:12] Lan Shelf 已启动 - 窗口关闭即停止服务
+[2026-12-21 01:44:12]   ✅ browse  ->  Z:\lanshelf-bench-tmp\lanshelf-bench-KtS9WN\browse
+[2026-12-21 01:44:12] 本机访问  : http://127.0.0.1:8623/
+[2026-12-21 01:44:12] 局域网访问: http://100.93.34.126:8623/
+[2026-12-21 01:44:12] 局域网访问: http://192.168.0.150:8623/
+[2026-12-21 01:44:12] 图片显示  : 网格直接加载原图;只有文件夹缩略图会生成小图缓存
+[2026-12-21 01:44:13] ffmpeg: C:\Users\CyLin\AppData\Local\Microsoft\WinGet\Packages\Gyan.FFmpeg_Microsoft.Winget.Source_8wekyb3d8bbwe\ffmpeg-9.0.2-full_build\bin\ffmpeg.exe
+[2026-12-21 01:44:13] 视频缩略图: 取第 4 秒的画面 | C:\Users\CyLin\AppData\Local\Microsoft\WinGet\Packages\Gyan.FFmpeg_Microsoft.Winget.Source_8wekyb3d8bbwe\ffmpeg-9.0.2-full_build\bin\ffmpeg.exe
+[2026-12-21 01:44:13] 图片缩略图: PowerShell + System.Drawing(sharp 没用上:SHARP_DISABLE 已设置(当作没装));退回兜底:avif/bmp/gif/heic/heif/ico/jfif/jpeg/jpg/png/tif/tiff/webp;输出 jpg
+[2026-12-21 01:44:13] 文件夹配置: Z:\lanshelf-bench-tmp\lanshelf-bench-KtS9WN\data\folders.json
+[2026-12-21 01:44:14] 主题设置  : auto  [Z:\lanshelf-bench-tmp\lanshelf-bench-KtS9WN\data\theme.json]
+[2026-12-21 01:44:14] 文件夹缩略图: (名单为空)
+[2026-12-21 01:44:14] 没命中时  : 用文件夹里第一张图片当缩略图
+[2026-12-21 01:44:14] 缓存目录  : Z:\lanshelf-bench-tmp\lanshelf-bench-KtS9WN\cache(缓存和配置分开放)
+[2026-12-21 01:44:14] 位置来源  : env  [标记文件 portable.flag / 数据目录 Data]
+[2026-12-21 01:44:14] 缩略图缓存: Z:\lanshelf-bench-tmp\lanshelf-bench-KtS9WN\cache\.thumbcache
+[2026-12-21 01:44:14] 自动清理  : 关(四类全关)
+[2026-12-21 01:44:14] 登录密码  : 还没设置--本机免密,局域网设备现在都进不来(在设置页的"用户与账号"里添加)
+[2026-12-21 01:44:14] --------------------------------------------------------
+[2026-12-21 01:44:15] 搜索索引:没有可用的 search.idx,开始后台建立(首次较慢,之后读盘即可)
+[2026-12-21 01:44:15] 搜索索引:开始后台扫描...(文件上限 不限)
+[2026-12-21 01:44:15] 搜索索引:定时重建已改为每 24 小时一次
+[2026-12-21 01:44:15] GET 200 / 155ms
+[2026-12-21 01:44:15] GET 200 / 0ms
+[2026-12-21 01:44:15] GET 200 / 0ms
+[2026-12-21 01:44:15] GET 200 /api/searchcfg 1ms
+[2026-12-21 01:44:15] GET 200 /api/searchcfg 110ms
+[2026-12-21 01:44:16] GET 200 /api/searchcfg 0ms
+[2026-12-21 01:44:16] GET 200 /api/searchcfg 121ms
+[2026-12-21 01:44:16] GET 200 /api/searchcfg 1ms
+[2026-12-21 01:44:16] GET 200 /api/searchcfg 104ms
+[2026-12-21 01:44:17] GET 200 /api/searchcfg 1ms
+[2026-12-21 01:44:17] GET 200 /api/searchcfg 104ms
+[2026-12-21 01:44:17] GET 200 /api/searchcfg 1ms
+[2026-12-21 01:44:17] GET 200 /api/searchcfg 1ms
+[2026-12-21 01:44:18] GET 200 /api/searchcfg 0ms
+[2026-12-21 01:44:18] GET 200 /api/searchcfg 110ms
+[2026-12-21 01:44:18] GET 200 /api/searchcfg 0ms
+[2026-12-21 01:44:19] GET 200 /api/searchcfg 117ms
+[2026-12-21 01:44:19] GET 200 /api/searchcfg 0ms
+[2026-12-21 01:44:19] GET 200 /api/searchcfg 118ms
+[2026-12-21 01:44:19] GET 200 /api/searchcfg 1ms
+[2026-12-21 01:44:20] GET 200 /api/searchcfg 106ms
+[2026-12-21 01:44:20] GET 200 /api/searchcfg 114ms
+[2026-12-21 01:44:21] 搜索索引:扫描完成 3000 个文件 + 17 个文件夹(走了 18 个目录),用时 4959 ms
+[2026-12-21 01:44:21] GET 200 /api/searchcfg 316ms
+[2026-12-21 01:44:22] GET 200 /api/stats 175ms
+[2026-12-21 01:44:22] GET 200 /api/list?dir=browse/big 898ms dirstat=675ms readdir=111ms stat=4ms cover=0ms json=107ms gzip(2135->436)=0ms
+[2026-12-21 01:44:23] GET 200 /api/list?dir=browse/big 505ms dirstat=503ms cache-hit=0ms json=0ms gzip(2135->436)=1ms
+[2026-12-21 01:44:23] GET 200 /api/list?dir=browse/big 375ms dirstat=374ms cache-hit=0ms json=0ms gzip(2135->436)=1ms
+[2026-12-21 01:44:45] GET 200 /api/list?dir=browse/big/d00 22091ms dirstat=399ms readdir=99ms stat=21356ms cover=0ms json=237ms gzip(28445->2341)=0ms
+[2026-12-21 01:45:08] GET 200 /api/list?dir=browse/big/d01 22347ms dirstat=1475ms readdir=237ms stat=20522ms cover=0ms json=113ms gzip(28445->2326)=0ms
+[2026-12-21 01:45:31] GET 200 /api/list?dir=browse/big/d02 23046ms dirstat=1593ms readdir=225ms stat=20974ms cover=0ms json=253ms gzip(28445->2331)=0ms
+[2026-12-21 01:47:17] GET 200 /api/search?q=video&scope=dir&dir=browse/big&limit=100 105996ms
+[2026-12-21 01:47:17] POST 403 /api/shutdown 62ms

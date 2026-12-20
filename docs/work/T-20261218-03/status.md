@@ -161,3 +161,8 @@ C10 提交 `0278080` (0278080598e2627c9baf65df7d6c7edb836b818c, Node 22 全量�
 
 - C-35 fixed: 提交 `833c32b`, CI run 50666143622 success; 独立验收 verdict-c35.md [PASS] accepted with notes; D3 统一 HOST 显式分流取舍经 admin-gate 书面接受. 门禁 a exit 0 (selected=92 passed=91 failed=0 skipped=1, fwlint 705 文件零全角).
 - E4: A1 E: HDD 100k exit 0; A2 SMB+netem 首次 3000 文件因 30s 固定超时 exit 1 (search 105996ms), 加 --reqtimeout/--reindex=0 后 1000 文件 exit 0 (search ~105s, eventLoop max ~105s); A3 2M 部分运行 120s 未完成且仅 warn (RSS 430.47MB), 3M 运行 exit 0 并于 RSS 512.66MB 触发 action 中止扫描 (结果丢弃, RSS 529.18MB, listCache 0); A4 夹具准备中. 详见 T-20261218-13 report 与 CAPACITY 待更新; C-32 保持 open, 不得写成 E4 全部通过.
+## E4 实测完成与 Q-09 A3 续做记录 (2026-12-21 03:55 +08:00)
+
+- Q-10 E4: A1 HDD 100k exit 0; A2 SMB+netem 3000 初跑 exit 1 (固定 30s 超时, 日志保留), 1k 调优重跑 exit 0 (search ~105s, eventLoop p99 ~104.6s); A3 2M 部分 run 120s 未完成仅 warn 430.47MB (不计通过), 3M exit 0 真实默认阈值 RSS 512.66MB 触发 action 中止扫描 (indexed 0, RSS 529.18MB, listCache 0); A4 4 路 60min 720p15 在 1 逻辑核 affinity=1 下 hold 30min, t=900 取消 1 路 (ffmpeg 3/tmp 0), t=960 重启, 优雅关闭 exit 0/ffmpegAfter 0/tmpAfter 0, 详见 T-20261218-13 report §14 与 CAPACITY §3.2/§6; C-32 保持 open.
+- Q-09 A3: FBC 抽 public/fbc.js (admcrypto 40/0); dpcheck 非 MKV 切片提取 (src/mp4-parse.js/encoder-probe.js/container-duration.js, auto-clean export expiredCache, cache-policy export normalizePathKey, dpcheck 110/0); q09modules 48/0, packagesmoke 48/0, syncaliascheck 58/0; shape 5 支与详情面板 sandbox 未做, Q-09 仍 accepted with notes.
+- 完整门禁 b: gate-full-2026-12-21b.log 03:33:24-03:54:47 (1282916ms/21m23s, exit 0, node 26.15.0), quick quick-static 9/9, doc 6/6, package-smoke 48/0, iso-full 1256.4s selected=92 passed=91 failed=0 skipped=1 (skip p1check), gate done failed=0; fwlint 711 文件零全角. 提交/CI 见后续补记.

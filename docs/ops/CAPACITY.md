@@ -62,6 +62,25 @@ node tools/dev/bench-capacity.mjs --files=1000000 --dirs=128 --rounds=3 --rsswar
 
 以上均为 [实测] (本机 2026-12-20). 局限: 本机 SSD, 合成占位文件; 未覆盖机械盘/网络盘慢盘模拟; 并发播放仅 2 路 0.3 秒短转封装, 不是长时多路解码/转码; 真实 512MB 内存注入未做.
 
+### 3.2 E4 实测 (2026-12-21, `[实测]`): 机械盘 / SMB+netem / 默认 RSS 阈值 / 长时多路
+
+环境: Windows 10.0.26100, Node v26.15.0, 6 CPU, 16293 MB RAM. A1 使用 E: ST1000DM010-2EP102 SATA 7200rpm HDD 的 75GB 分区 (约 45GB 可用, TEMP/TMP 重定向到该盘临时目录); A2 使用 VMware Workstation 17.6.3 + Debian 12.12 VM (2 vCPU/2GB/20GB) 的 Samba 4.17.12 共享, Windows 映射 Z:, VM ens33 netem 为 `delay 50ms 10ms rate 20Mbit` (只作用于 VM 出口, 主要限制 VM->Windows 响应/读方向; ping 约 44-54ms); A3/A4 使用 D: KINGSTON SA400S37960G SATA SSD.
+
+工具扩展: `tools/dev/bench-capacity.mjs` 新增 `--reqtimeout=<ms>` (默认 30000, 慢盘/网络盘可提高), `--reindex=0` (跳过 reindex/并发请求阶段, 输出 `reindex:null` 与 `reindexScan.skipped`/`concurrentDuringScan.skipped`), 并在观察到扫描中止后提前结束等待 (`indexScan.aborted`); 新增 `tools/dev/bench-longplay.mjs` (临时隔离实例, 长时多路播放/转码采样, 取消/重启, 隔离 local token 优雅关闭与 `.tmp`/ffmpeg 进程清理检查).
+
+| 场景 | 参数与规模 | 生成 / 扫描 | 请求延迟 p50 / p95 (ms) | RSS / 事件循环 (ms) | 结果 |
+| --- | --- | --- | --- | --- | --- |
+| A1 E: HDD 100k | 100000 文件 / 64 目录 / rounds=5, 默认阈值, play/reindex 默认 | 生成 21368ms; scanMs 1706 (indexed 100000, dirs 65, index 4701303 B) | 大目录 1.5 / 5.3; 子目录 85.1 / 115.2; 搜索 21.4 / 23.4 | RSS 135.86 / 143.95 / 166.62 MB; eventLoop p50 10.02 / p95 15.51 / p99 29.62 / max 273.15 | exit 0, 36.7s, 请求 0 失败; reindex scanMs 1835, indexed 100002; 并发 39 轮 156 请求 0 失败 (p50 2 / p95 24.2 / max 129.2); 2 路短 remux readyMs 423/423, startMs 209.6/211.3; JSON `bench-capacity-100k-hdd.json` |
+| A2-3000 失败初跑 | 3000 文件 / 16 目录 / rounds=3 / play=0, 默认 30s 请求超时 | 生成 489697ms; 日志 scanMs 4959 | 大目录首轮 898; 子目录 22091/22347/23046 (日志); 搜索 105996 | statsBefore eventLoop p95 102.56 max 3120.56; statsAfter p95 3363.83 / p99 104622.72 / max 105293.81 | `/api/search` 实际 105996ms 超过基准固定 30s `AbortSignal` 超时, 进程 exit 1, 无 JSON; 失败日志与临时实例 server 日志保留 (`bench-capacity-3k-smb-netem*.log`), SMB 临时目录已清理 |
+| A2-1000 调优重跑 | 1000 文件 / 8 目录 / rounds=3 / play=0 / reindex=0 / reqtimeout=180000 | 生成 164767ms; scanMs 2865 (waitMs 4103, index 47183 B) | 大目录 577.9 / 887.6; 子目录 15517.1 / 15640.5; 搜索 105183.6 / 105234.2 | RSS 65.68 / 55.73 MB; statsBefore eventLoop p95 102.56 / max 3120.56; statsAfter p95 3363.83 / p99 104622.72 / max 105293.81 | exit 0, 729950ms, 0 失败; JSON `bench-capacity-1k-smb-netem.json`; netem 下子目录同步 stat 约 13.8s/125 文件, `/api/search` 对每条命中的 `resolvePath` -> realpathSync/statSync 约 100 条共 105s 且阻塞主线程; 临时目录 rmSync 收尾 EPERM (仅剩空 logs 目录), 已用 SSH 清理 |
+| A3-2M 部分运行 | 2000000 文件 / 256 目录 / rounds=1 / play=0 / reindex=0 / scantimeout=120000, 默认阈值 | 生成 269931ms; 120s 等待超时, 结束时 indexed 1936843 且仍在扫描; 无 action | 大目录 28; 子目录 882.9; 搜索 2.4 (扫描未完成) | RSS 430.47 (warn) / 438.07 MB; rssTransitions 1; eventLoop p95 15.56 / max 315.62 | JSON `bench-capacity-2m-rss-default.json`, exit 0 但 indexScan.ok=false, aborted=false (仅等待超时); 未触发 action, 不作为 E4 通过依据; 保留部分 server 日志 `bench-capacity-2m-partial-server-out.log` |
+| A3-3M 默认阈值 action | 3000000 文件 / 384 目录 / rounds=1 / play=0 / reindex=0 / scantimeout=600000, 默认阈值 (warn 384 / action 512 MB, 不传覆盖 env, 无注入钩子) | 生成 429971ms; warn->action 中止, waitMs 126668, aborted=true; indexed 0 (结果丢弃, 不写盘) | 大目录 23.2; 子目录 718.5; 搜索 2.0 (无可用索引) | RSS 512.77 / 529.18 MB; rssLevel action; rssTransitions 4; listCache 0; eventLoop p50 10.01 / p95 15.57 / p99 22.27 / max 311.43 | exit 0, 558040ms, 0 请求失败; 日志 `内存软阈值:warn -> action (RSS 512.66 MB, warn 384 MB, action 512 MB)` 后紧接 `搜索索引:内存超过 action 阈值 (RSS 512.66 MB), 已中止本次索引扫描 -- 本次扫描结果丢弃(不写盘,不留内存);盘上没有可用的索引`; 真实默认 512MB 负载触发 (非低阈值 env); JSON `bench-capacity-3m-rss-default.json` |
+| A4 长时多路 | 4 路 60 分钟 720p15 mpeg4/ASP MKV (每个 476,377,803 B); 6 核并行生成 4 个文件 194899-210098ms (generationMs 210098); 转码 tier 2 libx264 veryfast crf23 software, affinity mask=1 (1 逻辑核); hold 30 min, 每 15s 采样, t=900 取消 1 路, t=960 重启 | 夹具复用 (generationMs 1); 4 路 start 均 200, startMs 9.8/3.4/3.3/3.6; 结束 t=1801: stream1 41.48%, stream2-4 88.67/88.72/88.78%, 4 路仍 converting, 速度约 1.77x each | 每 15s 轮询 `/api/play/status`, `/api/play/jobs`, `/api/stats`; 120 个样本 | RSS min/max/avg 55.21 / 63.46 / 57.68 MB; eventLoop p95 min/max/avg 16.09 / 43.71 / 16.49, max 420.74 | 取消 t=900 status 200 43.5ms stopped=true cancelled=true, t=905 ffmpegProcs 3 且 tmpFiles=0; t=960 重启 200 converting=true, t=961 ffmpegProcs 4; 优雅关闭 POST /api/shutdown 200 3.8ms, exitCode 0, waitMs 166, ffmpegProcsAfter 0, tmpFilesAfter 0; exit 0, 1803449ms; JSON `bench-longplay-4x60m-30min.json` 与服务端日志保留 |
+
+说明:
+- A4 未加 CPU 亲和限制时, 4 路 1080p30 1 分钟夹具实测每路约 10-11x 实时 (4 路 6 核平台), 60 分钟源会在数分钟内转完, 不足以覆盖 30 分钟长时窗口; 因此 A4 用 Windows ProcessorAffinity=1 限制到 1 个逻辑核, 使 4 路并行持续运行覆盖 30 分钟; 该结果证明长时队列/取消/重启/清理路径在受限 CPU 下稳定, 不代表 6 核全速吞吐上限, 也未覆盖 8+ 路 1080p/4K. 外部 `Get-Process` 抽样显示 4 个 ffmpeg 在约 5 分钟时各 CPU 约 61-63s, 约 15 分钟时各约 239-242s (合计接近 1 逻辑核); JSON 未单独落盘 CPU 时间序列.
+- A2 netem 只作用于 VM 出口方向; A2 首跑失败与 1k 重跑均如实保留; A3 2M 为部分运行不计通过; A3 3M 是真实默认阈值 512MB 触发 action 中止并丢弃扫描结果的实测证据 (非低阈值 env, 非测试钩子). 两份 E4 JSON/日志位于 `docs/work/T-20261218-13/`.
+
 ## 4. 慢盘 / 日志写失败 / 高负载时的行为
 
 - 搜索索引: 扫描/载入/保存/遍历均为异步分片 (fsp.readdir / fsp.stat 小批并发 / fsp.readFile+分片解析 / 流式写 .tmp+同步 rename 提交 / 分片遍历), 每片 12ms (可调) 或扫描 60ms 后 setImmediate 让出; 在途索引载入/保存在 reindex/deleteidx/切引擎 时由 `searchIdxEpoch` 失效 (载入单飞按世代隔离, 启动旧索引载入结束后核对世代, 保存提交为同步 rename 且提交前检查 abort), 不会覆盖新状态或撤销删除. 扫描仍受 RSS action 软阈值约束 (rssActionAborts++ 后丢弃本次结果, 不写盘).
@@ -83,11 +102,14 @@ node tools/dev/bench-capacity.mjs --concurrent=4 --scantimeout=600000 --play=1
 
 工具只在临时目录生成占位文件, 不读取真实媒体, 不写入真实配置/日志, 不需要账号口令 (本机同源来源判定), 结束后删除临时目录 (加 `--keep` 保留). 结果 JSON 样例: `docs/work/T-20261218-13/bench-capacity-100k.json` (旧同步基准), `bench-capacity-100k-async.json`, `bench-capacity-1m.json`. `--rsswarn/--rssaction` 仅在显式传入时设置 LANSHELF_RSS_WARN_MB/LANSHELF_RSS_ACTION_MB; `--concurrent` 控制每轮并发请求数 (默认 4); `--play=0` 关闭 ffmpeg 播放夹具与播放阶段.
 
-## 6. 未实施项与已知限制 (如实记录, 不在此文档的承诺范围内)
+## 6. 已实测范围与已知限制 (如实记录, 不在此文档的承诺范围内)
 
-- 慢盘/网络盘模拟未做 (本机只有 SSD); 真实 512 MB 内存注入未做 (仅低阈值 env `test/q10rss.mjs` 覆盖 action 路径); 长时多路并发解码/转码未做 (仅 2 路 0.3 秒短 remux).
-- `listSingle` 对单目录的大规模列举仍是同步 readdir (7813 个文件约 734ms, 100k 场景子目录 108ms), 本次 E3 只异步化搜索索引; 列表路径的进一步异步化/服务提取归 Q-06 后续.
+- E4 已补齐 (2026-12-21, 见 3.2): E: HDD 100k 基准, SMB+netem 失败初跑与 1k 调优重跑, 默认阈值 512MB 真实 3M 文件负载触发 action (2M 仅部分运行且未触发), 4 路 60 分钟 720p15 长时转码 30 分钟 (含取消 1 路, 5s 后 ffmpegProcs 3 且 tmpFiles 0, 1 分钟后重启恢复 4 路, 优雅关闭 exit 0 与 0 个残留 ffmpeg/.tmp). 原 "慢盘/网络盘模拟, 真实 512MB 注入, 长时多路解码/转码未做" 已由本轮实测覆盖, 但仍有下列范围限制.
+- A2 高延迟 SMB 实证 (未修复, C-32 低风险加固候选): `/api/search` 的 `searchEntryFromIndex` 对每条命中执行 `resolvePath` (fs.realpathSync) 与 fs.statSync; 在 SMB + netem 50ms 下 100 条命中实测约 105s 且阻塞事件循环 (statsAfter eventLoop p99 104622.72ms, max 105293.81ms). `listSingle` 对 125 文件子目录仍同步 stat 约 13.8-15.6s. 这属于已知同步热点在慢盘上的放大; 优化/二次下沉归 Q-06/Q-10 后续, 本轮只记录实测.
+- `listSingle` 对单目录的大规模列举仍是同步 readdir (本机 SSD 7813 个文件约 734ms, 100k 场景子目录 108ms), E3 只异步化搜索索引; 进一步异步化/服务提取归 Q-06 后续.
 - 搜索遍历仍为 O(n) 全表 (1M 条约 38ms/次); 异步分片只保证不长时间阻塞事件循环, 不降低总耗时.
+- `loadIndexFile` 整读文件后解析, 峰值内存仍只采样到首扫就绪后 / 列表与搜索测量后 / 结束三点, 加载瞬间峰值未单独采样; 3M 默认阈值的 action 证据来自扫描阶段 RSS 512.66MB, 不是 load 峰值.
 - 日志 err 通道只捕获经 `process.stderr.write` 的输出; 原生崩溃栈直写不经队列 (进程随即退出, 由托盘启动前轮转兜底); `drainThen` 300ms 超时后极端慢盘下在途日志批次可能部分写入或丢失 (排队行已同步写出).
-- `loadIndexFile` 整读文件后解析, 峰值内存未采样 (1M 场景仅采样到上述三个 RSS 点). `saveIndexFile` 同临时路径并发保存曾未互斥 (verdict-p4 附注 N1), 已于 P6 续做修复 (2026-12-20 round 11): 解析到同一 tmp 路径的保存按调用顺序串行 (模块内 saveQueues, 队列尾自清理), 每次仍独立提交或中止; 修复前独立探针两个 8000 条 Map 并发保存时一个 rename ENOENT 且最终索引为混合快照, 修复后 test/searchidxasync.mjs 2b 断言两次均 ok, 无 tmp 残留, 最终为完整后一次快照. 原竞态仍未在真实 server 复现. 独立复验 `docs/work/T-20261218-13/verdict-n1.md` accepted with notes; 边界附注见该 verdict (Windows 大小写别名不共享队列等).
-- Q-10 E5 整体独立验收已出具 (`docs/work/T-20261218-13/verdict-e5.md`, accepted with notes); 搜索索引状态与生命周期已随 P5 迁入 `src/search-service.js` (server.js 仅薄包装与 sSt() 读取); C-32 保持 open, 剩余为环境受限项与低风险加固项.
+- `saveIndexFile` 同临时路径并发保存曾未互斥 (verdict-p4 附注 N1), 已于 P6 续做修复 (2026-12-20 round 11): 解析到同一 tmp 路径的保存按调用顺序串行 (模块内 saveQueues, 队列尾自清理), 每次仍独立提交或中止; 修复前独立探针两个 8000 条 Map 并发保存时一个 rename ENOENT 且最终索引为混合快照, 修复后 test/searchidxasync.mjs 2b 断言两次均 ok, 无 tmp 残留, 最终为完整后一次快照. 原竞态仍未在真实 server 复现. 独立复验 `docs/work/T-20261218-13/verdict-n1.md` accepted with notes; 边界附注见该 verdict (Windows 大小写别名不共享队列等).
+- A4 范围限制: 4 路 60 分钟 720p15 mpeg4/ASP MKV, 软件 libx264 veryfast crf23, Windows affinity mask=1 (1 逻辑核) 以维持 30 分钟长时窗口; 未覆盖 6 核全速吞吐上限, 未覆盖 8+ 路 1080p/4K 高规格, 未验证真实浏览器播放器取流 (HTTP 播放端到端), 未落盘独立 CPU 时间序列. A2 netem 只作用 VM 出口方向, 未覆盖对称双向或更慢 USB2.0 盘; A2 临时目录 rmSync 在 SMB 上收尾 EPERM (只剩余空 logs 目录), 已 SSH 清理.
+- Q-10 E5 整体独立验收已出具 (`docs/work/T-20261218-13/verdict-e5.md`, accepted with notes); 搜索索引状态与生命周期已随 P5 迁入 `src/search-service.js` (server.js 仅薄包装与 sSt() 读取); C-32 保持 open, 剩余为低风险加固项 (listSingle/搜索 O(n)/load 峰值/高延迟 SMB 同步热点) 与高规格未覆盖项.

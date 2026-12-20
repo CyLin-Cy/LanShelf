@@ -32,3 +32,10 @@ C9 提交 `6aa92e1` (P6 续做独立复验 verdict-a3-p6 与 verdict-n1 及附�
 
 - 已准备 E: ST1000DM010-2EP102 SATA HDD 75GB 分区 (约 45GB 可用), VMware Workstation 17.6.3 + Debian 12.12 VM `LanShelf-Samba` + Samba share 映射 Z: + netem ens33 `delay 50ms 10ms rate 20Mbit` (仅 VM 出口; ping 约 44-54ms; 4MB smoke SHA256 一致); 主机 16GB RAM / D: 约 873GB 可用于更大索引与长时转码样本.
 - 边界: E4 正式实测尚未执行 (A1 HDD, A2 SMB+netem, A3 默认阈值 512MB, A4 长时多路); 1M 采样 RSS 仅约 325.6/330.87/317.55MB 未触达默认 512MB action; 长时多路仅小规模 2-4 路可行, 8+ 路 1080p/4K 高规格未覆盖. CAPACITY 第 6 节未实施项保持原样, C-32 保持 open, 不得写成通过. 详见 report 第 13 节与 `remaining-plan-2026-12-21.md`.
+## E4 实测完成记录 (2026-12-21 03:55 +08:00)
+
+- A1 E: HDD 100k exit 0 (36.7s; scanMs 1706, listSub 85.1/115.2ms, search 21.4/23.4ms; bench-capacity-100k-hdd.json/.log).
+- A2 SMB+netem: 3000 文件初跑因固定 30s 请求超时 exit 1 (search 105996ms; 保留失败日志), 加 --reqtimeout/--reindex=0 后 1000 文件 exit 0 (scanMs 2865, listSub 15517.1/15640.5ms, search 105183.6/105234.2ms, eventLoop p99 104622.72ms, 0 失败; bench-capacity-1k-smb-netem.json/.log). 高延迟 SMB 下 searchEntryFromIndex 逐条 realpathSync/statSync 与 listSingle 同步 stat 热点记入 CAPACITY §6.
+- A3 默认阈值 512MB: 2M 部分运行 120s 未完成且仅 warn 430.47MB (不计通过); 3M 运行 exit 0, 真实负载在 RSS 512.66MB 触发 warn->action 中止索引扫描并丢弃结果 (indexed 0, RSS 512.77/529.18MB, listCache 0, 0 请求失败; bench-capacity-3m-rss-default.json/.log).
+- A4 长时多路: 4 路 60 分钟 720p15 mpeg4 MKV, 1 逻辑核 affinity mask=1, hold 30min, t=900 取消 1 路 (t=905 ffmpegProcs 3 tmpFiles 0), t=960 重启 (t=961 4 路), 结束 4 路仍 converting (41.48%/88.67%/88.72%/88.78%, ~1.77x each); RSS 55.21-63.46MB, eventLoop p95 16.09-43.71ms; 优雅关闭 200/exit 0/ffmpegProcsAfter 0/tmpFilesAfter 0; exit 0 1803449ms (bench-longplay-4x60m-30min.json/.log/server-out.log).
+- 门禁 b: gate-full-2026-12-21b.log 03:33:24-03:54:47 (1282916ms/21m23s, exit 0, node 26.15.0): quick-static 9/9, doc 6/6, package-smoke 48/0, iso-full 1256.4s selected=92 passed=91 failed=0 skipped=1 (skip p1check 按设计), gate done failed=0; fwlint 711 文件零全角. Q-09 A3 与 E4 改动/产物同在工作区时运行. 提交与 CI 见后续补记. C-32 保持 open (低风险加固项与高规格未覆盖); A4 30min 为 1 逻辑核受限, 不代表 6 核全速上限.

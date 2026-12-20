@@ -1,0 +1,155 @@
+{
+  "env": {
+    "node": "v26.15.0",
+    "platform": "win32 10.0.26100",
+    "cpus": 6,
+    "memMB": 16293
+  },
+  "files": 2000000,
+  "dirs": 256,
+  "port": 9496,
+  "options": {
+    "reqTimeoutMs": 30000,
+    "reindex": false
+  },
+  "rssBudgetOverride": {
+    "warnMB": "default(384)",
+    "actionMB": "default(512)"
+  },
+  "indexScan": {
+    "ok": false,
+    "aborted": false,
+    "waitMs": 120177,
+    "indexed": 1936843,
+    "dirs": 257,
+    "scanMs": 0,
+    "indexBytes": 0,
+    "hitLimit": false
+  },
+  "statsBefore": {
+    "status": 200,
+    "listCache": 0,
+    "memory": {
+      "rssMB": 430.47,
+      "heapUsedMB": 292.38,
+      "heapTotalMB": 339.92,
+      "externalMB": 6.45,
+      "arrayBuffersMB": 3.61,
+      "rssLevel": "warn",
+      "rssWarnMB": 384,
+      "rssActionMB": 512,
+      "rssTransitions": 1
+    },
+    "eventLoop": {
+      "p50Ms": 10.01,
+      "p95Ms": 15.56,
+      "p99Ms": 20.94,
+      "maxMs": 315.62,
+      "meanMs": 10.8
+    },
+    "search": {
+      "loaded": false,
+      "entries": 0,
+      "hitLimit": false,
+      "scanLimit": 0
+    }
+  },
+  "listBig": {
+    "ok": 1,
+    "rounds": 1,
+    "truncatedRuns": 0,
+    "status": 0,
+    "error": "",
+    "latencyMs": {
+      "n": 1,
+      "min": 28,
+      "p50": 28,
+      "p95": 28,
+      "max": 28
+    }
+  },
+  "listSub": {
+    "ok": 1,
+    "latencyMs": {
+      "n": 1,
+      "min": 882.9,
+      "p50": 882.9,
+      "p95": 882.9,
+      "max": 882.9
+    }
+  },
+  "search": {
+    "ok": 1,
+    "latencyMs": {
+      "n": 1,
+      "min": 2.4,
+      "p50": 2.4,
+      "p95": 2.4,
+      "max": 2.4
+    }
+  },
+  "statsAfter": {
+    "status": 200,
+    "listCache": 30975,
+    "memory": {
+      "rssMB": 438.07,
+      "heapUsedMB": 291.1,
+      "heapTotalMB": 347.36,
+      "externalMB": 7.06,
+      "arrayBuffersMB": 4.22,
+      "rssLevel": "warn",
+      "rssWarnMB": 384,
+      "rssActionMB": 512,
+      "rssTransitions": 1
+    },
+    "eventLoop": {
+      "p50Ms": 10.01,
+      "p95Ms": 15.56,
+      "p99Ms": 21.04,
+      "maxMs": 315.62,
+      "meanMs": 10.8
+    },
+    "search": {
+      "loaded": true,
+      "entries": 0,
+      "hitLimit": false,
+      "scanLimit": 0
+    }
+  },
+  "reindex": null,
+  "reindexScan": {
+    "skipped": true
+  },
+  "concurrentDuringScan": {
+    "skipped": true
+  },
+  "playbackDuringScan": [],
+  "statsFinal": {
+    "status": 200,
+    "listCache": 30975,
+    "memory": {
+      "rssMB": 438.07,
+      "heapUsedMB": 291.1,
+      "heapTotalMB": 347.36,
+      "externalMB": 7.06,
+      "arrayBuffersMB": 4.22,
+      "rssLevel": "warn",
+      "rssWarnMB": 384,
+      "rssActionMB": 512,
+      "rssTransitions": 1
+    },
+    "eventLoop": {
+      "p50Ms": 10.01,
+      "p95Ms": 15.56,
+      "p99Ms": 21.04,
+      "maxMs": 315.62,
+      "meanMs": 10.8
+    },
+    "search": {
+      "loaded": true,
+      "entries": 0,
+      "hitLimit": false,
+      "scanLimit": 0
+    }
+  }
+}

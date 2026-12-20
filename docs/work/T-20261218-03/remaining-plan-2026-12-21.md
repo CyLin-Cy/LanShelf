@@ -189,3 +189,9 @@
 - 把 Q-09 A2/A3 写成全部完成 (目前 only theme-resolve + mkv-parse 等增量; shape 5 支/admcrypto/dpcheck 其余非 MKV 切片仍余).
 - 把 Q-07 hadData 修复,Q-10 N1 修复当作整个 Q-07/Q-10 完成.
 - 把 VM 环境已配置当作 E4 已实测通过; 配置就绪 != 测试通过.
+
+## 8. 执行进展 (2026-12-21 03:55 +08:00)
+
+- Q-10 E4 四项实测完成: A1 HDD 100k exit 0; A2 SMB+netem 3000 初跑超时 exit 1 与 1k 调优重跑 exit 0; A3 2M 部分运行 (仅 warn 430.47MB, 不计通过) 与 3M 默认阈值 action (RSS 512.66MB 中止扫描, indexed 0); A4 4 路 60 分钟 720p15 mpeg4 MKV 在 affinity mask=1 (1 逻辑核) 下 hold 30min, 取消 1 路后重启, 优雅关闭 exit 0/无残留 ffmpeg/.tmp. 另 C-35 fixed (提交 833c32b, CI run 50666143622).
+- Q-09 A3 部分增量: FBC 抽为 public/fbc.js (admcrypto 40/0), dpcheck 非 MKV 纯函数迁移 (新增 src/mp4-parse.js, src/encoder-probe.js, src/container-duration.js; auto-clean 导出 expiredCache; cache-policy 导出 normalizePathKey; dpcheck 110/0, 仅余详情面板 popstate 沙箱 1 处 new Function); q09modules 48/0, packagesmoke 48/0. Q-09 A2 shape 5 支与详情面板沙箱未做, Q-09 仍 accepted with notes.
+- 下一阶段: Q-09 A2 shape 5 支行为化; P-E Q-10 低风险加固 (listSingle 同步 readdir, 搜索 O(n) 全表, load 峰值采样, 高延迟 SMB 同步 searchEntryFromIndex/listSingle 热点); P-D Q-06 C-30 二次下沉; C-32 保持 open (低风险与高规格余量), C-30 部分关闭.

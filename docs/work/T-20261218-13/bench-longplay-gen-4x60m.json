@@ -1,0 +1,496 @@
+{
+  "env": {
+    "node": "v26.15.0",
+    "platform": "win32 10.0.26100",
+    "cpus": 6,
+    "memMB": 16293
+  },
+  "options": {
+    "streams": 4,
+    "sourceMinutes": 60,
+    "holdMinutes": 0.05,
+    "height": 720,
+    "width": 1280,
+    "fps": 15,
+    "sampleSec": 1,
+    "cancelAtSec": 0,
+    "cancelCount": 1,
+    "restartAtSec": 0,
+    "affinity": null
+  },
+  "fixtures": [
+    {
+      "name": "play_long_01_720p_15fps_60m.mkv",
+      "reused": false,
+      "ok": true,
+      "genMs": 210098,
+      "sizeBytes": 476377803,
+      "error": ""
+    },
+    {
+      "name": "play_long_02_720p_15fps_60m.mkv",
+      "reused": false,
+      "ok": true,
+      "genMs": 195640,
+      "sizeBytes": 476377803,
+      "error": ""
+    },
+    {
+      "name": "play_long_03_720p_15fps_60m.mkv",
+      "reused": false,
+      "ok": true,
+      "genMs": 208330,
+      "sizeBytes": 476377803,
+      "error": ""
+    },
+    {
+      "name": "play_long_04_720p_15fps_60m.mkv",
+      "reused": false,
+      "ok": true,
+      "genMs": 194899,
+      "sizeBytes": 476377803,
+      "error": ""
+    }
+  ],
+  "generationMs": 210098,
+  "start": [
+    {
+      "rel": "longplay-media/play_long_01_720p_15fps_60m.mkv",
+      "status": 200,
+      "ms": 7.7,
+      "ready": false,
+      "converting": true,
+      "refused": false,
+      "refuseReason": "",
+      "error": "",
+      "kind": "",
+      "tier": null
+    },
+    {
+      "rel": "longplay-media/play_long_02_720p_15fps_60m.mkv",
+      "status": 200,
+      "ms": 5,
+      "ready": false,
+      "converting": true,
+      "refused": false,
+      "refuseReason": "",
+      "error": "",
+      "kind": "",
+      "tier": null
+    },
+    {
+      "rel": "longplay-media/play_long_03_720p_15fps_60m.mkv",
+      "status": 200,
+      "ms": 9.9,
+      "ready": false,
+      "converting": true,
+      "refused": false,
+      "refuseReason": "",
+      "error": "",
+      "kind": "",
+      "tier": null
+    },
+    {
+      "rel": "longplay-media/play_long_04_720p_15fps_60m.mkv",
+      "status": 200,
+      "ms": 4.6,
+      "ready": false,
+      "converting": true,
+      "refused": false,
+      "refuseReason": "",
+      "error": "",
+      "kind": "",
+      "tier": null
+    }
+  ],
+  "initialJobs": {
+    "status": 200,
+    "active": 4,
+    "queue": 0,
+    "jobCount": 4
+  },
+  "playback": {
+    "startT0": 1797793222427,
+    "holdMs": 3000,
+    "sampleSec": 1
+  },
+  "events": [],
+  "samples": [
+    {
+      "tSec": 0,
+      "ffmpegProcs": 4,
+      "statsStatus": 200,
+      "memory": {
+        "rssMB": 63.43,
+        "heapUsedMB": 14.64,
+        "rssLevel": "ok",
+        "rssTransitions": 0
+      },
+      "eventLoop": {
+        "p50Ms": 15.55,
+        "p95Ms": 25.18,
+        "p99Ms": 75.04,
+        "maxMs": 266.08
+      },
+      "jobs": {
+        "status": 200,
+        "active": 4,
+        "queue": 0,
+        "max": 20,
+        "count": 4
+      },
+      "streams": [
+        {
+          "rel": "play_long_01_720p_15fps_60m.mkv",
+          "status": 200,
+          "ready": false,
+          "converting": true,
+          "cancelled": false,
+          "error": "",
+          "tier": 2,
+          "stage": "视频重编码",
+          "pct": 0.4037474205025912,
+          "speed": "",
+          "seconds": 1,
+          "waiting": false,
+          "queue": 0,
+          "active": 4
+        },
+        {
+          "rel": "play_long_02_720p_15fps_60m.mkv",
+          "status": 200,
+          "ready": false,
+          "converting": true,
+          "cancelled": false,
+          "error": "",
+          "tier": 2,
+          "stage": "视频重编码",
+          "pct": 0.3134702194958199,
+          "speed": "",
+          "seconds": 1,
+          "waiting": false,
+          "queue": 0,
+          "active": 4
+        },
+        {
+          "rel": "play_long_03_720p_15fps_60m.mkv",
+          "status": 200,
+          "ready": false,
+          "converting": true,
+          "cancelled": false,
+          "error": "",
+          "tier": 2,
+          "stage": "视频重编码",
+          "pct": null,
+          "speed": "",
+          "seconds": 1,
+          "waiting": false,
+          "queue": 0,
+          "active": 4
+        },
+        {
+          "rel": "play_long_04_720p_15fps_60m.mkv",
+          "status": 200,
+          "ready": false,
+          "converting": true,
+          "cancelled": false,
+          "error": "",
+          "tier": 2,
+          "stage": "视频重编码",
+          "pct": null,
+          "speed": "",
+          "seconds": 0,
+          "waiting": false,
+          "queue": 0,
+          "active": 4
+        }
+      ],
+      "event": "start"
+    },
+    {
+      "tSec": 0,
+      "ffmpegProcs": 4,
+      "statsStatus": 200,
+      "memory": {
+        "rssMB": 63.95,
+        "heapUsedMB": 15.33,
+        "rssLevel": "ok",
+        "rssTransitions": 0
+      },
+      "eventLoop": {
+        "p50Ms": 15.54,
+        "p95Ms": 19.92,
+        "p99Ms": 75.04,
+        "maxMs": 266.08
+      },
+      "jobs": {
+        "status": 200,
+        "active": 4,
+        "queue": 0,
+        "max": 20,
+        "count": 4
+      },
+      "streams": [
+        {
+          "rel": "play_long_01_720p_15fps_60m.mkv",
+          "status": 200,
+          "ready": false,
+          "converting": true,
+          "cancelled": false,
+          "error": "",
+          "tier": 2,
+          "stage": "视频重编码",
+          "pct": 0.4037474205025912,
+          "speed": "",
+          "seconds": 2,
+          "waiting": false,
+          "queue": 0,
+          "active": 4
+        },
+        {
+          "rel": "play_long_02_720p_15fps_60m.mkv",
+          "status": 200,
+          "ready": false,
+          "converting": true,
+          "cancelled": false,
+          "error": "",
+          "tier": 2,
+          "stage": "视频重编码",
+          "pct": 0.3134702194958199,
+          "speed": "",
+          "seconds": 1,
+          "waiting": false,
+          "queue": 0,
+          "active": 4
+        },
+        {
+          "rel": "play_long_03_720p_15fps_60m.mkv",
+          "status": 200,
+          "ready": false,
+          "converting": true,
+          "cancelled": false,
+          "error": "",
+          "tier": 2,
+          "stage": "视频重编码",
+          "pct": 0.2186374920382453,
+          "speed": "",
+          "seconds": 1,
+          "waiting": false,
+          "queue": 0,
+          "active": 4
+        },
+        {
+          "rel": "play_long_04_720p_15fps_60m.mkv",
+          "status": 200,
+          "ready": false,
+          "converting": true,
+          "cancelled": false,
+          "error": "",
+          "tier": 2,
+          "stage": "视频重编码",
+          "pct": 0.1580267681623145,
+          "speed": "",
+          "seconds": 1,
+          "waiting": false,
+          "queue": 0,
+          "active": 4
+        }
+      ]
+    },
+    {
+      "tSec": 2,
+      "ffmpegProcs": 4,
+      "statsStatus": 200,
+      "memory": {
+        "rssMB": 64.49,
+        "heapUsedMB": 15.89,
+        "rssLevel": "ok",
+        "rssTransitions": 0
+      },
+      "eventLoop": {
+        "p50Ms": 15.55,
+        "p95Ms": 17.66,
+        "p99Ms": 44.34,
+        "maxMs": 266.08
+      },
+      "jobs": {
+        "status": 200,
+        "active": 4,
+        "queue": 0,
+        "max": 20,
+        "count": 4
+      },
+      "streams": [
+        {
+          "rel": "play_long_01_720p_15fps_60m.mkv",
+          "status": 200,
+          "ready": false,
+          "converting": true,
+          "cancelled": false,
+          "error": "",
+          "tier": 2,
+          "stage": "视频重编码",
+          "pct": 0.8816888114325936,
+          "speed": "13.1x",
+          "seconds": 4,
+          "waiting": false,
+          "queue": 0,
+          "active": 4
+        },
+        {
+          "rel": "play_long_02_720p_15fps_60m.mkv",
+          "status": 200,
+          "ready": false,
+          "converting": true,
+          "cancelled": false,
+          "error": "",
+          "tier": 2,
+          "stage": "视频重编码",
+          "pct": 0.8429946142010758,
+          "speed": "11.8x",
+          "seconds": 3,
+          "waiting": false,
+          "queue": 0,
+          "active": 4
+        },
+        {
+          "rel": "play_long_03_720p_15fps_60m.mkv",
+          "status": 200,
+          "ready": false,
+          "converting": true,
+          "cancelled": false,
+          "error": "",
+          "tier": 2,
+          "stage": "视频重编码",
+          "pct": 0.7539951828085543,
+          "speed": "10.7x",
+          "seconds": 3,
+          "waiting": false,
+          "queue": 0,
+          "active": 4
+        },
+        {
+          "rel": "play_long_04_720p_15fps_60m.mkv",
+          "status": 200,
+          "ready": false,
+          "converting": true,
+          "cancelled": false,
+          "error": "",
+          "tier": 2,
+          "stage": "视频重编码",
+          "pct": 0.5037467816177841,
+          "speed": "11.9x",
+          "seconds": 3,
+          "waiting": false,
+          "queue": 0,
+          "active": 4
+        }
+      ]
+    },
+    {
+      "tSec": 4,
+      "ffmpegProcs": 4,
+      "statsStatus": 200,
+      "memory": {
+        "rssMB": 65.07,
+        "heapUsedMB": 16.36,
+        "rssLevel": "ok",
+        "rssTransitions": 0
+      },
+      "eventLoop": {
+        "p50Ms": 15.55,
+        "p95Ms": 16.48,
+        "p99Ms": 25.18,
+        "maxMs": 266.08
+      },
+      "jobs": {
+        "status": 200,
+        "active": 4,
+        "queue": 0,
+        "max": 20,
+        "count": 4
+      },
+      "streams": [
+        {
+          "rel": "play_long_01_720p_15fps_60m.mkv",
+          "status": 200,
+          "ready": false,
+          "converting": true,
+          "cancelled": false,
+          "error": "",
+          "tier": 2,
+          "stage": "视频重编码",
+          "pct": 1.3854355930503777,
+          "speed": "10.9x",
+          "seconds": 5,
+          "waiting": false,
+          "queue": 0,
+          "active": 4
+        },
+        {
+          "rel": "play_long_02_720p_15fps_60m.mkv",
+          "status": 200,
+          "ready": false,
+          "converting": true,
+          "cancelled": false,
+          "error": "",
+          "tier": 2,
+          "stage": "视频重编码",
+          "pct": 1.1577703809114552,
+          "speed": "11.2x",
+          "seconds": 5,
+          "waiting": false,
+          "queue": 0,
+          "active": 4
+        },
+        {
+          "rel": "play_long_03_720p_15fps_60m.mkv",
+          "status": 200,
+          "ready": false,
+          "converting": true,
+          "cancelled": false,
+          "error": "",
+          "tier": 2,
+          "stage": "视频重编码",
+          "pct": 0.9984380655345814,
+          "speed": "10x",
+          "seconds": 4,
+          "waiting": false,
+          "queue": 0,
+          "active": 4
+        },
+        {
+          "rel": "play_long_04_720p_15fps_60m.mkv",
+          "status": 200,
+          "ready": false,
+          "converting": true,
+          "cancelled": false,
+          "error": "",
+          "tier": 2,
+          "stage": "视频重编码",
+          "pct": 1.0042435839993245,
+          "speed": "10.2x",
+          "seconds": 4,
+          "waiting": false,
+          "queue": 0,
+          "active": 4
+        }
+      ],
+      "event": "end-hold"
+    }
+  ],
+  "shutdown": {
+    "status": 200,
+    "ms": 2.2,
+    "ok": true,
+    "exitCode": 0,
+    "exitSignal": null,
+    "waitMs": 35,
+    "ffmpegProcsAfter": 0,
+    "tmpFilesAfter": []
+  },
+  "finalTmpFiles": [],
+  "serverLog": "D:\\LanShelf-test\\longplay-work-gen\\lanshelf-longplay-GYD8HR\\logs\\server.out.log",
+  "tempRoot": "D:\\LanShelf-test\\longplay-work-gen\\lanshelf-longplay-GYD8HR",
+  "ok": true
+}
