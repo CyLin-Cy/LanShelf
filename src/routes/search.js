@@ -22,7 +22,8 @@
        if mode!=='everything' && !evConfigured -> evErr='';
      - if engine!=='everything': mode==='everything' -> engine='none'; else engine='index',
        fellBack = evWanted && evConfigured, hits = searchIndexed(q, scope==='dir'?relDir:'', kind, limit, what, user),
-       hitCount = hits.length; for each hit: e = searchEntryFromIndex(h.rel, what, user);
+       hitCount = hits.length; for each hit (bounded concurrency, order kept):
+       e = await searchEntryFromIndex(h.rel, what, user);
        if e push else { dropped++; current searchIdx.delete(h.rel); };
      - evFailStreak = (!evWanted || engine==='everything') ? 0 : live evFailStreak + 1;
        searchLast = {engine, ms: evMs, at: Date.now(), q: q.slice(0,60), err: evErr, fellBack, fails: next};
@@ -32,6 +33,23 @@
      - Mutable module state (searchScan, searchIdx, evReady, evInfo, evDownUntil, evFailStreak) is
        read through injected getSearchLive() at the same points; evFailStreak/searchLast commit
        through setEvFailStreak()/setSearchLast(). */
+
+/* 索引命中的 realpath + stat 可能是慢盘/网络盘上的远程往返. 并发有界且按原命中顺序
+   收集结果: 条目顺序, dropped 计数与失效条目删除顺序与逐条 await 时一致. */
+const SEARCH_ENTRY_CONCURRENCY = 16;
+async function mapHitsOrdered(hits, fn) {
+  const out = new Array(hits.length);
+  let next = 0;
+  const workers = new Array(Math.min(SEARCH_ENTRY_CONCURRENCY, hits.length || 1)).fill(0).map(async () => {
+    while (true) {
+      const idx = next++;
+      if (idx >= hits.length) return;
+      out[idx] = await fn(hits[idx]);
+    }
+  });
+  await Promise.all(workers);
+  return out;
+}
 
 const route = {
   path: '/api/search',
@@ -117,9 +135,16 @@ const route = {
         fellBack = evWanted && evConfigured;    // 组合索引:本来是问 Everything 的,这回落到了索引
         const hits = await c.searchIndexed(q, scope === 'dir' ? relDir : '', kind, limit, what, user);
         hitCount = hits.length;
-        for (const h of hits) {
-          const e = c.searchEntryFromIndex(h.rel, what, user);
-          if (e) entries.push(e); else { dropped++; c.getSearchLive().searchIdx.delete(h.rel); }   // 顺手清掉失效条目
+        const idxSnapshot = c.getSearchLive().searchIdx;
+        const resolved = await mapHitsOrdered(hits, (h) => c.searchEntryFromIndex(h.rel, what, user));
+        for (let i = 0; i < hits.length; i++) {
+          const e = resolved[i];
+          if (e) entries.push(e);
+          else {
+            dropped++;
+            // 转换期间索引可能已被重建/替换: 只清本次命中来源的那张表, 不误删新索引里的有效条目.
+            if (c.getSearchLive().searchIdx === idxSnapshot) idxSnapshot.delete(hits[i].rel);
+          }
         }
       }
     }

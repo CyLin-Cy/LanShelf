@@ -27,7 +27,11 @@ const http = require('http');
 const net = require('net');
 const fs = require('fs');
 const fsp = require('fs/promises');
+const { promisify } = require('util');
 const path = require('path');
+/* 必须用回调版 fs.realpath (非 native): 在 Windows 映射网络盘上它与 fs.realpathSync 一样
+   返回盘符形式路径, 而 fsp.realpath / realpathSync.native 返回 UNC, 会与 r.path 比对失败. */
+const realpathAsync = promisify(fs.realpath);
 const { attachSubtitleWaiter } = require('./src/subtitle-job-waiters');
 const { createMemoryGuard } = require('./src/memory-guard');
 const { createAutoClean, expiredCache } = require('./src/auto-clean');
@@ -1762,7 +1766,7 @@ function logDenied(user, rel) {
 /** "显示名/子路径" -> 磁盘绝对路径;不在任何已配置文件夹内则返回 null.
  *  **不做权限过滤**:给"内部数据 / 已经判过权限的链路"用.
  *  请求路径上一律走下面的 resolvePath(rel, user). */
-function resolvePathUnfiltered(rel) {
+function resolveCandidate(rel) {
   const clean = String(rel == null ? '' : rel).replace(/\\/g, '/').replace(/^\/+/, '');
   if (clean === '' || clean === '.') return null; // 虚拟根没有对应磁盘路径
   const slash = clean.indexOf('/');
@@ -1773,11 +1777,32 @@ function resolvePathUnfiltered(rel) {
   let abs;
   try { abs = rest ? path.resolve(r.path, rest) : r.path; } catch { return null; }
   if (!underRoot(abs, r.path)) return null;
+  return { abs, r };
+}
+
+function resolvePathUnfiltered(rel) {
+  const cand = resolveCandidate(rel);
+  if (!cand) return null;
+  const { abs, r } = cand;
   // 跟随软链接 / junction 后再次确认没跑出去.
   // 注意:root 本身可能就是 junction / SUBST / 映射网络盘(realpath 会解析成真实目标),
   // 所以两边都要比一次,否则这类根目录会 100% 报"路径越界".
   try {
     const real = fs.realpathSync(abs);
+    if (!underRoot(real, r.path) && !underRoot(real, realRoot(r.path))) return null;
+    return real;
+  } catch {
+    return abs; // 不存在,交给调用方返回 404
+  }
+}
+
+/** resolvePathUnfiltered 的异步版本: 网络盘上 realpath 是远程往返, 不阻塞事件循环. */
+async function resolvePathUnfilteredAsync(rel) {
+  const cand = resolveCandidate(rel);
+  if (!cand) return null;
+  const { abs, r } = cand;
+  try {
+    const real = await realpathAsync(abs);
     if (!underRoot(real, r.path) && !underRoot(real, realRoot(r.path))) return null;
     return real;
   } catch {
@@ -1793,6 +1818,12 @@ function resolvePathUnfiltered(rel) {
 function resolvePath(rel, user) {
   if (!canAccess(rel, user)) { logDenied(user, rel); return null; }
   return resolvePathUnfiltered(rel);
+}
+
+/** resolvePath 的异步版本: 权限判定同步, realpath 交给线程池. */
+async function resolvePathAsync(rel, user) {
+  if (!canAccess(rel, user)) { logDenied(user, rel); return null; }
+  return resolvePathUnfilteredAsync(rel);
 }
 
 /** 磁盘绝对路径 -> "显示名/子路径" */
@@ -4778,16 +4809,18 @@ async function searchViaEverything(q, kind, limit, what, user) {
  * 索引 key 是**小写**的相对路径,值是 [size, mtime],size<0 = 文件夹.
  */
 
-/** 把索引命中转成 /api/list 那样的 Entry(前端复用同一套卡片渲染/缩略图/播放) */
-function searchEntryFromIndex(rel, what, user) {
+/** 把索引命中转成 /api/list 那样的 Entry(前端复用同一套卡片渲染/缩略图/播放).
+ *  异步版: 网络盘上 realpath + stat 每次都是远程往返, 同步调用会卡住事件循环.
+ *  权限判定与越界语义与 resolvePath/statSync 版本一致. */
+async function searchEntryFromIndex(rel, what, user) {
   const v = sSt().idx.get(rel);
   if (!v) return null;
   // rel 来自索引 / 请求路径,必须带 user 过权限:不能走 unfiltered 版,
   // 否则用户能拿一个私有 rel 当搜索范围,靠搜索结果反推里面有没有东西
-  const abs = resolvePath(rel, user);    // 相对"配置的根"解析,并做越界校验(别自己拼路径)
+  const abs = await resolvePathAsync(rel, user);    // 相对"配置的根"解析,并做越界校验(别自己拼路径)
   if (!abs) return null;
   let st = null;
-  try { st = fs.statSync(abs); } catch { return null; }   // 索引可能过期:文件没了就跳过
+  try { st = await fsp.stat(abs); } catch { return null; }   // 索引可能过期:文件没了就跳过
   const name = path.basename(abs);       // 真正的显示名(索引里存的是小写路径)
   if (what === 'dir') {
     if (!st.isDirectory()) return null;

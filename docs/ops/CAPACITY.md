@@ -81,9 +81,20 @@ node tools/dev/bench-capacity.mjs --files=1000000 --dirs=128 --rounds=3 --rsswar
 - A4 未加 CPU 亲和限制时, 4 路 1080p30 1 分钟夹具实测每路约 10-11x 实时 (4 路 6 核平台), 60 分钟源会在数分钟内转完, 不足以覆盖 30 分钟长时窗口; 因此 A4 用 Windows ProcessorAffinity=1 限制到 1 个逻辑核, 使 4 路并行持续运行覆盖 30 分钟; 该结果证明长时队列/取消/重启/清理路径在受限 CPU 下稳定, 不代表 6 核全速吞吐上限, 也未覆盖 8+ 路 1080p/4K. 外部 `Get-Process` 抽样显示 4 个 ffmpeg 在约 5 分钟时各 CPU 约 61-63s, 约 15 分钟时各约 239-242s (合计接近 1 逻辑核); JSON 未单独落盘 CPU 时间序列.
 - A2 netem 只作用于 VM 出口方向; A2 首跑失败与 1k 重跑均如实保留; A3 2M 为部分运行不计通过; A3 3M 是真实默认阈值 512MB 触发 action 中止并丢弃扫描结果的实测证据 (非低阈值 env, 非测试钩子). 两份 E4 JSON/日志位于 `docs/work/T-20261218-13/`.
 
+### 3.3 C-32 搜索命中转换异步化复测 (2026-12-21, `[实测]`)
+
+环境与参数同 A2-1000 调优重跑: VMware Samba + netem `delay 50ms 10ms rate 20Mbit` (仅 VM 出口), TEMP/TMP 重定向到 Z: 临时目录, `--files=1000 --dirs=8 --rounds=3 --play=0 --reindex=0 --reqtimeout=180000`. 改动: server.js 的 `searchEntryFromIndex` 改为 async (await `resolvePathAsync` + `fsp.stat`), 异步 realpath 使用 `promisify(fs.realpath)` 非 native 回调版; src/routes/search.js 以 `SEARCH_ENTRY_CONCURRENCY=16` 有界并发转换并保持 hits 原顺序.
+
+| 场景 | 生成 / 扫描 | 请求延迟 p50 / p95 (ms) | RSS / 事件循环 (ms) | 结果 |
+| --- | --- | --- | --- | --- |
+| A2-1000 异步搜索复测 | 生成 163426ms; indexScan scanMs 2693, waitMs 4147, indexed 1000, dirs 9, indexBytes 47183 | 大目录 516.5 / 861.8; 子目录 15249.4 / 15574.4; 搜索 31783.7 / 32122.7 (min 31438.7, max 32122.7) | RSS statsBefore/After 65.73 / 57.81 MB; statsBefore eventLoop p50/p95/p99/max 15.54/103.02/316.93/3063.94; statsAfter 15.54/19.92/115.08/3672.11 | exit 0, 0 请求失败; statsBefore/After/Final.search.entries 均 1009, 无条目被误删; search p50 较旧同步 105183.6ms 约 3.3x 改善, statsAfter p99 由 104622.72ms 降至 115.08ms; 证据 `docs/work/T-20261218-13/bench-capacity-1k-smb-netem-async.json/.log` |
+
+- 复测前独立复验发现初版 fsp.realpath 在映射盘返回 UNC 形式, 与盘符形式 r.path 比对失败导致合法命中全部被 dropped (初版 statsAfter.search.entries 709); 改用 promisify(fs.realpath) 后 entries 保持 1009, 复验结论 [PASS]. 详见 `docs/work/T-20261218-13/verdict-c32-search.md`.
+- search 仍需约 31.8s: 非 native realpath 对每个路径分量逐个 lstat 走 SMB; listSub 仍约 15.2-15.6s, 本轮未改 listSingle. 收尾 rmSync 报 ENOTEMPTY, 临时目录残留由 PowerShell 手工删除.
+
 ## 4. 慢盘 / 日志写失败 / 高负载时的行为
 
-- 搜索索引: 扫描/载入/保存/遍历均为异步分片 (fsp.readdir / fsp.stat 小批并发 / fsp.readFile+分片解析 / 流式写 .tmp+同步 rename 提交 / 分片遍历), 每片 12ms (可调) 或扫描 60ms 后 setImmediate 让出; 在途索引载入/保存在 reindex/deleteidx/切引擎 时由 `searchIdxEpoch` 失效 (载入单飞按世代隔离, 启动旧索引载入结束后核对世代, 保存提交为同步 rename 且提交前检查 abort), 不会覆盖新状态或撤销删除. 扫描仍受 RSS action 软阈值约束 (rssActionAborts++ 后丢弃本次结果, 不写盘).
+- 搜索索引: 扫描/载入/保存/遍历均为异步分片 (fsp.readdir / fsp.stat 小批并发 / fsp.readFile+分片解析 / 流式写 .tmp+同步 rename 提交 / 分片遍历), 每片 12ms (可调) 或扫描 60ms 后 setImmediate 让出; 在途索引载入/保存在 reindex/deleteidx/切引擎 时由 `searchIdxEpoch` 失效 (载入单飞按世代隔离, 启动旧索引载入结束后核对世代, 保存提交为同步 rename 且提交前检查 abort), 不会覆盖新状态或撤销删除. 扫描仍受 RSS action 软阈值约束 (rssActionAborts++ 后丢弃本次结果, 不写盘). 索引命中转换为异步 `searchEntryFromIndex` (await resolvePathAsync 的异步 realpath + fsp.stat), 路由以 16 并发有界转换并保持顺序; 失效条目仅在当前索引仍是命中来源同一张表时删除.
 - 日志: out/diag/err 经有界异步队列写入 (drop-new 计数, 写失败不重排, 单在途异步写); 托盘/文件重定向与 TTY 走异步队列, stdout/stderr 管道沿用同步写 (调用方常在响应后立刻读捕获文本); 退出经 exitAfterLogFlush 等在途写后同步排空, process.on('exit') 兜底; 日志写失败不影响认证/浏览/取消路径.
 - 日志写失败: 审计写入有有界重试队列 (100 条) 与健康计数, `/api/stats` 与设置页审计健康条可见 `auditHealth.writeFails/lastError/pending`; 超过重试后记录失败审计 `ok=false, reason=audit-failed`, 普通已认证写请求返回 500 `audit-...`; 运维据此知道排障记录不完整.
 - 未捕获异常: 默认单次即写 `fatal` 诊断并受控退出 (exit 3), 由托盘退出监督按退避策略处理; 自动重启有快速退出 3 次上限告警.
@@ -105,11 +116,11 @@ node tools/dev/bench-capacity.mjs --concurrent=4 --scantimeout=600000 --play=1
 ## 6. 已实测范围与已知限制 (如实记录, 不在此文档的承诺范围内)
 
 - E4 已补齐 (2026-12-21, 见 3.2): E: HDD 100k 基准, SMB+netem 失败初跑与 1k 调优重跑, 默认阈值 512MB 真实 3M 文件负载触发 action (2M 仅部分运行且未触发), 4 路 60 分钟 720p15 长时转码 30 分钟 (含取消 1 路, 5s 后 ffmpegProcs 3 且 tmpFiles 0, 1 分钟后重启恢复 4 路, 优雅关闭 exit 0 与 0 个残留 ffmpeg/.tmp). 原 "慢盘/网络盘模拟, 真实 512MB 注入, 长时多路解码/转码未做" 已由本轮实测覆盖, 但仍有下列范围限制.
-- A2 高延迟 SMB 实证 (未修复, C-32 低风险加固候选): `/api/search` 的 `searchEntryFromIndex` 对每条命中执行 `resolvePath` (fs.realpathSync) 与 fs.statSync; 在 SMB + netem 50ms 下 100 条命中实测约 105s 且阻塞事件循环 (statsAfter eventLoop p99 104622.72ms, max 105293.81ms). `listSingle` 对 125 文件子目录仍同步 stat 约 13.8-15.6s. 这属于已知同步热点在慢盘上的放大; 优化/二次下沉归 Q-06/Q-10 后续, 本轮只记录实测.
-- `listSingle` 对单目录的大规模列举仍是同步 readdir (本机 SSD 7813 个文件约 734ms, 100k 场景子目录 108ms), E3 只异步化搜索索引; 进一步异步化/服务提取归 Q-06 后续.
+- A2 高延迟 SMB 实证 (2026-12-21 已部分加固, C-32 仍 open): 旧同步版 `searchEntryFromIndex` 对每条命中执行 `resolvePath` (fs.realpathSync) 与 fs.statSync, 在 SMB + netem 50ms 下 100 条命中实测约 105s 且阻塞事件循环 (statsAfter eventLoop p99 104622.72ms, max 105293.81ms). 本轮改为 async + 有界并发 16 后复测 (`3.3`): search p50 31783.7ms (约 3.3x 改善), statsAfter p99 115.08ms, max 3672.11ms, entries 1009 未丢. 仍余: search 约 31.8s (非 native realpath 逐分量 lstat 走 SMB), listSingle 子目录列举约 15.2-15.6s (本轮未改; 其 readdir/stat 已是异步, 但 makeEntry 内 rawPlayable -> mp4CodecsOk 仍对每个 MP4 占位文件同步解析, 具体耗时占比未单独剖析), 搜索 O(n) 全表, load 峰值未采样, 高规格未覆盖.
+- `listSingle` 的 readdir 已是 `fsp.readdir`, stat 已走 `mapLimit(ENTRY_CONCURRENCY=32)`, 但子目录含视频条目时 `makeEntry` 仍同步调用 `rawPlayable`/`mp4CodecsOk` 解析 MP4 box, 在 SMB + netem 下 listSub 实测 15.2-15.6s (旧文档曾误写为同步 readdir); 本机 SSD 7813 个文件约 734ms 为旧版基准读数, 未区分同步媒体解析占比. 进一步把同步媒体解析移出主线程/服务提取归 Q-06/Q-10 后续.
 - 搜索遍历仍为 O(n) 全表 (1M 条约 38ms/次); 异步分片只保证不长时间阻塞事件循环, 不降低总耗时.
 - `loadIndexFile` 整读文件后解析, 峰值内存仍只采样到首扫就绪后 / 列表与搜索测量后 / 结束三点, 加载瞬间峰值未单独采样; 3M 默认阈值的 action 证据来自扫描阶段 RSS 512.66MB, 不是 load 峰值.
 - 日志 err 通道只捕获经 `process.stderr.write` 的输出; 原生崩溃栈直写不经队列 (进程随即退出, 由托盘启动前轮转兜底); `drainThen` 300ms 超时后极端慢盘下在途日志批次可能部分写入或丢失 (排队行已同步写出).
 - `saveIndexFile` 同临时路径并发保存曾未互斥 (verdict-p4 附注 N1), 已于 P6 续做修复 (2026-12-20 round 11): 解析到同一 tmp 路径的保存按调用顺序串行 (模块内 saveQueues, 队列尾自清理), 每次仍独立提交或中止; 修复前独立探针两个 8000 条 Map 并发保存时一个 rename ENOENT 且最终索引为混合快照, 修复后 test/searchidxasync.mjs 2b 断言两次均 ok, 无 tmp 残留, 最终为完整后一次快照. 原竞态仍未在真实 server 复现. 独立复验 `docs/work/T-20261218-13/verdict-n1.md` accepted with notes; 边界附注见该 verdict (Windows 大小写别名不共享队列等).
 - A4 范围限制: 4 路 60 分钟 720p15 mpeg4/ASP MKV, 软件 libx264 veryfast crf23, Windows affinity mask=1 (1 逻辑核) 以维持 30 分钟长时窗口; 未覆盖 6 核全速吞吐上限, 未覆盖 8+ 路 1080p/4K 高规格, 未验证真实浏览器播放器取流 (HTTP 播放端到端), 未落盘独立 CPU 时间序列. A2 netem 只作用 VM 出口方向, 未覆盖对称双向或更慢 USB2.0 盘; A2 临时目录 rmSync 在 SMB 上收尾 EPERM (只剩余空 logs 目录), 已 SSH 清理.
-- Q-10 E5 整体独立验收已出具 (`docs/work/T-20261218-13/verdict-e5.md`, accepted with notes); 搜索索引状态与生命周期已随 P5 迁入 `src/search-service.js` (server.js 仅薄包装与 sSt() 读取); C-32 保持 open, 剩余为低风险加固项 (listSingle/搜索 O(n)/load 峰值/高延迟 SMB 同步热点) 与高规格未覆盖项.
+- Q-10 E5 整体独立验收已出具 (`docs/work/T-20261218-13/verdict-e5.md`, accepted with notes); 搜索索引状态与生命周期已随 P5 迁入 `src/search-service.js` (server.js 仅薄包装与 sSt() 读取); C-32 保持 open, 剩余为低风险加固项 (searchEntryFromIndex 同步热点已异步化并复测, 仍余 listSingle 子目录同步媒体解析/搜索 O(n)/load 峰值/高延迟 SMB 下 search 约 31.8s) 与高规格未覆盖项.

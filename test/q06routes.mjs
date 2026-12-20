@@ -2587,8 +2587,9 @@ const ok = (cond, label, extra) => {
         if (o.idxMutate) o.idxMutate(live);
         return o.indexed === undefined ? [{ rel: 'a' }, { rel: 'bad' }] : o.indexed;
       },
-      searchEntryFromIndex: (rel, what, user) => {
+      searchEntryFromIndex: async (rel, what, user) => {
         calls.from.push([rel, what, user]);
+        if (o.entryHook) await o.entryHook(rel);
         if (o.entryFn) return o.entryFn(rel);
         return rel === 'bad' ? null : { name: rel, what };
       },
@@ -2682,6 +2683,36 @@ const ok = (cond, label, extra) => {
   g = mkSearch({ query: '?q=x', mode: 'index', searchScan: { files: 1, dirs: 1, done: true, running: false, savedAt: saved, hitLimit: false } });
   j = (await g.run(), g.out());
   ok(j.indexAgeMs >= 450 && j.indexAgeMs < 5000, 'search: indexAgeMs = Date.now() - searchScan.savedAt (savedAt 非 0)');
+
+  /* Q-10 C-32 低风险加固: 索引命中转换改异步且有界并发, 结果顺序与 dropped/删除语义不变. */
+  let inflight = 0, peak = 0;
+  const slowHits = [];
+  for (let i = 0; i < 48; i++) slowHits.push({ rel: i === 5 ? 'bad' : ('r' + i) });
+  g = mkSearch({
+    query: '?q=x&limit=48', mode: 'index', indexed: slowHits,
+    entryHook: async () => {
+      inflight++;
+      if (inflight > peak) peak = inflight;
+      await new Promise((r) => setTimeout(r, 8));
+      inflight--;
+    },
+  });
+  j = (await g.run(), g.out());
+  const wantNames = slowHits.filter((h) => h.rel !== 'bad').map((h) => h.rel);
+  ok(peak > 1 && peak <= 16 && inflight === 0, 'search: 异步条目转换并发有界 (实测峰值 ' + peak + ' 在 2..16)');
+  ok(j.entries.length === 47 && j.entries.every((e, i) => e.name === wantNames[i]) && j.total === 47, 'search: 异步并发转换后 entries 顺序与 hits 原顺序一致');
+  ok(j.dropped === 1 && g.calls.deleted.join(',') === 'bad' && g.calls.from.length === 48, 'search: 异步转换下失效条目 dropped=1 且仍被删除, 全部 hits 都经权限转换');
+  g = mkSearch({ query: '?q=x&limit=5', mode: 'index', indexed: slowHits.slice(0, 5) });
+  j = (await g.run(), g.out());
+  ok(j.entries.length === 5 && j.truncated === true && j.dropped === 0, 'search: 同步返回条目的注入桩仍兼容 await, truncated 判定不变');
+
+  const swappedDeletes = [];
+  g = mkSearch({
+    query: '?q=x', mode: 'index', indexed: [{ rel: 'bad' }],
+    entryHook: async () => { g.live.searchIdx = { delete: (k) => { swappedDeletes.push(k); } }; },
+  });
+  j = (await g.run(), g.out());
+  ok(j.dropped === 1 && g.calls.deleted.length === 0 && swappedDeletes.length === 0, 'search: 条目转换期间索引被替换 -> 只计 dropped, 不误删新索引中的条目');
 }
 
 /* ---------- 4c. /api/play/status and /api/play/start routes ---------- */
