@@ -7872,9 +7872,7 @@ function mp4CodecsOk(abs, st) {
    TrackEntry 的 TrackType + CodecID.读不出来就返回 { video: null, audio: null },调用方按
    "未知"处理(先不显示按钮,等真转完再按实际档位回填,见 playStatus 的 lossy). */
 
-/** EBML 的 ID(保留 marker 位,按原样比较;ID 最长 4 字节) */
-/* ==== Matroska / WebM ==== */
-/* Q-09 A3 (P6 续做 round 12): Matroska/WebM 解析器已迁入 src/mkv-parse.js (createMkvParser).
+/* Matroska/WebM 解析器 (原 EBML/SeekHead/mkvTracks/probeMkv) 已迁入 src/mkv-parse.js (createMkvParser, Q-09 A3 P6 续做 round 12).
    server.js 只注入真实 IO 依赖并保留同名引用, 原有调用点不变 (mkvTracks/mkvCache/probeMkv). */
 const mkvParser = createMkvParser({ readChunkSync, evictOldest, path, rawPlayable });
 const { mkvTracks, mkvCache, probeMkv } = mkvParser;

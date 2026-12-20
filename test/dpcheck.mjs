@@ -450,7 +450,7 @@ ok('mkv spot 越界(长度撒谎)不抛异常',
 {
   // AVI / ASF / FLV 三个读头函数:单独抠一段求值(它们只依赖 Buffer 与 path)
   const durSrc = sliceBetween('riffDuration', 'probeHeaderOnly');
-  if (!durSrc) throw new Error('riffDuration..probeMkv 那段没抠到');
+  if (!durSrc) throw new Error('riffDuration..probeHeaderOnly 那段没抠到');
   const dm = new Function(durSrc + 'return { riffDuration, asfDuration, flvDuration };')();
   const le = (n) => { const b = Buffer.alloc(4); b.writeUInt32LE(n); return b; };
   const chunk = (id, body) => Buffer.concat([Buffer.from(id, 'latin1'), le(body.length), body, Buffer.alloc(body.length & 1)]);

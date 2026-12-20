@@ -111,7 +111,7 @@ ode tools/dev/gate.mjs --full exit 0 (~18m24s): quick-static ok 9/9, doc ok 6/6,
 - P6 可执行收口完成: C6 `b588faa` (chore(Q-09,Q-10): P6 收口 - 主题规则模块化, E5 整体验收与最终门禁 o 记录) 已推送 origin/main; GitHub Actions lanshelf-gate run 50582494057 对该提交 completed/success (2026-12-20 12:47:39 +08:00).
 - 最终门禁 o [实测] (gate-full-2026-12-20o.log, 2026-12-20 12:22:29-12:43:48, 21m19s, exit 0, node 26.15.0): quick-static 9/9 (4.7s), doc 6/6 (4.0s), package-smoke ok 17.5s (packagesmoke 46/0), iso-full ok 1252.9s selected=92 passed=91 failed=0 skipped=1 (唯一 skipped p1check 按设计无 LS_PASS), gate done failed=0; fwlint 695 文件零全角.
 - Q-10 E5 整体独立验收 verdict-e5.md accepted with notes; C-32 保持 open; C-30 部分关闭; C-35 open.
-- 未做余量 (如实记录): Q-09 A2 shape 档 5 支未迁行为测试; admcrypto/mkvfuzz/mkvread/mkvseek/mkvtime/dpcheck 仍 new Function 抽取源码; E4 慢盘/网络盘模拟, 真实 512MB 注入, 长时多路解码/转码未做; load 峰值内存未采样; saveIndexFile 固定 tmp 并发保存未互斥 (N1); Node 22 下 gate --full 未跑. 详见同目录 current-summary.md 与各任务包 report/status/verdict.
+- 未做余量 (如实记录): Q-09 A2 shape 档 5 支未迁行为测试; admcrypto/mkvfuzz/mkvread/mkvseek/mkvtime/dpcheck 仍 new Function 抽取源码; E4 慢盘/网络盘模拟, 真实 512MB 注入, 长时多路解码/转码未做; load 峰值内存未采样; saveIndexFile 固定 tmp 并发保存未互斥 (N1, 后于 round 11 修复, 见下); Node 22 下 gate --full 未跑. 详见同目录 current-summary.md 与各任务包 report/status/verdict.
 
 ## P6 续做 round 11 记录 (2026-12-20 12:58 +08:00)
 
@@ -121,6 +121,12 @@ ode tools/dev/gate.mjs --full exit 0 (~18m24s): quick-static ok 9/9, doc ok 6/6,
 
 ## P6 续做 round 12 记录 (2026-12-20 13:40 +08:00)
 
-- Q-09 A3 Matroska/WebM 解析器提取: 新增 src/mkv-parse.js (createMkvParser 工厂, 注入 readChunkSync/evictOldest/path/rawPlayable, 每实例自有 mkvCache), server.js 删除内联 ebmlId..mkvTracks 区间与 probeMkv (净减 450 行) 改为 require + 解构 mkvTracks/mkvCache/probeMkv.
+- Q-09 A3 Matroska/WebM 解析器提取: 新增 src/mkv-parse.js (createMkvParser 工厂, 注入 readChunkSync/evictOldest/path/rawPlayable, 每实例自有 mkvCache), server.js 删除内联 ebmlId..mkvTracks 区间与 probeMkv (删 450 行/增 6 行, 净减 444 行) 改为 require + 解构 mkvTracks/mkvCache/probeMkv.
 - 测试: mkvfuzz/mkvread/mkvseek/mkvtime 改 createRequire 真实模块注入原桩 (不再 server.js 切片 new Function); dpcheck MKV 纯函数改 require (durSrc 右边界改 probeHeaderOnly); tools/dev/mkvprobe.mjs 与 mkvmergecheck.mjs 当前侧同步; package 白名单/README (src 65 文件, 顶层 21)/q09modules (44 项) 同步.
 - 实测: mkvseek 35/0, mkvread 26/0, mkvtime 31/0, mkvfuzz 12/0, dpcheck 109/0, transcodecheck 131/0, quick 9/9, 定向 iso 13/13 (22.2s), fwlint 696 文件零全角. 余量: admcrypto 与 dpcheck 其余非 MKV 切片 new Function, shape 5 支, Node 22 gate --full. 最终门禁 q [实测] (2026-12-20 13:35:54-13:57:13 +08:00, 耗时 21m19s/1279s, exit 0, node 26.15.0, 日志 `docs/work/T-20261218-08/gate-full-2026-12-20q.log`): quick-static ok 4.7s 9/9, doc ok 3.9s 6/6, package-smoke ok 17.4s (packagesmoke 46/0), iso-full ok 1253.0s COUNTS selected=92 passed=91 failed=0 skipped=1 (唯一 skipped p1check 按设计无 LS_PASS), [gate] done failed=0; fwlint 696 文件零全角, mkvseek 35/0, mkvread 26/0, mkvtime 31/0, mkvfuzz 12/0, dpcheck 109/0 (直接单跑计数), q09modules 44/0, q06routes 948/0, searchidxasync 88/0, searchservice 71/0, q10ui 13/0, logqueue 101/0. C8 提交 `5e50c43` (5e50c43b91f9003d7c9139dc2b39a20482dd8bac) 已推送 origin/main; GitHub Actions lanshelf-gate run 50588586750 对该提交 completed/success (2026-12-20 13:59:12 +08:00). 本行由随后的 docs-only 提交补记.
+
+## 独立复验与附注收尾记录 (2026-12-20 14:10 +08:00)
+
+- q10-n1-verifier: docs/work/T-20261218-13/verdict-n1.md 结论 accepted with notes; 独立实测 searchidxasync 88/0, searchservice 71/0, q10rss 7/0, 并发探针 50/0; C-32 保持 open; 附注 V-N1..V-N7 不阻塞接受, 文档陈旧项已同步.
+- q09-a3-verifier: docs/work/T-20261218-08/verdict-a3-p6.md 结论 accepted with notes; 独立实测 mkvseek 35/0, mkvread 26/0, mkvtime 31/0, mkvfuzz 12/0, dpcheck 109/0, q09modules 44/0; 逐字等价 (421 + 25 行 SHA-256 一致); 附注已处理 (行数算术更正为删 450 增 6 净减 444, 10342 -> 9898; current-summary 基线区分代码基线 C8 与 docs-only HEAD b35c04b; dpcheck 归 groupOnly; dpcheck 失败提示改为 probeHeaderOnly; server.js 旧区段注释清理).
+- 本轮仅文档/verdict/注释与 dpcheck 错误提示字符串变更, 未重跑完整门禁; 收尾验证: quick 9/9, dpcheck 109/0, doc 6/6, fwlint 698 文件零全角. 仍余: Q-09 A2 shape 5 支, admcrypto (默认档唯一 new Function), groupOnly dpcheck 6 处非 MKV new Function, Node 22 gate --full; Q-10 E4 环境受限项与 listSingle/搜索 O(n)/load 峰值内存采样; Q-07 C-35 open; Q-06 C-30 部分关闭; C-32 open.
