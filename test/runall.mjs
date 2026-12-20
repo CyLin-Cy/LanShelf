@@ -388,7 +388,7 @@ const SUITES = [
   /* T-20261216-08 server-lifecycle 模块回归: 纯单元 (注入桩), 无浏览器依赖; 显式按需运行. */
   { id: 'serverlifecycle', file: 'serverlifecycle.mjs', base: false, groupOnly: true, note: 'server-lifecycle: 优雅关闭顺序/幂等/退出码归一/硬上限 timeout/清理与日志异常不拦退出' },
   /* T-20261216-16 批次 A 第 1 片: 前端纯工具函数迁到 public/sp-util.js, 无服务无浏览器, 秒级. */
-  { id: 'sputilcheck', file: 'sputilcheck.mjs', base: false, shape: true, note: 'sp-util: 60 个顶层名字 (52 function + spEsc 箭头 + NAME_JUNK/SUB_CODEC_NAME/AUDIO_CODEC_NAME/LANG_NAME/SP_NUM_SPECS + 2 正则; 第 1 片 7 + 第 2 片 30 + 第 3 片 6 + 第 4 片 14 + 数值规格 3)/输出基线对拍/纯度/接线/parts.json 658' },
+  { id: 'sputilcheck', file: 'sputilcheck.mjs', base: false, note: 'sp-util: 无 DOM 沙箱执行真实 public/sp-util.js, 60 个顶层名字输出基线 SHA-256 对拍 + 数值规格 + 运行期 API/纯度行为 (Q-09 A2 已移除源码形状/调用点/analyze/parts 断言)' },
   /* T-20261216-18 (5.2 第 3 步): SEC_RENDER/SEC_CONTAINERS 合并为 SyncWiring 单一接线对象, 无服务无浏览器, 秒级. */
   { id: 'syncwiringcheck', file: 'syncwiringcheck.mjs', base: false, shape: true, note: 'SyncWiring: 旧表零残留/8+7 键与基线一致/渲染委托序列/总线函数体引用/658 函数' },
   /* T-20261216-19 (5.2 第 4 步): 总线 gate 判读收口为 SyncGate.isAdmin(), 无服务无浏览器, 秒级. */

@@ -1,11 +1,10 @@
-/* sp-util.js 迁移回归 (T-20261216-16 第 1 片 + T-20261216-17 第 2 片 + T-20261216-21 第 3 片 + T-20261216-22 第 4 片, 批次 A).
-   钉住三件事:
-     1. 迁出的单元在 public/sp-util.js 中, 输出与迁移前基线的 SHA-256 对拍一致:
-        第 1 片 6 函数 + NAME_JUNK; 第 2 片 30 个纯变换; 第 3 片 3 个函数 (subCodecName / audioCodecText / spUsersBrief) + 1 个 const 箭头 (spEsc) + 2 个 const 查找表 (SUB_CODEC_NAME / AUDIO_CODEC_NAME);
+/* sp-util.js 行为回归 (T-20261216-16 第 1 片 + T-20261216-17 第 2 片 + T-20261216-21 第 3 片 + T-20261216-22 第 4 片 + Q-09 A2).
+   钉住两件事 (不再包含源码形状/调用点计数/analyze/parts.json 断言):
+     1. 在无 DOM/SP 的 vm 沙箱加载真实 public/sp-util.js, 输出与迁移前基线的 SHA-256 对拍一致:
+       第 1 片 6 函数 + NAME_JUNK; 第 2 片 30 个纯变换; 第 3 片 3 个函数 (subCodecName / audioCodecText / spUsersBrief) + 1 个 const 箭头 (spEsc) + 2 个 const 查找表 (SUB_CODEC_NAME / AUDIO_CODEC_NAME);
         第 4 片 11 个函数 (subLabel / unsupToastText / unsupTitleText / langName / subLangName / zhHintFromTitle / langHintOfLabel / audioLabelOf / audioTrackParts / audioBadges / pickInitialAudio) + 3 个 const (LANG_NAME / ZH_HANS_RE / ZH_HANT_RE);
-        sp-util.js 现有 52 个 function 声明 + 1 个 const 箭头 (spEsc) + 5 个 const 集合/查找表 (NAME_JUNK / SUB_CODEC_NAME / AUDIO_CODEC_NAME / LANG_NAME / SP_NUM_SPECS) + 2 个 const 正则 (ZH_HANS_RE / ZH_HANT_RE) = 60 个顶层名字 (前三片 43 个 + 第 4 片 14 个 + T-20261218-01 的 2 函数与 1 规格表);
-     2. public/index.html 不再定义这些名字, 主脚本前有 <script src="/sp-util.js"></script>;
-     3. 结构不变量: sp-util.js 不触达 DOM / SP / 全局状态; analyze() 顶层函数 711 -> 705 -> 675 -> 672 -> 661 -> 659 -> 658, parts.json 同步.
+        T-20261218-01 的 2 函数与 1 数值规格表亦在沙箱行为覆盖内;
+     2. 运行期 API 存在与无 DOM/SP 依赖 (用 vm 结果判断, 不匹配源码字面量).
    基线 SHA-256 由迁移前实现 (T-17 快照 public__index.html, SHA-256 E665CA71...563E2C) 在 vm 中算出并内嵌;
    不依赖备份目录存在, 不启动服务, 不开浏览器.
    用法: node test/sputilcheck.mjs */
@@ -18,12 +17,9 @@ import fs from 'node:fs';
 import path from 'node:path';
 import vm from 'node:vm';
 import crypto from 'node:crypto';
-import { analyze, tokenize } from '../tools/dev/parts.mjs';
 
 const ROOT = path.resolve(import.meta.dirname, '..');
-const HTML = path.join(ROOT, 'public', 'index.html');
 const UTIL = path.join(ROOT, 'public', 'sp-util.js');
-const PARTS = path.join(ROOT, 'public', 'parts.json');
 const MOVED = ['prettyName', 'commonNamePrefix', 'extSubLabels', 'spCacheAgo', 'spFsBar', 'spMoreIcon'];
 /* 第 2 片 (T-20261216-17): 30 个闭包干净的纯变换函数. */
 const MOVED2 = [
@@ -51,16 +47,7 @@ const ok = (cond, label, extra) => {
 };
 const sha = (s) => crypto.createHash('sha256').update(s).digest('hex').toUpperCase();
 
-const html = fs.readFileSync(HTML, 'utf8');
 const util = fs.readFileSync(UTIL, 'utf8');
-
-/* ---------- 1. 文件形态 ---------- */
-console.log('\n1 文件形态');
-ok(!util.startsWith('\uFEFF'), 'sp-util.js 无 BOM');
-ok(util.includes('\n') && !util.includes('\r\n'), 'sp-util.js 为 LF');
-ok(util.split('\n').every((l) => !/[\u3000-\u303F\uFF01-\uFF5E\u2014\u2013\u2026\u2018\u2019\u201C\u201D]/.test(l)),
-  'sp-util.js 源码内无全角标点 (汉字正文除外)');
-ok(util.includes("'use strict';"), "sp-util.js 带 'use strict' 头");
 
 /* ---------- 2. 在沙箱里执行并比对基线 ---------- */
 console.log('\n2 沙箱执行 + 基线对拍');
@@ -495,75 +482,19 @@ ok(ctx.spNumAttrs(SPEC.browseMB) === ' min="1" max="100" step="1"'
   && ctx.spNumAttrs(SPEC.admIdleHour) === ' min="0.02" max="12" step="0.01"',
   '原生属性 min / max / step 从同一规格生成 (封面, 上限 GB/TB, 秒, 管理员小时代表)');
 
-/* ---------- 3. 纯度: 不触达 DOM / SP / 外部状态 ---------- */
-console.log('\n3 纯度与边界');
-const toks = tokenize(util).filter((t) => t.type === 'id').map((t) => t.value);
-for (const name of ['SP', 'document', 'window', 'fetch', 'localStorage', 'sessionStorage', 'location', 'history']) {
-  ok(!toks.includes(name), 'sp-util.js 不含标识符 ' + name);
-}
-ok(/^function prettyName\(/.test(util.slice(util.indexOf('function prettyName'))) && util.includes('const NAME_JUNK = new Set(['),
-  'NAME_JUNK 与 prettyName 同在 sp-util.js');
-for (const name of MOVED3_FN) {
-  ok(new RegExp('^(?:async\\s+)?function\\s+' + name + '\\b', 'm').test(util), 'sp-util.js 定义函数 ' + name);
-}
-ok(/^const SUB_CODEC_NAME = \{/m.test(util) && /^const AUDIO_CODEC_NAME = \{/m.test(util), 'sp-util.js 定义 SUB_CODEC_NAME / AUDIO_CODEC_NAME 两张表');
-ok(/^const spEsc = \(s\) => String\(s === undefined \|\| s === null \? '' : s\)/m.test(util), 'sp-util.js 定义 const 箭头 spEsc');
-for (const name of MOVED4_FN) {
-  ok(new RegExp('^(?:async\\s+)?function\\s+' + name + '\\b', 'm').test(util), 'sp-util.js 定义函数 ' + name);
-}
-ok(/^const LANG_NAME = \{/m.test(util) && /^const ZH_HANS_RE = /m.test(util) && /^const ZH_HANT_RE = /m.test(util),
-  'sp-util.js 定义 LANG_NAME / ZH_HANS_RE / ZH_HANT_RE');
-
-/* ---------- 4. index.html 侧 ---------- */
-console.log('\n4 index.html 接线与删除');
+/* ---------- 3. 运行时 API 存在与纯度行为 (不依赖源码形状) ---------- */
+console.log('\n3 运行时 API 存在与纯度行为');
+const getType = (name) => vm.runInContext('typeof ' + name, ctx);
 for (const name of ALL_MOVED) {
-  ok(!new RegExp('^(?:async\\s+)?function\\s+' + name + '\\b', 'm').test(html), 'index.html 不再定义 ' + name);
+  const typ = getType(name);
+  ok(typ === 'function' || typ === 'object', '运行期存在 ' + name + ' (' + typ + ')');
 }
-ok(!/^const NAME_JUNK = new Set\(/m.test(html), 'index.html 不再定义 NAME_JUNK');
-for (const name of MOVED3_CONST) {
-  ok(!new RegExp('^(?:const|let|var)\\s+' + name + '\\b', 'm').test(html), 'index.html 不再定义 const ' + name);
-}
-for (const name of MOVED4_CONST) {
-  ok(!new RegExp('^(?:const|let|var)\\s+' + name + '\\b', 'm').test(html), 'index.html 不再定义 const ' + name);
-}
-for (const name of MOVED2) {
-  ok(new RegExp('^(?:async\\s+)?function\\s+' + name + '\\b', 'm').test(util), 'sp-util.js 定义 ' + name);
-}
-  ok((html.match(/\bspEsc\(/g) || []).length === 170, 'index.html 仍保留 spEsc( 调用点 170 处 (原 173 减 spUsersBrief 体内 3 处, 再减 T-26 spConfirm 体内 1 处, Q-10 索引触顶告知加 1 处)', (html.match(/\bspEsc\(/g) || []).length);
-ok((html.match(/\bsubCodecName\(/g) || []).length === 1 && (html.match(/\baudioCodecText\(/g) || []).length === 0
-  && (html.match(/\bspUsersBrief\(/g) || []).length === 2, 'index.html 保留 subCodecName 1 / audioCodecText 0 / spUsersBrief 2 个调用点');
-const CALL_EXPECT4 = {
-  subLabel: 3, unsupToastText: 2, unsupTitleText: 3, langName: 0, subLangName: 2, zhHintFromTitle: 0,
-  langHintOfLabel: 2, audioLabelOf: 1, audioTrackParts: 1, audioBadges: 1, pickInitialAudio: 1,
-  audioBitrateText: 1,
-};
-for (const [name, n] of Object.entries(CALL_EXPECT4)) {
-  const got = (html.match(new RegExp('\\b' + name + '\\(', 'g')) || []).length;
-  ok(got === n, 'index.html 保留 ' + name + '( 调用点 ' + n + ' 处', got);
-}
-const tagIdx = html.indexOf('<script src="/sp-util.js"></script>');
-const mainIdx = html.lastIndexOf('<script>');
-ok(tagIdx > 0, 'index.html 含 <script src="/sp-util.js"></script>');
-ok(tagIdx < mainIdx, 'sp-util 标签在主脚本之前');
-
-/* ---------- 5. analyze() 与 parts.json ---------- */
-console.log('\n5 analyze() 与 parts.json');
-const res = analyze(html);
-ok(res.fns.length === 658, 'analyze() 顶层函数 658', res.fns.length);
-for (const name of ALL_MOVED) ok(!res.fns.some((f) => f.name === name), 'analyze() 不再含 ' + name);
-ok(res.fns.some((f) => f.name === 'spRenderLog') && res.fns.some((f) => f.name === 'shortName'), '其余顶层函数仍在 (spot check)');
-const manifest = JSON.parse(fs.readFileSync(PARTS, 'utf8'));
-for (const name of ALL_MOVED) ok(!(name in manifest.funcs), 'parts.json 不再含 ' + name);
-ok(Object.keys(manifest.funcs).length === 658, 'parts.json 函数条目 658', Object.keys(manifest.funcs).length);
-ok(manifest.counts && manifest.counts.home + manifest.counts.set + manifest.counts.both === 658, 'parts.json counts 合计 658');
-ok(manifest.counts.home === 72 && manifest.counts.set === 325 && manifest.counts.both === 261,
-  'parts.json counts 72/325/261', JSON.stringify(manifest.counts));
-
-/* 主脚本用 vm.Script 编译; util 已在上面 runInContext 通过 */
-const mainScript = res.script;
-let compiled = true;
-try { new vm.Script(mainScript, { filename: 'index-main.js' }); } catch (e) { compiled = false; console.log('  XX  ' + e.message); }
-ok(compiled, 'index.html 主脚本 vm.Script 编译通过');
+const SPEC_R = vm.runInContext('SP_NUM_SPECS', ctx);
+ok(SPEC_R && typeof SPEC_R === 'object' && Object.keys(SPEC_R).length > 0, '运行期 SP_NUM_SPECS 规格表可读');
+ok(vm.runInContext('prettyName("[示例影片].2023.1080p.mp4")', ctx) === '示例影片 (2023)', '运行期抽样 prettyName 仍可用');
+const absentGlobals = ['SP', 'document', 'window', 'fetch', 'localStorage', 'sessionStorage', 'location', 'history'];
+ok(absentGlobals.every((n) => getType(n) === 'undefined'), 'sp-util.js 在缺少 DOM/SP/浏览器全局的沙箱可执行且未声明这些全局');
+ok(getType('spEsc') === 'function' && vm.runInContext('spEsc("<b>")', ctx) === '&lt;b&gt;', '运行期抽样 spEsc 可用');
 
 console.log('\nsputilcheck: 通过 ' + pass + ' 条, 失败 ' + fail + ' 条');
 process.exit(fail ? 1 : 0);

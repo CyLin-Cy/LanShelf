@@ -171,3 +171,8 @@ C10 提交 `0278080` (0278080598e2627c9baf65df7d6c7edb836b818c, Node 22 全量�
 - C-35 收口提交 833c32b run 50666143622 success; C-35  docs-only e8b8c11 run 50666421482 success.
 - Q-09 A3 提交 2656f09 run 50672636669 success; E4 提交 c346913 run 50672666844 success.
 - 完整门禁 a (C-35 阶段, gate-full-2026-12-21a.log) 与 b (Q-09 A3+E4 工具阶段, gate-full-2026-12-21b.log) 均 exit 0, selected=92 passed=91 failed=0 skipped=1, 唯一 skip p1check 按设计; fwlint 705/711 文件零全角. C-32 保持 open; Q-09 保持 accepted with notes (shape 5 支与详情面板沙箱未做).
+
+## Q-09 A2 续做与门禁 c (2026-12-21 04:25 +08:00)
+
+- Q-09 A2 sputilcheck 迁出 shape 档: 删除源码形状/调用点/analyze/parts 断言, 保留真实执行基线 (301 ->104/0) + 运行期 API/纯度行为; runall sputilcheck 移除 shape 标记 (默认档 65 支, shape 剩 setcheck/syncwiringcheck/syncgatecheck/syncaliascheck 4 支); test/README 同步. 产品代码未改.
+- 完整门禁 c [实测] (gate-full-2026-12-21c.log, 2026-12-21 04:02:50-04:24:13, 1283383ms/21m23s, exit 0, node 26.15.0): quick-static 9/9, doc 6/6, package-smoke 48/0, iso-full 1256.7s selected=92 passed=91 failed=0 skipped=1 (skip p1check 按设计), gate done failed=0; fwlint 711 文件零全角. 提交/CI 见后续补记.

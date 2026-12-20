@@ -49,3 +49,9 @@ C10 提交 `0278080` 已推送 origin/main; GitHub Actions lanshelf-gate run 505
 - 实测 [实测]: dpcheck 110/0; admcrypto 40/0; q09modules 48/0; autocleanunit 12/0; cachepolicy 119/0; syncaliascheck 58/0; packagesmoke 48/0; admui 188/0 (真实浏览器远程登录使用外部 fbc.js); 完整门禁 b (gate-full-2026-12-21b.log, 2026-12-21 03:33:24-03:54:47, 1282916ms/21m23s, exit 0, node 26.15.0): quick-static 9/9, doc 6/6, package-smoke 48/0, iso-full 1256.4s selected=92 passed=91 failed=0 skipped=1 (唯一 skipped p1check 按设计无 LS_PASS), gate done failed=0; fwlint 711 文件零全角. 提交/CI 见后续补记.
 - 仍未做: Q-09 A2 shape 5 支 (setcheck/sputilcheck/syncwiringcheck/syncgatecheck/syncaliascheck) 未行为化迁移; dpcheck 详情面板 popstate 沙箱 1 处 new Function; Q-09 整体保持 accepted with notes, 未整体关闭.
 - 提交与 CI: Q-09 A3 提交 2656f09 (2656f096544a6b647fba072448157e87f03f98d9) 已推送 origin/main; GitHub Actions lanshelf-gate run 50672636669 对该提交 completed/success (2026-12-21 04:01 +08:00). 本行由随后的 docs-only 提交补记.
+
+## Q-09 A2 续做记录 (2026-12-21 04:25 +08:00)
+
+- sputilcheck 行为化: 删除源码形状/调用点计数/analyze/parts 断言, 保留真实执行基线对拍 + 运行期 API/纯度行为; 301 ->104/0; 移除 shape:true 回默认档 (默认 65 支, shape 剩 4 支: setcheck/syncwiringcheck/syncgatecheck/syncaliascheck); test/README 同步.
+- 实测: sputilcheck 104/0; runallscore 71/0; runall --iso --only=doc,bomlint 7/7; 完整门禁 c (gate-full-2026-12-21c.log, 04:02:50-04:24:13, 1283383ms/21m23s, exit 0, node 26.15.0): quick-static 9/9, doc 6/6, package-smoke 48/0, iso-full 1256.7s selected=92 passed=91 failed=0 skipped=1 (skip p1check 按设计), gate done failed=0; fwlint 711 文件零全角. 提交/CI 见后续补记.
+- 仍未做 shape 4 支与 dpcheck 详情面板沙箱; Q-09 仍 accepted with notes.

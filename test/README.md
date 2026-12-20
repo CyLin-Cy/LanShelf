@@ -51,18 +51,18 @@ npm test              # = node test/runall.mjs --tier=quick (9 支)
 npm run check:quick   # 同上
 npm run check         # 同上 (安全默认)
 
-# 档位: quick 静态体检 / default(未指定 tier) 非 groupOnly 非 device 非 shape 套件 (64 支) / full 全部登记套件 (83 支)
+# 档位: quick 静态体检 / default(未指定 tier) 非 groupOnly 非 device 非 shape 套件 (65 支) / full 全部登记套件 (92 支)
 #       device 仅设备扩展套件 (p1check, 无设备/凭据时按套件规则跳过)
 #       live 仅依赖现成实例的 base 套件 (默认 8787, 可 --base 覆盖; 必须显式运行)
-#       shape 源码形状钉子/切片求值套件 (setcheck/sputilcheck/syncwiringcheck/syncgatecheck/syncaliascheck; 658 函数/CRLF/字面量等); 默认档不包含, 结构重构后显式运行; trimplan 与 admit 已改用真实 createCachePolicy 模块回到默认档; p0fix 已改用真实 createCachePolicy 与 createAutoClean 模块, 仅因 groupOnly 不在默认档
+#       shape 源码形状钉子/切片求值套件 (setcheck/syncwiringcheck/syncgatecheck/syncaliascheck; 658 函数/CRLF/字面量等); 默认档不包含, 结构重构后显式运行; trimplan/admit/sputilcheck 已行为化回到默认档; p0fix 已改用真实 createCachePolicy 与 createAutoClean 模块, 仅因 groupOnly 不在默认档
 npm run check:iso     # 隔离默认全量: 临时实例/临时目录, 不碰真实 8787/config/logs
 npm run check:full    # 隔离 full 档 (--iso --tier=full): 全部登记套件, 含 groupOnly/device
 npm run check:device  # 隔离设备档: --iso --tier=device
 npm run check:live    # 现成实例档: --tier=live (默认 8787)
 npm run check:shape   # 形状钉子/切片求值显式档: --tier=shape (默认档不含)
 npm run gate          # 本地发版门禁: quick-static + doc + package-smoke; `node tools/dev/gate.mjs --full` 追加隔离 full 全量
-node test/packagesmoke.mjs   # 白名单打包/解压后启动/托盘 smoke (46 项)
-node test/q09modules.mjs     # 真实 src 模块 require + 真实临时实例 HTTP 契约 (38 项)
+node test/packagesmoke.mjs   # 白名单打包/解压后启动/托盘 smoke (48 项)
+node test/q09modules.mjs     # 真实 src 模块 require + 真实临时实例 HTTP 契约 (48 项)
 node test/runallscore.mjs    # runall 结果分类/退出码/JSON 计数 (71 项)
 
 # 只跑某一组 (doc / ui / phone / folders / overlay / settings / sec / legacy)
