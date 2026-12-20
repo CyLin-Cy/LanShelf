@@ -3250,7 +3250,8 @@ try {
      不能动人家的配置. */
   const evStartAt = SRV_SRC.indexOf('const sidecar = readIdxMeta();');
   const evStartBlk = evStartAt >= 0 ? SRV_SRC.slice(evStartAt, evStartAt + 700) : '';
-  ok(evStartBlk.indexOf('searchScan.files = sidecar.files;') >= 0
+  /* Q-06 C3: 索引状态迁入 src/search-service.js, 装配层写读数经 sSt().scan; 判据语义不变. */
+  ok(evStartBlk.indexOf('sSt().scan.files = sidecar.files;') >= 0
     && evStartBlk.indexOf('applyIdxMeta(sidecar') < 0,
     '服务端: 只用 Everything 启动时只读 sidecar 填读数(不整读, 不重建)');
   /* SS05 / SS06: 切回需要索引的引擎时**按盘上状态重判**, 门闩不再是 scan.done.
@@ -3260,8 +3261,8 @@ try {
      那一轮(默认 24 小时)或重启服务. 后半句查全文件, 防的是有人把门闩加回去. */
   const backAt = SRV_SRC.indexOf("if (next.engine !== 'everything'");
   const backBlk = backAt >= 0 ? SRV_SRC.slice(backAt, backAt + 460) : '';
-  ok(backAt >= 0 && backBlk.indexOf('!searchScan.running') >= 0
-    && SRV_SRC.indexOf('!searchScan.done') < 0,
+  ok(backAt >= 0 && backBlk.indexOf('!sSt().scan.running') >= 0
+    && SRV_SRC.indexOf('!searchScan.done') < 0 && SRV_SRC.indexOf('!sSt().scan.done') < 0,
     '服务端: 切回需要索引的引擎时按盘上状态重判偏旧(门闩不再是 scan.done)',
     JSON.stringify([backAt, backBlk.slice(0, 40)]));
   /* SS07(2026-10-30 用户点单): 上限与节奏的[恢复默认]不越级 -- defaults 只把六项数值
@@ -3466,8 +3467,10 @@ try {
     '[FFmpeg] 面板: 警示段不含全角标点(站内全角逗号为 0 处)', sr.ffWarn);
   /* Q-06: /api/thumbcache GET 已迁入 src/routes/thumbcache.js (运行时 getter 形式 ...rt.lastTranscode). */
   const THUMBCACHE_SRC = fs.readFileSync(new URL('../src/routes/thumbcache.js', import.meta.url), 'utf8');
+  /* Q-06 C1: 档位记录 (lastTranscode = { engine: t.hardware ? 'hardware' ... }) 已随 convertPlayable 迁入 src/play-service.js. */
+  const PLAY_SERVICE_SRC = fs.readFileSync(new URL('../src/play-service.js', import.meta.url), 'utf8');
   ok(/lastTranscode: \{ \.\.\.rt\.lastTranscode \}/.test(THUMBCACHE_SRC)
-    && /engine: t\.hardware \? 'hardware'/.test(SRV_SRC),
+    && /engine: t\.hardware \? 'hardware'/.test(PLAY_SERVICE_SRC),
     '服务端: /api/thumbcache 回 lastTranscode, 三值按实际成功的档记',
     THUMBCACHE_SRC.indexOf('lastTranscode: { ...rt.lastTranscode }'));
   ok(Math.abs(sr.idxOff) <= 2,

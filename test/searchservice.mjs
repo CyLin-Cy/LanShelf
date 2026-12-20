@@ -1,0 +1,289 @@
+/* Q-06 C3 (T-20261218-12): search-service direct module boundary tests.
+   Requires src/search-service.js directly (no server.js boot) with injected stub ports and real
+   src/search-index.js helpers on a temp index path. Covers: module boundary, owned state shape,
+   idxKey, sidecar roundtrip + staleness, applyIdxMeta, drop files, save (populated/empty),
+   load single-flight + epoch abort, ensure loaded, freshness/root coverage, indexed search,
+   idxNoteDir, reindex, delete, scan abort, RSS action abort, scheduleSearchRebuild.
+   Usage: node test/searchservice.mjs */
+import fs from 'node:fs';
+import fsp from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+import { createRequire } from 'node:module';
+
+const require = createRequire(import.meta.url);
+const ROOT = path.resolve(import.meta.dirname, '..');
+const MOD_PATH = path.join(ROOT, 'src', 'search-service.js');
+const srcText = fs.readFileSync(MOD_PATH, 'utf8');
+const { createSearchService } = require(MOD_PATH);
+const { loadIndexFile, saveIndexFile, searchIndexMap } = require(path.join(ROOT, 'src', 'search-index.js'));
+
+let pass = 0, fail = 0;
+const ok = (c, label, extra) => {
+  if (c) { pass++; console.log('  OK  ' + label); }
+  else { fail++; console.log('  XX  ' + label + '  -> ' + String(extra === undefined ? '' : extra).slice(0, 420)); }
+};
+const eq = (a, b, label) => ok(JSON.stringify(a) === JSON.stringify(b), label, 'got=' + JSON.stringify(a) + ' want=' + JSON.stringify(b));
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+async function waitFor(pred, ms = 4000) { const end = Date.now() + ms; while (Date.now() < end) { if (pred()) return true; await sleep(5); } return pred(); }
+
+const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'lanshelf-searchsvc-'));
+const mediaRoot = path.join(tmp, 'media');
+fs.mkdirSync(path.join(mediaRoot, 'movies'), { recursive: true });
+fs.mkdirSync(path.join(mediaRoot, 'music'), { recursive: true });
+
+const rootCmpKey = (p) => String(p || '').replace(/[\\/]+$/, '').toLowerCase();
+const writeFileAtomic = (file, body) => { const t = file + '.tmp-' + process.pid + '-' + Math.random().toString(16).slice(2); fs.writeFileSync(t, body, 'utf8'); fs.renameSync(t, file); };
+const kindOf = (name) => { const e = path.extname(String(name)).toLowerCase(); if (['.jpg', '.png', '.webp'].includes(e)) return 'image'; if (['.mp4', '.mkv', '.avi', '.ts'].includes(e)) return 'video'; if (['.mp3', '.flac'].includes(e)) return 'audio'; return 'other'; };
+
+function makeDeps(over) {
+  const cfg = { engine: 'index', scanLimit: 0, staleHours: 24 };
+  const guard = { level: 'ok' };
+  const logs = [];
+  const base = { cfg, guard, logs };
+  const deps = {
+    fs, fsp, path,
+    log: (...a) => logs.push(a.map(String).join(' ')),
+    loadIndexFile, saveIndexFile, searchIndexMap, writeFileAtomic,
+    SEARCH_IDX_FILE: path.join(tmp, 'idx', 'search.idx'),
+    SEARCH_IDX_META: path.join(tmp, 'idx', 'search.idx.meta'),
+    SEARCH_IDX_PREFIX: '#fbsi2',
+    SEARCH_IDX_YIELD_MS: 2,
+    getRoots: () => [{ name: 'Root', path: mediaRoot }],
+    toRel: (abs) => path.relative(mediaRoot, abs).replace(/\\/g, '/'),
+    rootFor: (abs) => (abs === mediaRoot || abs.startsWith(mediaRoot + path.sep) ? { name: 'Root', path: mediaRoot } : null),
+    searchCfgEffective: () => ({ scanLimit: cfg.scanLimit, staleHours: cfg.staleHours }),
+    searchEngineMode: () => cfg.engine,
+    memoryGuard: { evaluate: () => ({ level: guard.level, rssMB: 123 }) },
+    rootCmpKey, canAccess: () => true, kindOf,
+    base,
+  };
+  const out = Object.assign(deps, over || {});
+  out.logs = logs;
+  return out;
+}
+function freshIndexDir() { fs.rmSync(path.join(tmp, 'idx'), { recursive: true, force: true }); fs.mkdirSync(path.join(tmp, 'idx'), { recursive: true }); }
+
+async function main() {
+  /* 1. boundary + initial state */
+  ok(!/require\s*\(/.test(srcText), 'search-service.js 不 require 任何模块 (包括 server.js)');
+  ok(!/process\.env/.test(srcText), 'search-service.js 不读取 process.env');
+  eq(Object.keys(require(MOD_PATH)).sort(), ['createSearchService'], 'module 只导出 createSearchService');
+  freshIndexDir();
+  const d = makeDeps();
+  const svc = createSearchService(d);
+  const st = svc.state;
+  ok(st.idx instanceof Map && st.idx.size === 0 && st.loaded === false && st.epoch === 0, '初始状态: idx 空 Map / loaded false / epoch 0');
+  eq([st.loadPromise, st.loadEpoch, st.scan.running, st.scan.done, st.scan.files, st.scan.dirs, st.scan.savedAt, st.scan.hitLimit, st.scanGen, st.scanDirty, st.scanTimer], [null, -1, false, false, 0, 0, 0, false, 0, false, null], '初始状态: scan/单飞/世代字段');
+  ok(typeof svc.loadSearchIdx === 'function' && typeof svc.startSearchScan === 'function' && typeof svc.ensureSearchIdxLoaded === 'function' && typeof svc.saveSearchIdx === 'function' && typeof svc.searchIndexed === 'function', 'service 导出索引生命周期函数');
+
+  /* 2. idxKey */
+  eq(svc.idxKey('\\Movies\\Sub\\A.MP4/'), 'movies/sub/a.mp4', 'idxKey: 反斜杠转 /, 去首尾 /, 统一小写');
+  eq(svc.idxKey(null), '', 'idxKey: null -> 空串');
+
+  /* 3. sidecar roundtrip + readIdxMeta + staleness */
+  const IDX = d.SEARCH_IDX_FILE, META = d.SEARCH_IDX_META;
+  fs.writeFileSync(IDX, '#fbsi2\nmovies/a.mkv\t1000\t1700000000000\nmovies/\t-1\t0\nmusic/b.mp3\t500\t1700000000001\n', 'utf8');
+  svc.writeIdxSidecar(3, 1, 9000, true, ['Root'], ['X:\\Media']);
+  const meta = svc.readIdxMeta();
+  ok(meta && meta.files === 3 && meta.dirs === 1 && meta.limit === 9000 && meta.hit === true && meta.roots[0] === 'Root' && meta.rootPaths.length === 0 && meta.savedAt > 0 && meta.scanMs === 0, 'readIdxMeta: 读头 + sidecar 字段 (files/dirs/limit/hit/roots/rootPaths/savedAt)', JSON.stringify(meta));
+  const stFile = fs.statSync(IDX);
+  ok(svc.readIdxSidecar(stFile).files === 3, 'readIdxSidecar: size+mtime 匹配时返回 sidecar');
+  ok(svc.readIdxSidecar({ size: stFile.size + 1, mtimeMs: stFile.mtimeMs }) === null, 'readIdxSidecar: size 不符 -> null');
+  fs.writeFileSync(IDX, '#wrong\n', 'utf8');
+  ok(svc.readIdxMeta() === null, 'readIdxMeta: 文件头不是 #fbsi2 -> null');
+  fs.rmSync(IDX, { force: true });
+  ok(svc.readIdxMeta() === null, 'readIdxMeta: 索引文件不存在 -> null');
+
+  /* 4. writeIdxSidecar() without args uses scan fields; applyIdxMeta fills scan */
+  fs.writeFileSync(IDX, '#fbsi2\nmovies/a.mkv\t1000\t1700000000000\n', 'utf8');
+  Object.assign(st.scan, { files: 7, dirs: 2, limitUsed: 5, hitLimit: true, scanRoots: ['R1'], scanRootPaths: ['P1'], scanMs: 42 });
+  svc.writeIdxSidecar();
+  const m2 = svc.readIdxMeta();
+  ok(m2.files === 7 && m2.dirs === 2 && m2.limit === 5 && m2.hit === true && m2.scanMs === 42, 'writeIdxSidecar(): 无参时取 scan 当前字段', JSON.stringify(m2));
+  st.scan.files = 0; st.scan.done = false;
+  svc.applyIdxMeta(m2);
+  ok(st.scan.done === true && st.scan.files === 7 && st.scan.dirs === 2 && st.scan.hitLimit === true && st.scan.limitUsed === 5 && st.scan.scanRoots[0] === 'R1' && st.scan.dirsDone === 0 && st.scan.pendingDirs === 0, 'applyIdxMeta: 填 scan (done/files/dirs/hitLimit/limitUsed/roots/dirsDone/pendingDirs)');
+
+  /* 5. dropSearchIdxFiles */
+  const dropped = svc.dropSearchIdxFiles();
+  ok(dropped.had === 1 && dropped.freed > 0 && !fs.existsSync(IDX) && !fs.existsSync(META), 'dropSearchIdxFiles: 删索引+sidecar 返回 {had:1,freed}', JSON.stringify(dropped));
+  eq(svc.dropSearchIdxFiles(), { had: 0, freed: 0 }, 'dropSearchIdxFiles: 已不存在 -> {had:0,freed:0}');
+
+  /* 6. saveSearchIdx: populated + empty */
+  freshIndexDir();
+  const d2 = makeDeps(); const s2 = createSearchService(d2); const st2 = s2.state;
+  st2.idx.set('movies/a.mkv', [1000, 1700000000000]); st2.idx.set('movies', [-1, 0]);
+  Object.assign(st2.scan, { files: 2, dirs: 1, limitUsed: 0, hitLimit: false, scanRoots: ['Root'], scanRootPaths: [rootCmpKey(mediaRoot)], scanMs: 3 });
+  const sr = await s2.saveSearchIdx();
+  ok(sr.ok === true && sr.entries === 2 && fs.existsSync(IDX) && !fs.existsSync(IDX + '.tmp') && fs.existsSync(META), 'saveSearchIdx: 写 search.idx + sidecar, 无 .tmp 残留', JSON.stringify(sr));
+  ok(st2.scan.savedAt > 0, 'saveSearchIdx: 成功后 scan.savedAt 取自索引文件 mtime');
+  const savedText = fs.readFileSync(IDX, 'utf8');
+  ok(savedText.startsWith('#fbsi2\n') && savedText.includes('movies\ta-1'.replace('a', '')) || savedText.includes('movies\t-1\t0'), 'saveSearchIdx: 文件头 #fbsi2, 目录行 size=-1', savedText.split('\n').slice(0, 3).join(' | '));
+  const smeta = s2.readIdxMeta();
+  ok(smeta.files === 2 && smeta.dirs === 1 && smeta.limit === 0 && smeta.hit === false, 'saveSearchIdx: sidecar 记 files=2/dirs=1 (无扫描上限时 limit=0)', JSON.stringify(smeta));
+  st2.idx.clear();
+  const srEmpty = await s2.saveSearchIdx();
+  ok(srEmpty.ok === true && srEmpty.removedEmpty === true && !fs.existsSync(IDX) && !fs.existsSync(META) && st2.scan.savedAt === 0, 'saveSearchIdx: 0 条时删除旧索引不留空壳, savedAt 归零', JSON.stringify(srEmpty));
+  ok(d2.logs.some((l) => l.includes('这次扫出来是 0 条')), 'saveSearchIdx: 0 条删除时写日志');
+  const aborted = await s2.saveSearchIdx(() => true);
+  st2.idx.set('music/b.mp3', [5, 6]);
+  const ab = await s2.saveSearchIdx(() => true);
+  ok(ab.ok === false && ab.aborted === true && !fs.existsSync(IDX), 'saveSearchIdx: shouldAbort 恒真 -> aborted, 不落盘', JSON.stringify(ab));
+
+  /* 7. loadSearchIdx: success, single-flight, epoch abort, corrupted */
+  freshIndexDir();
+  fs.writeFileSync(IDX, '#fbsi2\nmovies/a.mkv\t1000\t1700000000000\nmovies/\t-1\t0\nmusic/b.mp3\t500\t1700000000001\n', 'utf8');
+  let loadCalls = 0;
+  const d3 = makeDeps({ loadIndexFile: (...a) => { loadCalls++; return loadIndexFile(...a); } }); const s3 = createSearchService(d3); const st3 = s3.state;
+  const p1 = s3.loadSearchIdx(); const p2 = s3.loadSearchIdx();
+  ok(st3.loadPromise !== null && st3.loadEpoch === 0, 'loadSearchIdx: 在途登记单飞 Promise 与所属世代 (loadEpoch=0)');
+  const [lr, lr2] = await Promise.all([p1, p2]);
+  ok(lr === true && lr2 === true && loadCalls === 1 && st3.loaded === true && st3.idx.size === 3 && st3.scan.files === 2 && st3.scan.dirs === 1 && st3.scan.done === true && st3.scan.savedAt > 0, 'loadSearchIdx: 同世代并发只读一次盘 (单飞), 成功载入 idx/files/dirs/done/savedAt', JSON.stringify({ lr, lr2, loadCalls, files: st3.scan.files, dirs: st3.scan.dirs, size: st3.idx.size }));
+  ok(d3.logs.some((l) => l.includes('搜索索引:已载入 2 个文件 + 1 个文件夹')), 'loadSearchIdx: 载入日志含文件/文件夹数与 MB');
+  ok(st3.loadPromise === null && st3.loadEpoch === -1, 'loadSearchIdx: 完成后单飞记录复位');
+  /* epoch abort: big file, flip epoch right after start */
+  const bigLines = ['#fbsi2']; for (let i = 0; i < 60000; i++) bigLines.push(`dir/f${i}.txt\t${i}\t${1700000000000 + i}`);
+  fs.writeFileSync(IDX, bigLines.join('\n') + '\n', 'utf8');
+  const d4 = makeDeps(); const s4 = createSearchService(d4); const st4 = s4.state;
+  const pa = s4.loadSearchIdx();
+  st4.epoch++;
+  const ar = await pa;
+  ok(ar === false && st4.idx.size === 0 && st4.loaded === false, 'loadSearchIdx: 在途世代号变了 -> 返回 false 且不覆盖状态 (abort)');
+  /* corrupted */
+  freshIndexDir(); fs.writeFileSync(IDX, 'garbage\n', 'utf8');
+  const d5 = makeDeps(); const s5 = createSearchService(d5); const st5 = s5.state;
+  ok((await s5.loadSearchIdx()) === false && st5.loaded === false && st5.idx.size === 0, 'loadSearchIdx: 文件头损坏 -> false, 状态不变');
+
+  /* 8. ensureSearchIdxLoaded */
+  freshIndexDir(); fs.writeFileSync(IDX, '#fbsi2\nmovies/a.mkv\t1000\t1700000000000\n', 'utf8');
+  const d6 = makeDeps(); const s6 = createSearchService(d6); const st6 = s6.state;
+  const e1 = await s6.ensureSearchIdxLoaded();
+  ok(e1 === st6.idx && st6.loaded === true && st6.idx.size === 1 && d6.logs.some((l) => l.includes('按需载入 1 个文件')), 'ensureSearchIdxLoaded: 首次按需载入并记日志 (用时)');
+  const before = d6.logs.length;
+  await s6.ensureSearchIdxLoaded();
+  eq([d6.logs.length, st6.idx.size], [before, 1], 'ensureSearchIdxLoaded: 已 loaded 直接返回不再读盘/打日志');
+  freshIndexDir();
+  const d7 = makeDeps(); const s7 = createSearchService(d7); const st7 = s7.state;
+  await s7.ensureSearchIdxLoaded();
+  ok(st7.loaded === true && st7.idx.size === 0 && d7.logs.some((l) => l.includes('没有可用的 search.idx')), 'ensureSearchIdxLoaded: 没有索引也置 loaded 并记日志 (避免每次搜索重试)');
+
+  /* 9. searchIdxFresh + rootsCoveredByIndex */
+  const d8 = makeDeps(); const s8 = createSearchService(d8); const st8 = s8.state;
+  Object.assign(st8.scan, { running: false, files: 0, savedAt: 0, scanRootPaths: [], scanRoots: [] });
+  ok(s8.searchIdxFresh() === false, 'searchIdxFresh: files=0 -> false');
+  st8.scan.files = 10; st8.scan.savedAt = 0;
+  ok(s8.searchIdxFresh() === true, 'searchIdxFresh: 有内容但 savedAt=0 -> true (不知道年龄)');
+  st8.scan.savedAt = Date.now() - 1000; st8.scan.scanRootPaths = [rootCmpKey(mediaRoot)];
+  ok(s8.rootsCoveredByIndex() === true && s8.searchIdxFresh() === true, 'searchIdxFresh: 新近 + 根覆盖 -> true');
+  st8.scan.scanRootPaths = ['x:\\other'];
+  ok(s8.rootsCoveredByIndex() === false && s8.searchIdxFresh() === false, 'searchIdxFresh: 根不覆盖 -> false, rootsCoveredByIndex false');
+  st8.scan.scanRootPaths = []; st8.scan.scanRoots = ['Root'];
+  ok(s8.rootsCoveredByIndex() === true, 'rootsCoveredByIndex: 无 rootPaths 回退按名字比');
+  st8.scan.scanRoots = ['OldName'];
+  ok(s8.rootsCoveredByIndex() === false, 'rootsCoveredByIndex: 名字不同 -> false');
+  st8.scan.scanRoots = []; st8.scan.scanRootPaths = [rootCmpKey(mediaRoot)];
+  st8.scan.savedAt = Date.now() - 48 * 3600 * 1000;
+  ok(s8.searchIdxFresh() === false, 'searchIdxFresh: 超过 staleHours(24) -> false');
+  d8.base.cfg.staleHours = 0;
+  ok(s8.searchIdxFresh() === true, 'searchIdxFresh: staleHours=0 不按时间判断 -> true');
+  st8.scan.running = true; st8.scan.savedAt = 0;
+  ok(s8.searchIdxFresh() === false, 'searchIdxFresh: 扫描中且盘上无索引(savedAt=0) -> false');
+  st8.scan.savedAt = 123;
+  ok(s8.searchIdxFresh() === true, 'searchIdxFresh: 扫描中盘上有索引 -> true (重建期间旧索引仍算够用)');
+
+  /* 10. searchIndexed */
+  const d9 = makeDeps(); const s9 = createSearchService(d9); const st9 = s9.state;
+  st9.loaded = true;
+  st9.idx.set('movies/alpha_video.mkv', [100, 1]); st9.idx.set('movies/alpha_dir', [-1, 0]);
+  st9.idx.set('music/alpha_song.mp3', [50, 2]); st9.idx.set('movies/beta.mkv', [10, 3]); st9.idx.set('movies/alpha_pic.jpg', [20, 4]);
+  const hits = await s9.searchIndexed('alpha', '', null, 10, '', null);
+  ok(hits.length === 3 && hits.every((h) => h.rel.includes('alpha')), 'searchIndexed: 文件名子串命中 (文件, 不含目录)', JSON.stringify(hits.map((h) => h.rel)));
+  const dirs = await s9.searchIndexed('alpha', '', null, 10, 'dir', null);
+  eq(dirs.map((h) => h.rel), ['movies/alpha_dir'], 'searchIndexed: what=dir 只回文件夹');
+  const vids = await s9.searchIndexed('alpha', '', 'video', 10, '', null);
+  eq(vids.map((h) => h.rel).sort(), ['movies/alpha_video.mkv'], 'searchIndexed: kind=video 过滤');
+  const scoped = await s9.searchIndexed('alpha', 'movies', null, 10, '', null);
+  ok(scoped.length === 2 && scoped.every((h) => h.rel.startsWith('movies/')), 'searchIndexed: relDir 前缀范围 (idxKey 目录)');
+  const lim = await s9.searchIndexed('alpha', '', null, 1, '', null);
+  ok(lim.length === 1, 'searchIndexed: limit 截断');
+  eq(await s9.searchIndexed('', '', null, 10, '', null), [], 'searchIndexed: 空查询返回空');
+  eq(await s9.searchIndexed('   ', '', null, 10, '', null), [], 'searchIndexed: 空白查询返回空');
+
+  /* 11. idxNoteDir */
+  st9.idx.clear(); st9.loaded = true;
+  await s9.idxNoteDir(path.join(mediaRoot, 'movies'), [{ name: 'new_film.mkv', size: 300, mtime: 11 }, { name: 'sub', dir: true, mtime: 12 }, { name: '', size: 1 }]);
+  ok(st9.idx.get('movies/new_film.mkv') && st9.idx.get('movies/new_film.mkv')[0] === 300 && st9.idx.get('movies/sub')[0] === -1, 'idxNoteDir: 新列目录并入索引 (文件 size, 目录 -1)');
+  const snap = new Map(st9.idx);
+  await s9.idxNoteDir(path.join(mediaRoot, 'movies'), [{ name: 'other.mkv', size: 5, mtime: 1 }]);
+  ok(st9.idx.has('movies/other.mkv'), 'idxNoteDir: loaded 时继续并入');
+  st9.loaded = false;
+  await s9.idxNoteDir(path.join(mediaRoot, 'movies'), [{ name: 'should_not.mkv', size: 5, mtime: 1 }]);
+  ok(!st9.idx.has('movies/should_not.mkv'), 'idxNoteDir: 未载入内存时不做任何事 (不攒残索引)');
+  st9.loaded = true; d9.base.cfg.engine = 'everything';
+  await s9.idxNoteDir(path.join(mediaRoot, 'movies'), [{ name: 'engine_not.mkv', size: 5, mtime: 1 }]);
+  ok(!st9.idx.has('movies/engine_not.mkv'), 'idxNoteDir: 引擎 everything 时不做任何事');
+  d9.base.cfg.engine = 'index';
+  ok(snap.size >= 2, 'idxNoteDir: 前置快照存在');
+
+  /* 12. startSearchScan + abort + RSS action + scheduleSearchRebuild + reindex/delete (real temp tree) */
+  for (let i = 0; i < 30; i++) fs.writeFileSync(path.join(mediaRoot, 'movies', `clip${i}.mkv`), 'x');
+  fs.writeFileSync(path.join(mediaRoot, 'music', 'song.mp3'), 'y');
+  freshIndexDir();
+  const dA = makeDeps(); const sA = createSearchService(dA); const stA = sA.state;
+  sA.startSearchScan();
+  ok(stA.scan.running === true && stA.scanGen === 1, 'startSearchScan: running=true, scanGen=1');
+  sA.startSearchScan();
+  ok(stA.scanGen === 1, 'startSearchScan: 已在扫描时重复调用直接返回 (不另起链)');
+  const doneScan = await waitFor(() => stA.scan.done === true && stA.scan.running === false, 6000);
+  ok(doneScan && stA.loaded === true && stA.idx.size >= 32 && stA.scan.files >= 31 && stA.scan.dirs >= 2, 'startSearchScan: 扫描完成 done/running/loaded, idx 含文件与目录', JSON.stringify({ done: stA.scan.done, running: stA.scan.running, files: stA.scan.files, dirs: stA.scan.dirs, size: stA.idx.size }));
+  ok(fs.existsSync(IDX) && fs.existsSync(META), 'startSearchScan: 完成后写出 search.idx + sidecar');
+  ok(dA.logs.some((l) => l.includes('开始后台扫描')) && dA.logs.some((l) => l.includes('扫描完成')), 'startSearchScan: 开始/完成日志');
+  /* reindex */
+  stA.epoch = 5;
+  const rr = sA.reindexSearch();
+  ok(rr.had === 1 && stA.epoch === 6 && stA.scanGen === 2, 'reindexSearch: 删盘上文件, epoch+1, 重新起链 scanGen=2', JSON.stringify(rr));
+  const reDone = await waitFor(() => stA.scan.done === true && stA.scan.running === false, 6000);
+  ok(reDone && stA.idx.size >= 32 && stA.loaded === true, 'reindexSearch: 重建完成, idx 恢复');
+  /* delete idle */
+  const epochBeforeDel = stA.epoch;
+  const dr = sA.deleteSearchIdx();
+  ok(dr.ok === true && dr.had === 1 && dr.freed > 0 && !fs.existsSync(IDX) && !fs.existsSync(META) && stA.idx.size === 0 && stA.loaded === false && stA.epoch === epochBeforeDel + 1 && stA.scan.done === false, 'deleteSearchIdx: 删文件清内存, epoch+1, scan.done=false', JSON.stringify(dr));
+  /* delete while running is refused */
+  stA.scan.running = true;
+  const dr2 = sA.deleteSearchIdx();
+  ok(dr2.ok === false && dr2.running === true && dr2.had === 0 && dr2.freed === 0, 'deleteSearchIdx: 正在扫描时拒绝 {ok:false,running:true}');
+  stA.scan.running = false;
+  /* abort */
+  stA.scanDirty = true;
+  sA.startSearchScan();
+  await sleep(2);
+  sA.abortSearchScan('测试中止');
+  ok(stA.scan.running === false && stA.scan.done === false && stA.scan.files === 0 && stA.idx.size === 0 && stA.loaded === false && stA.scanDirty === false && stA.scanTimer === null, 'abortSearchScan: 清 timer/状态/内存表/dirty, epoch+1');
+  ok(dA.logs.some((l) => l.includes('测试中止') && l.includes('本次扫描结果丢弃')), 'abortSearchScan: 日志含原因与丢弃说明');
+  const genAfterAbort = stA.scanGen;
+  await sleep(30);
+  ok(stA.scanGen === genAfterAbort && stA.scan.running === false && stA.idx.size === 0, 'abortSearchScan: 旧链表不再继续推进');
+  /* RSS action abort */
+  const dB = makeDeps(); const sB = createSearchService(dB); const stB = sB.state;
+  dB.base.guard.level = 'action';
+  sB.startSearchScan();
+  const abDone = await waitFor(() => stB.scan.running === false && (stB.scan.rssActionAborts || 0) >= 1, 3000);
+  ok(abDone && stB.scan.rssActionAborts === 1 && dB.logs.some((l) => l.includes('内存超过 action 阈值')), 'startSearchScan: RSS action 级别中止本次扫描并记 rssActionAborts/日志', JSON.stringify({ running: stB.scan.running, aborts: stB.scan.rssActionAborts, logs: dB.logs.slice(-2) }));
+  /* scheduleSearchRebuild */
+  const dC = makeDeps(); const sC = createSearchService(dC); const stC = sC.state;
+  dC.base.cfg.engine = 'everything';
+  ok(sC.scheduleSearchRebuild('测试') === false && stC.scan.running === false, 'scheduleSearchRebuild: everything 模式不扫返回 false');
+  dC.base.cfg.engine = 'index';
+  stC.scan.running = true;
+  ok(sC.scheduleSearchRebuild('文件夹清单变了') === false && stC.scanDirty === true, 'scheduleSearchRebuild: 正在扫描 -> 记 dirty, 返回 false');
+  stC.scan.running = false;
+  ok(sC.scheduleSearchRebuild('文件夹清单变了') === true && stC.scan.running === true, 'scheduleSearchRebuild: 空闲 -> 立刻起扫返回 true');
+  sC.abortSearchScan('收尾');
+}
+
+main().catch((e) => { fail++; console.log('XX  unexpected: ' + (e && e.stack || e)); }).finally(() => {
+  try { fs.rmSync(tmp, { recursive: true, force: true }); } catch (_) {}
+  console.log('\nsearchservice: ' + pass + ' 通过 / ' + fail + ' 失败');
+  process.exit(fail ? 1 : 0);
+});

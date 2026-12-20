@@ -441,7 +441,8 @@ console.log('\n== 提交窗口命令 (Q-05 B4) ==');
   ok(reg.endPlayCommit(tok, false) === true && tok.committing === false && tok.committed === false && reg.isPlayCommitLocked(tok) === false, 'endPlayCommit(false) 复位 committing (rename 失败可重试/可取消)');
   ok(reg.beginPlayCommit(tok) === true && reg.endPlayCommit(tok, true) === true && tok.committing === false && tok.committed === true && reg.isPlayCommitLocked(tok) === true, 'endPlayCommit(true) 置 committed 并继续锁定');
   ok(reg.beginPlayCommit(null) === false && reg.endPlayCommit(null, true) === false && reg.isPlayCommitLocked(null) === false, 'null token 安全返回 false');
-  const srv = fs.readFileSync(path.join(ROOT, 'server.js'), 'utf8');
+  /* Q-06 C1: convertPlayable 已提取到 src/play-service.js; 提交窗口断言改为覆盖装配层与领域模块. */
+  const srv = fs.readFileSync(path.join(ROOT, 'server.js'), 'utf8') + '\n' + fs.readFileSync(path.join(ROOT, 'src', 'play-service.js'), 'utf8');
   ok(srv.includes('taskRegistry.beginPlayCommit(token);') && srv.includes('taskRegistry.endPlayCommit(token, false);') && srv.includes('taskRegistry.endPlayCommit(token, true);'), 'server convertPlayable 提交窗口使用注册表命令');
   ok(!/if \(token\) token\.committing = true;/.test(srv) && !/if \(token\) \{ token\.committing = false; token\.committed = true; \}/.test(srv), 'server 不再直接写 committing/committed 标记');
 }

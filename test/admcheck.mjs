@@ -256,7 +256,10 @@ const SRV_SRC = fs.readFileSync(path.join(ROOT, 'server.js'), 'utf8');
    界面文案形状断言统一用 server.js + 全部路由模块的拼接文本. */
 const UI_ROUTE_SRC = fs.readdirSync(path.join(ROOT, 'src', 'routes')).filter((f) => f.endsWith('.js'))
   .map((f) => fs.readFileSync(path.join(ROOT, 'src', 'routes', f), 'utf8')).join('\n');
-const UI_SRC = SRV_SRC + '\n' + UI_ROUTE_SRC;
+/* Q-06 C1-C3: 播放/字幕/缩略图/搜索领域实现迁移到 src/*-service.js 后, 其面向用户的提示串也纳入同一份界面文案文本. */
+const UI_SERVICE_SRC = ['play-service.js', 'subtitle-service.js', 'thumb-service.js', 'search-service.js']
+  .map((f) => fs.readFileSync(path.join(ROOT, 'src', f), 'utf8')).join('\n');
+const UI_SRC = SRV_SRC + '\n' + UI_ROUTE_SRC + '\n' + UI_SERVICE_SRC;
   const fnHostSrc = (() => {
     const i = SRV_SRC.indexOf('function adminHostNames(');
     if (i < 0) return '';

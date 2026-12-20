@@ -430,6 +430,14 @@ const SUITES = [
   { id: 'logqueue', file: 'logqueue.mjs', base: false, note: 'Q-10 日志: 有界异步队列 (drop/writeErrors/flushSync/drainThen) + 运行期 out/diag 轮转 + /api/stats.logs' },
   /* T-20261218-13 (Q-10 E3): 搜索索引异步化 (扫描/载入/保存/遍历). */
   { id: 'searchidxasync', file: 'searchidxasync.mjs', base: false, note: 'Q-10 索引异步: parse/save/load/searchIndexMap 单元 + 真实 server 扫描/搜索/idxNoteDir/reindex/deleteidx' },
+  /* T-20261218-12 (Q-06 C1): 播放领域服务独立模块边界 (直接 require src/play-service.js, 注入桩端口). */
+  { id: 'playservice', file: 'playservice.mjs', base: false, note: 'Q-06 C1: play-service 直接 require 边界 (playTarget/playFingerprint/playReason/playPlan/playStatus 只读/缓存命中)' },
+  /* T-20261218-12 (Q-06 C2): 字幕领域服务独立模块边界 (直接 require src/subtitle-service.js, 注入桩端口). */
+  { id: 'subtitleservice', file: 'subtitleservice.mjs', base: false, note: 'Q-06 C2: subtitle-service 直接 require 边界 (srt/vtt/ass 转换, 外挂/内嵌单飞, per-waiter 取消, 缓存校验)' },
+  /* T-20261218-12 (Q-06 C3): 缩略图/缓存统计服务独立模块边界 (直接 require src/thumb-service.js, 注入桩端口). */
+  { id: 'thumbservice', file: 'thumbservice.mjs', base: false, note: 'Q-06 C3: thumb-service 直接 require 边界 (cacheStat 分桶/记忆失效/ensureThumb 生成-命中-回退-失败/inFlight 去重)' },
+  /* T-20261218-12 (Q-06 C3): 搜索索引领域服务独立模块边界 (直接 require src/search-service.js, 注入桩端口). */
+  { id: 'searchservice', file: 'searchservice.mjs', base: false, note: 'Q-06 C3: search-service 直接 require 边界 (状态归属/恢复态/单飞世代/扫描取消/搜索过滤/reindex/delete)' },
 ];
 
 const miss = ONLY.filter((id) => !SUITES.some((s) => s.id === id) && !GROUPS[id]);

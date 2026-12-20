@@ -44,6 +44,10 @@ const { createServerLifecycle } = require('./src/server-lifecycle');
 const { createRouteTable } = require('./src/route-table');
 const { createLogQueue, createOutSink, createDiagSink } = require('./src/log-queue');
 const { loadIndexFile, saveIndexFile, searchIndexMap } = require('./src/search-index');
+const { createPlayService } = require('./src/play-service');
+const { createSubtitleService } = require('./src/subtitle-service');
+const { createThumbService } = require('./src/thumb-service');
+const { createSearchService } = require('./src/search-service');
 const adminSessionsRoute = require('./src/routes/admin-sessions').route;
 const adminLogoutRoute = require('./src/routes/admin-logout').route;
 const adminSessionRoute = require('./src/routes/admin-session').route;
@@ -4012,8 +4016,8 @@ function applySearchCfgChange(before, next) {
     // (这里以前写的是"正在扫描就等它扫完再算",理由是"那份索引本来也要写盘" -- 既然这个模式
     //  不维护索引,这笔账就不用算了.)
     if (next.engine === 'everything') {
-      if (searchScan.running) abortSearchScan('引擎已切到"只用 Everything"');
-      searchIdx = new Map(); searchIdxLoaded = false; searchIdxEpoch++;
+      if (sSt().scan.running) abortSearchScan('引擎已切到"只用 Everything"');
+      sSt().idx = new Map(); sSt().loaded = false; sSt().epoch++;
     }
     // 从"只用 Everything"切回需要索引的引擎:启动时整段跳过了索引检查,这里补一次.
     // 不补的话,"使用内置索引"下连搜索键都是灰的(index 模式的 ready 只看索引),
@@ -4026,7 +4030,7 @@ function applySearchCfgChange(before, next) {
     //   2) 当时没在扫描也一样: 服务跑几小时后再切回来, 索引早过了 staleHours, 照样跳过.
     // 所以每次都读一次 sidecar(143 字节)按盘上真实状态重判, 成本可忽略. 正在扫描时不插手:
     // 那条链会自己收尾写盘, 这时 applyIdxMeta 会把扫描中的计数覆盖成盘上的旧数字.
-    if (next.engine !== 'everything' && !searchScan.running) {
+    if (next.engine !== 'everything' && !sSt().scan.running) {
       const meta = readIdxMeta();
       if (meta && meta.files !== null) {
         applyIdxMeta(meta);
@@ -4104,7 +4108,7 @@ function searchEngineMode() { return searchCfgEffective().engine; }
  *  auto 谁都行(Everything 就绪时连索引都还没建也能搜). */
 function searchReady() {
   const m = searchEngineMode();
-  const idxOk = searchScan.done && !searchScan.running;
+  const idxOk = sSt().scan.done && !sSt().scan.running;
   if (m === 'index') return idxOk;
   if (m === 'everything') return evReady;
   return evReady || idxOk;
@@ -4151,45 +4155,10 @@ const EV_HELPER = path.join(EV_DIR, 'ev-helper.ps1');
 // P/Invoke 编组,实测 max=2000 时一次查询要 ~650 ms,所以别调太高(**故意不做成可配**).
 const EV_CANDIDATE_FACTOR = Number(process.env.SEARCH_EVERYTHING_FACTOR || 4);
 
-let searchIdx = new Map();     // rel(原名大小写,/ 分隔)-> [size, mtime];size 为 -1 表示这是文件夹
-/** 内存里的 searchIdx 是否已经和盘上的 search.idx 对上(惰性载入,见 ensureSearchIdxLoaded).
- *  启动时**不读盘**,所以这里是 false 表示"搜索时才会去读",不代表"没有索引". */
-let searchIdxLoaded = false;
-/* Q-10 E3: 索引世代号. 任何把 searchIdx/searchIdxLoaded 重置或换新的动作 (reindex /
-   deleteSearchIdx / 切到只用 Everything / 改引擎 / 新扫描收尾) 都 +1; 在途的异步载入
-   发现世代号变了就丢弃结果, 不会把旧索引盖回新状态上. */
-let searchIdxEpoch = 0;
-/* 同一时刻只跑一次异步载入: 启动旧索引分支与搜索按需载入共用它. */
-let searchIdxLoadPromise = null;
-/* 在途载入属于哪个世代 (Q-10 P4 D2): 世代变了就不得复用旧的单飞 Promise. */
-let searchIdxLoadEpoch = -1;
-let searchScan = {
-  // ⚠ 这里曾经有个 scanned 字段(扫过多少条), 恒等于 files + dirs, 两处赋值一次都没人读 --
-  //   2026-10-21 删掉. 设置页要的两个数就是 files / dirs, 别再拿第三个"总数"去凑.
-  running: false, done: false, files: 0, dirs: 0,
-  startedAt: 0, finishedAt: 0, savedAt: 0, error: '',
-  // 上一次扫描有没有**撞到文件数上限**.撞了就说明索引内容不完整,而 searchIdxFresh()
-  // 只看时间,看不出来 -- 所以单独记一个标记,给"设置搜索索引"窗口报黄用.
-  hitLimit: false, limitUsed: 0,
-  // 进度:扫描是按目录走的,文件数会卡在上限上不动,目录数才看得出来"还在推进".
-  // 以前只有日志里有,设置页只能干等("正在重建...").现在一起回给窗口.
-  dirsDone: 0, pendingDirs: 0,
-  // 这份索引**是按哪些根建的**,扫了多久.记下来是为了解释"数字怎么突然变小了":
-  // 用户改了共享目录之后索引还是按旧范围建的,以前只能靠人去比,容易以为索引坏了.
-  scanRoots: [], scanMs: 0,
-  scanRootPaths: [],
-};
-let searchScanTimer = null;
+/* Q-06 C3 (T-20261218-12): 索引状态 (searchIdx/searchIdxLoaded/searchIdxEpoch/searchIdxLoadPromise/searchIdxLoadEpoch/
+   searchScan/searchScanTimer/searchScanDirty/searchScanGen) 已迁入 src/search-service.js, 由 getSearchSvc().state 持有;
+   装配层经 sSt() 读取, 函数体经薄包装调用. searchLast/evFailStreak/searchRebuildTimer 仍在本文件. */
 let searchRebuildTimer = null;
-// 扫描期间文件夹清单又变了:正在扫的这份**覆盖不到**新加的根,而 startSearchScan 遇到
-// "正在扫"会直接返回 -- 不记这个标记的话,新根就永远进不了索引(扫完就没人再问了).
-let searchScanDirty = false;
-// 每条扫描链诞生时领一个号:号对不上 = 这条链已经被接管或作废,它在下一片开头自己退出.
-// 为什么需要:reindexSearch() 会先把 running 归零再 startSearchScan()(否则"正在扫"会把它挡住,
-// 那就再也重建不了了),于是出现"旧链还在跑,新链又起来"--两条链共用同一份 searchScan 和内存表,
-// 收尾时互相覆盖;而且 searchScanTimer 只有一个变量,旧链的定时器句柄被覆盖之后
-// abortSearchScan() 也清不掉它:那条孤儿链会一直扫到收尾(切到"只用 Everything"之后还在白扫).
-let searchScanGen = 0;
 /** 最近一次搜索走的哪条路(接口回给前端 + 窗口显示"上次搜索:Everything 35 ms").
  *  静默回退到自建索引这件事用户否则永远看不见. */
 let searchLast = { engine: '', ms: 0, at: 0, q: '' };
@@ -4202,375 +4171,88 @@ let evFailStreak = 0;
  *  小写是为了"查询时不用对 80 万条路径做 toLowerCase()"--
  *  实测保留原始大小写后,一次搜索要从 15 ms 涨到 130 ms.
  *  真正的显示名用 path.basename(rel)(Windows 文件系统大小写不敏感,改名不影响). */
-function idxKey(rel) {
-  return String(rel == null ? '' : rel).replace(/\\/g, '/').replace(/^\/+/, '').replace(/\/+$/, '').toLowerCase();
+/* Q-06 C3 (T-20261218-12): 内置搜索索引领域服务已提取到 src/search-service.js.
+   移出的函数: idxKey / readIdxSidecar / writeIdxSidecar / readIdxMeta / applyIdxMeta / loadSearchIdx / dropSearchIdxFiles /
+   saveSearchIdx / ensureSearchIdxLoaded / idxNoteDir / startSearchScan / abortSearchScan / rootsCoveredByIndex /
+   scheduleSearchRebuild / searchIdxFresh / searchIndexed / reindexSearch / deleteSearchIdx.
+   状态由服务持有 (getSearchSvc().state), 依赖在首次使用时一次性注入; 以下薄包装保持原函数名与签名. */
+let searchSvcInstance = null;
+function getSearchSvc() {
+  if (!searchSvcInstance) {
+    searchSvcInstance = createSearchService({
+      fs, fsp, path, log, loadIndexFile, saveIndexFile, searchIndexMap, writeFileAtomic,
+      SEARCH_IDX_FILE, SEARCH_IDX_META, SEARCH_IDX_PREFIX, SEARCH_IDX_YIELD_MS,
+      getRoots, toRel, rootFor, searchCfgEffective, searchEngineMode, memoryGuard, rootCmpKey, canAccess, kindOf,
+    });
+  }
+  return searchSvcInstance;
 }
+function sSt() { return getSearchSvc().state; }
+function idxKey(...a) { return getSearchSvc().idxKey(...a); }
+function readIdxSidecar(...a) { return getSearchSvc().readIdxSidecar(...a); }
+function writeIdxSidecar(...a) { return getSearchSvc().writeIdxSidecar(...a); }
+function readIdxMeta(...a) { return getSearchSvc().readIdxMeta(...a); }
+function applyIdxMeta(...a) { return getSearchSvc().applyIdxMeta(...a); }
+function loadSearchIdx(...a) { return getSearchSvc().loadSearchIdx(...a); }
+function dropSearchIdxFiles(...a) { return getSearchSvc().dropSearchIdxFiles(...a); }
+function saveSearchIdx(...a) { return getSearchSvc().saveSearchIdx(...a); }
+function ensureSearchIdxLoaded(...a) { return getSearchSvc().ensureSearchIdxLoaded(...a); }
+function idxNoteDir(...a) { return getSearchSvc().idxNoteDir(...a); }
+function startSearchScan(...a) { return getSearchSvc().startSearchScan(...a); }
+function abortSearchScan(...a) { return getSearchSvc().abortSearchScan(...a); }
+function rootsCoveredByIndex(...a) { return getSearchSvc().rootsCoveredByIndex(...a); }
+function scheduleSearchRebuild(...a) { return getSearchSvc().scheduleSearchRebuild(...a); }
+function searchIdxFresh(...a) { return getSearchSvc().searchIdxFresh(...a); }
+function searchIndexed(...a) { return getSearchSvc().searchIndexed(...a); }
+function reindexSearch(...a) { return getSearchSvc().reindexSearch(...a); }
+function deleteSearchIdx(...a) { return getSearchSvc().deleteSearchIdx(...a); }
 
 /** 索引旁边那个小文件(search.idx.meta)里记的条目数.
  *  **必须用 size+mtime 校验**:索引刚重建过 / 被换掉时,旁边这个旧数字就不能再信了
  *  (信了会把"796 个文件"报成"100492 个文件",比不报还糟). */
-function readIdxSidecar(st) {
-  try {
-    const j = JSON.parse(fs.readFileSync(SEARCH_IDX_META, 'utf8'));
-    if (Number(j.bytes) !== st.size || Math.round(Number(j.mtime)) !== Math.round(st.mtimeMs)) return null;
-    return {
-      files: Number(j.files) || 0,
-      dirs: Number(j.dirs) || 0,
-      limit: Number(j.limit) || 0,
-      hit: !!j.hit,
-      // 根清单和扫描用时是后加的字段:老的小文件里没有 → 空数组/0,窗口那边就当"不知道"
-      roots: Array.isArray(j.roots) ? j.roots.map((x) => String(x)) : [],
-      scanMs: Number(j.scanMs) || 0,
-    };
-  } catch { return null; }
-}
 
 /** 把当前索引的条目数/上限写到旁边那个小文件里(索引写入后调一次).
  *  为什么不用"把条目数写进索引头":那要给已经存在的索引(可能 80+ MB)整体重写一遍才生效,
  *  而旧版本写的索引头里没有条目数 -- 用户选了"不再自动重建"就永远升不上去,
  *  于是每次启动都得把整个索引读进内存,惰性载入等于没做. */
-function writeIdxSidecar(files, dirs, limit, hit, roots, rootPaths) {
-  try {
-    const st = fs.statSync(SEARCH_IDX_FILE);
-    writeFileAtomic(SEARCH_IDX_META, JSON.stringify({
-      bytes: st.size, mtime: Math.round(st.mtimeMs),
-      // 不传参数就用 searchScan 当前的值(扫描完成时这么用)
-      files: files === undefined ? searchScan.files : files,
-      dirs: dirs === undefined ? searchScan.dirs : dirs,
-      limit: limit === undefined ? (searchScan.limitUsed || 0) : limit,
-      hit: hit === undefined ? !!searchScan.hitLimit : hit,
-      // 根清单:只有"刚扫完"才知道;从盘上读回来的那份**不能**拿当前配置冒充
-      // (索引可能是按别的根建的,冒充了就等于给了个假身份),所以那时候传 null.
-      roots: roots === undefined ? (searchScan.scanRoots || []) : (roots || []),
-      // 根**路径**(和 roots 的显示名一一对应):用来判断"这份索引覆盖的范围还是不是现在的配置".
-      // 名字会重名(两个文件夹都叫 Picture),路径不会 -- 所以比对一律用这份.
-      rootPaths: rootPaths === undefined ? (searchScan.scanRootPaths || []) : (rootPaths || []),
-      scanMs: searchScan.scanMs || 0,
-    }) + '\n');
-  } catch (_) { /* 只是给启动时省一次读盘,失败不影响任何功能 */ }
-}
 
 /** 不读整个索引,只拿"这份索引还在不在,有多少条".
  *  为什么要这样:80 万条的索引有 80+ MB,整个读进来要 1~2 秒,之后常驻 100+ MB;
  *  而 engine=auto 时绝大多数搜索走 Everything,这份内存平时是白占的(见 ensureSearchIdxLoaded).
  *  返回 null = 没有索引或格式不对;files 为 null = 旁边没有那个小文件(旧版本建的索引),
  *  这时调用方只能整个读一次 -- 读完会补写小文件,下次启动就是惰性载入了. */
-function readIdxMeta() {
-  let fd = null;
-  try {
-    const st = fs.statSync(SEARCH_IDX_FILE);
-    fd = fs.openSync(SEARCH_IDX_FILE, 'r');
-    const buf = Buffer.alloc(64);
-    const n = fs.readSync(fd, buf, 0, 64, 0);
-    if (!buf.slice(0, n).toString('utf8').startsWith(SEARCH_IDX_PREFIX)) return null;
-    const side = readIdxSidecar(st);
-    return {
-      files: side ? side.files : null,
-      dirs: side ? side.dirs : 0,
-      limit: side ? side.limit : 0,
-      hit: side ? side.hit : false,
-      roots: side ? side.roots : [],
-      rootPaths: side ? (side.rootPaths || []) : [],
-      scanMs: side ? side.scanMs : 0,
-      savedAt: Math.round(st.mtimeMs),
-    };
-  } catch { return null;
-  } finally { if (fd !== null) { try { fs.closeSync(fd); } catch (_) {} } }
-}
 
 /** 把 readIdxMeta() 读到的状态填进 searchScan(不整读索引).
  *  启动时用;运行中从"只用 Everything"切回需要索引的引擎时也用它 -- 那个模式启动时
  *  整段跳过了索引检查,不补一次的话设置页会一直显示"已索引 0 个文件",而索引明明就在盘上. */
-function applyIdxMeta(meta) {
-  searchScan.files = meta.files;
-  searchScan.dirs = meta.dirs;
-  searchScan.savedAt = meta.savedAt;
-  searchScan.done = true;
-  searchScan.hitLimit = meta.hit;
-  searchScan.limitUsed = meta.limit;
-  searchScan.scanRoots = meta.roots || [];
-  searchScan.scanRootPaths = meta.rootPaths || [];
-  searchScan.scanMs = meta.scanMs || 0;
-  searchScan.dirsDone = 0;
-  searchScan.pendingDirs = 0;
-}
 
 /* Q-10 E3: 异步载入. 读文件走 fsp.readFile, 解析按时间片让出 (src/search-index.js).
    在途期间状态被重置 (searchIdxEpoch 变了) 则丢弃结果返回 false, 不覆盖新状态.
    单飞: 启动旧索引分支与搜索按需载入共用同一个在途 Promise. */
-async function loadSearchIdx() {
-  const epoch = searchIdxEpoch;
-  /* Q-10 P4 D2: 只复用同世代的在途载入. 引擎切走再切回 / 删除重建后 epoch 已变,
-     新调用者必须发起自己的载入, 不能拿旧世代必败的 Promise 当"没有索引". */
-  if (searchIdxLoadPromise && searchIdxLoadEpoch === epoch) return searchIdxLoadPromise;
-  const run = (async () => {
-    const res = await loadIndexFile(SEARCH_IDX_FILE, {
-      prefix: SEARCH_IDX_PREFIX,
-      yieldMs: SEARCH_IDX_YIELD_MS,
-      shouldAbort: () => searchIdxEpoch !== epoch,
-    });
-    if (epoch !== searchIdxEpoch) return false;
-    if (!res.ok || !res.map || !res.map.size) return false;
-    searchIdx = res.map;
-    searchIdxLoaded = true;
-    try { searchScan.savedAt = fs.statSync(SEARCH_IDX_FILE).mtimeMs; } catch { searchScan.savedAt = 0; }
-    searchScan.done = true;
-    searchScan.files = res.files;
-    searchScan.dirs = res.dirs;
-    // 补写旁边那个小文件:旧版本建的索引旁边没有它,不补的话下次启动又得整个读一遍
-    // (偏旧判断靠文件 mtime,不受影响).上限/撞顶标记读盘看不出来,记成"不限/未知",
-    // 不能拿当前设置里那个数字冒充"这份索引当时是按它扫的".
-    // **已经有一个有效的小文件时不要动它**:里面还记着"按哪些根扫的",覆盖掉反而丢信息.
-    try {
-      if (!readIdxSidecar(fs.statSync(SEARCH_IDX_FILE))) writeIdxSidecar(res.files, res.dirs, 0, false, null);
-    } catch (_) { writeIdxSidecar(res.files, res.dirs, 0, false, null); }
-    log(`搜索索引:已载入 ${res.files} 个文件 + ${res.dirs} 个文件夹(${(res.bytes / 1048576).toFixed(1)} MB)`);
-    return true;
-  })();
-  searchIdxLoadPromise = run;
-  searchIdxLoadEpoch = epoch;
-  try { return await run; } finally {
-    if (searchIdxLoadPromise === run) { searchIdxLoadPromise = null; searchIdxLoadEpoch = -1; }
-  }
-}
 
 /** 删掉盘上那两份索引文件(search.idx + 旁边那个记条目数的小文件),返回腾出的字节数.
  *  三处都用它:'重建索引'(先删了再扫),'删除索引'(只删),以及扫出 0 条时不留空壳. */
-function dropSearchIdxFiles() {
-  let freed = 0, had = 0;
-  try { freed = fs.statSync(SEARCH_IDX_FILE).size; had = 1; } catch { /* 还没有 */ }
-  if (had) { try { fs.rmSync(SEARCH_IDX_FILE, { force: true }); } catch (e) { log('删 search.idx 失败:', e.message); } }
-  // 旁边那个小文件一起删:它记的是刚删掉那份索引的条目数
-  try { fs.rmSync(SEARCH_IDX_META, { force: true }); } catch (_) {}
-  return { had, freed };
-}
 
 /** Q-10 E3: 异步保存. 流式写 .tmp (分块 await + 时间片让出) 后原子 rename 覆盖 search.idx;
     0 条时仍删旧文件不留空壳. shouldAbort: 在途期间世代号变了 (被中止/被 reindex 接管)
     就放弃写盘并删 .tmp, 旧 search.idx 保持原样. */
-async function saveSearchIdx(shouldAbort) {
-  // 0 条 = 这份索引是空的(根没配,或根下什么都没有):**别写一个只有头行的空壳文件**.
-  // 写下去的后果:状态显示成"已索引 0 个文件,占用 X KB",文件还在,还占着一份磁盘,
-  // 下次启动又会把它读进来 -- 不如把文件和旁边那个小文件一起清掉,状态就是"没有索引".
-  if (!searchIdx.size) {
-    const r = dropSearchIdxFiles();
-    searchScan.savedAt = 0;
-    if (r.had) log(`搜索索引:这次扫出来是 0 条,盘上那份旧的已删掉(腾出 ${(r.freed / 1048576).toFixed(1)} MB),不留空壳`);
-    return { ok: true, removedEmpty: true };
-  }
-  const map = searchIdx;
-  const res = await saveIndexFile(SEARCH_IDX_FILE, map, {
-    prefix: SEARCH_IDX_PREFIX,
-    tmpFile: SEARCH_IDX_FILE + '.tmp',
-    yieldMs: SEARCH_IDX_YIELD_MS,
-    shouldAbort: typeof shouldAbort === 'function' ? shouldAbort : () => false,
-  });
-  if (!res.ok) return res;
-  try { searchScan.savedAt = fs.statSync(SEARCH_IDX_FILE).mtimeMs; } catch { searchScan.savedAt = 0; }
-  writeIdxSidecar();
-  return res;
-}
 
 /** 按需把 search.idx 整个读进内存(惰性载入).
  *  为什么要惰性:engine=auto 时绝大多数搜索走 Everything,自建索引只是"Everything 不可用"
  *  时的兜底,而 80 万条的索引读进来要 1~2 秒,之后常驻 100+ MB.所以启动时只看它旁边那个
  *  小文件(readIdxMeta),真正要用索引搜索的那一刻才读盘;读过一次就常驻,之后和以前完全一样.
  *  读不到也把标志立起来:没索引时每个请求都去 openSync 一次没有意义(重建完成后会重新置位). */
-async function ensureSearchIdxLoaded() {
-  if (searchIdxLoaded) return searchIdx;
-  const t0 = Date.now();
-  const epoch = searchIdxEpoch;
-  let ok = false;
-  try { ok = await loadSearchIdx(); } catch { ok = false; }
-  if (epoch !== searchIdxEpoch) return searchIdx;   // 在途状态被重置/接管: 不冒充成功
-  if (!ok) searchIdxLoaded = true;
-  log(ok
-    ? `搜索索引:按需载入 ${searchScan.files} 个文件 + ${searchScan.dirs} 个文件夹(用时 ${Date.now() - t0} ms)`
-    : `搜索索引:没有可用的 search.idx,按需载入跳过(用时 ${Date.now() - t0} ms)`);
-  return searchIdx;
-}
 
 /** 把"某一层刚列出来的条目"并进索引(顺手更新,日常浏览就能养热它) */
 /** 把"某一层刚列出来的条目"并进索引(顺手更新,日常浏览就能养热它).
     Q-10 E3: 改为异步分片让出 (每 256 条且超过时间片时 setImmediate), 超大目录的
     一次列目录不会在更新索引上空转太久; 调用方 (src/routes/list.js) 需要 await. */
-async function idxNoteDir(dirAbs, entries) {
-  // "只用 Everything"模式下索引不参与搜索,不必花 IO 去养它.
-  if (searchEngineMode() === 'everything') return;
-  // 索引还没载入内存时**故意什么都不做**:这时候 searchIdx 是空的,往里塞几条会攒出一份
-  // "只有用户浏览过的目录"的残索引,而兜底搜索会把它当全量用 -- 静默地只搜到一部分,
-  // 比搜得慢糟得多.宁可这次不更新(盘上那份仍然是完整快照).
-  if (!searchIdxLoaded) return;
-  try {
-    const owner = rootFor(dirAbs);
-    if (!owner) return;
-    const base = idxKey(toRel(dirAbs));
-    const map = searchIdx;
-    let sliceStart = Date.now();
-    for (let i = 0; i < entries.length; i++) {
-      const e = entries[i];
-      if (!e || !e.name) continue;
-      const rel = base ? base + '/' + e.name : e.name;
-      // 文件夹也要进索引(大小记 -1 当标记):搜索框上的文件夹图标就是靠这些条目工作的
-      if (e.dir) { map.set(rel, [-1, Number(e.mtime) || 0]); }
-      else { map.set(rel, [Number(e.size) || 0, Number(e.mtime) || 0]); }
-      if ((i & 255) === 255 && (Date.now() - sliceStart) >= SEARCH_IDX_YIELD_MS) {
-        await new Promise((r) => setImmediate(r));
-        sliceStart = Date.now();
-      }
-    }
-  } catch (_) { /* 索引更新失败不影响列目录 */ }
-}
 
 /** 启动后台全量扫描(分片让出事件循环,避免长时间阻塞 HTTP).
  *  注意:调用它 = "现在从头扫一份" -- 以前签名上有个 `force` 参数,但函数体里一次都没用过,
  *  9 个调用点全传 true(等于没有这个参数),只会让人以为"不传 force 会走得轻一点".
  *  所以删掉它:要"只在偏旧时才重建"请用 searchIdxFresh() 自己判断.
  *  (引擎是"只用 Everything"时调它没意义:第一片就会被 step() 里的中止检查拦下,见 abortSearchScan) */
-function startSearchScan() {
-  if (searchScan.running) return;
-  const myGen = ++searchScanGen;   // 本链的号:别人再起一条链/中止时,这个号就作废了
-  // 一次扫描用一个**固定**上限:扫到一半改设置,不该让"已达上限"那句话和实际用的值对不上.
-  // 0 = 不限,换成 Infinity 让下面那个比较照常工作.
-  const cfgLimit = searchCfgEffective().scanLimit;
-  const scanLimit = cfgLimit > 0 ? cfgLimit : Infinity;
-  searchScan = {
-    running: true, done: false, files: 0, dirs: 0,
-    startedAt: Date.now(), finishedAt: 0, savedAt: searchScan.savedAt, error: '',
-    hitLimit: false, limitUsed: cfgLimit,
-    // 从哪个根开始扫的也记下来:扫完写进旁边的小文件,窗口据此说明"这份索引是按哪些根建的"
-    dirsDone: 0, pendingDirs: 0,
-    scanRoots: getRoots().map((r) => r.name), scanMs: 0,
-    // 根**路径**(比对用;显示名可能重名,路径不会)
-    scanRootPaths: getRoots().map((r) => r.path).filter(Boolean),
-  };
-  const next = new Map();
-  const stack = getRoots().map((r) => r.path).filter(Boolean);
-  const skip = new Set(['$recycle.bin', 'system volume information']);
-  let dirsDone = 0;
-  let nFiles = 0, nDirs = 0;
-  let lastLog = Date.now();
-  /* Q-10 E3: 异步扫描状态. partial = 当前正在处理的目录 (dir/items/pos/pending).
-     readdir 用 fsp.readdir (libuv 线程池), 文件大小/时间用 fsp.stat 小批并发 (STAT_CHUNK),
-     其余 CPU 工作按 60ms 切片; 每次 await 回来都核对世代号, 中止/接管后旧链不再碰任何状态. */
-  const STAT_CHUNK = 32;
-  let partial = null;
-  const step = async () => {
-    // 号对不上 = 这条链已经不是"当前这条"了(被中止,或被 reindex 新起的一条接管):
-    // 立刻退出,别再用旧的范围往下扫,更别在收尾时把旧数据写盘.
-    if (myGen !== searchScanGen) return;
-    /* Q-10: RSS 到 action 软阈值时中止本次索引扫描 (不继续占内存; 已收条目与盘上已有索引按原清理/回读路径处理). */
-    const rssGuard = memoryGuard.evaluate(process.memoryUsage().rss);
-    if (rssGuard.level === 'action') {
-      searchScan.rssActionAborts = (searchScan.rssActionAborts || 0) + 1;
-      abortSearchScan(`内存超过 action 阈值 (RSS ${rssGuard.rssMB} MB), 已中止本次索引扫描`);
-      return;
-    }
-    const sliceStart = Date.now();
-    // A:分片之间引擎可能已经被切到"只用 Everything"(一片最多 60ms,所以切走之后最多再跑一片).
-    // 这时再扫下去是纯无用功:索引不参与搜索,而收尾还会写一份几十 MB 的文件,把几十万条常驻内存.
-    if (searchScan.running && searchEngineMode() === 'everything') {
-      abortSearchScan('引擎已切到"只用 Everything"');
-      return;
-    }
-    try {
-      // 上限只管**文件**条数:文件夹是顺带收的(数量少得多,实测 12k/536),
-      // 要是也一起算进去,用户那种"刚好 79.8 万文件"的树会被目录顶过上限,扫描提前收尾.
-      // 原来的同步循环只在"开始一个目录"前看上限, 目录内全部收完 -- 这里保持同样语义:
-      // partial 存在时即使 nFiles 已到上限, 也把当前目录的剩余条目收完再收尾.
-      while ((partial || (stack.length && nFiles < scanLimit)) && (Date.now() - sliceStart) < 60) {
-        if (!partial) {
-          const dir = stack.pop();
-          let items;
-          try { items = await fsp.readdir(dir, { withFileTypes: true }); } catch { continue; }
-          if (myGen !== searchScanGen) return;
-          partial = { dir, items, pos: 0, pending: [] };
-        }
-        const cur = partial;
-        while (cur.pos < cur.items.length && cur.pending.length < STAT_CHUNK && (Date.now() - sliceStart) < 60) {
-          const it = cur.items[cur.pos++];
-          const name = it.name;
-          if (!name || name.startsWith('.') || name.startsWith('$')) continue;
-          const full = path.join(cur.dir, name);
-          if (it.isDirectory()) {
-            if (skip.has(name.toLowerCase())) continue;
-            // 文件夹也收进索引(-1 当标记),搜索框上的文件夹图标就是靠这些条目工作的
-            const dkey = idxKey(toRel(full));
-            if (dkey) { next.set(dkey, [-1, 0]); nDirs++; }
-            stack.push(full);
-          } else if (it.isFile()) {
-            const key = idxKey(toRel(full));
-            if (!key) continue;
-            // Dirent 只有类型, 大小/时间要另取. 注意: 大小/时间只是为了排序和显示,
-            // 拿不到就用 0(不能因为单个 stat 失败丢掉整条索引).
-            cur.pending.push({ key, full });
-          }
-        }
-        if (cur.pending.length) {
-          const batch = cur.pending;
-          cur.pending = [];
-          const stats = await Promise.all(batch.map((f) => fsp.stat(f.full).catch(() => null)));
-          if (myGen !== searchScanGen) return;
-          for (let i = 0; i < batch.length; i++) {
-            const st = stats[i];
-            const s = st ? st.size : 0;
-            const t = st ? st.mtimeMs : 0;
-            // 有个别坏文件的 size 会是负数(-1 是"目录"标记),夹到 0 免得混进目录里
-            next.set(batch[i].key, [s > 0 ? s : 0, t]);
-            nFiles++;
-          }
-        }
-        if (cur.pos >= cur.items.length && cur.pending.length === 0) { dirsDone++; partial = null; }
-      }
-    } catch (e) { searchScan.error = String(e && e.message || e); log('搜索索引:扫描出错 ' + searchScan.error); }
-    if (myGen !== searchScanGen) return;
-    searchScan.files = nFiles;
-    searchScan.dirs = nDirs;
-    // 进度也给接口一份(设置页据此显示"已走/待走",不用只写在日志里)
-    searchScan.dirsDone = dirsDone;
-    searchScan.pendingDirs = stack.length + (partial ? 1 : 0);
-    // 每 5 秒报一次进度,方便判断它是在正常推进还是卡住了
-    if (Date.now() - lastLog > 5000) {
-      lastLog = Date.now();
-      log(`搜索索引:扫描中... 已收录 ${nFiles} 个文件 + ${nDirs} 个文件夹 / 已走 ${dirsDone} 个目录 / 待走 ${searchScan.pendingDirs} 个`);
-    }
-    if (partial || (stack.length && nFiles < scanLimit)) { searchScanTimer = setTimeout(step, 0); return; }
-    // 收尾
-    // B:兜底.上面 A 那道检查正常会挡住它(同一片里引擎不可能被改:JS 单线程,改设置只能在片与
-    // 片之间跑),这里防的是"以后有人把扫描改成能跨 tick 的写法".真到这一步也一律不写盘,不留内存.
-    if (searchEngineMode() === 'everything') { abortSearchScan('扫描收尾时引擎已是"只用 Everything"'); return; }
-    searchIdx = next;
-    searchIdxEpoch++;            // 新扫描结果落地: 在途的旧载入作废
-    searchIdxLoaded = true;      // 刚扫出来的这份就是内存里的那份,不用再去读盘
-    searchScan.finishedAt = Date.now();
-    searchScan.scanMs = searchScan.finishedAt - searchScan.startedAt;
-    // 撞到上限 = 这份索引**不完整**.这个标记一路报到"设置搜索索引"窗口去染黄提醒 --
-    // searchIdxFresh() 只看时间,是看不出"被截断"的.
-    // (必须在 saveSearchIdx 之前算出来:它要写进旁边那个小文件,重启后还能报这个数)
-    searchScan.hitLimit = Number.isFinite(scanLimit) && nFiles >= scanLimit;
-    try {
-      const saved = await saveSearchIdx(() => myGen !== searchScanGen);
-      if (myGen !== searchScanGen) return;
-      if (saved && saved.aborted) return;
-      if (saved && saved.error) searchScan.error = '写入 search.idx 失败: ' + (saved.error && saved.error.message || saved.error);
-    } catch (e) { searchScan.error = '写入 search.idx 失败: ' + (e && e.message || e); }
-    if (myGen !== searchScanGen) return;
-    searchScan.running = false;
-    searchScan.done = true;
-    const ms = searchScan.scanMs;
-    log(`搜索索引:扫描完成 ${nFiles} 个文件 + ${nDirs} 个文件夹(走了 ${dirsDone} 个目录),用时 ${ms} ms${
-      searchScan.hitLimit ? `(已达文件上限 ${cfgLimit},结果可能不全 -- 在设置页的"搜索与索引"里可以调高)` : ''}${
-      searchScan.error ? ';' + searchScan.error : ''}`);
-    // 扫的过程中文件夹清单又变了(新根没被这次覆盖到):立刻再扫一遍,直到稳定为止
-    if (searchScanDirty) {
-      searchScanDirty = false;
-      log('搜索索引:扫描期间文件夹清单变过,再扫一遍');
-      startSearchScan();
-    }
-  };
-  log(`搜索索引:开始后台扫描...(文件上限 ${cfgLimit > 0 ? cfgLimit : '不限'})`);
-  searchScanTimer = setTimeout(step, 0);
-}
 /** 中止"正在跑的那次全量扫描",并把它作废(引擎切到"只用 Everything"时用).
  *  为什么需要它:一次全量在用户那台机上要 90+ 秒,写 40+ MB -- 引擎一旦切到"只用 Everything",
  *  这份索引就不参与搜索了,再扫完就是纯无用功(收尾还会写盘,把几十万条常驻内存).
@@ -4578,23 +4260,6 @@ function startSearchScan() {
  *  把状态标成"没扫完",放掉内存里那份;**不动盘上已有的那份**(切回需要索引的引擎时还要用它).
  *  盘上那份还活着的话,顺手按旁边那个小文件把条目数填回来 --
  *  否则设置页会显示"已索引 0 个文件",让人以为索引丢了. */
-function abortSearchScan(reason) {
-  if (searchScanTimer) { clearTimeout(searchScanTimer); searchScanTimer = null; }
-  searchScanGen++;              // 顺带作废**所有**还在跑的旧链,不只 searchScanTimer 认得的那条
-  searchScan = {
-    ...searchScan,
-    running: false, done: false, files: 0, dirs: 0,
-    dirsDone: 0, pendingDirs: 0, hitLimit: false, savedAt: 0, error: '',
-  };
-  searchScanDirty = false;      // "扫完再来一遍"那件事也一起作废:这个模式下不该再扫
-  searchIdx = new Map();
-  searchIdxLoaded = false;
-  searchIdxEpoch++;
-  const meta = readIdxMeta();
-  if (meta && meta.files !== null) applyIdxMeta(meta);
-  log(`搜索索引:${reason} -- 本次扫描结果丢弃(不写盘,不留内存)${
-    searchScan.done ? `;盘上原有的那份索引保持原样(${searchScan.files} 个文件)` : ';盘上没有可用的索引'}`);
-}
 
 /** 比较根集合时用的规整键:忽略大小写与结尾的斜杠/反斜杠(X:\ 和 x: 视为同一个). */
 function rootCmpKey(p) {
@@ -4605,29 +4270,9 @@ function rootCmpKey(p) {
  *  为什么要它:加/删文件夹以前不会触发重建,而"偏旧"判断又只看时间 --
  *  刚加完文件夹重启服务,索引才建了 1 小时,照样判"够用",于是新根永远进不了索引.
  *  按**路径**比(显示名会重名);老索引的 meta 里没有 rootPaths 时退回按名字比. */
-function rootsCoveredByIndex() {
-  const nowPaths = getRoots().map((r) => r.path).filter(Boolean).map(rootCmpKey).sort();
-  const hadPaths = (searchScan.scanRootPaths || []).map(rootCmpKey).sort();
-  if (hadPaths.length) return hadPaths.join('\u0000') === nowPaths.join('\u0000');
-  const hadNames = (searchScan.scanRoots || []).slice().sort();
-  if (!hadNames.length) return true;         // 不知道这份索引是照哪个范围建的,就别硬说它不新鲜
-  const nowNames = getRoots().map((r) => r.name).slice().sort();
-  return hadNames.join('\u0000') === nowNames.join('\u0000');
-}
 
 /** 文件夹清单变了要重扫时统一走这里:正在扫就记个"扫完再来一遍",否则立刻后台开始.
  *  返回 true = 这次真的开始扫了.引擎是"只用 Everything"时索引不参与搜索,不必花这个时间. */
-function scheduleSearchRebuild(reason) {
-  if (searchEngineMode() === 'everything') return false;
-  if (searchScan.running) {
-    searchScanDirty = true;
-    log('搜索索引:' + reason + ' -- 正在扫描,扫完会自动再来一遍');
-    return false;
-  }
-  log('搜索索引:' + reason + ',开始后台重建');
-  startSearchScan();
-  return true;
-}
 
 /** 运行中的"自动重建"定时器.以前是写死的 setInterval(24 小时一次),既看不到也改不了;
  *  现在间隔来自 search.json,保存设置后立刻重挂一次(见 /api/searchcfg 的 set 动作).
@@ -4644,7 +4289,7 @@ function armSearchRebuildTimer() {
   if (!(h > 0)) { log('搜索索引:定时重建已关闭(rebuildHours=0)'); return; }
   log(`搜索索引:定时重建已改为每 ${h} 小时一次`);
   searchRebuildTimer = setInterval(() => {
-    if (searchScan.running) return;
+    if (sSt().scan.running) return;
     log(`搜索索引:定时重建(每 ${h} 小时一次)`);
     startSearchScan();
   }, h * 3600 * 1000);
@@ -5132,20 +4777,6 @@ async function searchViaEverything(q, kind, limit, what, user) {
 /** 索引是否够用(有内容,且不是太旧).
  *  注意它**只看时间**,看不出"上次扫描撞到文件上限,内容其实不完整" --
  *  那个由 searchScan.hitLimit 单独表达,并一路报到设置页去提醒. */
-function searchIdxFresh() {
-  // 注意"有没有内容"要看 searchScan.files(启动时来自索引头,或来自载入/扫描),
-  // **不能**看 searchIdx.size -- 惰性载入下没搜过之前内存里就是空的,那样会被误判成"没有索引",
-  // 于是每次启动都白重建一遍.
-  if (searchScan.running) return searchScan.savedAt > 0;    // 正在重建:盘上那份还在用,先算够用
-  if (!searchScan.files) return false;
-  if (!searchScan.savedAt) return true;
-  // **根变了也算不新鲜**:以前这里只看时间,于是"加完文件夹重启服务"不会重建
-  // (索引才建了 1 小时,时间上完全够新),新加的文件夹就一直搜不到.
-  if (!rootsCoveredByIndex()) return false;
-  const h = searchCfgEffective().staleHours;
-  if (h <= 0) return true;                                  // 0 = 不按时间判断,永远算"够用"
-  return (Date.now() - searchScan.savedAt) < h * 3600 * 1000;
-}
 
 /** 从索引里搜:子串匹配**文件名**.
  *  排序(越靠前越优先):
@@ -5159,26 +4790,10 @@ function searchIdxFresh() {
  * 在索引里找命中.what='dir' 只要文件夹,否则只要文件.
  * 索引 key 是**小写**的相对路径,值是 [size, mtime],size<0 = 文件夹.
  */
-async function searchIndexed(q, relDir, kind, limit, what, user) {
-  const needle = String(q || '').toLowerCase().trim();
-  if (!needle) return [];
-  await ensureSearchIdxLoaded();                            // 惰性载入:真正要用索引了才读盘 (Q-10 E3 异步)
-  const wantDir = what === 'dir';
-  // 索引 key 已经是小写,所以这里不用再转换(不然 80 万条一次搜索要多花 100 ms)
-  const prefix = idxKey(relDir) ? idxKey(relDir) + '/' : '';
-  /* Q-10 E3: 全表遍历移到 src/search-index.js 的 searchIndexMap: 同样的匹配/排序/上限
-     (limit*8) 语义, 每 128 条且超过时间片就 setImmediate 让出事件循环. 传 searchIdx 的
-     当前引用作为快照: 遍历期间即使索引被换掉也只会把这一份扫完. */
-  const res = await searchIndexMap(searchIdx, {
-    needle, prefix, wantDir, kind, limit, user,
-    kindOf, canAccess, yieldMs: SEARCH_IDX_YIELD_MS,
-  });
-  return res.hits;
-}
 
 /** 把索引命中转成 /api/list 那样的 Entry(前端复用同一套卡片渲染/缩略图/播放) */
 function searchEntryFromIndex(rel, what, user) {
-  const v = searchIdx.get(rel);
+  const v = sSt().idx.get(rel);
   if (!v) return null;
   // rel 来自索引 / 请求路径,必须带 user 过权限:不能走 unfiltered 版,
   // 否则用户能拿一个私有 rel 当搜索范围,靠搜索结果反推里面有没有东西
@@ -6106,113 +5721,32 @@ async function eachCacheFile(root, match, fn, skip) {
  *       playBytes 报 30.7 MB, 真实是 3.44 GB.设置页上"已用空间"一直是错的.
  *  现在: 一趟 readdir 只收集"文件 + 它属于哪一类"(不 stat), 再用 mapLimit 有界并发取
  *  size, **等全部回来**才求和; 读不到大小的单独计数并记日志, 不再让"悄悄少算"发生. */
-async function cacheStat(root) {
-  const paths = [];                     // { p, kind }: img / vid / meta / play
-  const videoBucket = path.join(root, THUMB_MEDIA.video) + path.sep;
-  const playBucket = path.join(root, PLAY_CACHE_SUB) + path.sep;
-  const collect = async (dir, depth) => {
-    let items;
-    try { items = await fsp.readdir(dir, { withFileTypes: true }); } catch { return; }
-    const d = depth || 0;
-    const jobs = [];
-    for (const it of items) {
-      const full = path.join(dir, it.name);
-      if (it.isFile()) {
-        if (CACHE_NAME_RE.test(it.name)) paths.push({ p: full, kind: full.startsWith(videoBucket) ? 'vid' : 'img' });
-        else if (CACHE_META_RE.test(it.name)) paths.push({ p: full, kind: 'meta' });
-        else if (CACHE_PLAY_RE.test(it.name) && full.startsWith(playBucket)) paths.push({ p: full, kind: 'play' });
-        // 半成品带上文件名(2026-10-27): 靠它里面的 pid 分"正在写"与"上次留下的"两种状态.
-        else if (CACHE_PLAY_TMP_RE.test(it.name) && full.startsWith(playBucket)) paths.push({ p: full, kind: 'playTmp', n: it.name });
-        continue;
-      }
-      if (!it.isDirectory()) continue;
-      // 和老 walkCacheFiles 同一套下钻规则:两位十六进制分片 + 根下自己建的桶(深度兜底)
-      const isShard = d >= 3 || CACHE_SHARD_RE.test(it.name);
-      if (isShard || (d === 0 && isCacheMediaDir(it.name))) jobs.push(collect(full, d + 1));
-    }
-    if (jobs.length) await Promise.all(jobs);
-  };
-  await collect(root, 0);
-  let statFailed = 0;
-  // 有界并发(24):旧实现是每个目录一整批并发, 全树瞬时几千个 stat -> 线程池被打满,
-  // 相当一部分 stat 直接失败(被 catch 吞掉, 这就是上面②那个数字乱变的来源).
-  const sizes = await mapLimit(paths, 24, async (f) => {
-    try { return (await fsp.stat(f.p)).size; } catch (_) { statFailed++; return 0; }
-  });
-  let files = 0, bytes = 0, metaFiles = 0, metaBytes = 0, playFiles = 0, playBytes = 0;
-  let imgFiles = 0, imgBytes = 0, vidFiles = 0, vidBytes = 0;
-  // 转封装的半成品(.tmp)单独一列:它**不是**缓存产物(别混进 playFiles),但必须能被看见 --
-  // 2026-10-17 之前它连个数字都没有, 用户"清空了缓存却还是占了几个 GB"永远查不出来.
-  let playTmpFiles = 0, playTmpBytes = 0;
-  /* 半成品的两种状态(2026-10-27, 设置页"占用与清理"卡外那两行要用来分色):
-       tmpStaleFiles/Bytes -- 上一个进程留下的(文件名里的 pid 不是当前进程), 或本进程里有
-                              pid 但没有在途任务的(取消之后留下的). 这一种是**垃圾**.
-       剩下的             -- 本进程 pid 且 playJobs 里还有活任务 = 正在写. 这一种不该被清.
-     判据只看文件名里的 pid + playJobs 有没有活任务, 不用 mtime 猜年龄 --
-     断点续传不存在(ffmpeg 没有), 所以"不是当前进程写的"必然是残留, 这条判据是精确的. */
-  /* Q-05: 不再遍历注册表容器, 经命令查询活跃转封装数. */
-  const convActive = taskRegistry.countActiveConversions();
-  let tmpStaleFiles = 0, tmpStaleBytes = 0;
-  for (let i = 0; i < paths.length; i++) {
-    const sz = sizes[i] || 0;
-    switch (paths[i].kind) {
-      case 'img': imgFiles++; imgBytes += sz; files++; bytes += sz; break;
-      case 'vid': vidFiles++; vidBytes += sz; files++; bytes += sz; break;
-      case 'meta': metaFiles++; metaBytes += sz; break;
-      case 'playTmp': {
-        playTmpFiles++; playTmpBytes += sz;
-        // 文件名: <sha1>.mp4.<pid>.<时间戳>.tmp
-        const pid = Number(String(paths[i].n || '').split('.')[2]);
-        if (pid !== process.pid || !convActive) { tmpStaleFiles++; tmpStaleBytes += sz; }
-        break;
-      }
-      default: playFiles++; playBytes += sz; break;      // 'play'
-    }
-  }
-  /* 字幕桶(2026-10-27): 文件在 <缓存根>\subs, 是 .vtt + 配对 .json.
-     它既不在 CACHE_MEDIA_RE 认的桶里(所以上面的 collect 不会下钻), .vtt 也不匹配任何
-     CACHE_*_RE, 于是这部分占用以前**完全统计不到** -- 设置页看不到, 也清不了,
-     只有自动清理在按保留期默默删它.
-     口径: 个数只数 .vtt(与 cleanOldThumbs 的 removed 一致, 否则界面上"清掉 N 个"
-     和日志对不上); 字节含配对的 .json(那两个文件是一套的, 少算会让"占用"偏小). */
-  let subFiles = 0, subBytes = 0;
-  {
-    const subRoot = path.join(root, 'subs');
-    let names = [];
-    try { names = await fsp.readdir(subRoot); } catch { names = []; }
-    const vtts = names.filter((n) => /\.vtt$/i.test(n));
-    const pairs = new Set(vtts.map((n) => n.replace(/\.vtt$/i, '.json')));
-    const counted = names.filter((n) => /\.vtt$/i.test(n) || pairs.has(n));
-    const subSizes = await mapLimit(counted.map((n) => path.join(subRoot, n)), 24, async (p) => {
-      try { return (await fsp.stat(p)).size; } catch { return 0; }
+/* Q-06 C3 (T-20261218-12): 缓存统计与缩略图生成已提取到 src/thumb-service.js.
+   移出的函数: cacheStat / invalidateCacheStat / cacheStatCached / ensureThumb; lastGeneratedEngine 由服务持有,
+   经 getThumbSvc().getLastGeneratedEngine() 读取. 依赖在首次使用时一次性注入; 以下薄包装保持原名称与签名. */
+let thumbSvcInstance = null;
+function getThumbSvc() {
+  if (!thumbSvcInstance) {
+    thumbSvcInstance = createThumbService({
+      crypto, fsp, path, getThumbCfg, thumbFormatName, imageEngineFor, cacheDir,
+      THUMB_QUALITY, THUMB_BG, THUMB_MEDIA, PLAY_CACHE_SUB,
+      CACHE_MEDIA_RE, CACHE_META_RE, CACHE_NAME_RE, CACHE_PLAY_RE, CACHE_PLAY_TMP_RE, CACHE_SHARD_RE,
+      isCacheMediaDir, mapLimit, findCachedThumb, readCacheEngine, writeCacheMeta,
+      runImageThumb, runFfmpegThumb, ffmpegPath, log,
+      inFlight, withGenSlot, cacheFilePath, cacheTmpName, taskRegistry,
     });
-    for (let i = 0; i < counted.length; i++) {
-      subBytes += subSizes[i] || 0;
-      if (/\.vtt$/i.test(counted[i])) subFiles++;
-    }
   }
-  if (statFailed) log(`缓存统计:${statFailed}/${paths.length} 个文件读不到大小(按 0 计, 数字会偏小)`);
-  return { files, bytes, metaFiles, metaBytes, playFiles, playBytes, playTmpFiles, playTmpBytes,
-    imgFiles, imgBytes, vidFiles, vidBytes, subFiles, subBytes,
-    tmpStaleFiles, tmpStaleBytes, convActive };
+  return thumbSvcInstance;
 }
+function cacheStat(...a) { return getThumbSvc().cacheStat(...a); }
+function invalidateCacheStat(...a) { return getThumbSvc().invalidateCacheStat(...a); }
+function cacheStatCached(...a) { return getThumbSvc().cacheStatCached(...a); }
+function ensureThumb(...a) { return getThumbSvc().ensureThumb(...a); }
 
 /** cacheStat 的记忆:设置页打开后连着问好几次(每次都等 1 s 就很难用),
  *  而"已用空间"这种数字晚 8 秒无所谓.TTL 短 + 任何**批量动缓存**的路径都调
  *  invalidateCacheStat()(清缓存/自动清理/清视频缩略图/裁剪转封装缓存/改缓存目录):
  *  用户刚清过缓存, 看到的数字立刻就是新的.增量写缩略图不失效, 靠 TTL 兜住. */
-const CACHE_STAT_TTL_MS = 8000;
-let cacheStatMemo = null;
-function invalidateCacheStat() { cacheStatMemo = null; }
-async function cacheStatCached(root) {
-  const now = Date.now();
-  if (cacheStatMemo && cacheStatMemo.root === root && now - cacheStatMemo.at < CACHE_STAT_TTL_MS) {
-    return cacheStatMemo.value;
-  }
-  const value = await cacheStat(root);
-  cacheStatMemo = { at: Date.now(), root, value };
-  return value;
-}
 
 /** 收掉某个缓存根下已经空了的分片目录(先收二级,再收一级;桶和 play 目录本身保留) */
 async function dropEmptyShards(root) {
@@ -6335,17 +5869,6 @@ function indexStat() {
  *  为什么必须马上重建:内存里的 searchIdx 就是搜索的数据源 --
  *  只删文件不清内存是"删了还在用",只清内存不重建是"重建完之前搜不到东西".
  *  所以这个动作的用途是"索引过旧/过大,重做一份",**不是**"腾出这块磁盘". */
-function reindexSearch() {
-  // 删盘上那两份(和'删除索引'共用 dropSearchIdxFiles,免得同一段代码抄三份)
-  const { had, freed } = dropSearchIdxFiles();
-  searchIdx = new Map();
-  searchIdxLoaded = false;        // 盘上那份已经删了:下次搜索/重建时再按需读(见 ensureSearchIdxLoaded)
-  searchIdxEpoch++;
-  // running 必须先归零:startSearchScan 看到"正在扫"会直接返回,那样就再也不重建了
-  searchScan = { ...searchScan, running: false, done: false, files: 0, dirs: 0, savedAt: 0, error: '' };
-  startSearchScan();
-  return { had, freed };
-}
 
 /** 只删索引文件,**不重建**(设置页"搜索与索引"的'重建索引'框里那颗'删除索引'用的,2026-10 用户要求).
  *  和 reindexSearch() 的唯一区别就是最后不调 startSearchScan():那条路是"重做一份",
@@ -6356,15 +5879,6 @@ function reindexSearch() {
  *  正在扫描时**不删**:扫完会把文件写回来,用户会以为"删了还在".
  *  注:引擎是"只用 Everything"时这颗按钮在设置页上是灰的(这个模式不维护索引,重建出来也没人读);
  *  但接口本身不拦 -- 直连 API 的人可能是"先建好,等会儿切回组合索引再用". */
-function deleteSearchIdx() {
-  if (searchScan.running) return { ok: false, running: true, had: 0, freed: 0 };
-  const { had, freed } = dropSearchIdxFiles();
-  searchIdx = new Map();
-  searchIdxLoaded = false;
-  searchIdxEpoch++;
-  searchScan = { ...searchScan, running: false, done: false, files: 0, dirs: 0, savedAt: 0, error: '' };
-  return { ok: true, running: false, had, freed };
-}
 
 /** 自动清理: 按四类各自的保留期, 删掉太久没被读取过的缓存 (Q3 2026-12-14).
  *
@@ -6474,7 +5988,6 @@ const THUMB_FAIL_TTL_MS = 10 * 60 * 1000;
 // **最近一次真正生成**缩略图用的引擎(全局值,不是"某个文件用的").
 // 单张图的准确答案在响应头 X-Thumb-Engine 上,那个是按缓存旁路的 .meta 反查出来的;这里只用于
 // /api/config 的展示和"这台机器到底在跑哪条路"的快速判断.
-let lastGeneratedEngine = '';
 // 缓存文件的 .meta(谁生成的)内存副本:每个 /api/thumb 都要回答"这条缓存是谁生成的",
 // 每次都读一次盘不值得.写生成时同步登记,清缓存时清掉;读不到就回退去读盘.
 const metaCache = new Map();
@@ -7226,7 +6739,7 @@ function imageThumbsInfo() {
     webpPossible: Boolean(sharpMod),
     bg: '#' + THUMB_BG,
     // **最近一次真正生成**用的引擎(全局值,不是"这张图用的");单张的准确答案看响应头
-    lastGenerated: lastGeneratedEngine,
+    lastGenerated: getThumbSvc().getLastGeneratedEngine(),
     lastFail,
   };
 }
@@ -7299,136 +6812,6 @@ async function runFfmpegThumb(absIn, absOut, size, second) {
  *   format  **实际**的输出格式(sharp 回退时 webp 会变成 jpg)
  *   fresh   true = 这次真的做了活(用来只在生成时打日志)
  */
-async function ensureThumb(rel, abs, kind, size, webpOk, cancelToken) {
-  let st;
-  try { st = await fsp.stat(abs); } catch { throw Object.assign(new Error('not found'), { status: 404 }); }
-  if (!st.isFile()) throw Object.assign(new Error('not a file'), { status: 404 });
-
-  const vsec = getThumbCfg().videoSecond;
-  const srcExt = path.extname(abs).slice(1).toLowerCase();
-  // **预测**的格式:用来定缓存键和文件名(视频/legacy/不认 webp 的浏览器都是 jpg).
-  // 真身份以生成后的实际扩展名为准(见下面的 fmtActual 和 .meta 里的 engine).
-  const fmtWant = thumbFormatName(srcExt, kind, webpOk);
-  // 这张图**现在**会先试哪个引擎(sharp 没装 / 扩展名它解不了 -> legacy).
-  // 它进缓存键:同一个文件在 sharp 和 legacy 下各存一份,换引擎不会拿旧图凑合.
-  // 注意它只是"预测":sharp 单张失败会退 PowerShell,那时实际引擎是 legacy(记在 .meta 里).
-  const engineWant = kind === 'image' ? imageEngineFor(srcExt) : (kind === 'video' ? 'ffmpeg' : '');
-  const root = cacheDir();
-  const mtimeMs = Math.round(st.mtimeMs);
-  // 键 = 这个文件的**内容身份**:文件大小 + 修改时间(+ 这次要的缩略图参数),不含路径.
-  // v6 -> v7:键里不再放绝对路径.老键放的是"规范化后的绝对路径",看着稳,实际上把
-  //   "同一张图换个文件夹名 / 搬个盘"当成了另一个文件 -- 用户整理一次目录,整个文件夹的缩略图
-  //   全部重做一遍(实测:把"图片"和"影视"两个共享文件夹改名之后,两边的缩略图都白做了一次).
-  //   跨盘搬家(复制 + 删)会换 ino,所以身份**不能**用 ino;大小 + mtime(复制/移动都原样保留)才扛得住.
-  //   代价:大小和 mtime 完全相同,内容却不同的两个文件会共用一条缓存 -- 对个人媒体库可以忽略.
-  const keyOf = (f, eng) => crypto.createHash('sha1')
-    .update(`c|${st.size}|${mtimeMs}|${size}|${THUMB_QUALITY}|b${THUMB_BG}|e${eng}|f${f}|v7${kind === 'video' ? `|s${vsec}` : ''}`)
-    .digest('hex');
-  // 一个"槽位" = 键 + 想要的格式 + 引擎
-  const mkSlot = (f, eng) => ({ key: keyOf(f, eng), fmt: f, eng });
-
-  // 按优先级找已经存在的缓存.顺序的用意:
-  //   1) 本轮引擎 + 想要的格式:完全命中,什么都不用做;
-  //   2) 另一个引擎 + 想要的格式:换过引擎也照样复用(--> 缓存键里的引擎不同);
-  //   3) jpg,只是**最后的兜底**(而且只在别的桶都空的时候才轮到它).
-  // 第 3 条为什么必须排最后:同一张图在 jpg 和 webp 两种配置下**缓存键是一样的**
-  //  (键里有格式,而"这张图能出 webp 吗"是全局配置决定的).所以 jpg 那份随时可能已经存在,
-  //  要是让它排在"另一个引擎的 webp"前面,用户把输出格式切回 webp 之后拿到的还是旧的 jpg --
-  //  配置像没生效一样.宁可重新生成一次 webp.
-  // jpg 兜底真正要解决的场景只有一个:显式要 JPEG(?f=jpg,不认 webp 的老浏览器),而手上只有 webp 那份.
-  // 另注:sharp 单张失败退了 PowerShell 时,写出来的缓存键仍是**预测引擎**(sharp)那个,
-  // 所以第 1 步就能命中,报出来的引擎由 .meta 决定(见 readCacheEngine).
-  let slot = mkSlot(fmtWant, engineWant);
-  const slots = [slot];
-  if (kind === 'video') {
-    slots.push(slot);                                   // 视频只有一种(也许刚被清了)
-  } else {
-    const other = engineWant === 'sharp' ? 'legacy' : 'sharp';
-    slots.push(mkSlot(fmtWant, other));
-    if (fmtWant === 'jpg') slots.push(mkSlot('jpg', other));
-    else slots.push(mkSlot('jpg', engineWant));
-  }
-  let found = null;
-  for (const s of slots) {
-    found = await findCachedThumb(root, kind, s);
-    if (found) { slot = s; break; }
-  }
-
-  if (found) {
-    // 记下"最近被访问"供自动清理判断:一小时内重复命中不重复写盘
-    if (Date.now() - found.st.mtimeMs > 3600 * 1000) {
-      const now = new Date();
-      fsp.utimes(found.out, now, now).catch(() => {});
-    }
-    // 这条缓存到底是谁生成的:优先问 .meta(生成时写下的真身),没有(老缓存)才按扩展名推.
-    // requested 是"这张图本来会走哪条路".命中另一个引擎/另一种格式的缓存时,
-    // engine/format 是那份缓存的事实,requested 是本次的意图 -- 两者都给出去,
-    // 排查"这张图到底走的哪条路"才不会又被带偏(见 findCachedThumb 的说明).
-    const engine = await readCacheEngine(found.out, slot.eng || engineWant);
-    lastGeneratedEngine = engine;
-    return {
-      out: found.out, engine, requested: engineWant,
-      format: path.extname(found.out).slice(1), fresh: false,
-    };
-  }
-
-  // 生成/读取用的键都用**预测**的那一对(引擎 + 格式),它由全局配置和这个文件的扩展名决定,
-  // 同一个文件在同一套配置下永远算出同一个键 -- 不会因为某个浏览器不认 webp 就多发一份活.
-  const genKey = keyOf(fmtWant, engineWant);
-  const inKey = kind === 'video' ? `${genKey}|s${vsec}` : genKey;
-  const existing = inFlight.get(inKey);
-  if (existing) return existing;
-
-  const task = withGenSlot(async () => {
-    const out = cacheFilePath(root, kind, genKey, fmtWant);
-    const shard = path.dirname(out);
-    await fsp.mkdir(shard, { recursive: true });
-    const tmp = path.join(shard, cacheTmpName(genKey, fmtWant));
-    let engine = engineWant;
-    try {
-      if (kind === 'image') {
-        const t0 = Date.now();
-        // 引擎在 runImageThumb 内部挑(sharp 不行就退 PowerShell),这里只负责记下来
-        engine = await runImageThumb(abs, tmp, size, fmtWant, rel);
-        const ts0 = await fsp.stat(tmp);
-        lastGeneratedEngine = engine;
-        // 一行一条:换引擎之后"这张图为什么变慢了"要能直接查出来.
-        // 方括号里写的是**实际**引擎和**实际**格式(sharp 退回兜底时这里会是 legacy/jpg).
-        log(`thumb[${engine}/${fmtWant}] ${size}px ${Date.now() - t0}ms ${ts0.size}B ${rel}`);
-      } else if (kind === 'video') {
-        if (!ffmpegPath()) throw Object.assign(new Error('video thumbnails need ffmpeg'), { status: 501 });
-        await runFfmpegThumb(abs, tmp, size, vsec);
-        engine = 'ffmpeg';
-        lastGeneratedEngine = engine;
-      } else {
-        throw Object.assign(new Error('unsupported kind'), { status: 415 });
-      }
-      const ts = await fsp.stat(tmp);
-      if (!ts.size) throw new Error('empty thumbnail');
-      // **实际**格式:Pipeline 回退到 PowerShell 时,哪怕预测的是 webp,写出来的也是 JPEG
-      const fmtActual = (kind === 'image' && engine !== 'sharp') ? 'jpg' : fmtWant;
-      let final = path.join(shard, `${genKey}.${fmtActual}`);
-      if (fmtActual !== fmtWant) {
-        // 格式变了 = 落进另一个桶(webp -> jpg),那个分片目录还不一定存在
-        final = cacheFilePath(root, kind, genKey, fmtActual);
-        await fsp.mkdir(path.dirname(final), { recursive: true });
-      }
-      await fsp.rename(tmp, final);
-      // 把**实际**引擎写进旁路元数据:这是"缓存命中时 X-Thumb-Engine 报得准"的唯一依据
-      writeCacheMeta(final, {
-        v: 1, engine, attempted: engineWant, format: fmtActual,
-        size, mtimeMs, at: Date.now(),
-      });
-      return { out: final, engine, requested: engineWant, format: fmtActual, fresh: true };
-    } catch (e) {
-      await fsp.rm(tmp, { force: true }).catch(() => {});
-      throw e;
-    }
-  }, inKey, cancelToken).finally(() => inFlight.delete(inKey));
-
-  inFlight.set(inKey, task);
-  return task;
-}
 
 // ------------------------------------------------ 播放用转封装(.ts/.mkv/...)
 // 浏览器只认 MP4/WebM 这类容器:.ts(MPEG-TS),.mkv,.avi,.wmv 直接喂给
@@ -7461,95 +6844,39 @@ function admitPlay(root, needBytes, plan) { return cachePolicy.admitPlay(root, n
 function trimPlayCache(root, needBytes) { return cachePolicy.trimPlayCache(root, needBytes); }
 function playAdmissionError(gate, message) { return cachePolicy.playAdmissionError(gate, message); }
 
-/** 转封装的缓存目标.
- *  键 = 源文件的**内容身份**:文件大小 + 修改时间(不含路径,源文件变了照样重新转).
- *  v2 -> v3:把绝对路径从键里拿掉了.键里带 abs 的时候,"给电影文件夹改个名 / 把整个文件夹搬到
- *    另一个盘"(内容一个字都没变)都会被当成另一个文件 -- 实测把整个电影文件夹搬到另一个盘,
- *    5.64GB 的原片又白转了一遍(3.2GB 白写).作者本来的注释写的就是"带大小 + 修改时间",路径是多余的.
- *    身份**不能**用 ino:跨盘搬家 = 复制 + 删,ino 必换;大小 + mtime(复制/移动都会原样保留)才扛得住.
- *  v2(历史):门禁加上了音轨编码 + 三档降级,转出来的东西和 v1 不一样了.
- *  不换这个键会**复用 v1 转好的坏文件**(比如 TrueHD 原样搬进 MP4 的那种"有画无声"),改了代码也没效果.
- *  v4(2026-10):键里加了**音轨维度**(a0/a1/...).不换版本的下场最隐蔽:老键是"第一条音轨"
- *    转出来的, 用户在音轨菜单里选第 2 条, 服务端直接命中老产物 -> 听半天发现没变.
- *  v5(2026-10-17):键里加了内容指纹. 旧键只有 size + mtime, 不同内容撞同一毫秒会"点 B 播 A". */
-/** 转封装的产物键里的"内容指纹":文件首尾各 64KB 的 sha1(截 16 位十六进制).
- *  为什么要它:键以前只有 `size + round(mtime)`,而**路径/内容都不参与** --
- *  两个内容不同但尺寸相同,mtime 又落进同一毫秒的文件(FAT/exFAT 的时间戳粒度是 2 秒,
- *  SMB 视实现而定;脚本/批处理造出来的文件更是随手就一样)会算成同一个键,
- *  于是"点 B 播出 A"(2026-10-17 审计提出).
- *  ⚠ 不能做全文件哈希:5.6 GB 的片每个状态请求读一遍不可接受 -- 首尾各 64KB 已经足够
- *    区分不同内容(同名同尺寸同时间的真重复文件才会撞),而且改名/搬家都不变(内容没变).
- *  读不到(权限/异常)返回 'nofp':退回老行为,不因为读不了指纹就把缓存整个作废. */
-const fpCache = new Map();
-function playFingerprint(abs, st) {
-  const k = `${abs}|${st.size}|${Math.round(st.mtimeMs)}`;
-  const hit = fpCache.get(k);
-  if (hit) return hit;
-  let fp = 'nofp';
-  try {
-    const fd = fs.openSync(abs, 'r');
-    try {
-      const n = Math.min(65536, st.size);
-      const head = Buffer.alloc(n);
-      fs.readSync(fd, head, 0, n, 0);
-      const tail = Buffer.alloc(n);
-      fs.readSync(fd, tail, 0, n, Math.max(0, st.size - n));
-      fp = crypto.createHash('sha1').update(head).update(tail).digest('hex').slice(0, 16);
-    } finally { fs.closeSync(fd); }
-  } catch (_) { /* 读不到就用 nofp */ }
-  if (fpCache.size > 4000) fpCache.clear();
-  fpCache.set(k, fp);
-  return fp;
-}
-
-/** 转封装的缓存目标.
- *  ⚠ force(客户端驱动的"强制重编码",见 /api/play?force=1):
- *    键里加 `|f1`,而且**只认自己那一个键** -- 绝不复用普通键的产物.
- *    为什么必须分开:强制重编码的场景就是"白名单说能直出,客户端实测解不了"
- *    (典型:这台机器/这个浏览器没有 HEVC 硬解,或者只支持 8-bit).普通键里那份产物
- *    很可能就是 `-c:v copy` 出来的同一路坏编码,复用它 = 客户端继续黑屏,而服务端还以为转好了. */
-function playTarget(abs, st, audioIdx = 0, force = false) {
-  const ai = Math.max(0, Number(audioIdx) || 0);
-  const size = st.size;
-  const mtimeMs = Math.round(st.mtimeMs);
-  const fp = playFingerprint(abs, st);
-  const key = crypto.createHash('sha1')
-    .update(`play|${size}|${mtimeMs}|a${ai}|v5|${fp}${force ? '|f1' : ''}`)
-    .digest('hex');
-  const shard = path.join(cacheDir(), PLAY_CACHE_SUB, key.slice(0, 2));
-  return {
-    key, shard, out: path.join(shard, `${key}.mp4`), audioIdx: ai, force: !!force,
-    /* 只有自己这个键 (v5). v4/v3/v2 的候选键随死代码清理移除 (2026-12-14):
-       项目未上线, 库里没有那三代键算出来的产物. 实测现存那个 play 缓存是按 v5 算的. */
-    candidates: [path.join(shard, `${key}.mp4`)],
-  };
-}
-
-/** 记一次"最近真的用过"(自动清理与 trimPlayCache 都按 mtime 判 LRU).
- *  ⚠ 只许在"确实要播 / 正在播"的路径上调.以前这件事藏在 playCacheHit 里,于是纯读元数据的
- *  `/api/fileinfo`(详情面板,"复制直链"都会打它)也把几 GB 的产物标记成"刚看过",
- *  "几个月没访问就清掉"的判据被"看一眼详情"污染(2026-10-17 审计提出).
- *  另外:长片播放中 mtime 一直是**开播那一刻**,按 mtime 挑最旧来删的 trimPlayCache
- *  会把它当成最该删的那一份;所以播放路径每次取地址都刷一次(见 /api/play). */
-function touchPlayCache(p) {
-  if (!p) return;
-  try { const now = new Date(); fsp.utimes(p, now, now).catch(() => {}); } catch (_) { /* ignore */ }
-}
-
-/** 缓存里已经有转好的 MP4 了吗:按 t.candidates 找.
- *  返回命中的那个文件路径 (都没有就是 null).
- *  ⚠ 这里**不**刷 mtime(那是调用方按场景决定的,见 touchPlayCache):本函数也被
- *    只读的详情接口用,见上面那段. */
-function playCacheHit(t) {
-  for (const p of t.candidates) {
-    try {
-      const cs = fs.statSync(p);
-      if (!cs.size) continue;
-      return p;
-    } catch (_) { /* 换下一个位置 */ }
+/* Q-06 C1 (T-20261218-12): 播放领域实现已提取到 src/play-service.js.
+   移出的函数: playFingerprint / playTarget / touchPlayCache / playCacheHit / makePlayProgress /
+   convertPlayable / ensurePlayable / playStatus / playReason / playPlan, 以及 lastTranscode 状态
+   (经 getLastTranscode 读取). 依赖由 getPlaySvc() 在首次使用时一次性注入; 以下薄包装保持原函数名
+   与签名, 既有调用点 (路由上下文, taskRegistry 注入, 内部闭包) 不需要改. */
+let playSvcInstance = null;
+function getPlaySvc() {
+  if (!playSvcInstance) {
+    playSvcInstance = createPlayService({
+      crypto, fs, fsp, path,
+      cacheDir, PLAY_CACHE_SUB, HW_ENCODERS,
+      aacFastCoderAvailable, effectiveCapLimit, ffmpegEncoderAvailable, getThumbCfg, hwEncoderPreflight, hwProbeKey,
+      log, notePlayDone, planTrim, playAdmissionError, probeDurationSec, resolutionBucket, rmRetry, runChild, taskRegistry, trimPlayCache,
+      MP4_NATIVE_AUDIO, mediaTracks, outPlayable, videoTrackOk,
+      admitPlay, ffmpegPath, probeAudioInfo,
+      PLAY_CONCURRENCY, PLAY_JOB_TTL_MS, PLAY_ERR_TTL_MS, toRel,
+      AUDIO_LABELS, BITMAP_SUBS, VIDEO_LABELS, badAvcProfile, isNativeVideoExt, rawPlayable,
+      inFlight, playProg, playAbort, withPlaySlot, playQueueInfo, playJobs, playLoss, runningBlocking, fmtBytes,
+    });
   }
-  return null;
+  return playSvcInstance;
 }
+function playFingerprint(...a) { return getPlaySvc().playFingerprint(...a); }
+function playTarget(...a) { return getPlaySvc().playTarget(...a); }
+function touchPlayCache(...a) { return getPlaySvc().touchPlayCache(...a); }
+function playCacheHit(...a) { return getPlaySvc().playCacheHit(...a); }
+function makePlayProgress(...a) { return getPlaySvc().makePlayProgress(...a); }
+function convertPlayable(...a) { return getPlaySvc().convertPlayable(...a); }
+function ensurePlayable(...a) { return getPlaySvc().ensurePlayable(...a); }
+function playStatus(...a) { return getPlaySvc().playStatus(...a); }
+function playReason(...a) { return getPlaySvc().playReason(...a); }
+function playPlan(...a) { return getPlaySvc().playPlan(...a); }
+function getLastTranscode() { return getPlaySvc().getLastTranscode(); }
 
 /* ------------------------------------------------ 转封装进度(前端那句百分比)
    为什么要这套:转一部 5.63 GB 的 TrueHD 片子要好几分钟,前端以前只有一个转圈 + "已等 N 秒".
@@ -7718,38 +7045,6 @@ async function probeVideoDims(ff, abs, st) {
   return result;
 }
 
-/** `-progress pipe:2` 的解析器:攒行 -> 认 key=value -> 算百分比.
- *  ffmpeg 的 out_time_ms **名字叫 ms,其实是微秒**(历史遗留),所以两个键都按微秒算.
- *  stages 由调用方按**这次的档位表**给(硬编插进来之后下标会变,不能再按下标查写死的名字). */
-function makePlayProgress(dur, tier, onTick, stages) {
-  let buf = '';
-  let last = 0;
-  let speed = '';
-  const tick = (pct, force) => {
-    const now = Date.now();
-    if (!force && now - last < 1000) return;      // 最多 1 秒推一次(前端 1.5 秒轮询一次,推多了没用)
-    last = now;
-    onTick({ tier, stage: (stages && stages[tier]) || '', pct, speed });
-  };
-  return {
-    push(chunk) {
-      buf += chunk.toString();
-      const lines = buf.split(/\r?\n/);
-      buf = lines.pop() || '';
-      for (const line of lines) {
-        const i = line.indexOf('=');
-        if (i <= 0) continue;                     // 正经报错行没有 =,忽略
-        const k = line.slice(0, i).trim(), v = line.slice(i + 1).trim();
-        if (k === 'speed') { speed = v === 'N/A' ? '' : v; continue; }
-        if (k === 'progress') { if (v === 'end') tick(100, true); continue; }
-        if (k !== 'out_time_us' && k !== 'out_time_ms') continue;
-        const us = Number(v);
-        if (!dur || !Number.isFinite(us)) continue;
-        tick(Math.max(0, Math.min(100, (us / 1e6 / dur) * 100)));
-      }
-    },
-  };
-}
 
 /** 删一个**可能还被 ffmpeg 占着**的文件(收尾/换档时用).
  *  Windows 上"进程刚被 kill"与"文件句柄真的释放"之间有一个窗口,此时 unlink 会 EBUSY/EPERM.
@@ -7764,388 +7059,6 @@ async function rmRetry(p, tries = 6, delayMs = 200) {
   try { await fsp.rm(p, { force: true }); return true; } catch (_) { return false; }
 }
 
-/** 上次转码实际走了哪条路(2026-11-13, 设置页"转码器"的[当前引擎]读数).
- *  进程内保存, 重启归零, 与 searchLast 同语义. 不能拿 cfg.transcoder 冒充实况:
- *  那是"想要什么", 真正走哪条路是每次转码按 tries 队列现算的.
- *  engine 三值: remux(前两档 -c:v copy) / software(tier >= 2 的 libx264) / hardware(硬编档). */
-/* 上次成功转码走的哪条路. 只在成功时写(失败换档不覆盖), 进程内保存, 重启归零.
-   hw(2026-11-14): 硬编档的编码器名, 前端 [当前引擎] 直接用它拼 "硬件 NVENC". */
-let lastTranscode = { engine: '', stage: '', label: '', hw: '', at: 0 };
-
-/** 真正干活:三档依次退让,每一档的产物都要复核过才算数 --
- *  1) 只转封装(-c copy):几秒钟,画质无损(容器放得进 MP4 且编码本来就能播时走这里)
- *  2) 视频原样搬,只把音轨换成 AAC:几十秒,**画质依然无损**.
- *     这是"有画面没声音"那一类(TrueHD / AC-3 / E-AC3 / DTS)的正解.
- *  3) 视频也得重编码(硬编优先,回落 -c:v libx264):慢(接近实时),但一定能看(ProRes / MPEG-4 Part 2 之类)
- *  第 3 档开跑前先探一次 ffmpeg 有没有 libx264(见 ffmpegEncoderAvailable):没有就跳过它,
- *  而且要说清"缺的是编码器",不给用户一句无从下手的"转封装失败".
- *
- *  token(可选,见 ensurePlayable):任务被取消/看门狗判死时用它把当前这一档的 ffmpeg 杀掉,
- *  并让循环不再往下一档退 -- 没有它,"用户已经关了页面"的任务照样会跑到最后.
- */
-async function convertPlayable(ff, abs, st, shard, out, onProgress, token, audioIdx, audios, force = false) {
-  const cancelled = () => Boolean(token && token.cancelled);
-  if (cancelled()) throw new Error(token.cancelled || '已取消转封装');
-  // 先按上限腾地方:转出来的 MP4 跟源文件差不多大,别把磁盘吃光(不限制时这步直接返回)
-  const playRoot = path.join(cacheDir(), PLAY_CACHE_SUB);
-  await trimPlayCache(playRoot, st.size);
-  // 被占用或刚播过的缓存可能删不掉: 按清理后实际剩余量重验策略上限, 仍超出则不发 ffmpeg.
-  const after = await planTrim(playRoot, st.size, effectiveCapLimit());
-  if (after.need > 0) {
-    const gate = { reason: 'cap', needBytes: st.size, capLimit: after.limit, total: after.total };
-    const e = playAdmissionError(gate, `缓存清理后仍超出上限(${fmtBytes(after.total + (Number(st.size) || 0) - after.freeable)}, 上限 ${fmtBytes(after.limit)})`);
-    log(e.message);
-    throw e;
-  }
-  await fsp.mkdir(shard, { recursive: true });
-  if (cancelled()) throw new Error(token.cancelled || '已取消转封装');
-  const tmp = `${out}.${process.pid}.${Date.now()}.tmp`;
-  const started = Date.now();
-  // 百分比的分母.问不到(0)就整个不显示百分比,前端退回"已等 N 秒"
-  const dur = onProgress ? await probeDurationSec(ff, abs, st) : 0;
-  // 用 mediaTracks(不只 MP4 家族):MKV/TS 里的 TrueHD / DTS 也要能提前看出来,
-  // 否则第 1 档会白跑一趟 -- ffmpeg 把 DTS 原样搬进 MP4 也算"成功",白写几个 GB 才被复核拦下.
-  const tr = mediaTracks(abs, st);
-  // ★ 多音轨:判据全部取**用户选中的那条**(list[ai]),不再是"第一条".
-  //   只换 -map 不换判据的下场:选中 AC-3 而第一条是 AAC 时 srcAudioOk 仍是 true ->
-  //   第 1 档 -c:a copy 白跑一整片(5.6 GB 级),或者把 AC-3 原样搬进 MP4 再被 outPlayable 打回.
-  const list = audios || (tr.audio ? [{ index: 0, codec: tr.audio, channels: tr.channels || 0 }] : []);
-  const ai = Math.max(0, Math.min(Math.max(list.length - 1, 0), Number(audioIdx) || 0));
-  const selAudio = list[ai] || null;
-  // ⚠ 这里**不能抛错**:无声录屏 / 无音轨 MP4 的 list 就是 [](老代码这条路是通的:
-  //   srcHadAudio=false,`-map 0:a:N?` 让 ffmpeg 自己忽略).抛错会让"无音轨视频"整个转不了.
-  const srcCh = (selAudio && Number(selAudio.channels) > 0) ? Number(selAudio.channels) : 0;
-  // 三档共用的前半截:第一条视频轨 + **选中的那条**音频轨(? = 没有也不报错),不带字幕/附件
-  // -progress pipe:2 = 把进度 key=value 吐到 stderr(runChild 的 onErr 会逐块收),-nostats 免得两套进度混在一起
-  const head = ['-hide_banner', '-loglevel', 'error', '-nostats', '-progress', 'pipe:2', '-y', '-i', abs, '-map', '0:v:0?', '-map', `0:a:${ai}?`];
-  const tail = ['-movflags', '+faststart', '-f', 'mp4', tmp];
-  // 音轨要转成什么:声道数**跟着源走**,不要一律上混成 5.1 --
-  //   源是 2.0 时上混只会白占码率,部分播放器下混还会变响度;源是 5.1/7.1 无损 remux
-  //   (第 2 档的主要对象)被压成 2.0 则会让用户觉得"转完声音变平了".
-  //   channels 读不出来(TS/异常容器)时才退 -ac 2:那是唯一能保证能播的选择.
-  //   7.1 降到 5.1 是有意取舍(7.1 的 AAC 有电视和浏览器不认),在设置页/文档里说清.
-  // ★ `-aac_coder fast` 是**性能关键**,别删(2026-10-16 实测, 同一台 Ryzen 5 3500X):
-  //   ffmpeg 自带 aac 编码器默认用 twoloop 搜索, 单线程, 6 声道 640k 只有 **7.7x 实时** --
-  //   而视频是 -c:v copy(400x), 于是整个转封装被这一个线程拖住:CPU 只占一个核(用户看到的
-  //   "CPU/GPU 都吃不满"), 4.4 GB 的片子要 815 秒.换成 fast 量化器: 7.7x -> **43x**,
-  //   同一部片 815s -> 约 145s;640k/5.1 和 192k/立体声的码率都很宽裕, 听感没有可闻差别.
-  //   (aac_mf/libopus 也是 43x 上下, 不提速; -threads 对 aac 编码器无效, 实测 43x 不变.)
-  //   ⚠ 但老/瘦的 ffmpeg 可能没有这个选项:探到才加(见 aacFastCoderAvailable), 否则三档全失败.
-  const aacFast = aacFastCoderAvailable(ff) ? ['-aac_coder', 'fast'] : [];
-  const aac = srcCh > 0
-    ? ['-c:a', 'aac', '-b:a', srcCh <= 2 ? '192k' : '640k', '-ac', String(Math.min(srcCh, 6)), ...aacFast]
-    // ⚠ 声道数读不出来时退**立体声**(与上面注释一致):2026-10-17 之前这里写的是 -ac 6,
-    //   把 2.0 的源上混成 5.1/640k -- 听感变闷,写盘更久,而且和紧邻的注释("channels 读不出来
-    //   时才退 -ac 2")正好相反.能读出声道数时照旧(源 2.0 就 2.0, 5.1 就 5.1).
-    : ['-c:a', 'aac', '-b:a', '192k', '-ac', '2', ...aacFast];
-  // 选中的那条音轨本来就是浏览器认的编码(HEVC + AAC 的 MKV 这种最常见):直接 copy,别白转一道.
-  // 代价只有"源 AAC 但 codec_tag 不对时 copy 进 MP4 可能播不了" -- 产物一样要过
-  // outPlayable 复核,复核不过会照旧退到下一档重来,不会放一个播不了的文件出去.
-  const srcAudioOk = Boolean(selAudio && selAudio.codec && MP4_NATIVE_AUDIO.has(String(selAudio.codec).toLowerCase()));
-  const aArgs = srcAudioOk ? ['-c:a', 'copy'] : aac;
-  // 档位表按下标构造:每一项都带上自己的名字与超时,前端也只按这个**下标**说话 --
-  //   0 换容器(无损) / 1 音轨转 AAC / 2 视频重编码
-  //   TIER_VIDEO 单独给个名字:下面的 needEncode 与"没有 libx264 就摘掉它"都按它判,
-  //   写死 2 的话一旦哪天档位表变了就是静默错档.
-  //   ⚠ tier 写进每一项:不能再用 tries.indexOf(t) 反查 -- 第 3 档被摘掉后下标会整体前移,
-  //     indexOf 会把"第 2 档"算成 2,于是进度条上显示"视频重编码"而实际跑的是"只换音轨"
-  //     (实测的显示错档).前端拿到的 stage 一律来自 t.stage,不要自己按下标猜.
-  const TIER_VIDEO = 2;
-  // HEVC 的 MP4 标签(2026-10-16 按用户要求加):ffmpeg 复制 HEVC 时默认写 `hev1`(参数集允许
-  // 留在样本里),但 **Apple/QuickTime/iOS,不少电视与硬解方案只认 `hvc1`**(参数集必须只在
-  // hvcC 盒里).所以"视频原样复制"的那两档统一改打 hvc1:画面**不重编码**(依然无损),
-  // ffmpeg 只是把参数集搬进 hvcC,必要时从样本里去掉.
-  //   ⚠ 只对 HEVC 加:H.264 的源打这个 tag 会被 ffmpeg 直接拒绝(标签与编码不匹配).
-  //   ⚠ 个别源(参数集中途变过/封装异常)转不成 hvc1, ffmpeg 会报错 -- 见下面档位循环里
-  //      "去掉 tag 再试同一档"的兜底:那种源用默认 hev1 照样能播, 不该因此掉到第 3 档重编码.
-  const hvcTag = ['hev1', 'hvc1', 'hvc2', 'hevc'].includes(String(tr.video || '').toLowerCase())
-    ? ['-tag:v', 'hvc1'] : [];
-  const tries = [
-    { tier: 0, stage: '换容器(无损)', label: 'ffmpeg(转封装)', hvc1: hvcTag.length > 0,
-      args: [...head, '-c', 'copy', ...hvcTag, ...tail], timeoutMs: 2 * 60 * 60 * 1000, stallMs: 15 * 60 * 1000 },
-    { tier: 1, stage: '音轨转 AAC', label: 'ffmpeg(只换音轨)', hvc1: hvcTag.length > 0,
-      args: [...head, '-c:v', 'copy', ...aArgs, ...hvcTag, ...tail], timeoutMs: 2 * 60 * 60 * 1000, stallMs: 15 * 60 * 1000 },
-    { tier: TIER_VIDEO, stage: '视频重编码', label: 'ffmpeg(转码)', x264: true,
-      args: [...head, '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '23', '-pix_fmt', 'yuv420p',
-        ...aArgs, ...tail], timeoutMs: 6 * 60 * 60 * 1000, stallMs: 10 * 60 * 1000 },
-  ];
-  // 从哪一档开始:能先看出病因就别白跑一趟 --
-  //   - 音轨浏览器解不了(TrueHD/AC-3/DTS):直接跳过第 1 档.
-  //     ffmpeg 会把 TrueHD 原样搬进 MP4 并且"成功",产物照样是没声音的,白写几个 GB.
-  //   - 视频编码浏览器解不了(ProRes / MPEG-4 Part 2):前两档都不可能产出能播的文件,直接上第 3 档.
-  //   - 只是容器不认识(.mkv/.ts/.avi):第 1 档最快,值得先试.
-  const ext = path.extname(abs).toLowerCase();
-  const videoBad = Boolean(tr.video && !videoTrackOk(tr.video));
-  // 同上:audioBad / srcHadAudio 都按**选中的那条**判(不是第一条)
-  const audioBad = Boolean(selAudio && selAudio.codec && !MP4_NATIVE_AUDIO.has(String(selAudio.codec).toLowerCase()));
-  // 源有没有音轨:产物复核要按它判断"该有音频却没有"是不是失败(见 outPlayable)
-  const srcHadAudio = Boolean(selAudio && selAudio.codec);
-  // 从哪一档开始.force(客户端报了"解不了,请重编码")时**直接从第 3 档**起:
-  //   客户端是在真的解不出来之后才喊 force 的, 再去做 -c:v copy / 只换音轨
-  //   只会产出一份"同样的编码"再让它黑屏一次(白等一遍, 还白写一个跟源片同大的文件).
-  const from = (force || videoBad) ? TIER_VIDEO : (audioBad ? 1 : 0);
-  if (!selAudio) log(`${path.basename(abs)}:源里没有音轨(或选中的那条不存在),只转视频,不当作失败`);
-  else if (ai > 0) log(`${path.basename(abs)}:按用户选的第 ${ai + 1} 条音轨转(${selAudio.codec || '未知编码'})`);
-  if (force) log(`${path.basename(abs)}:客户端报告这个编码解不了,强制重编码(视频 -> H.264 8-bit)`);
-  else if (from) log(`${path.basename(abs)}:${videoBad ? '视频' : '音轨'}编码 ${videoBad ? tr.video : tr.audio} 浏览器解不了,直接从第 ${from + 1} 档开始转`);
-  // 第 3 档只认 libx264,而自编译的 ffmpeg 常带 --disable-gpl 没这个编码器.提前问一次:
-  //   - 有:零影响,照旧三档退让.
-  //   - 没有:先把第 3 档摘掉(留下来只会白写一遍临时文件再失败),并且**别让它变成一句哑巴失败** --
-  //     前端最终只能印"转封装也失败了",用户永远查不到真实原因(报过的问题就是它).
-  //     所以这里主动抛一条带原因的错,经 /api/play/status 的 error 字段一路到前端提示.
-  const hasX264 = ffmpegEncoderAvailable(ff, 'libx264');
-  const needEncode = videoBad || force;      // force = 明确要重编码, 所以也算"需要编码器"
-  // 转码器档位(设置页"视频播放"里选,存在 thumbs.json):auto 优先试硬件,software 坚持 libx264,
-  // hardware 只用硬件(失败就报错,不回落到软件 -- 用户明确说了"别用 x264 占 CPU"时不偷偷用它).
-  const xcoder = getThumbCfg().transcoder;
-  if (!hasX264) {
-    if (needEncode && xcoder === 'software') {
-      log(`${path.basename(abs)} 需要视频重编码,但当前 ffmpeg 没有 libx264(${ff});请在设置页的"视频播放"里指定一份完整版 ffmpeg`);
-      throw new Error('当前 ffmpeg 未包含 libx264 编码器,无法把这种视频重编码成浏览器能播的 MP4.请在设置页的"视频播放"里指定一份完整版 ffmpeg(官方构建自带 libx264).');
-    }
-    // 用不上的那档顺手摘掉:留着只会白写一遍临时文件再失败.
-    // ⚠ 用 splice 找 x264:不能用 tries.pop() -- 后面还会往表里插硬件那档,
-    //   pop 摘掉的可能就不是"第 3 档"了(表一变就是静默错档).
-    const xi = tries.findIndex((t) => t.x264);
-    if (xi >= 0) tries.splice(xi, 1);
-    if (needEncode && xcoder === 'auto') {
-      log(`注意:${ff} 没有 libx264,这部片要重编码,先试硬件编码器`);
-    } else {
-      log(`注意:${ff} 没有 libx264 编码器,已去掉"ffmpeg(转码)"这一档`);
-    }
-  }
-
-  // 硬件编码那一档:只在"这部片真的要重编码"时才有意义,而且**必须对这段输入预检**(见 hwEncoderPreflight):
-  //   - 卡/驱动能编,不代表能吃这段输入的像素格式或分辨率,只有真跑一帧才知道.
-  //   - 预检失败就静默回落软件(除非用户把档位钉死在 hardware).
-  //   - 预检结论按(编码器 + 输入编码 + 像素格式 + 分辨率档)缓存,同一族文件只花一帧的代价.
-  // ⚠ 只在 needEncode 时插:给"只换音轨"的片子白跑一帧探测没有任何意义.
-  if (needEncode && xcoder !== 'software') {
-    const vfmtRaw = String(tr.video || '').toLowerCase();
-    const vfmt = vfmtRaw === 'hev1' ? 'hevc' : (vfmtRaw === 'avc1' || vfmtRaw === 'avc3' ? 'h264' : (vfmtRaw || '?'));
-    const vres = resolutionBucket(tr.width, tr.height);
-    // -hwaccel 是**输入选项**, 必须插在 -i 之前:head 的结构是
-    //   [...全局选项, '-i', abs, '-map', ...]; 这里按 -i 的下标切一刀插进去.
-    //   he.hw 取不到(将来新增的编码器忘了写)就不加, 退回老行为(软解 + 硬编).
-    const headHw = (hwname) => {
-      const i = head.indexOf('-i');
-      if (i < 0 || !hwname) return head;
-      return [...head.slice(0, i), '-hwaccel', hwname, ...head.slice(i)];
-    };
-    for (const he of HW_ENCODERS) {
-      if (xcoder === 'hardware' || ffmpegEncoderAvailable(ff, he.codec)) {
-        const key = hwProbeKey(he.codec, vfmt, 'yuv420p', vres);
-        // eslint-disable-next-line no-await-in-loop -- 预检本来就要一个个试,顺序固定才能稳定复现
-        if (await hwEncoderPreflight(ff, he, abs, key)) {
-          // ⚠ 插在"原本第 3 档"那个位置;而 x264 那一档可能已经在上面被摘掉了
-          //   (--disable-gpl 的 ffmpeg:findIndex 返回 -1),那时 splice(-1, ...) 会插到倒数第二个,
-          //   档位顺序就乱了.拿不到位置就追加到末尾(它本来就是最后一档).
-          const xi = tries.findIndex((t) => t.x264);
-          tries.splice(xi >= 0 ? xi : tries.length, 0, {
-            tier: TIER_VIDEO, stage: '视频重编码',
-            label: `ffmpeg(硬编 ${he.label})`,
-            args: [...headHw(he.hw), '-c:v', he.codec, ...he.opts, '-pix_fmt', 'yuv420p', ...aArgs, ...tail],
-            timeoutMs: 6 * 60 * 60 * 1000, stallMs: 5 * 60 * 1000,   // 硬编比软件快,卡住更容易看出来
-            hardware: he.label,
-          });
-          log(`${path.basename(abs)}:硬件编码预检通过(${he.label})${he.hw ? `,解码也走 -hwaccel ${he.hw}` : ''},优先用它重编码`);
-          break;
-        }
-      }
-    }
-  }
-  // 档位名给进度条用(见 getter):tries 被换过/摘过之后,下标与名字可能对不上,
-  // 一律以这一份为准(替换掉旧的写死 3 元素常量).
-  const tierStages = tries.map((t) => t.stage);
-  if (!tries.length) throw new Error('这部片没有可用的转档(ffmpeg 缺少重编码所需的编码器)');
-  try {
-    let ok = false;
-    let commitInfo = null;
-    // 队列可变:打了 hvc1 标签的那一档万一转不成 hvc1,会把"同一档,去掉 tag"的副本插到后面
-    // 再试一次(见 catch 里的 tagFallback).用下标循环而不是 for...of,就是为了能 splice 进队列.
-    // ★ 从队列里"从哪一档开始"按 **tier 值**取,不按下标切.
-    //   按下标切的下场(2026-10-17 实测踩到):没有 libx264 的 ffmpeg 会把第 3 档从 tries 里摘掉,
-    //   而 from 还是 2 -> tries.slice(2) 得到空队列,一次都不试却报"需要重编码但没能成功"
-    //   (用户和排查者都会被带去错方向);插了硬件档时 findIndex 返回 -1 还会让顺序更乱.
-    const queue = tries.filter((t) => t.tier >= from);
-    if (!queue.length) {
-      throw new Error(videoBad
-        ? `这部片的视频编码 ${tr.video} 浏览器不支持, 需要重编码, 但当前 ffmpeg 没有可用的重编码档`
-          + '(没有 libx264,硬件编码也不可用).请在设置页的"视频播放"里指定一份完整版 ffmpeg.'
-        : '这部片没有可用的转档(ffmpeg 缺少重编码所需的编码器)');
-    }
-    for (let qi = 0; qi < queue.length; qi++) {
-      const t = queue[qi];
-      const tier = t.tier;
-      if (cancelled()) break;                       // 取消/判死发生在换档的空隙里:别再起下一个 ffmpeg
-      await fsp.rm(tmp, { force: true }).catch(() => {});
-      // 换档先报一次"这一档刚开始"(pct 还不知道):否则前端会停在上一档的 100% 上发呆.
-      // ⚠ 要在 h 之后报:上报的 stage 可能顺手把"这一档已经被取消了"一起说出去.
-      const h = { cancelled: null, abort: null, child: null };
-      // 记一下这一档 ffmpeg 自报的最后倍速(speed=8.2x):成功/失败都打进日志.
-      // 为什么值得专门记:慢的时候"卡在哪儿"只有这一个数字能一眼看出来 -- 视频 copy 才 8x
-      // 说明瓶颈在音轨编码或磁盘, 而不是 CPU 不够(2026-10-16 就是靠它定位到 aac 默认量化器).
-      let lastSpeed = '';
-      const prog = onProgress
-        ? makePlayProgress(dur, tier, (p) => { if (p && p.speed) lastSpeed = p.speed; onProgress(p); }, tierStages)
-        : null;
-      if (prog) onProgress({ tier, stage: t.stage, pct: null, speed: '' });
-      try {
-        await runChild(ff, t.args, t.label, t.timeoutMs, {
-          stallMs: t.stallMs,
-          done: h,
-          onChild: (c) => { h.child = c; if (token) token.abort = c.abort; },
-          ...(prog ? { onErr: (d) => prog.push(d) } : {}),
-        });
-      } catch (e) {
-        // 带 -progress 以后 e.message(整段 stderr)里混着一堆 progress key=value,日志里剥掉只留真正的报错
-        const why = String(e.message || e).replace(/^(progress|frame|fps|stream_\d+_\d+|total_size|out_time\w*|dup_frames|drop_frames|speed|bitrate)=.*$/gm, '').trim();
-        // 取消(用户点了取消 / 关了页面 / 离开太久)不是失败,也不该继续往下一档退.
-        // cancelReason 是 runChild 的 abort() 特意保留下来的(它比 cancelled 活得久,见那里的注释).
-        const whyCancel = (token && token.cancelled) || h.cancelReason || h.cancelled;
-        if (whyCancel) {
-          if (h.child) { try { h.child.abort = null; } catch (_) { /* 已经收尾了 */ } }
-          log(`${path.basename(abs)}:${t.label} 已取消(${whyCancel})`);
-          throw new Error(whyCancel);
-        }
-        // hvc1 标签转不成(源里参数集中途变过 / 封装异常):把"同一档,不带 tag"插到队列里再试一次.
-        // 只试一次(tagRetried 标记);再失败就走原来的"换下一档",别让一个标签把整片拖去重编码.
-        // ⚠ 这一段必须排在下面几条"换下一档"判据**之前**:它是同一档的重试,不是降级.
-        if (t.hvc1 && !t.tagRetried && /hvc1|tag|parameter set|extradata/i.test(why)) {
-          queue.splice(qi + 1, 0, {
-            ...t, hvc1: false, tagRetried: true,
-            args: t.args.filter((x, i2, arr) => x !== '-tag:v' && arr[i2 - 1] !== '-tag:v'),
-          });
-          log(`${path.basename(abs)}:第 ${tier + 1} 档打 hvc1 标签失败(${why || '没报错行'}),改回默认 hev1 再试同一档`);
-          continue;
-        }
-        // 万一探测漏了(比如 ffmpeg 是探测之后才换掉的),这里再兜一次"缺编码器"的判据:
-        // 只多一句人话,不改变三档原有行为.硬编的"这个编码器不存在"同理.
-        if (/Unknown encoder\s+'?libx264'?/i.test(why)) {
-          log(`${t.label} 失败,换下一档:`, why);
-          throw new Error('当前 ffmpeg 未包含 libx264 编码器,无法把这种视频重编码成浏览器能播的 MP4.请在设置页的"视频播放"里指定一份完整版 ffmpeg(官方构建自带 libx264).');
-        }
-        if (t.hardware && /Unknown encoder|Cannot load|Error initializing|not (?:supported|found)|No capable devices|hwaccel|hw_device|Device setup failed|Function not implemented|Invalid device/i.test(why)) {
-          log(`${t.label} 失败(硬编不可用),换下一档:`, why || '(没有报错行)');
-          if (xcoder === 'hardware') throw new Error(`这台机器上的硬件编码(${t.hardware})不可用,而且转码器档位被设成了只用硬件.请在设置页的"视频播放"里改回"自动"或"软件".`);
-          continue;
-        }
-        log(`${t.label} 失败,换下一档:`, why || '(stderr 只有进度,没有报错行)');
-        continue;
-      }
-      if (!outPlayable(tmp, srcHadAudio)) { log(`${t.label} 产物编码还是播不了,换下一档`); continue; }
-      // "哪一档成功的 + 花了多久 + 产物多大"一起记:第 1 档以前成功时**完全不打日志**,
-      // 排查"为什么这个 MKV 慢"只能去翻失败行,看不出它其实走了第 2/3 档.
-      const okSize = (await fsp.stat(tmp)).size;
-      const spd = parseFloat(lastSpeed) || 0;
-      /* Q-05: 完成事件/档位记录/最近转码只在 rename 提交成功后写入.
-         以前在这里先写, 之后取消复查才拒绝 rename, 会出现"界面已收到转好了但产物被丢弃". */
-      commitInfo = { t, tier, okSize, spd, lastSpeed };
-      ok = true;
-      break;
-    }
-    if (!ok) throw new Error(videoBad
-      ? `ffmpeg 没有产出能播的文件(视频编码 ${tr.video} 浏览器不支持, 需要重编码但没能成功)`
-      : (force ? '当前浏览器不支持该文件的编码, 重编码也未成功. 可能需要在服务器本机管理通道中配置 FFmpeg 重编码器, 入口在设置页[视频播放]'
-        : 'ffmpeg 没有产出能播的文件'));
-    // ★ 最后一档成功之后,rename 之前**再复查一次取消**:取消可能正好落在
-    //   "子进程已经退出(那之后 abort 返回 false,见 runChild 的 done) → rename 还没执行"的窗口里,
-    //   而这个窗口里没有任何检查.不查这一下的后果:用户点了取消,界面写着"转出文件已删,不留残件",
-    //   缓存 play 桶里却躺着一份完整产物,下次打开直接命中它(等于"取消没取消掉").
-    if (cancelled()) {
-      await rmRetry(tmp);
-      throw new Error((token && token.cancelled) || '已取消');
-    }
-    /* Q-05 原子提交窗口: rename 前同步标 committing; 期间 cancelPlayJob 直接返回 false,
-       不会再出现"取消返回 true 但产物随后落盘". rename 失败复位, 成功后标 committed. */
-    taskRegistry.beginPlayCommit(token);
-    try {
-      await fsp.rename(tmp, out);
-    } catch (e) {
-      taskRegistry.endPlayCommit(token, false);
-      throw e;
-    }
-    taskRegistry.endPlayCommit(token, true);
-    if (commitInfo) {
-      const { t, tier, okSize, spd, lastSpeed } = commitInfo;
-      // 记一条"转好了":页面下次打开时补一条 toast(用户要求:页面关着时转好的也要说一声)
-      notePlayDone(abs, tier, t.stage, okSize);
-      log(`${path.basename(abs)}: 第 ${tier + 1} 档(${t.label})成功, 用时 ${((Date.now() - started) / 1000).toFixed(1)}s, 产物 ${fmtBytes(okSize)}${lastSpeed ? `, 速度 ${lastSpeed}` : ''}`);
-      // 前两档是 -c:v copy:正常几十到几百倍速.掉到个位数倍速就是被音轨编码或磁盘拖住了,
-      // 直接在日志里说一句, 免得下次又要从头查(用户报"转封装很慢"时这就是第一现场).
-      if (tier <= 1 && spd > 0 && spd < 3) {
-        log(`${path.basename(abs)}: ⚠ 第 ${tier + 1} 档只有 ${lastSpeed}(视频是原样复制, 正常应该是几十倍速):`
-          + '瓶颈通常在(1)音轨编码 (2)源盘被别的程序占着(下载器/播放) (3)目标盘写满速.三条都查一下.');
-      }
-      if (t !== tries[0]) log(`${path.basename(abs)} 是用'${t.label}'转出来的`);
-      // 记下"这一部最后是哪一档转出来的":/api/play/status 靠它说清"到底有没有损耗" --
-      // 编码读不出来的时候(少见容器/异常文件)前端只有这一个判据,这就是"乙"兜底.
-      // stage 一起存:转完之后 playProg 就删了,前端再问状态时只能从这里拿到档位名字.
-      playLoss.set(out, { tier, stage: t.stage, lossy: tier > 0, lossKind: tier >= 2 ? 'both' : (tier === 1 ? 'audio' : '') });
-      // 满了按 FIFO 淘汰:已收口到 setPlayLoss 内部 (Q-05), 调用点不再操作容器容量.
-      /* 上一档真成了才记(2026-11-13):失败换下一档时不覆盖, 免得一次全失败的尝试
-         把"上次成功走的哪条路"抹掉. t.hardware 是硬编档插入时打的标记,
-         同属 tier 2 的软/硬两档靠它区分, 不能只看 tier. */
-      lastTranscode = {
-        engine: t.hardware ? 'hardware' : (tier >= 2 ? 'software' : 'remux'),
-        /* hw(2026-11-14): 硬编档的编码器名(NVENC / QSV / AMF ...), 前端直接用它,
-           不再回头拼 label -- label 是 "ffmpeg(硬编 NVENC)", 前端再加 "硬件 " 前缀
-           会拼出 "硬件 ffmpeg(硬编 NVENC)", 同一件事说两遍还夹个 ffmpeg.
-           进程内变量, 加字段不需要兼容旧记录: 改完重启即归零. */
-        hw: t.hardware || '',
-        stage: t.stage, label: t.label, at: Date.now(),
-      };
-    }
-    log(`已转成可播放的 MP4:${path.basename(abs)} -> ${fmtBytes((await fsp.stat(out)).size)},用时 ${Math.round((Date.now() - started) / 1000)} 秒`);
-  } catch (e) {
-    await rmRetry(tmp);
-    throw e;
-  }
-  return out;
-}
-
-/** 保证转好了再返回(阻塞式,直接 GET /api/play 时用这个).
- *  tkey 可选:给了就把"当前那一档的取消句柄"登记进 playAbort,
- *  这样 /api/play/cancel(显式取消)能一句话杀掉正在跑的 ffmpeg.
- *  ⚠ 同一个 key 已经有任务在飞时**共享同一个任务**(inFlight),不再占第二个队列位 --
- *    前端的状态轮询和后来真的 GET /api/play 走的是同一个转换. */
-async function ensurePlayable(abs, st, tkey) {
-  const ff = ffmpegPath();
-  if (!ff) throw Object.assign(new Error('需要 ffmpeg 才能把这种容器转成可播放的 MP4'), { status: 501 });
-  const audioIdx = (tkey && tkey.audioIdx) || 0;
-  const force = Boolean(tkey && tkey.force);          // 客户端驱动的强制重编码(见 playTarget 那段)
-
-  const t = playTarget(abs, st, audioIdx, force);
-  const hit = playCacheHit(t);
-  if (hit) { touchPlayCache(hit); return hit; }
-
-  const key = (tkey && tkey.key) || t.key;
-  const existing = inFlight.get(t.key);
-  if (existing) return existing;
-  /* Q-05: 在第一个 await 之前同步预占 inFlight 与取消 token.
-     否则并发请求都能看到 inFlight 为空, 各自通过准入/探测后起多个写同一 out 的任务. */
-  const token = { cancelled: '', abort: null };
-  playAbort.set(key, token);
-  const cancelledError = () => new Error(token.cancelled || '已取消转封装');
-  let task;
-  task = (async () => {
-    // 只有确实需要起新任务时才做准入. 命中缓存或已有任务直接放行,
-    // 避免降低上限后原有产物无法播放, 也避免 /api/play 绕过 /api/play/status 的策略.
-    const gate = await admitPlay(path.join(cacheDir(), PLAY_CACHE_SUB), st.size);
-    if (!gate.ok && gate.reason !== 'trim') throw playAdmissionError(gate);
-    if (token.cancelled) throw cancelledError();
-    // 音轨清单(权威口径见 probeAudioInfo):起跑前算一次, 交给 convertPlayable 决定 -map 与档位
-    const audios = await probeAudioInfo(abs, st);
-    if (token.cancelled) throw cancelledError();
-    return withPlaySlot(() => convertPlayable(ff, abs, st, t.shard, t.out, (p) => playProg.set(t.key, p), token, audioIdx, audios, force), t.key);
-  })().finally(() => {
-    if (inFlight.get(t.key) === task) inFlight.delete(t.key);
-    playProg.delete(t.key);
-    if (playAbort.get(key) === token) playAbort.delete(key);
-  });
-  inFlight.set(t.key, task);
-  return task;
-}
 
 /**
  * 转封装进度:给前端轮询用,**立刻返回**,需要的话顺手在后台开始转.
@@ -8158,138 +7071,6 @@ async function ensurePlayable(abs, st, tkey) {
 
 /* notePlayDone / playJobsSnapshot / playQueueInfo / runningBlocking 已提取到 src/task-registry.js. */
 
-/** 一个视频现在的转封装状态(前端轮询/取消/托盘都吃这一份).
- *  ⚠ 默认带副作用:没有缓存命中,也没有在跑的任务时, 它会**顺手开一个后台转封装**.
- *     HTTP 层只有 POST /api/play/start 传 start:true; GET /api/play/status 固定 start:false 只读.
- *  ⚠ opts.start === false = **只读档**:只看缓存/在跑的任务, 绝不在这里开新任务.
- *    要它是因为"取消转封装"(/api/play/cancel)也拿这个函数回状态 -- 而它的默认行为是
- *    "没有缓存命中,也没有任务, 就顺手开一个", 于是**取消请求自己把转封装开起来了**:
- *    打开一部浏览器本来就能直播的 mp4,关掉灯箱(前端会发一条 from=nav 的 cancel),
- *    缓存桶里就多出一整份该片的副本(2026-10-16 用户报的, 三个缓存文件反查源文件全是 native=true).
- *    "取消"是减法, 不该产生任何新工作 -- 只读档下没有任务就照实回"没在转".
- */
-function playStatus(abs, st, audioIdx = 0, opts) {
-  const mayStart = !(opts && opts.start === false);
-  const force = Boolean(opts && opts.force);        // 客户端说"这个编码我解不了,请重编码"
-  const t = playTarget(abs, st, audioIdx, force);
-  const hit = playCacheHit(t);
-  if (hit) {
-    touchPlayCache(hit);          // 有人要看这部片了 -> 记一次"最近用过"(见 touchPlayCache)
-    const lost = playLoss.get(hit) || playLoss.get(t.out);
-    return lost ? { ready: true, converting: false, ...lost } : { ready: true, converting: false };
-  }
-  const ff = ffmpegPath();
-  if (!ff) return { ready: false, converting: false, error: '需要 ffmpeg 才能把这种容器转成可播放的 MP4' };
-
-  let job = playJobs.get(t.key);
-  if (job && job.cancelled) {
-    // 取消记录**只认显式重试**: 前端带 retry=1 的那三种"人明确要看"的调用
-    // (打开该片 / 点[重新转封装] / 从后台切回前台). 不再按时间放行, 原因见下面.
-    // ★ 旧行为(2026-10-17 实测): 当时有个"取消宽限期"常量(10 秒), 满 10 秒之后**任何一次**
-    //   查询都会放行 -- 那个常量已随这条旧行为一起删掉, 现在不存在"等一会儿就自动重开"这回事.
-    //   而"查询"是不分来源的: 浏览器标签在后台被节流时, 那一次迟到的轮询就把用户刚取消的任务
-    //   重新拉起来, 一路转完并落进缓存(实测: 取消 11 秒后一次普通查询 -> converting:true,
-    //   日志多一行"开始后台转封装", 最后 ready:true tier=2). "还在问"不等于"要重开".
-    // 最后一个条件:上一次任务还在收尾(inFlight 里还有)时先别起第二个,免得两个任务抢同一个产物.
-    if (!(opts && opts.retry) || inFlight.has(t.key)) {
-      return {
-        ready: false, converting: false, cancelled: true,
-        cancelledFrom: job.cancelFrom || '', error: job.cancelled,
-      };
-    }
-    playJobs.delete(t.key);
-    // ★ 记录已经作废, 下面那段"任务还在跑"的分支不许再拿它返回 converting:true --
-    //   以前 job 一直留着, 于是"取消之后"的第一次查询会回一句假的"正在转"
-    //   (而且 seconds 还在涨,任务表里却什么都没有), 要靠下一次轮询才真的好起来.
-    job = null;
-  } else if (job && job.error) {
-    // 失败记录:默认当"负缓存"用(前端 1.5 秒轮一次,不能每次轮询都重开一遍 ffmpeg),
-    // 但**必须**留两个出口,否则表现就是"这部片废了":
-    //   ① 过了 PLAY_ERR_TTL_MS 就能再试;
-    //   ② 显式重试(opts.retry,前端那颗"重新转封装"按钮)立刻忽略负缓存.
-    // 以前这里什么都不判,记录只靠 5 分钟的 PLAY_JOB_TTL_MS 才删 -- 一次瞬时失败(盘临时满,
-    // 源文件被占,看门狗判死)之后,用户点"重新转封装"完全没反应,只能重启服务.
-    const age = Date.now() - (job.failedAt || job.startedAt);
-    if (!(opts && opts.retry) && age < PLAY_ERR_TTL_MS) {
-      return { ready: false, converting: false, error: job.error };
-    }
-    playJobs.delete(t.key);
-    job = null;                       // ★ 同上:显式重试必须**这一次**就把新任务起起来
-  }
-  // ★ 另一个键上正在跑的任务也要如实回报.
-  //   为什么:force 与普通用的是**两把独立键**(见 playTarget), 而前端/外部脚本不一定两边都带
-  //   force 参数.不回报的下场是"它以为没在转" -> 又起一个任务 -> 同一部片白转两遍
-  //   (第 3 档就是几十分钟 + 白写一份同大的产物).这里只回报进度, **什么都不启**.
-  if (!job) {
-    const otherKey = playTarget(abs, st, audioIdx, !force).key;
-    const oj = playJobs.get(otherKey);
-    if (oj && !oj.cancelled && !oj.error) {
-      oj.lastSeen = Date.now();                   // 有人在问 -> 状态条据此知道"这条正在被看"(idleSec)
-      const pr2 = playProg.get(otherKey) || {};
-      return {
-        ready: false, converting: true,
-        forced: !!oj.force,                       // 前端据此知道那一次是重编码(文案说"转码")
-        seconds: Math.round((Date.now() - (oj.startedAt || Date.now())) / 1000),
-        tier: (typeof pr2.tier === 'number' ? pr2.tier : null),
-        stage: pr2.stage || '',
-        pct: (typeof pr2.pct === 'number' ? pr2.pct : null),
-        speed: pr2.speed || '',
-        ...playQueueInfo(t.key),
-      };
-    }
-  }
-  if (job) {
-    job.lastSeen = Date.now();      // 有人在问 -> 状态条据此知道"这条正在被看"(idleSec, 见 playJobsSnapshot)
-    // pct 用 null 表示"还不知道"(没拿到时长 / 刚开始):前端看到 null 就退回"已等 N 秒"
-    const pr = playProg.get(t.key) || {};
-    return {
-      ready: false, converting: true,
-      seconds: Math.round((Date.now() - job.startedAt) / 1000),
-      tier: (typeof pr.tier === 'number' ? pr.tier : null),
-      stage: pr.stage || '',
-      pct: (typeof pr.pct === 'number' ? pr.pct : null),
-      speed: pr.speed || '',
-      ...playQueueInfo(t.key),
-    };
-  }
-  // 产物已经在缓存里(别的进程/上一轮转好的)就不再起任务:playCacheHit 上面已经判过,
-  // 走到这里说明确实没有,可以开始转.
-  // ★ 只读档到这儿必须**掉头**:下面那三行就是"起一个新任务"(登记 + 打日志 + 排队转).
-  //   取消/状态条那两条路只是来问状态, 问状态不该产生工作.
-  if (!mayStart) return { ready: false, converting: false };
-  const rec = { startedAt: Date.now(), lastSeen: Date.now(), error: '', cancelled: '', rel: toRel(abs), abs, audioIdx, force };
-  playJobs.set(t.key, rec);
-  log(`开始后台转封装:${path.basename(abs)}(${fmtBytes(st.size)})`
-    + `${force ? '(客户端报解不了,强制重编码)' : ''}${taskRegistry.getPlayWaiting() ? `,前面还有 ${taskRegistry.getPlayWaiting()} 个排队` : ''}`);
-  const task = ensurePlayable(abs, st, { key: t.key, job: rec, audioIdx, force });
-  // 取消/判死时 task 会 reject:这里必须挂一个接收者,否则就是一条 unhandledRejection(会打日志吓人)
-  task.then(
-    () => { playJobs.delete(t.key); },
-    (e) => {
-      const msg = (e && e.message) || '转封装失败';
-      if (rec.cancelled) {
-        log('后台转封装已取消:', path.basename(abs), rec.cancelled);
-      } else {
-        rec.error = msg;
-        rec.failedAt = Date.now();     // playStatus 的负缓存按它算时效(见 PLAY_ERR_TTL_MS)
-        log('后台转封装失败:', path.basename(abs), msg);
-      }
-      // cancelled 残留也要有 TTL,不能一直挂在表里让状态永远返回"已取消"
-      setTimeout(() => { if (playJobs.get(t.key) === rec) playJobs.delete(t.key); }, PLAY_JOB_TTL_MS);
-    },
-  );
-  // ★ 这一发回包要**当场就说清"在排队"**(2026-10-17 实测): 记录刚建,任务还没进 playQueue
-  //   (ensurePlayable 里是异步才 push 的), 所以 playQueueInfo 这时算出来 waiting=false --
-  //   前端第一屏就会空一下, 1.5 秒后才变成"排队中".这里按"槽位已满 + 自己还没进度"补上.
-  const qi = playQueueInfo(t.key);
-  if (qi.waiting !== true && !playProg.has(t.key) && taskRegistry.getPlayActive() >= PLAY_CONCURRENCY) {
-    qi.waiting = true;
-    qi.ahead = 0;
-    const bk = runningBlocking();
-    if (bk) qi.blocking = bk;
-  }
-  return { ready: false, converting: true, seconds: 0, tier: null, stage: "", pct: null, speed: "", ...qi };
-}
 
 /* findPlayJob / cancelPlayJob 已提取到 src/task-registry.js (见上方解构). */
 
@@ -8355,110 +7136,35 @@ const EXT_SUB_OTHER_WHY = {
 };
 const EXT_SUB_LANG = /\.(zh|chs|cht|chi|eng|en|jpn|jp|kor|kr|zh-cn|zh-tw|zh-hans|zh-hant)([-_].+)?$/i;
 
-/** 文件名归一化: . _ 空格 - 统一成 '.', 转小写, 去首尾 '.' */
-function normStem(s) {
-  return String(s).toLowerCase()
-    .replace(/[\s_\-]+/g, '.')
-    .replace(/\.+/g, '.')
-    .replace(/^\.+|\.+$/g, '');
-}
-
-/** 双向 token 前缀匹配: 短的那一串必须**整段**被包含, 且至少 2 个 token.
- *  为什么是 2 不是 3: 电影.2023.srt 配 电影.2023.1080p.BluRay.mkv 是真实场景.
- *  为什么不照 v3 的 i >= Math.min(minTokens, n): n === 1 时它退化成"首个 token 相同
- *  就算命中", 于是 电影.mkv 会把 电影.2024.srt(另一部片的外挂)也挂上. */
-function tokenPrefixMatch(a, b) {
-  const ta = normStem(a).split('.').filter(Boolean);
-  const tb = normStem(b).split('.').filter(Boolean);
-  const n = Math.min(ta.length, tb.length);
-  if (n < 2) return false;
-  for (let i = 0; i < n; i++) if (ta[i] !== tb[i]) return false;
-  return true;
-}
-
-/** 文件名里能用的安全片段(缓存文件名要用它) */
-function safeStem(s, maxLen) {
-  const t = String(s).replace(/[^\w\u4e00-\u9fa5.-]+/g, '_').replace(/^[.\-]+|[.\-]+$/g, '');
-  return t.slice(0, maxLen) || '';
-}
-
-/** 语言码统一成 BCP-47(srclang 认这个): ffprobe / MKV 给的 chi,zho -> zh */
-const LANG_TAG = {
-  chi: 'zh', zho: 'zh', chs: 'zh', cht: 'zh', cmn: 'zh',
-  eng: 'en', en: 'en', jpn: 'ja', jp: 'ja', ja: 'ja',
-  kor: 'ko', kr: 'ko', ko: 'ko', fra: 'fr', fre: 'fr',
-  deu: 'de', ger: 'de', spa: 'es', por: 'pt', rus: 'ru', ita: 'it',
-};
-function langTag(v) {
-  const k = String(v || '').toLowerCase();
-  if (!k || k === 'und') return 'und';
-  return LANG_TAG[k] || k;
-}
-
-/** 严格 UTF-8 回环: 判"这份字节是不是合法 UTF-8"(比 includes('\ufffd') 严) */
-function isStrictUtf8(buf) {
-  return Buffer.compare(Buffer.from(buf.toString('utf8'), 'utf8'), buf) === 0;
-}
-
-/** 读外挂字幕文件: UTF-8/UTF-16 BOM -> 严格 UTF-8 -> GB18030 -> utf8 兜底 */
-async function readTextSmart(abs) {
-  const buf = await fsp.readFile(abs);
-  if (buf.length >= 2 && buf[0] === 0xff && buf[1] === 0xfe) return buf.slice(2).toString('utf16le');
-  if (buf.length >= 2 && buf[0] === 0xfe && buf[1] === 0xff) {
-    const s = Buffer.from(buf.slice(2)); s.swap16(); return s.toString('utf16le');
+/* Q-06 C2 (T-20261218-12): 字幕领域实现已提取到 src/subtitle-service.js.
+   移出的函数: normStem / tokenPrefixMatch / safeStem / langTag / isStrictUtf8 / readTextSmart /
+   srtToVtt / vttNormalize / extSubCachePaths / assToVtt / extractExtSubtitle / readSubCache /
+   extractSubtitle / subToVtt; subJobs 与 assTmpPaths 仍由 server.js 持有并注入 (关闭清扫与半成品登记共用同一引用).
+   以下薄包装保持原函数名与签名, 既有调用点与路由上下文注入不需要改. */
+let subSvcInstance = null;
+function getSubSvc() {
+  if (!subSvcInstance) {
+    subSvcInstance = createSubtitleService({
+      crypto, fs, fsp, path, normalizePathKey, subCacheDir, subCachePaths, ffmpegPath, runChild,
+      log, fmtBytes, writeFileAtomic, assTmpPaths, subJobs, attachSubtitleWaiter, TEXT_SUBS, BITMAP_SUBS,
+    });
   }
-  if (buf.length >= 3 && buf[0] === 0xef && buf[1] === 0xbb && buf[2] === 0xbf) return buf.slice(3).toString('utf8');
-  if (isStrictUtf8(buf)) return buf.toString('utf8');
-  // 中文 SRT 有大量 GBK/GB18030 存量(国内字幕工具的产物).Node 带 full ICU 时能解,
-  // 实测本机 v24.21.0: C4E3 BAC3 -> "你好".
-  try { return new TextDecoder('gb18030').decode(buf); } catch (_) { return buf.toString('utf8'); }
+  return subSvcInstance;
 }
-
-/** SRT -> WebVTT. 容忍 BOM / CRLF / 缺小时的短时间戳 / 有无 cue 序号.
- *  ⚠ 毫秒必须补成 3 位: SRT 里 "00:01:23,4" 是合法的, 直接拼进 VTT 就是非法时间戳,
- *    浏览器会**静默忽略整条 cue**(不报错, 最难查). */
-function srtToVtt(text) {
-  if (text.charCodeAt(0) === 0xfeff) text = text.slice(1);
-  text = text.replace(/\r\n?/g, '\n');
-  const out = ['WEBVTT', ''];
-  for (const block of text.split(/\n{2,}/)) {
-    const lines = block.split('\n').filter((l) => l.length);
-    if (!lines.length) continue;
-    let i = 0;
-    if (/^\d+$/.test(lines[0].trim())) i = 1;
-    if (i >= lines.length) continue;
-    const m = /^(\d{1,2}):(\d{2}):(\d{2})[,.](\d{1,3})\s*-->\s*(\d{1,2}):(\d{2}):(\d{2})[,.](\d{1,3})/.exec(lines[i]);
-    if (!m) continue;
-    const fmt = (h, mm, ss, ms) => `${h.padStart(2, '0')}:${mm}:${ss}.${ms.padEnd(3, '0')}`;
-    out.push(`${fmt(m[1], m[2], m[3], m[4])} --> ${fmt(m[5], m[6], m[7], m[8])}`);
-    out.push(...lines.slice(i + 1));
-    out.push('');
-  }
-  return out.join('\n');
-}
-
-/** 本来就是 VTT 的: 剥掉原来的 WEBVTT 头再重新拼一份标准的.
- *  比"尊重原头"稳:原文件若写成 WEBVTT 紧跟正文(中间没有空行), 浏览器会判整份非法. */
-function vttNormalize(text) {
-  const body = text.replace(/^\s*WEBVTT[^\n]*\n?/i, '').replace(/\r\n?/g, '\n').replace(/^\n+/, '');
-  return 'WEBVTT\n\n' + body;
-}
-
-/** 外挂字幕的缓存路径. 键含 视频身份 + 字幕路径 + **字幕自己的 size+mtime** ->
- *  改了/换了 .srt 就是新键, 天然失效, 不需要任何清理逻辑.
- *  dir 显式传(默认 subCacheDir()):test/dpcheck.mjs 抠出来单独求值时不依赖 cacheDir(). */
-function extSubCachePaths(videoAbs, videoSt, subAbs, subSt, dir) {
-  const root = dir || subCacheDir();
-  const h = crypto.createHash('sha1')
-    .update(`${normalizePathKey(videoAbs)}|${videoSt.size}|${Math.round(videoSt.mtimeMs)}`
-          + `|${normalizePathKey(subAbs)}|${subSt.size}|${Math.round(subSt.mtimeMs)}`)
-    .digest('hex').slice(0, 8);
-  // 文件名 = 视频名.字幕名.ext-<8hex>.vtt -> 用户翻缓存目录能认出是哪部片的哪条字幕
-  const vStem = safeStem(path.basename(videoAbs, path.extname(videoAbs)), 32) || 'v';
-  const sStem = safeStem(path.basename(subAbs, path.extname(subAbs)), 16) || 's';
-  const base = path.join(root, `${vStem}.${sStem}.ext-${h}`);
-  return { vtt: base + '.vtt', meta: base + '.json' };
-}
+function normStem(...a) { return getSubSvc().normStem(...a); }
+function tokenPrefixMatch(...a) { return getSubSvc().tokenPrefixMatch(...a); }
+function safeStem(...a) { return getSubSvc().safeStem(...a); }
+function langTag(...a) { return getSubSvc().langTag(...a); }
+function isStrictUtf8(...a) { return getSubSvc().isStrictUtf8(...a); }
+function readTextSmart(...a) { return getSubSvc().readTextSmart(...a); }
+function srtToVtt(...a) { return getSubSvc().srtToVtt(...a); }
+function vttNormalize(...a) { return getSubSvc().vttNormalize(...a); }
+function extSubCachePaths(...a) { return getSubSvc().extSubCachePaths(...a); }
+function assToVtt(...a) { return getSubSvc().assToVtt(...a); }
+function extractExtSubtitle(...a) { return getSubSvc().extractExtSubtitle(...a); }
+function readSubCache(...a) { return getSubSvc().readSubCache(...a); }
+function extractSubtitle(...a) { return getSubSvc().extractSubtitle(...a); }
+function subToVtt(...a) { return getSubSvc().subToVtt(...a); }
 
 /** 外挂字幕扫描结果的缓存: 键 = 目录, 值只缓存 readdir 出来的文件清单.
  *  ⚠ 缓存里**不能**存 size/mtime: Windows 上原地改 .srt 的内容不改目录 mtime,
@@ -8548,107 +7254,6 @@ async function checkExtSub(rel, name, user) {
   return { abs, st, subAbs, subSt };
 }
 
-/** ASS/SSA -> WebVTT: 交给 ffmpeg(-c:s webvtt). 见 extractExtSubtitle.
- *  为什么先把文本嗅探一遍再写临时文件: ASS 也有 GBK 的存量, 而 ffmpeg 默认按 UTF-8
- *  读字幕 -- 不先统一编码, GBK 的 .ass 会整份变乱码(比"转不了"更难查).
- *  ⚠ -sub_charenc 是**输入**选项, 必须写在 -i 前面. */
-async function assToVtt(subAbs, outBase) {
-  const ff = ffmpegPath();
-  if (!ff) throw new Error('这台机器上没有 ffmpeg(或在设置页的"视频播放"里指定它的位置)');
-  const text = await readTextSmart(subAbs);
-  const tmpIn = `${outBase}.in.ass`;
-  const tmpOut = `${outBase}.part`;
-  /* 2026-12-15 第 5 步: 名字不带 pid, 登记进 assTmpPaths 让关闭时的精确清理认得 (finally 摘掉). */
-  assTmpPaths.add(tmpIn); assTmpPaths.add(tmpOut);
-  fs.writeFileSync(tmpIn, text, 'utf8');
-  try {
-    await runChild(ff, [
-      '-hide_banner', '-loglevel', 'error', '-nostats', '-y',
-      '-sub_charenc', 'UTF-8',
-      '-i', tmpIn, '-c:s', 'webvtt', '-f', 'webvtt', tmpOut,
-    ], 'ffmpeg(转 ASS 字幕)', 60000, { stallMs: 20000 });
-    const out = fs.readFileSync(tmpOut, 'utf8');
-    if (!out.trim()) throw new Error('ffmpeg 没产出内容(这个字幕文件可能是空的)');
-    return vttNormalize(out);
-  } finally {
-    try { fs.unlinkSync(tmpIn); } catch (_) { /* 已经没了 */ }
-    try { fs.unlinkSync(tmpOut); } catch (_) { /* 已经没了 */ }
-    assTmpPaths.delete(tmpIn); assTmpPaths.delete(tmpOut);
-  }
-}
-
-/** 把一条外挂字幕转成 WebVTT 并落缓存. .srt/.vtt 在 JS 里转, .ass/.ssa 走 ffmpeg(见 assToVtt).
- *  返回 { ready, bytes, cached, kind } 或 { ready:false, message }. */
-const extSubJobs = new Map();
-async function extractExtSubtitle(videoAbs, videoSt, subAbs, subSt, name) {
-  const cp = extSubCachePaths(videoAbs, videoSt, subAbs, subSt);
-  const kind = path.extname(name).slice(1).toLowerCase();
-  const hit = readSubCache(cp.meta);
-  if (hit) return { ready: true, bytes: hit.bytes, cached: true, kind };
-  /* Q-05: 同一缓存目标单飞, 避免并发转换共用 assToVtt 的固定临时名或互相覆盖正式 .vtt. */
-  let job = extSubJobs.get(cp.vtt);
-  if (!job) {
-    job = (async () => {
-      fs.mkdirSync(subCacheDir(), { recursive: true });
-      let vttText;
-      try {
-        if (/\.(ass|ssa)$/i.test(name)) {
-          vttText = await assToVtt(subAbs, cp.vtt);
-        } else {
-          const raw = await readTextSmart(subAbs);
-          vttText = /\.vtt$/i.test(name) ? vttNormalize(raw) : srtToVtt(raw);
-        }
-      } catch (e) {
-        return { ready: false, message: /ass|ssa/i.test(name) ? ('ASS/SSA 字幕转换失败: ' + ((e && e.message) || e)) : ('读字幕失败: ' + ((e && e.message) || e)) };
-      }
-      if (!/\d{2}:\d{2}/.test(vttText)) return { ready: false, message: '这个字幕文件里没有找到任何时间轴' };
-      // 临时文件 + rename: 进程中断不会留下截断的正式 .vtt.
-      writeFileAtomic(cp.vtt, vttText);
-      const bytes = Buffer.byteLength(vttText, 'utf8');
-      writeFileAtomic(cp.meta, JSON.stringify({
-        vtt: cp.vtt, bytes, source: name, kind, external: true, at: Date.now(),
-      }) + '\n');
-      log(`外挂字幕已抽出:${path.basename(videoAbs)} <- ${name},${fmtBytes(bytes)}`);
-      return { ready: true, bytes, cached: false, kind };
-    })().finally(() => {
-      if (extSubJobs.get(cp.vtt) === job) extSubJobs.delete(cp.vtt);
-    });
-    extSubJobs.set(cp.vtt, job);
-  }
-  try {
-    return await job;
-  } catch (e) {
-    return { ready: false, message: '读字幕失败: ' + ((e && e.message) || e) };
-  }
-}
-
-const SUB_TOUCH_MS = 60 * 60 * 1000;      // 命中后最多一小时写一次 mtime,别每次请求都 touch
-
-/** 抽好的 .vtt 还在不在(和 readIdxSidecar 同一个套路:旁边放个小 json 校验,不读大文件) */
-function readSubCache(meta, rootDir) {
-  try {
-    const j = JSON.parse(fs.readFileSync(meta, 'utf8'));
-    if (!j || !j.vtt) return null;
-    // ★ 只服务 subs/ 下的文件:用 resolve + sep 判"真子目录", 不能用
-    //   startsWith(subCacheDir()) -- 前缀挡不住 ...\subs_evil\x.vtt 这种兄弟目录.
-    //   ⚠ Windows 的文件系统不区分大小写, 这里也按不区分比较:老版本(或换个盘符大小写)
-    //     写下的 meta 不能被误判成"越界", 否则缓存白抽一遍.
-    const root = (path.resolve(rootDir || subCacheDir()) + path.sep).toLowerCase();
-    const file = path.resolve(j.vtt);
-    if (!file.toLowerCase().startsWith(root)) return null;
-    const s = fs.statSync(file);
-    if (!s.size || j.bytes !== s.size) return null;
-    // ★ 命中就记一次"最近用过"(和 playCacheHit 一个套路):没有这一手,
-    //   cleanOldThumbs 会按 mtime 把**正在用**的字幕当孤儿删掉, 代价是重新把整片读一遍.
-    if (Date.now() - s.mtimeMs > SUB_TOUCH_MS) {
-      const now = new Date();
-      fsp.utimes(file, now, now).catch(() => {});
-      fsp.utimes(meta, now, now).catch(() => {});
-    }
-    return { file: j.vtt, bytes: s.size, track: j.track, codec: String(j.codec || ''), external: !!j.external };
-  } catch { return null; }
-}
-
 /** 正在跑的字幕抽取:key -> { abort, at }.用户中途关页面(请求断开)时要能停下 ffmpeg --
  *  没有这一手,"点一下又要提取两小时的字幕"就再也没人管了(和转封装同一个问题).
  *  Q-05 B2: 清扫判定抽到 src/subtitle-grace.js (纯函数, 可注入时钟/阈值), 此处只保留生产默认值与接线:
@@ -8668,64 +7273,6 @@ const subGraceSweeper = createGraceSweeper({
   log: (...a) => log(...a),
 });
 setInterval(() => subGraceSweeper.sweep(), SUB_SWEEP_MS).unref();
-
-/** 把第 track 条字幕抽成 WebVTT.返回 { ready, file, bytes, cancelled } 或抛错.
- *  用 runChild 而不是 spawn:超时/停滞/取消这三件事那儿已经写好了一遍(见 runChild 的 hooks),
- *  这里只要把 stalled 交出去就行. */
-async function extractSubtitle(ff, abs, st, track, codec, onJob) {
-  const p = subCachePaths(abs, st, track, codec);
-  const hit = readSubCache(p.meta);
-  if (hit) return { ready: true, file: hit.file, bytes: hit.bytes, cached: true };
-  fs.mkdirSync(subCacheDir(), { recursive: true });
-  const key = `${abs}|${track}`;
-  /* Q-05: 同一 (abs,track) 单飞. 并发请求共享一个 ffmpeg 与同一个临时文件,
-     避免多个任务写同一个 .part 或互相 rename 覆盖. waiters 计数决定清扫器能否终止. */
-  let job = subJobs.get(key);
-  if (!job) {
-    const tmp = p.vtt + '.part';
-    const handle = { cancelled: null, abort: null };
-    const rec = {
-      at: Date.now(), tmp, waiters: 0,
-      abort: (why) => { try { if (handle.abort) handle.abort(why); } catch (_) {} },
-    };
-    rec.promise = (async () => {
-      try {
-        // -map 0:s:N 只挑那一条字幕轨;-c:s webvtt 让 ffmpeg 自己转文本(mov_text/SRT/ASS 都能转;
-        // PGS/VobSub 这类图片字幕在调用方就被 TEXT_SUBS 挡掉了,不会走到这儿)
-        await runChild(ff, [
-          '-hide_banner', '-loglevel', 'error', '-nostats', '-y',
-          '-i', abs, '-map', `0:s:${track}`, '-c:s', 'webvtt', '-f', 'webvtt', tmp,
-        ], `ffmpeg(抽字幕 第 ${track + 1} 条)`, 2 * 60 * 60 * 1000, {
-          stallMs: 10 * 60 * 1000, done: handle,
-        });
-        // ffmpeg 有时 exit 0 但产物是空文件(字幕轨是空的/时间戳全废) -- 空文件不能当成功缓存下来,
-        // 否则用户以后每次点都看到"提取成功但没字幕",而且永远不再重试.
-        const sz = fs.statSync(tmp).size;
-        if (!sz) throw new Error('这条字幕轨是空的,抽不出内容');
-        if (handle.cancelled) throw new Error(handle.cancelled);
-        fs.renameSync(tmp, p.vtt);
-        writeFileAtomic(p.meta, JSON.stringify({
-          vtt: p.vtt, bytes: sz, track, codec: codec || '',
-          src: path.basename(abs), srcBytes: st.size, at: Date.now(),
-        }) + '\n');
-        log(`字幕已抽出:${path.basename(abs)} 第 ${track + 1} 条(${codec || '未知编码'}),${fmtBytes(sz)}`);
-        return { ready: true, file: p.vtt, bytes: sz, cached: false };
-      } catch (e) {
-        try { fs.unlinkSync(tmp); } catch (_) {}
-        if (handle.cancelled) return { ready: false, cancelled: handle.cancelled };
-        throw e;
-      } finally {
-        if (subJobs.get(key) === rec) subJobs.delete(key);
-      }
-    })();
-    subJobs.set(key, rec);
-    job = rec;
-  }
-  job.at = Date.now();
-  /* Q-05: 每个等待者有自己的取消结果; 单个等待者断开只让它自己立即得到
-     {ready:false, cancelled}, 仍有人等的共享任务继续跑; 最后一个等待者离开才 abort. */
-  return await attachSubtitleWaiter(job, onJob);
-}
 
 /** 为什么这个文件要转 -- 前端提示得说准(浏览器读不到音轨编码,只能服务端告诉它).
  *  audio/video 是 MP4 的四字符编码(读不出来就是 null),audioLabel/videoLabel 是给人看的名字,
@@ -8750,88 +7297,6 @@ const VIDEO_LABELS = {
   vp8: 'VP8', prores: 'ProRes', theora: 'Theora', flv1: 'Sorenson H.263', h263: 'H.263',
 };
 
-/** 这个文件在网页里播,**选中的那条音轨**会损失什么 / 有什么编码.
- *  ⚠ 音轨清单必须由调用方传进来(来自 probeAudioInfo):让这里自己去 mediaTracks 拿,
- *    .ts/.avi/.wmv 会只有第一条, 于是"面板说无损,实际转出来是音频有损"(v4.1 复A 里点过). */
-function playReason(abs, st, audios, audioIdx = 0) {
-  const t = mediaTracks(abs, st);
-  const list = audios || (t.audio ? [{ index: 0, codec: t.audio, channels: t.channels || 0 }] : []);
-  const sel = list[audioIdx] || null;
-  const audio = sel ? sel.codec : null;
-  const video = t.video || null;
-  const aLow = audio ? String(audio).toLowerCase() : '';
-  const vLow = video ? String(video).toLowerCase() : '';
-  return {
-    // containerBad = 容器本身浏览器就不认(和里面的编码无关):.mkv/.ts/.avi/.wmv 这一类
-    containerBad: !isNativeVideoExt(abs),
-    audio, video,
-    audioBad: !!audio && !MP4_NATIVE_AUDIO.has(aLow),
-    videoBad: !!video && !videoTrackOk(video),
-    // 位深提示(不参与"能不能直出"):High 10 / 4:2:2 / 4:4:4 的 H.264 在**老/弱**浏览器上
-    // 可能解不了(本机 Chrome 能放, 见 videoTrackOk 那段实测).面板可以据此写一句提醒.
-    videoProfileBad: badAvcProfile(t.vprofile),
-    audioLabel: audio ? (AUDIO_LABELS[aLow] || String(audio).toUpperCase()) : '',
-    videoLabel: video ? (VIDEO_LABELS[vLow] || String(video).toUpperCase()) : '',
-    // 音轨清单(前端音轨菜单直接用它;字段与 probeAudioInfo 一致, 前端不用再映射一次)
-    audios: list.map((x, i) => {
-      const cc = String((x && x.codec) || '').toLowerCase();
-      // ★ copy = 这一条音轨在**本次**转封装里能不能被原样复制(2026-10-18, 选择屏的 badge 用).
-      //   两层判据, 缺一层就会说假话:
-      //     ① 视频这一档不重编码 -- 视频要重编码时音轨会被一起换掉(见 playPlan 的 video 档),
-      //        那时"这条轨无损"没有意义;
-      //     ② 这条轨的编码在浏览器白名单里(MP4_NATIVE_AUDIO).
-      //   读不出 codec 一律 false: 宁可不说, 也不要承诺一个没验过的"无损".
-      //   ⚠ 只给"选择屏 badge"用; 这个文件能不能**直出**仍然只看 rawPlayable/playPlan,
-      //     别拿这个字段当播放判据.
-      //   ⚠ force=1(整片重编码)那条路这里算不出"强制", 所以前端在 kind==='transcode' 时
-      //     会把所有行统一写成"会转成 AAC"(那时 force 也一定是 true).
-      const vOk = !t.video || videoTrackOk(t.video);
-      return {
-        index: i, codec: x.codec || '', codecName: x.codecName || '', channels: x.channels || 0,
-        channel_layout: x.channel_layout || '', lang: x.lang || '',
-        title: x.title || '', def: !!x.def,
-        // 码率(bps): box 解析那条单轨分支给不出(0), 只有走过 ffprobe 的才有
-        bitRate: Number(x.bitRate) || 0,
-        copy: !!(cc && vOk && MP4_NATIVE_AUDIO.has(cc)),
-      };
-    }),
-    audioIdx,
-    // 字幕轨(3.3):只报"有几条,各是什么编码,能不能抽成 vtt",内容一个字都不读.
-    // 前端据此决定字幕菜单里列几行,哪一行写成"只能提取成 .vtt"(图片字幕).
-    // 目前只解析到前 4 条编码(见 mp4Tracks/mkvReadTracks 里的 subs),所以超出部分的
-    // codec 是空字符串 -- 前端对空 codec 一律按"能试"处理.
-    subCount: t.subCount || 0,
-    subs: (t.subs || []).map((c, i) => ({
-      index: i, codec: c, image: BITMAP_SUBS.has(String(c).toLowerCase()),
-    })),
-  };
-}
-
-/** 这个文件在**网页里播**会损失什么 -- 灯箱那颗"用播放器打开"按钮据此决定显不显示(只在有损时出现),
- *  面板里的警告文案(B4/B5)也用它.判据和 convertPlayable 的三档一一对应:
- *    direct  浏览器直出,原样播                 -> 无损
- *    remux   只换个壳(-c copy),码流一个字节没动 -> 无损
- *    audio   视频复制,音轨换成 AAC             -> **音频有损**
- *    video   视频重编码(音轨一起被换)          -> **视频有损**
- *    av      视频和音轨都得换                    -> 两路都有损
- *    unknown 读不出编码(少见容器/异常文件)      -> 先按"无损"处理(按钮不出现),
- *            真转完时按实际档位回填(见 playStatus 的 lossy)-- 这就是"乙"兜底. */
-function playPlan(abs, st, audios, audioIdx = 0) {
-  if (rawPlayable(abs, st, audioIdx)) return { code: 'direct', lossy: false, lossKind: '' };
-  const t = mediaTracks(abs, st);
-  const list = audios || (t.audio ? [{ index: 0, codec: t.audio }] : []);
-  // ⚠ 不兜底到第 0 条:越界由 clampAudioIdx 在接口层保证不会发生.兜底会把
-  //   "面板说无损" 和 "实际按别的音轨转封装" 这两件事对不上(正是要防的那种静默不一致).
-  const sel = list[audioIdx] || null;
-  if (!t.video && !sel) return { code: 'unknown', lossy: false, lossKind: '' };
-  const vBad = t.video ? !videoTrackOk(t.video) : false;
-  const aBad = (sel && sel.codec) ? !MP4_NATIVE_AUDIO.has(String(sel.codec).toLowerCase()) : false;
-  if (vBad && aBad) return { code: 'av', lossy: true, lossKind: 'both' };
-  if (vBad) return { code: 'video', lossy: true, lossKind: 'video' };
-  if (aBad) return { code: 'audio', lossy: true, lossKind: 'audio' };
-  // 容器不认但编码都还好(MKV/TS 里放 H.264 + AAC 很常见):第 1 档就能搞定,画质音质一模一样
-  return { code: 'remux', lossy: false, lossKind: '' };
-}
 
 // ------------------------------------------------ MPEG-TS 探测(.ts/.m2ts)
 // 目的:告诉前端"这个 .ts 里到底是什么编码,多长".浏览器直接播不了 TS 容器,
@@ -9884,15 +8349,6 @@ const TEXT_SUBS = new Set([
 /** 图片字幕:能认出来就明确拒绝(转不成文本,只能烧录,而烧录要重编码整片 -- 本项目不做) */
 const BITMAP_SUBS = new Set(['s_hdmv/pgs', 's_vobsub', 's_dvd_subtitle', 'dvd_subtitle', 'hdmv_pgs_subtitle', 'pgssub']);
 
-/** 这个字幕编码能不能抽成 .vtt(读不出来的一律当能试 -- 真失败时 ffmpeg 会报错,不留坏文件) */
-function subToVtt(codec) {
-  const c = String(codec || '').toLowerCase();
-  if (!c) return { ok: true, why: '' };
-  if (BITMAP_SUBS.has(c)) return { ok: false, why: 'image' };
-  if (TEXT_SUBS.has(c)) return { ok: true, why: '' };
-  return { ok: true, why: '' };
-}
-
 /** 字幕轨清单的缓存:文件身份 -> { subCount, subs }(见 probeSubInfo) */
 const subInfoCache = new Map();
 
@@ -10787,7 +9243,7 @@ const statsSnapshot = createStatsSnapshot({
   realRootCache: () => realRootCache,
   dimCache: () => dimCache,
   metaCache: () => metaCache,
-  fpCache: () => fpCache,
+  fpCache: () => getPlaySvc().getFpCache(),
   durCache: () => durCache,
   videoDimsCache: () => videoDimsCache,
   extSubCache: () => extSubCache,
@@ -10807,9 +9263,9 @@ const statsSnapshot = createStatsSnapshot({
   listCacheSkipped: () => listCacheSkipped,
   listCacheHits: () => listCacheHits,
   listCacheMisses: () => listCacheMisses,
-  searchIdxLoaded: () => searchIdxLoaded,
-  searchIdx: () => searchIdx,
-  searchScan: () => searchScan,
+  searchIdxLoaded: () => sSt().loaded,
+  searchIdx: () => sSt().idx,
+  searchScan: () => sSt().scan,
   syncClients: () => syncClients,
   getPlayWaiting: () => taskRegistry.getPlayWaiting(),
   getPlayActive: () => taskRegistry.getPlayActive(),
@@ -10957,7 +9413,7 @@ async function handle(req, res) {
         adminRedactLog, redactLogSecrets, LOG_FILES, LOG_DIR, clampInt,
         auditToolPath, TRANSCODERS, updateThumbCfg, hwProbe, ffmpegEncoderStatus, HW_ENCODERS,
         hwProbeEncoder, inspectFfmpegCandidate, verifyFfmpegExe, resetFfmpeg,
-        getSearchRuntime: () => ({ searchScan, searchIdxLoaded, searchEngineApplied, searchLast }),
+        getSearchRuntime: () => ({ searchScan: sSt().scan, searchIdxLoaded: sSt().loaded, searchEngineApplied, searchLast }),
         getSearchCfg, SEARCH_CFG_DEFAULT, searchCfgEffective, SEARCH_ENV, SEARCH_CFG_FILE,
         SEARCH_IDX_FILE, indexStat, getRoots, searchReady, searchIdxFresh, searchEngineMode,
         rootsCoveredByIndex, evProbe, evApplyProbe, evStatus,
@@ -10975,7 +9431,7 @@ async function handle(req, res) {
         markPhase, listCacheGet, listCachePut, listSingle, idxNoteDir, rootFor, toRel, RECURSIVE_LIMIT, LIST_LIMIT,
         canAccess, logDenied, searchViaEverything, searchIndexed, searchEntryFromIndex,
         evConfigured: () => fs.existsSync(EV_DLL) && fs.existsSync(EV_HELPER),
-        getSearchLive: () => ({ searchScan, searchIdx, evReady, evInfo, evDownUntil, evFailStreak }),
+        getSearchLive: () => ({ searchScan: sSt().scan, searchIdx: sSt().idx, evReady, evInfo, evDownUntil, evFailStreak }),
         setEvFailStreak: (n) => { evFailStreak = n; },
         setSearchLast: (v) => { searchLast = v; },
         admitPlay, cacheDir, PLAY_CACHE_SUB,
@@ -10984,7 +9440,7 @@ async function handle(req, res) {
         anyAutoOn, STARTED_AT, CLEAN_BOOT_DELAY_MS, CLEAN_INTERVAL_MS, DEFAULT_CACHE_DIR, CACHE_ROOT_SOURCE,
         CACHE_ROOT, PLAY_CACHE_MAX, cacheStatCached, prevSafe, prevStatCached, readCapState, coverCacheStat,
         effectiveThumbFormat,
-        getThumbcacheRuntime: () => ({ prevJob: taskRegistry.getPrevMoveJob(), lastTranscode, ffmpegSource, ffmpegShadowed }),
+        getThumbcacheRuntime: () => ({ prevJob: taskRegistry.getPrevMoveJob(), lastTranscode: getLastTranscode(), ffmpegSource, ffmpegShadowed }),
         ensurePlayable, forgetAudioInfo, touchPlayCache,
         fs, spawn, clearCache, CLEAR_SCOPES, normalizePathKey, dirHasCache, invalidateCacheStat, invalidatePrevStat,
         isLocalPageRequest, collectPrevFiles, cacheFreeBytes, prevCopyBytes, startPrevMove, AUTO_KEYS, AUTO_LABELS,
@@ -11539,7 +9995,7 @@ const lifecycle = createServerLifecycle({
       childPids: pids,
       subJobs: subJobs.size,
       subWaiters,
-      extSubJobs: extSubJobs.size,
+      extSubJobs: getSubSvc().extSubJobsSize(),
       inFlight: inFlight.size,
       playJobs: playJobs.size,
       playAbort: playAbort.size,
@@ -11814,13 +10270,13 @@ async function main() {
            门闩已经不是 done 了), 所以这里填多填少都不影响后续判定. */
         const sidecar = readIdxMeta();
         if (sidecar && sidecar.files !== null) {
-          searchScan.files = sidecar.files;
-          searchScan.dirs = sidecar.dirs;
-          searchScan.savedAt = sidecar.savedAt;
+          sSt().scan.files = sidecar.files;
+          sSt().scan.dirs = sidecar.dirs;
+          sSt().scan.savedAt = sidecar.savedAt;
         }
         log('搜索索引:引擎是"只用 Everything",跳过启动检查(不读索引也不重建);'
           + (sidecar && sidecar.files !== null
-            ? `盘上那份索引原样留着(${searchScan.files} 个文件, 只填读数), `
+            ? `盘上那份索引原样留着(${sSt().scan.files} 个文件, 只填读数), `
             : '盘上没有可用索引, ')
           + '改成"组合索引"或"使用内置索引"并重启服务后会重新维护它');
       } else {
@@ -11836,19 +10292,19 @@ async function main() {
           /* Q-10 E3: 载入是异步的 (分片解析 + 时间片让出), 放进自执行异步块; 失败保持旧行为
              (置 loaded 避免每次搜索重读, 并开始后台重建). 期间若已被重置/接管则不再动状态. */
           (async () => {
-            const epoch = searchIdxEpoch;
+            const epoch = sSt().epoch;
             let ok = false;
             try { ok = await loadSearchIdx(); } catch { ok = false; }
             /* Q-10 P4 D1: 载入期间若被'删除索引'/reindex/切引擎/新扫描接管 (epoch 变了),
                这次失败不反映当前状态: 直接放弃, 不得置 loaded 或自动重建去撤销刚做的删除. */
-            if (epoch !== searchIdxEpoch) return;
+            if (epoch !== sSt().epoch) return;
             if (!ok) {
-              if (!searchScan.running) {
-                searchIdxLoaded = true;
+              if (!sSt().scan.running) {
+                sSt().loaded = true;
                 log('搜索索引:旧索引读不出内容,开始后台重建');
                 startSearchScan();
               }
-            } else if (!searchIdxFresh() && !searchScan.running) {
+            } else if (!searchIdxFresh() && !sSt().scan.running) {
               log('搜索索引:search.idx 偏旧,后台重建');
               startSearchScan();
             }
@@ -11860,7 +10316,7 @@ async function main() {
             log('搜索索引:search.idx 偏旧,后台重建');
             startSearchScan();
           } else {
-            log(L('搜索索引', 'search idx') + `: ${searchScan.files} 个文件 + ${searchScan.dirs} 个文件夹可用`
+            log(L('搜索索引', 'search idx') + `: ${sSt().scan.files} 个文件 + ${sSt().scan.dirs} 个文件夹可用`
               + '(未载入内存,搜索时按需读取)');
           }
         }

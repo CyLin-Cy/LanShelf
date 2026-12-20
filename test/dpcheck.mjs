@@ -15,6 +15,17 @@ import { createHash } from 'node:crypto';
 const ROOT = path.resolve(import.meta.dirname, '..');
 const SRC = path.join(ROOT, 'server.js');
 const src = readFileSync(SRC, 'utf8');
+/* Q-06 C1: 播放领域实现 (convertPlayable 等) 已提取到 src/play-service.js. */
+const PLAY_SRC = path.join(ROOT, 'src', 'play-service.js');
+const playSrc = readFileSync(PLAY_SRC, 'utf8');
+/* Q-06 C2: 字幕纯函数 (normStem/srtToVtt/vttNormalize/extSubCachePaths 等) 已提取到 src/subtitle-service.js. */
+const SUB_SVC_SRC = readFileSync(path.join(ROOT, 'src', 'subtitle-service.js'), 'utf8');
+const subSvcFnIndex = (name) => {
+  const re = new RegExp('(?:^|\\n)(?:async\\s+)?function ' + name + '\\b');
+  const m = re.exec(SUB_SVC_SRC);
+  if (!m) throw new Error('src/subtitle-service.js 里找不到函数定义: ' + name);
+  return m.index + (m[0][0] === '\n' ? 1 : 0);
+};
 const HTML = path.join(ROOT, 'public', 'index.html');
 
 function once(name) {                       // 该函数在源码里只应出现一次
@@ -351,7 +362,9 @@ ok('mkv spot 越界(长度撒谎)不抛异常',
    ====================================================================== */
 {
   // ⚠ 右边界是注释行, 不能走 sliceBetween(它只认 `^function 名字` 这种锚点).
-  const convSrc = src.slice(findFn('convertPlayable'));
+  const convPos = playSrc.search(/(?:^|\n)(?:async\s+)?function convertPlayable\b/);
+  if (convPos < 0) throw new Error('src/play-service.js 里找不到 convertPlayable');
+  const convSrc = playSrc.slice(convPos);
   const conv = convSrc.slice(0, convSrc.indexOf('/** 保证转好了再返回'));
   if (!conv) throw new Error('convertPlayable 那段没抠到');
   const has = (re) => new RegExp(re).test(conv);
@@ -615,7 +628,7 @@ ok('mkv spot 越界(长度撒谎)不抛异常',
     srtToVtt / vttNormalize / extSubCachePaths + extSubCache 那个空表声明).
    ⚠ extSubCachePaths 的 dir 必须显式传:默认值里是 subCacheDir() -> cacheDir(),
      测试环境里没有那个配置(也不该有). 传了 dir 就完全不碰它. */
-const subToolSrc = sliceBetween('normStem', 'probeExtSubs');
+const subToolSrc = SUB_SVC_SRC.slice(subSvcFnIndex('normStem'), subSvcFnIndex('assToVtt'));
 const npkSrc = sliceBetween('normalizePathKey', 'findCachedThumb');
 const sub = new Function('crypto', 'path', npkSrc + subToolSrc
   + 'return { normStem, tokenPrefixMatch, safeStem, langTag, isStrictUtf8, srtToVtt, vttNormalize, extSubCachePaths };'
@@ -691,8 +704,11 @@ ok('字幕-12 expiredCache: mtime 严格小于 cutoff 才算过期',
      playBytes 报 30.7 MB(真实 3.44 GB) -- 托盘上"已用空间"一直是错的.
      现在: 一趟收集(readdir 不 stat) + mapLimit 有界并发取 size + 失败计数并记日志. */
   const csSrc = readFileSync(SRC, 'utf8');
-  const csMatch = csSrc.match(/async function cacheStat\(root\) \{[\s\S]*?\n\}/);
-  const csBody = csMatch ? csMatch[0] : '';
+  /* Q-06 C3: cacheStat 已提取到 src/thumb-service.js. */
+  const thumbSrc = readFileSync(path.join(ROOT, 'src', 'thumb-service.js'), 'utf8');
+  const csFrom = thumbSrc.indexOf('async function cacheStat(root) {');
+  const csTo = thumbSrc.indexOf('const CACHE_STAT_TTL_MS');
+  const csBody = (csFrom >= 0 && csTo > csFrom) ? thumbSrc.slice(csFrom, csTo) : '';
   const csLegacy = (csBody.match(/eachCacheFile\(/g) || []).length;
   ok('结构-13 cacheStat 是单趟 + 有界并发 + 记账失败(不许回到 5 趟 + 静默 catch)',
     csLegacy === 0 && /await collect\(root, 0\)/.test(csBody) && /mapLimit\(paths, \d+,/.test(csBody) && /statFailed/.test(csBody),
@@ -703,37 +719,39 @@ ok('字幕-12 expiredCache: mtime 严格小于 cutoff 才算过期',
      2026-10-16 实测(Ryzen 5 3500X, 4.4 GB MKV 只换音轨):aac 编码器默认的 twoloop 量化器
      单线程只有 7.7x 实时, 而视频是 -c:v copy(400x) -> 整个转封装被这一个线程拖成 815 秒,
      CPU 只占一个核(用户报的"CPU/GPU 都吃不满").换成 fast: 43x, 同一部片约 145 秒. */
-  const aacLine = (csSrc.match(/const aac = srcCh > 0[\s\S]{0,600}?;\r?\n/) || [''])[0];
+  /* Q-06 C1: 转封装三档/编码器参数在 src/play-service.js; 结构-14/15/16 读装配层+领域模块全文. */
+  const convAll = csSrc + '\n' + playSrc;
+  const aacLine = (convAll.match(/const aac = srcCh > 0[\s\S]{0,600}?;\r?\n/) || [''])[0];
   ok('结构-14 音轨转 AAC 带 -aac_coder fast(默认 twoloop 只有 7.7x, 会把转封装拖慢 5 倍)',
-    (aacLine.match(/\.\.\.aacFast/g) || []).length === 2 && /aacFastCoderAvailable\(ff\)/.test(csSrc),
+    (aacLine.match(/\.\.\.aacFast/g) || []).length === 2 && /aacFastCoderAvailable\(ff\)/.test(convAll),
     aacLine.replace(/\s+/g, ' ').slice(0, 160) || '(没抠到 aac 参数)');
 
   /* 结构-15: 硬编那一档要连**解码**一起交给 GPU(-hwaccel), 而且 -hwaccel 是输入选项,
      必须插在 -i 之前.实测(10-bit HEVC 1080p 60 秒 -> h264_nvenc):
        软解      墙钟 4.38s, GPU 解码 0% / 总 11%
        -hwaccel cuda  3.29s, GPU 解码 26% / 总 38%   -> 快 25%, GPU 才真的在干活. */
-  const hwTable = /codec: 'h264_nvenc'[^}]*hw: 'cuda'/.test(csSrc)
-    && /codec: 'h264_qsv'[^}]*hw: 'qsv'/.test(csSrc)
-    && /codec: 'h264_amf'[^}]*hw: 'd3d11va'/.test(csSrc);
+  const hwTable = /codec: 'h264_nvenc'[^}]*hw: 'cuda'/.test(convAll)
+    && /codec: 'h264_qsv'[^}]*hw: 'qsv'/.test(convAll)
+    && /codec: 'h264_amf'[^}]*hw: 'd3d11va'/.test(convAll);
   ok('结构-15 硬编档带 -hwaccel(解码也走 GPU), 且 -hwaccel 插在 -i 之前',
-    hwTable && /const headHw = \(hwname\) => \{/.test(csSrc)
-    && /head\.indexOf\('-i'\)/.test(csSrc) && /\.\.\.headHw\(he\.hw\)/.test(csSrc)
-    && /hwaccel\|hw_device/.test(csSrc),   // 失效时要能退回下一档(软解), 不能整片失败
-    '表=' + hwTable + ' 插在 -i 前=' + /head\.indexOf\('-i'\)/.test(csSrc)
-    + ' 回退判据=' + /hwaccel\|hw_device/.test(csSrc));
+    hwTable && /const headHw = \(hwname\) => \{/.test(convAll)
+    && /head\.indexOf\('-i'\)/.test(convAll) && /\.\.\.headHw\(he\.hw\)/.test(convAll)
+    && /hwaccel\|hw_device/.test(convAll),   // 失效时要能退回下一档(软解), 不能整片失败
+    '表=' + hwTable + ' 插在 -i 前=' + /head\.indexOf\('-i'\)/.test(convAll)
+    + ' 回退判据=' + /hwaccel\|hw_device/.test(convAll));
 
   /* 结构-16: HEVC 的复制档要打 `-tag:v hvc1`(Apple/QuickTime/iOS 与不少电视只认它),
      并且必须带"转不成就去掉 tag 再试同一档"的兜底.⚠ 只对 HEVC 加:
      H.264 的源打这个标签 ffmpeg 会直接拒绝. */
   ok('结构-16 HEVC 复制档打 -tag:v hvc1 + 去掉 tag 重试同一档的兜底',
-    /\['hev1', 'hvc1', 'hvc2', 'hevc'\]\.includes/.test(csSrc)
-    && (csSrc.match(/\.\.\.hvcTag/g) || []).length === 2
-    && /hvc1: hvcTag\.length > 0/.test(csSrc)
-    && /改回默认 hev1 再试同一档/.test(csSrc)
-    && /queue\.splice\(qi \+ 1, 0, \{/.test(csSrc),
-    '条件=' + /\['hev1', 'hvc1', 'hvc2', 'hevc'\]\.includes/.test(csSrc)
-    + ' 两档都带=' + (csSrc.match(/\.\.\.hvcTag/g) || []).length
-    + ' 兜底=' + /queue\.splice\(qi \+ 1, 0, \{/.test(csSrc));
+    /\['hev1', 'hvc1', 'hvc2', 'hevc'\]\.includes/.test(convAll)
+    && (convAll.match(/\.\.\.hvcTag/g) || []).length === 2
+    && /hvc1: hvcTag\.length > 0/.test(convAll)
+    && /改回默认 hev1 再试同一档/.test(convAll)
+    && /queue\.splice\(qi \+ 1, 0, \{/.test(convAll),
+    '条件=' + /\['hev1', 'hvc1', 'hvc2', 'hevc'\]\.includes/.test(convAll)
+    + ' 两档都带=' + (convAll.match(/\.\.\.hvcTag/g) || []).length
+    + ' 兜底=' + /queue\.splice\(qi \+ 1, 0, \{/.test(convAll));
 
   /* 结构-17(前端):"取消/后台"那条按钮行只由 setConvertBar 驱动.
      2026-10-16 的 bug:showViewerHint() 里顺手调 showViewerCancel(),于是点"复制链接"的成功提示

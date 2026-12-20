@@ -1628,7 +1628,9 @@ const ok = (cond, label, extra) => {
   ok(guardSrv.includes("require('./src/memory-guard')") && guardSrv.includes('const memoryGuard = createMemoryGuard({') && guardSrv.includes('rssLevel: g.level, rssWarnMB: g.warnMB, rssActionMB: g.actionMB, rssTransitions: g.transitions,'), 'server 接入 memory-guard 并在 /api/stats memory 暴露软阈值字段');
   ok(guardSrv.includes('try { listCache.clear(); listCacheBytes = 0; } catch (_)') && guardSrv.includes('onTransition: (next, prev, rssMB) => {'), 'server action 级别清理非关键 listCache 并记软阈值迁移日志');
   ok(guardSrv.includes("if (memoryGuard.evaluate(process.memoryUsage().rss).level === 'action') {") && guardSrv.includes('listCacheSkipped++;\n      return false;'), 'server listCachePut 在 RSS action 级别跳过非关键缓存写入并累计 skipped');
-  ok(guardSrv.includes('const rssGuard = memoryGuard.evaluate(process.memoryUsage().rss);') && guardSrv.includes("if (rssGuard.level === 'action') {") && guardSrv.includes('abortSearchScan(`内存超过 action 阈值 (RSS ${rssGuard.rssMB} MB), 已中止本次索引扫描`);'), 'server 搜索索引扫描每片检查 RSS action, 达阈值中止本次扫描并记录日志');
+  /* Q-06 C3: startSearchScan 已提取到 src/search-service.js; RSS action 中止守卫在模块里. */
+  const guardMod = fs.readFileSync(path.join(ROOT, 'src', 'search-service.js'), 'utf8');
+  ok(guardMod.includes('const rssGuard = memoryGuard.evaluate(process.memoryUsage().rss);') && guardMod.includes("if (rssGuard.level === 'action') {") && guardMod.includes('abortSearchScan(`内存超过 action 阈值 (RSS ${rssGuard.rssMB} MB), 已中止本次索引扫描`);'), 'server 搜索索引扫描每片检查 RSS action, 达阈值中止本次扫描并记录日志');
 }
 
 /* ---------- 3r2. subtitle-job-waiters per-waiter 取消结果 ---------- */
@@ -3656,7 +3658,9 @@ function invoke(method, opts) {
   ok(src.includes('probeFile, ffmpegPath, mediaTracks, ffprobePath, probeVideoDims, probeDurationSec,') && src.includes('probeSubInfo, probeExtSubs, fileToken,'), 'mainRouteTable 分派注入 probe/fileinfo 所需上下文');
   ok(!/if \(p === '\/api\/probe'\) \{/.test(src) && !/if \(p === '\/api\/fileinfo'\) \{/.test(src), '旧内联 /api/probe 与 /api/fileinfo 分支已移除');
   ok(src.includes("require('./src/routes/thumb')") && src.includes('THUMB_SIZE, VIDEO_THUMB_SIZE, getThumbCfg, thumbFailed, thumbFailReason, ensureThumb,'), 'server 引用 thumb 路由并注入尺寸/配置/负缓存/生成函数');
-  ok(src.includes('cancelQueuedThumb: taskRegistry.cancelGenToken,') && src.includes('}, inKey, cancelToken).finally(() => inFlight.delete(inKey));') && src.includes('async function ensureThumb(rel, abs, kind, size, webpOk, cancelToken) {'), 'thumb 路由注入 cancelQueuedThumb 命令, ensureThumb 透传 cancelToken 给 withGenSlot');
+  /* Q-06 C3: ensureThumb 已提取到 src/thumb-service.js, 其中透传 cancelToken 的 withGenSlot 契约不变. */
+  const THUMB_SVC_Q = fs.readFileSync(path.join(ROOT, 'src', 'thumb-service.js'), 'utf8');
+  ok(src.includes('cancelQueuedThumb: taskRegistry.cancelGenToken,') && THUMB_SVC_Q.includes('}, inKey, cancelToken).finally(() => inFlight.delete(inKey));') && THUMB_SVC_Q.includes('async function ensureThumb(rel, abs, kind, size, webpOk, cancelToken) {'), 'thumb 路由注入 cancelQueuedThumb 命令, ensureThumb 透传 cancelToken 给 withGenSlot');
   ok(src.includes('clientWantsWebp, getSharpFailed: () => sharpFailed, imageEngineFor, imageEngine, path,') && src.includes('evictOldest, THUMB_FAIL_TTL_MS, MIME_BY_THUMB_FMT, serveStatic,'), 'mainRouteTable 分派注入 thumb 所需上下文 (sharpFailed 走 getter 取最新值)');
   ok(!/if \(p === '\/api\/thumb'\) \{/.test(src), '旧内联 /api/thumb 分支已移除');
   ok(src.includes("require('./src/routes/log')") && src.includes('adminRedactLog, redactLogSecrets, LOG_FILES, LOG_DIR, clampInt,'), 'server 引用 log 路由并注入脱敏/日志文件表/夹取函数');
@@ -3664,12 +3668,13 @@ function invoke(method, opts) {
   ok(src.includes("require('./src/routes/playcfg')") && src.includes('auditToolPath, TRANSCODERS, updateThumbCfg, hwProbe, ffmpegEncoderStatus, HW_ENCODERS,'), 'server 引用 playcfg 路由并注入审计/转码档位/配置更新/硬件预检依赖');
   ok(src.includes('hwProbeEncoder, inspectFfmpegCandidate, verifyFfmpegExe, resetFfmpeg,'), 'mainRouteTable 分派注入 playcfg 所需探测/校验/重置函数');
   ok(!/if \(p === '\/api\/playcfg' && req.method === 'POST'\) \{/.test(src), '旧内联 /api/playcfg POST 分支已移除');
-  ok(src.includes("require('./src/routes/searchcfg')") && src.includes('getSearchRuntime: () => ({ searchScan, searchIdxLoaded, searchEngineApplied, searchLast }),'), 'server 引用 searchcfg 路由并注入运行时状态 getter');
+  ok(src.includes("require('./src/routes/searchcfg')") && src.includes('getSearchRuntime: () => ({ searchScan: sSt().scan, searchIdxLoaded: sSt().loaded, searchEngineApplied, searchLast }),'), 'server 引用 searchcfg 路由并注入运行时状态 getter');
   ok(src.includes('getSearchCfg, SEARCH_CFG_DEFAULT, searchCfgEffective, SEARCH_ENV, SEARCH_CFG_FILE,') && src.includes('SEARCH_IDX_FILE, indexStat, getRoots, searchReady, searchIdxFresh, searchEngineMode,') && src.includes('rootsCoveredByIndex, evProbe, evApplyProbe, evStatus,'), 'mainRouteTable 分派注入 searchcfg 所需配置/探测/状态函数');
   ok(!/if \(p === '\/api\/searchcfg'\) \{/.test(src) && !/if \(p === '\/api\/searchcfg' && req.method === 'POST'\) \{/.test(src), '旧内联 /api/searchcfg GET 与 POST 分支均已移除');
   ok(src.includes("require('./src/routes/searchcfg-post')") && src.includes('reindexSearch, deleteSearchIdx, broadcastInvalidate, fmtBytes, updateSearchCfg, applySearchCfgChange,'), 'server 引用 searchcfg-post 路由并注入重建/删除索引/广播/字节格式化/配置更新函数');
   ok(src.includes("require('./src/routes/subtitle')") && src.includes('subToVtt, readSubCache, subCachePaths, extractSubtitle, forgetSubInfo,'), 'server 引用 subtitle 路由并注入字幕编码/缓存/抽取/遗忘函数');
-  ok(src.includes("require('./src/subtitle-job-waiters')") && src.includes('return await attachSubtitleWaiter(job, onJob);'), 'server extractSubtitle 使用 per-waiter attachSubtitleWaiter');
+  /* Q-06 C2: extractSubtitle 已提取到 src/subtitle-service.js, 使用注入的 attachSubtitleWaiter; server 仍 require 该模块. */
+  ok(src.includes("require('./src/subtitle-job-waiters')") && src.includes("require('./src/subtitle-service')") && fs.readFileSync(path.join(ROOT, 'src', 'subtitle-service.js'), 'utf8').includes('return await attachSubtitleWaiter(job, onJob);'), 'server extractSubtitle 使用 per-waiter attachSubtitleWaiter');
   ok(!/if \(p === '\/api\/subtitle'\) \{/.test(src), '旧内联 /api/subtitle 分支已移除');
   ok(src.includes("require('./src/routes/subtitle-ext')") && src.includes("require('./src/routes/subtitle-ext-file')") && src.includes("require('./src/routes/subtitle-file')"), 'server 引用 subtitle-ext / subtitle-ext-file / subtitle-file 路由模块');
   ok(src.includes('checkExtSub, extractExtSubtitle, extSubCachePaths, serveRaw,'), 'mainRouteTable 分派注入外挂/内嵌字幕文件路由所需校验/转换/缓存/发送函数');
@@ -3688,7 +3693,7 @@ function invoke(method, opts) {
   ok(src.includes('markPhase, listCacheGet, listCachePut, listSingle, idxNoteDir, rootFor, toRel, RECURSIVE_LIMIT, LIST_LIMIT,'), 'mainRouteTable 分派注入 list 所需阶段计时/缓存读写/单层列目录/索引注记/路径转换/上限常量');
   ok(!/if \(p === '\/api\/list'\) \{/.test(src), '旧内联 /api/list 分支已移除');
   ok(src.includes("require('./src/routes/search')") && src.includes('canAccess, logDenied, searchViaEverything, searchIndexed, searchEntryFromIndex,'), 'server 引用 search 路由并注入访问判定/拒绝日志/Everything 与内置索引搜索函数');
-  ok(src.includes('evConfigured: () => fs.existsSync(EV_DLL) && fs.existsSync(EV_HELPER),') && src.includes('getSearchLive: () => ({ searchScan, searchIdx, evReady, evInfo, evDownUntil, evFailStreak }),'), 'mainRouteTable 分派注入 evConfigured 与搜索可变状态 getter');
+  ok(src.includes('evConfigured: () => fs.existsSync(EV_DLL) && fs.existsSync(EV_HELPER),') && src.includes('getSearchLive: () => ({ searchScan: sSt().scan, searchIdx: sSt().idx, evReady, evInfo, evDownUntil, evFailStreak }),'), 'mainRouteTable 分派注入 evConfigured 与搜索可变状态 getter');
   ok(src.includes('setEvFailStreak: (n) => { evFailStreak = n; },') && src.includes('setSearchLast: (v) => { searchLast = v; },'), 'mainRouteTable 分派注入搜索连续失败计数与 searchLast setter');
   ok(!/if \(p === '\/api\/search'\) \{/.test(src), '旧内联 /api/search 分支已移除');
   ok(src.includes("require('./src/routes/play-status')") && src.includes('const playStatusRoutes = require') && src.includes('const playStatusRoute = playStatusRoutes.route;') && src.includes('const playStartRoute = playStatusRoutes.startRoute;'), 'server 引用 play-status 模块并取 route/startRoute');
@@ -3698,7 +3703,7 @@ function invoke(method, opts) {
   ok(src.includes('scheduleSearchRebuild, getRootsLive: () => roots,'), 'mainRouteTable 分派注入索引重建调度与 roots 实时 getter');
   ok(!/if \(p === '\/api\/roots'\) \{/.test(src), '旧内联 /api/roots 分支已移除');
   ok(src.includes("require('./src/routes/thumbcache')") && src.includes('anyAutoOn, STARTED_AT, CLEAN_BOOT_DELAY_MS, CLEAN_INTERVAL_MS, DEFAULT_CACHE_DIR, CACHE_ROOT_SOURCE,'), 'server 引用 thumbcache 路由并注入自动清理判定/时间常量/默认缓存目录/根来源');
-  ok(src.includes('CACHE_ROOT, PLAY_CACHE_MAX, cacheStatCached, prevSafe, prevStatCached, readCapState, coverCacheStat,') && src.includes('effectiveThumbFormat,') && src.includes('getThumbcacheRuntime: () => ({ prevJob: taskRegistry.getPrevMoveJob(), lastTranscode, ffmpegSource, ffmpegShadowed }),'), 'mainRouteTable 分派注入缓存统计/旧位置/容量状态/封面缓存/格式与 thumbcache 可变运行时 getter (prevJob 经 task-registry)');
+  ok(src.includes('CACHE_ROOT, PLAY_CACHE_MAX, cacheStatCached, prevSafe, prevStatCached, readCapState, coverCacheStat,') && src.includes('effectiveThumbFormat,') && src.includes('getThumbcacheRuntime: () => ({ prevJob: taskRegistry.getPrevMoveJob(), lastTranscode: getLastTranscode(), ffmpegSource, ffmpegShadowed }),'), 'mainRouteTable 分派注入缓存统计/旧位置/容量状态/封面缓存/格式与 thumbcache 可变运行时 getter (prevJob 经 task-registry)');
   ok(!/if \(p === '\/api\/thumbcache'\) \{/.test(src) && !/if \(p === '\/api\/thumbcache' && req.method === 'POST'\) \{/.test(src), '旧内联 /api/thumbcache GET 与 POST 分支均已移除');
   ok(src.includes("require('./src/routes/play')") && src.includes('ensurePlayable, forgetAudioInfo, touchPlayCache,'), 'server 引用 play 路由并注入 ensurePlayable/forgetAudioInfo/touchPlayCache');
   ok(!/if \(p === '\/api\/play'\) \{/.test(src), '旧内联 /api/play 分支已移除');

@@ -1,0 +1,465 @@
+'use strict';
+
+/* Q-06 C3 (T-20261218-12): search index domain service extracted from server.js.
+   Owns the built-in search index state (idx Map, loaded flag, generation epoch, single-flight
+   load promise, scan progress object, timer, dirty flag, scan generation) and the lifecycle
+   functions around it: metadata sidecar, meta reader, load/ensure/save, drop files, incremental
+   note, background scan/abort, freshness/root-coverage checks, rebuild scheduling, indexed search,
+   reindex and delete. All IO/ffmpeg-free helpers and shared commands are injected through
+   createSearchService(deps); server.js keeps assembly/lifecycle (timers, startup wiring, routes)
+   and thin wrappers with the original function names. State is read by the assembly layer via
+   getSearchSvc().state (a stable object: fields idx/loaded/epoch/loadPromise/loadEpoch/scan/
+   scanTimer/scanDirty/scanGen). The pure text/search/atomic-save helpers stay in src/search-index.js. */
+
+function createSearchService(deps) {
+  const d = deps || {};
+  const {
+    fs, fsp, path, log, loadIndexFile, saveIndexFile, searchIndexMap, writeFileAtomic,
+    SEARCH_IDX_FILE, SEARCH_IDX_META, SEARCH_IDX_PREFIX, SEARCH_IDX_YIELD_MS,
+    getRoots, toRel, rootFor, searchCfgEffective, searchEngineMode, memoryGuard, rootCmpKey, canAccess, kindOf,
+  } = d;
+
+  /* 状态对象命名为 S: 模块内多个函数有局部变量 st (文件 stat 等), 避免遮蔽. */
+  const S = {
+    idx: new Map(), loaded: false, epoch: 0, loadPromise: null, loadEpoch: -1,
+    scan: {
+      running: false, done: false, files: 0, dirs: 0,
+      startedAt: 0, finishedAt: 0, savedAt: 0, error: '',
+      hitLimit: false, limitUsed: 0,
+      dirsDone: 0, pendingDirs: 0,
+      scanRoots: [], scanMs: 0,
+      scanRootPaths: [],
+    },
+    scanTimer: null, scanDirty: false, scanGen: 0,
+  };
+function idxKey(rel) {
+  return String(rel == null ? '' : rel).replace(/\\/g, '/').replace(/^\/+/, '').replace(/\/+$/, '').toLowerCase();
+}
+
+function readIdxSidecar(st) {
+  try {
+    const j = JSON.parse(fs.readFileSync(SEARCH_IDX_META, 'utf8'));
+    if (Number(j.bytes) !== st.size || Math.round(Number(j.mtime)) !== Math.round(st.mtimeMs)) return null;
+    return {
+      files: Number(j.files) || 0,
+      dirs: Number(j.dirs) || 0,
+      limit: Number(j.limit) || 0,
+      hit: !!j.hit,
+      // 根清单和扫描用时是后加的字段:老的小文件里没有 → 空数组/0,窗口那边就当"不知道"
+      roots: Array.isArray(j.roots) ? j.roots.map((x) => String(x)) : [],
+      scanMs: Number(j.scanMs) || 0,
+    };
+  } catch { return null; }
+}
+
+function writeIdxSidecar(files, dirs, limit, hit, roots, rootPaths) {
+  try {
+    const st = fs.statSync(SEARCH_IDX_FILE);
+    writeFileAtomic(SEARCH_IDX_META, JSON.stringify({
+      bytes: st.size, mtime: Math.round(st.mtimeMs),
+      // 不传参数就用 S.scan 当前的值(扫描完成时这么用)
+      files: files === undefined ? S.scan.files : files,
+      dirs: dirs === undefined ? S.scan.dirs : dirs,
+      limit: limit === undefined ? (S.scan.limitUsed || 0) : limit,
+      hit: hit === undefined ? !!S.scan.hitLimit : hit,
+      // 根清单:只有"刚扫完"才知道;从盘上读回来的那份**不能**拿当前配置冒充
+      // (索引可能是按别的根建的,冒充了就等于给了个假身份),所以那时候传 null.
+      roots: roots === undefined ? (S.scan.scanRoots || []) : (roots || []),
+      // 根**路径**(和 roots 的显示名一一对应):用来判断"这份索引覆盖的范围还是不是现在的配置".
+      // 名字会重名(两个文件夹都叫 Picture),路径不会 -- 所以比对一律用这份.
+      rootPaths: rootPaths === undefined ? (S.scan.scanRootPaths || []) : (rootPaths || []),
+      scanMs: S.scan.scanMs || 0,
+    }) + '\n');
+  } catch (_) { /* 只是给启动时省一次读盘,失败不影响任何功能 */ }
+}
+
+function readIdxMeta() {
+  let fd = null;
+  try {
+    const st = fs.statSync(SEARCH_IDX_FILE);
+    fd = fs.openSync(SEARCH_IDX_FILE, 'r');
+    const buf = Buffer.alloc(64);
+    const n = fs.readSync(fd, buf, 0, 64, 0);
+    if (!buf.slice(0, n).toString('utf8').startsWith(SEARCH_IDX_PREFIX)) return null;
+    const side = readIdxSidecar(st);
+    return {
+      files: side ? side.files : null,
+      dirs: side ? side.dirs : 0,
+      limit: side ? side.limit : 0,
+      hit: side ? side.hit : false,
+      roots: side ? side.roots : [],
+      rootPaths: side ? (side.rootPaths || []) : [],
+      scanMs: side ? side.scanMs : 0,
+      savedAt: Math.round(st.mtimeMs),
+    };
+  } catch { return null;
+  } finally { if (fd !== null) { try { fs.closeSync(fd); } catch (_) {} } }
+}
+
+function applyIdxMeta(meta) {
+  S.scan.files = meta.files;
+  S.scan.dirs = meta.dirs;
+  S.scan.savedAt = meta.savedAt;
+  S.scan.done = true;
+  S.scan.hitLimit = meta.hit;
+  S.scan.limitUsed = meta.limit;
+  S.scan.scanRoots = meta.roots || [];
+  S.scan.scanRootPaths = meta.rootPaths || [];
+  S.scan.scanMs = meta.scanMs || 0;
+  S.scan.dirsDone = 0;
+  S.scan.pendingDirs = 0;
+}
+
+async function loadSearchIdx() {
+  const epoch = S.epoch;
+  /* Q-10 P4 D2: 只复用同世代的在途载入. 引擎切走再切回 / 删除重建后 epoch 已变,
+     新调用者必须发起自己的载入, 不能拿旧世代必败的 Promise 当"没有索引". */
+  if (S.loadPromise && S.loadEpoch === epoch) return S.loadPromise;
+  const run = (async () => {
+    const res = await loadIndexFile(SEARCH_IDX_FILE, {
+      prefix: SEARCH_IDX_PREFIX,
+      yieldMs: SEARCH_IDX_YIELD_MS,
+      shouldAbort: () => S.epoch !== epoch,
+    });
+    if (epoch !== S.epoch) return false;
+    if (!res.ok || !res.map || !res.map.size) return false;
+    S.idx = res.map;
+    S.loaded = true;
+    try { S.scan.savedAt = fs.statSync(SEARCH_IDX_FILE).mtimeMs; } catch { S.scan.savedAt = 0; }
+    S.scan.done = true;
+    S.scan.files = res.files;
+    S.scan.dirs = res.dirs;
+    // 补写旁边那个小文件:旧版本建的索引旁边没有它,不补的话下次启动又得整个读一遍
+    // (偏旧判断靠文件 mtime,不受影响).上限/撞顶标记读盘看不出来,记成"不限/未知",
+    // 不能拿当前设置里那个数字冒充"这份索引当时是按它扫的".
+    // **已经有一个有效的小文件时不要动它**:里面还记着"按哪些根扫的",覆盖掉反而丢信息.
+    try {
+      if (!readIdxSidecar(fs.statSync(SEARCH_IDX_FILE))) writeIdxSidecar(res.files, res.dirs, 0, false, null);
+    } catch (_) { writeIdxSidecar(res.files, res.dirs, 0, false, null); }
+    log(`搜索索引:已载入 ${res.files} 个文件 + ${res.dirs} 个文件夹(${(res.bytes / 1048576).toFixed(1)} MB)`);
+    return true;
+  })();
+  S.loadPromise = run;
+  S.loadEpoch = epoch;
+  try { return await run; } finally {
+    if (S.loadPromise === run) { S.loadPromise = null; S.loadEpoch = -1; }
+  }
+}
+
+function dropSearchIdxFiles() {
+  let freed = 0, had = 0;
+  try { freed = fs.statSync(SEARCH_IDX_FILE).size; had = 1; } catch { /* 还没有 */ }
+  if (had) { try { fs.rmSync(SEARCH_IDX_FILE, { force: true }); } catch (e) { log('删 search.idx 失败:', e.message); } }
+  // 旁边那个小文件一起删:它记的是刚删掉那份索引的条目数
+  try { fs.rmSync(SEARCH_IDX_META, { force: true }); } catch (_) {}
+  return { had, freed };
+}
+
+async function saveSearchIdx(shouldAbort) {
+  // 0 条 = 这份索引是空的(根没配,或根下什么都没有):**别写一个只有头行的空壳文件**.
+  // 写下去的后果:状态显示成"已索引 0 个文件,占用 X KB",文件还在,还占着一份磁盘,
+  // 下次启动又会把它读进来 -- 不如把文件和旁边那个小文件一起清掉,状态就是"没有索引".
+  if (!S.idx.size) {
+    const r = dropSearchIdxFiles();
+    S.scan.savedAt = 0;
+    if (r.had) log(`搜索索引:这次扫出来是 0 条,盘上那份旧的已删掉(腾出 ${(r.freed / 1048576).toFixed(1)} MB),不留空壳`);
+    return { ok: true, removedEmpty: true };
+  }
+  const map = S.idx;
+  const res = await saveIndexFile(SEARCH_IDX_FILE, map, {
+    prefix: SEARCH_IDX_PREFIX,
+    tmpFile: SEARCH_IDX_FILE + '.tmp',
+    yieldMs: SEARCH_IDX_YIELD_MS,
+    shouldAbort: typeof shouldAbort === 'function' ? shouldAbort : () => false,
+  });
+  if (!res.ok) return res;
+  try { S.scan.savedAt = fs.statSync(SEARCH_IDX_FILE).mtimeMs; } catch { S.scan.savedAt = 0; }
+  writeIdxSidecar();
+  return res;
+}
+
+async function ensureSearchIdxLoaded() {
+  if (S.loaded) return S.idx;
+  const t0 = Date.now();
+  const epoch = S.epoch;
+  let ok = false;
+  try { ok = await loadSearchIdx(); } catch { ok = false; }
+  if (epoch !== S.epoch) return S.idx;   // 在途状态被重置/接管: 不冒充成功
+  if (!ok) S.loaded = true;
+  log(ok
+    ? `搜索索引:按需载入 ${S.scan.files} 个文件 + ${S.scan.dirs} 个文件夹(用时 ${Date.now() - t0} ms)`
+    : `搜索索引:没有可用的 search.idx,按需载入跳过(用时 ${Date.now() - t0} ms)`);
+  return S.idx;
+}
+
+async function idxNoteDir(dirAbs, entries) {
+  // "只用 Everything"模式下索引不参与搜索,不必花 IO 去养它.
+  if (searchEngineMode() === 'everything') return;
+  // 索引还没载入内存时**故意什么都不做**:这时候 S.idx 是空的,往里塞几条会攒出一份
+  // "只有用户浏览过的目录"的残索引,而兜底搜索会把它当全量用 -- 静默地只搜到一部分,
+  // 比搜得慢糟得多.宁可这次不更新(盘上那份仍然是完整快照).
+  if (!S.loaded) return;
+  try {
+    const owner = rootFor(dirAbs);
+    if (!owner) return;
+    const base = idxKey(toRel(dirAbs));
+    const map = S.idx;
+    let sliceStart = Date.now();
+    for (let i = 0; i < entries.length; i++) {
+      const e = entries[i];
+      if (!e || !e.name) continue;
+      const rel = base ? base + '/' + e.name : e.name;
+      // 文件夹也要进索引(大小记 -1 当标记):搜索框上的文件夹图标就是靠这些条目工作的
+      if (e.dir) { map.set(rel, [-1, Number(e.mtime) || 0]); }
+      else { map.set(rel, [Number(e.size) || 0, Number(e.mtime) || 0]); }
+      if ((i & 255) === 255 && (Date.now() - sliceStart) >= SEARCH_IDX_YIELD_MS) {
+        await new Promise((r) => setImmediate(r));
+        sliceStart = Date.now();
+      }
+    }
+  } catch (_) { /* 索引更新失败不影响列目录 */ }
+}
+
+function startSearchScan() {
+  if (S.scan.running) return;
+  const myGen = ++S.scanGen;   // 本链的号:别人再起一条链/中止时,这个号就作废了
+  // 一次扫描用一个**固定**上限:扫到一半改设置,不该让"已达上限"那句话和实际用的值对不上.
+  // 0 = 不限,换成 Infinity 让下面那个比较照常工作.
+  const cfgLimit = searchCfgEffective().scanLimit;
+  const scanLimit = cfgLimit > 0 ? cfgLimit : Infinity;
+  S.scan = {
+    running: true, done: false, files: 0, dirs: 0,
+    startedAt: Date.now(), finishedAt: 0, savedAt: S.scan.savedAt, error: '',
+    hitLimit: false, limitUsed: cfgLimit,
+    // 从哪个根开始扫的也记下来:扫完写进旁边的小文件,窗口据此说明"这份索引是按哪些根建的"
+    dirsDone: 0, pendingDirs: 0,
+    scanRoots: getRoots().map((r) => r.name), scanMs: 0,
+    // 根**路径**(比对用;显示名可能重名,路径不会)
+    scanRootPaths: getRoots().map((r) => r.path).filter(Boolean),
+  };
+  const next = new Map();
+  const stack = getRoots().map((r) => r.path).filter(Boolean);
+  const skip = new Set(['$recycle.bin', 'system volume information']);
+  let dirsDone = 0;
+  let nFiles = 0, nDirs = 0;
+  let lastLog = Date.now();
+  /* Q-10 E3: 异步扫描状态. partial = 当前正在处理的目录 (dir/items/pos/pending).
+     readdir 用 fsp.readdir (libuv 线程池), 文件大小/时间用 fsp.stat 小批并发 (STAT_CHUNK),
+     其余 CPU 工作按 60ms 切片; 每次 await 回来都核对世代号, 中止/接管后旧链不再碰任何状态. */
+  const STAT_CHUNK = 32;
+  let partial = null;
+  const step = async () => {
+    // 号对不上 = 这条链已经不是"当前这条"了(被中止,或被 reindex 新起的一条接管):
+    // 立刻退出,别再用旧的范围往下扫,更别在收尾时把旧数据写盘.
+    if (myGen !== S.scanGen) return;
+    /* Q-10: RSS 到 action 软阈值时中止本次索引扫描 (不继续占内存; 已收条目与盘上已有索引按原清理/回读路径处理). */
+    const rssGuard = memoryGuard.evaluate(process.memoryUsage().rss);
+    if (rssGuard.level === 'action') {
+      S.scan.rssActionAborts = (S.scan.rssActionAborts || 0) + 1;
+      abortSearchScan(`内存超过 action 阈值 (RSS ${rssGuard.rssMB} MB), 已中止本次索引扫描`);
+      return;
+    }
+    const sliceStart = Date.now();
+    // A:分片之间引擎可能已经被切到"只用 Everything"(一片最多 60ms,所以切走之后最多再跑一片).
+    // 这时再扫下去是纯无用功:索引不参与搜索,而收尾还会写一份几十 MB 的文件,把几十万条常驻内存.
+    if (S.scan.running && searchEngineMode() === 'everything') {
+      abortSearchScan('引擎已切到"只用 Everything"');
+      return;
+    }
+    try {
+      // 上限只管**文件**条数:文件夹是顺带收的(数量少得多,实测 12k/536),
+      // 要是也一起算进去,用户那种"刚好 79.8 万文件"的树会被目录顶过上限,扫描提前收尾.
+      // 原来的同步循环只在"开始一个目录"前看上限, 目录内全部收完 -- 这里保持同样语义:
+      // partial 存在时即使 nFiles 已到上限, 也把当前目录的剩余条目收完再收尾.
+      while ((partial || (stack.length && nFiles < scanLimit)) && (Date.now() - sliceStart) < 60) {
+        if (!partial) {
+          const dir = stack.pop();
+          let items;
+          try { items = await fsp.readdir(dir, { withFileTypes: true }); } catch { continue; }
+          if (myGen !== S.scanGen) return;
+          partial = { dir, items, pos: 0, pending: [] };
+        }
+        const cur = partial;
+        while (cur.pos < cur.items.length && cur.pending.length < STAT_CHUNK && (Date.now() - sliceStart) < 60) {
+          const it = cur.items[cur.pos++];
+          const name = it.name;
+          if (!name || name.startsWith('.') || name.startsWith('$')) continue;
+          const full = path.join(cur.dir, name);
+          if (it.isDirectory()) {
+            if (skip.has(name.toLowerCase())) continue;
+            // 文件夹也收进索引(-1 当标记),搜索框上的文件夹图标就是靠这些条目工作的
+            const dkey = idxKey(toRel(full));
+            if (dkey) { next.set(dkey, [-1, 0]); nDirs++; }
+            stack.push(full);
+          } else if (it.isFile()) {
+            const key = idxKey(toRel(full));
+            if (!key) continue;
+            // Dirent 只有类型, 大小/时间要另取. 注意: 大小/时间只是为了排序和显示,
+            // 拿不到就用 0(不能因为单个 stat 失败丢掉整条索引).
+            cur.pending.push({ key, full });
+          }
+        }
+        if (cur.pending.length) {
+          const batch = cur.pending;
+          cur.pending = [];
+          const stats = await Promise.all(batch.map((f) => fsp.stat(f.full).catch(() => null)));
+          if (myGen !== S.scanGen) return;
+          for (let i = 0; i < batch.length; i++) {
+            const st = stats[i];
+            const s = st ? st.size : 0;
+            const t = st ? st.mtimeMs : 0;
+            // 有个别坏文件的 size 会是负数(-1 是"目录"标记),夹到 0 免得混进目录里
+            next.set(batch[i].key, [s > 0 ? s : 0, t]);
+            nFiles++;
+          }
+        }
+        if (cur.pos >= cur.items.length && cur.pending.length === 0) { dirsDone++; partial = null; }
+      }
+    } catch (e) { S.scan.error = String(e && e.message || e); log('搜索索引:扫描出错 ' + S.scan.error); }
+    if (myGen !== S.scanGen) return;
+    S.scan.files = nFiles;
+    S.scan.dirs = nDirs;
+    // 进度也给接口一份(设置页据此显示"已走/待走",不用只写在日志里)
+    S.scan.dirsDone = dirsDone;
+    S.scan.pendingDirs = stack.length + (partial ? 1 : 0);
+    // 每 5 秒报一次进度,方便判断它是在正常推进还是卡住了
+    if (Date.now() - lastLog > 5000) {
+      lastLog = Date.now();
+      log(`搜索索引:扫描中... 已收录 ${nFiles} 个文件 + ${nDirs} 个文件夹 / 已走 ${dirsDone} 个目录 / 待走 ${S.scan.pendingDirs} 个`);
+    }
+    if (partial || (stack.length && nFiles < scanLimit)) { S.scanTimer = setTimeout(step, 0); return; }
+    // 收尾
+    // B:兜底.上面 A 那道检查正常会挡住它(同一片里引擎不可能被改:JS 单线程,改设置只能在片与
+    // 片之间跑),这里防的是"以后有人把扫描改成能跨 tick 的写法".真到这一步也一律不写盘,不留内存.
+    if (searchEngineMode() === 'everything') { abortSearchScan('扫描收尾时引擎已是"只用 Everything"'); return; }
+    S.idx = next;
+    S.epoch++;            // 新扫描结果落地: 在途的旧载入作废
+    S.loaded = true;      // 刚扫出来的这份就是内存里的那份,不用再去读盘
+    S.scan.finishedAt = Date.now();
+    S.scan.scanMs = S.scan.finishedAt - S.scan.startedAt;
+    // 撞到上限 = 这份索引**不完整**.这个标记一路报到"设置搜索索引"窗口去染黄提醒 --
+    // searchIdxFresh() 只看时间,是看不出"被截断"的.
+    // (必须在 saveSearchIdx 之前算出来:它要写进旁边那个小文件,重启后还能报这个数)
+    S.scan.hitLimit = Number.isFinite(scanLimit) && nFiles >= scanLimit;
+    try {
+      const saved = await saveSearchIdx(() => myGen !== S.scanGen);
+      if (myGen !== S.scanGen) return;
+      if (saved && saved.aborted) return;
+      if (saved && saved.error) S.scan.error = '写入 search.idx 失败: ' + (saved.error && saved.error.message || saved.error);
+    } catch (e) { S.scan.error = '写入 search.idx 失败: ' + (e && e.message || e); }
+    if (myGen !== S.scanGen) return;
+    S.scan.running = false;
+    S.scan.done = true;
+    const ms = S.scan.scanMs;
+    log(`搜索索引:扫描完成 ${nFiles} 个文件 + ${nDirs} 个文件夹(走了 ${dirsDone} 个目录),用时 ${ms} ms${
+      S.scan.hitLimit ? `(已达文件上限 ${cfgLimit},结果可能不全 -- 在设置页的"搜索与索引"里可以调高)` : ''}${
+      S.scan.error ? ';' + S.scan.error : ''}`);
+    // 扫的过程中文件夹清单又变了(新根没被这次覆盖到):立刻再扫一遍,直到稳定为止
+    if (S.scanDirty) {
+      S.scanDirty = false;
+      log('搜索索引:扫描期间文件夹清单变过,再扫一遍');
+      startSearchScan();
+    }
+  };
+  log(`搜索索引:开始后台扫描...(文件上限 ${cfgLimit > 0 ? cfgLimit : '不限'})`);
+  S.scanTimer = setTimeout(step, 0);
+}
+
+function abortSearchScan(reason) {
+  if (S.scanTimer) { clearTimeout(S.scanTimer); S.scanTimer = null; }
+  S.scanGen++;              // 顺带作废**所有**还在跑的旧链,不只 S.scanTimer 认得的那条
+  S.scan = {
+    ...S.scan,
+    running: false, done: false, files: 0, dirs: 0,
+    dirsDone: 0, pendingDirs: 0, hitLimit: false, savedAt: 0, error: '',
+  };
+  S.scanDirty = false;      // "扫完再来一遍"那件事也一起作废:这个模式下不该再扫
+  S.idx = new Map();
+  S.loaded = false;
+  S.epoch++;
+  const meta = readIdxMeta();
+  if (meta && meta.files !== null) applyIdxMeta(meta);
+  log(`搜索索引:${reason} -- 本次扫描结果丢弃(不写盘,不留内存)${
+    S.scan.done ? `;盘上原有的那份索引保持原样(${S.scan.files} 个文件)` : ';盘上没有可用的索引'}`);
+}
+
+function rootsCoveredByIndex() {
+  const nowPaths = getRoots().map((r) => r.path).filter(Boolean).map(rootCmpKey).sort();
+  const hadPaths = (S.scan.scanRootPaths || []).map(rootCmpKey).sort();
+  if (hadPaths.length) return hadPaths.join('\u0000') === nowPaths.join('\u0000');
+  const hadNames = (S.scan.scanRoots || []).slice().sort();
+  if (!hadNames.length) return true;         // 不知道这份索引是照哪个范围建的,就别硬说它不新鲜
+  const nowNames = getRoots().map((r) => r.name).slice().sort();
+  return hadNames.join('\u0000') === nowNames.join('\u0000');
+}
+
+function scheduleSearchRebuild(reason) {
+  if (searchEngineMode() === 'everything') return false;
+  if (S.scan.running) {
+    S.scanDirty = true;
+    log('搜索索引:' + reason + ' -- 正在扫描,扫完会自动再来一遍');
+    return false;
+  }
+  log('搜索索引:' + reason + ',开始后台重建');
+  startSearchScan();
+  return true;
+}
+
+function searchIdxFresh() {
+  // 注意"有没有内容"要看 S.scan.files(启动时来自索引头,或来自载入/扫描),
+  // **不能**看 S.idx.size -- 惰性载入下没搜过之前内存里就是空的,那样会被误判成"没有索引",
+  // 于是每次启动都白重建一遍.
+  if (S.scan.running) return S.scan.savedAt > 0;    // 正在重建:盘上那份还在用,先算够用
+  if (!S.scan.files) return false;
+  if (!S.scan.savedAt) return true;
+  // **根变了也算不新鲜**:以前这里只看时间,于是"加完文件夹重启服务"不会重建
+  // (索引才建了 1 小时,时间上完全够新),新加的文件夹就一直搜不到.
+  if (!rootsCoveredByIndex()) return false;
+  const h = searchCfgEffective().staleHours;
+  if (h <= 0) return true;                                  // 0 = 不按时间判断,永远算"够用"
+  return (Date.now() - S.scan.savedAt) < h * 3600 * 1000;
+}
+
+async function searchIndexed(q, relDir, kind, limit, what, user) {
+  const needle = String(q || '').toLowerCase().trim();
+  if (!needle) return [];
+  await ensureSearchIdxLoaded();                            // 惰性载入:真正要用索引了才读盘 (Q-10 E3 异步)
+  const wantDir = what === 'dir';
+  // 索引 key 已经是小写,所以这里不用再转换(不然 80 万条一次搜索要多花 100 ms)
+  const prefix = idxKey(relDir) ? idxKey(relDir) + '/' : '';
+  /* Q-10 E3: 全表遍历移到 src/search-index.js 的 searchIndexMap: 同样的匹配/排序/上限
+     (limit*8) 语义, 每 128 条且超过时间片就 setImmediate 让出事件循环. 传 S.idx 的
+     当前引用作为快照: 遍历期间即使索引被换掉也只会把这一份扫完. */
+  const res = await searchIndexMap(S.idx, {
+    needle, prefix, wantDir, kind, limit, user,
+    kindOf, canAccess, yieldMs: SEARCH_IDX_YIELD_MS,
+  });
+  return res.hits;
+}
+
+function reindexSearch() {
+  // 删盘上那两份(和'删除索引'共用 dropSearchIdxFiles,免得同一段代码抄三份)
+  const { had, freed } = dropSearchIdxFiles();
+  S.idx = new Map();
+  S.loaded = false;        // 盘上那份已经删了:下次搜索/重建时再按需读(见 ensureSearchIdxLoaded)
+  S.epoch++;
+  // running 必须先归零:startSearchScan 看到"正在扫"会直接返回,那样就再也不重建了
+  S.scan = { ...S.scan, running: false, done: false, files: 0, dirs: 0, savedAt: 0, error: '' };
+  startSearchScan();
+  return { had, freed };
+}
+
+function deleteSearchIdx() {
+  if (S.scan.running) return { ok: false, running: true, had: 0, freed: 0 };
+  const { had, freed } = dropSearchIdxFiles();
+  S.idx = new Map();
+  S.loaded = false;
+  S.epoch++;
+  S.scan = { ...S.scan, running: false, done: false, files: 0, dirs: 0, savedAt: 0, error: '' };
+  return { ok: true, running: false, had, freed };
+}
+
+  return { state: S, idxKey, readIdxSidecar, writeIdxSidecar, readIdxMeta, applyIdxMeta, loadSearchIdx, dropSearchIdxFiles, saveSearchIdx, ensureSearchIdxLoaded, idxNoteDir, startSearchScan, abortSearchScan, rootsCoveredByIndex, scheduleSearchRebuild, searchIdxFresh, searchIndexed, reindexSearch, deleteSearchIdx };
+}
+
+module.exports = { createSearchService };
