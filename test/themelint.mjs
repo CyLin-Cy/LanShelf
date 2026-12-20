@@ -22,9 +22,11 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import vm from 'node:vm';
+import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const require = createRequire(import.meta.url);
 
 let pass = 0, fail = 0;
 const ok = (c, label, extra) => {
@@ -32,16 +34,10 @@ const ok = (c, label, extra) => {
   else { fail++; console.log('  XX  ' + label + (extra === undefined ? '' : '  ->  ' + String(extra))); }
 };
 
-/* ---------------------------------------------------------------- 左: server.js */
-const srvSrc = fs.readFileSync(path.join(ROOT, 'server.js'), 'utf8');
-const modesM = srvSrc.match(/^const THEME_MODES = \[([^\]]+)\];/m);
-const fnM = srvSrc.match(/^function themeResolve\(pref, sysLight\) \{[\s\S]*?^\}/m);
-if (!modesM || !fnM) {
-  console.log('XX  server.js 里找不到 THEME_MODES / themeResolve');
-  process.exit(1);
-}
-const left = new Function(modesM[0] + '\n' + fnM[0] + '\nreturn themeResolve;')();
-ok(typeof left === 'function', 'server.js: 抠出 themeResolve');
+/* ---------------------------------------------------------------- 左: src/theme-resolve.js
+   Q-09 A3 (P6): 服务端规则已提取为真实模块, 直接 require, 不再从 server.js 文本切片求值. */
+const { themeResolve: left, THEME_MODES: leftModes } = require(path.join(ROOT, 'src', 'theme-resolve.js'));
+ok(typeof left === 'function' && Array.isArray(leftModes) && leftModes.join(',') === 'auto,light,dark', 'src/theme-resolve.js: 直接 require themeResolve 与 THEME_MODES');
 
 /* ---------------------------------------------------------------- 右: index.html */
 const htmlSrc = fs.readFileSync(path.join(ROOT, 'public', 'index.html'), 'utf8');

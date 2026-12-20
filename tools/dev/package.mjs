@@ -88,6 +88,7 @@ export const RELEASE_FILES = [
   'src/subtitle-service.js',
   'src/thumb-service.js',
   'src/search-service.js',
+  'src/theme-resolve.js',
   'public/index.html',
   'public/app.css',
   'public/sp-util.js',

@@ -1,8 +1,9 @@
 'use strict';
 
 /* Q-10 E3 (T-20261218-13): async, cooperatively yielding helpers for the built-in
-   search index. server.js keeps the state (searchIdx / searchScan / generation);
-   this module only performs the long IO/CPU loops in small slices so a scan,
+   search index. The index lifecycle and state (idx map / scan progress / epoch /
+   single-flight load) live in src/search-service.js since Q-06 P5; server.js keeps
+   thin wrappers only. This module just performs the long IO/CPU loops in small slices so a scan,
    load, save or full-table search never holds the event loop for more than
    yieldMs at a time.
 

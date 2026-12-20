@@ -48,6 +48,7 @@ const { createPlayService } = require('./src/play-service');
 const { createSubtitleService } = require('./src/subtitle-service');
 const { createThumbService } = require('./src/thumb-service');
 const { createSearchService } = require('./src/search-service');
+const { THEME_MODES, themeResolve } = require('./src/theme-resolve');
 const adminSessionsRoute = require('./src/routes/admin-sessions').route;
 const adminLogoutRoute = require('./src/routes/admin-logout').route;
 const adminSessionRoute = require('./src/routes/admin-session').route;
@@ -3415,16 +3416,10 @@ async function handleAdminApi(req, res, p, u) {
    下面这个函数是**服务端这一份规则**,与 public/index.html 里那份(同名)逐字一致 --
    原来靠一个对拍脚本抽取两份跑同一张输入表, 那个脚本已随 tools/ 精简删除 -- 现在只能人工保证"改一边就改另一边".
    ====================================================================== */
-const THEME_MODES = ['auto', 'light', 'dark'];
 
 /** 偏好 + 系统亮暗 -> { pref, light }.认不出来的偏好一律当 auto. */
 /* ==== utilities: 主题 ==== */
-function themeResolve(pref, sysLight) {
-  const p = THEME_MODES.indexOf(pref) >= 0 ? pref : 'auto';
-  if (p === 'light') return { pref: p, light: true };
-  if (p === 'dark') return { pref: p, light: false };
-  return { pref: p, light: !!sysLight };
-}
+/* Q-09 A3: THEME_MODES 与 themeResolve 已提取到 src/theme-resolve.js; 本文件经顶部 require 解构引用. */
 
 const THEME_CFG_DEFAULT = { default: 'auto' };
 

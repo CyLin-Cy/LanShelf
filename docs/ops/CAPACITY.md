@@ -37,15 +37,16 @@ node tools/dev/bench-capacity.mjs --files=100000 --dirs=64  --rounds=5 --json=do
 node tools/dev/bench-capacity.mjs --files=1000000 --dirs=128 --rounds=3 --rsswarn=2048 --rssaction=4096 --json=docs/work/T-20261218-13/bench-capacity-1m.json
 ```
 
-| 规模 | 索引扫描 (scanMs / 文件 / 目录 / 字节) | 大目录 p50 / p95 (ms) | 子目录 p50 / p95 (ms) | 搜索 p50 / p95 (ms) | RSS (启动后 / 载入后 / 结束) | 事件循环 p50 / p95 / p99 / max (ms) |
+| 规模 | 索引扫描 (scanMs / 文件 / 目录 / 字节) | 大目录 p50 / p95 (ms) | 子目录 p50 / p95 (ms) | 搜索 p50 / p95 (ms) | RSS (首扫就绪后 / 列表与搜索测量后 / 结束) | 事件循环 p50 / p95 / p99 / max (ms) |
 | --- | --- | --- | --- | --- | --- | --- |
 | 100000 文件 / 64 目录 | 2288 / 100000 / 65 / 4701303 | 1.7 / 7.4 | 108.1 / 120.9 | 37.1 / 39.4 | 134.38 / 141.95 / 162.66 MB | 10.02 / 14.76 / 37.88 / 268.96 |
 | 1000000 文件 / 128 目录 | 26564 / 1000000 / 129 / 47221311 | 1.7 / 10.1 | 734 / 734.5 | 37.7 / 40.1 | 325.6 / 330.87 / 317.55 MB | 10.02 / 13.34 / 20.22 / 341.31 |
 
 说明:
 - "大目录"指 `browse/big` (含 64 或 128 个子目录); "子目录"指每个含 1563 (100k 场景) 或 7813 (1M 场景) 个文件的 `big/dNN` 目录. 1M 场景的 734ms 子目录列表耗时来自 `listSingle` 的同步 `readdir`, 与搜索索引异步无关, 是已知热点.
+- RSS 列口径: "首扫就绪后" = 启动并等待首次索引扫描完成后,列表/搜索测量前采样的 statsBefore; "列表与搜索测量后" = 大目录/子目录列表与搜索测量完成后的 statsAfter (不是惰性载入阶段的采样); "结束" = reindex 并发与播放测量结束后的 statsFinal. 两份 JSON 中 statsBefore/statsAfter/statsFinal.memory.rssMB 与表中数值一一对应.
 - 100k 场景旧同步索引基准 (`bench-capacity-100k.json`, 2026-12-19): 大目录 p50 137.3 / p95 340.9ms, 子目录 p50 126.9 / max 3385.5ms, 搜索 p50 36.8ms, 索引后 RSS 139.28MB, 事件循环 p95 72.81 / p99 120.72 / max 275.25ms. 新旧合成树规模相同; 旧基准未等索引扫描完成就开始测大目录, 新基准先等就绪再测并额外给出 reindex 并发数据, 仅作参考, 但旧基准的子目录 p95 3385.5ms 与新事件循环 p95 72.81 -> 14.76ms 的差异与"同步扫描/载入阻塞主线程"一致.
-- 1M 场景为避开采样 RSS 接近默认 384MB warn 阈值时触发软阈值降级, 使用 `--rsswarn=2048 --rssaction=4096`; 采样 RSS (启动后 325.6MB / 载入后 330.87MB / 结束 317.55MB) 低于默认 384/512MB, 默认阈值下是否会因峰值触发 action 中止未经峰值实测证实; 默认阈值 action 路径由 `test/q10rss.mjs` (LANSHELF_RSS_WARN_MB=1/ACTION=2, 真实临时实例) 覆盖, 真实 512MB 注入未做.
+- 1M 场景为避开采样 RSS 接近默认 384MB warn 阈值时触发软阈值降级, 使用 `--rsswarn=2048 --rssaction=4096`; 采样 RSS (首扫就绪后 325.6MB / 列表与搜索测量后 330.87MB / 结束 317.55MB) 低于默认 384/512MB, 默认阈值下是否会因峰值触发 action 中止未经峰值实测证实; 默认阈值 action 路径由 `test/q10rss.mjs` (LANSHELF_RSS_WARN_MB=1/ACTION=2, 真实临时实例) 覆盖, 真实 512MB 注入未做.
 - 索引文件字节: 100k 场景 4701303 字节 (约 4.5 MiB); 1M 场景 47221311 字节 (约 45 MiB). 索引条目数 (files+dirs): 100k -> 100065; 1M -> 1000129 (载入后 stats.search.entries).
 
 ### 3.1 reindex 期间并发请求与播放 (100k 与 1M 场景)
@@ -88,4 +89,5 @@ node tools/dev/bench-capacity.mjs --concurrent=4 --scantimeout=600000 --play=1
 - `listSingle` 对单目录的大规模列举仍是同步 readdir (7813 个文件约 734ms, 100k 场景子目录 108ms), 本次 E3 只异步化搜索索引; 列表路径的进一步异步化/服务提取归 Q-06 后续.
 - 搜索遍历仍为 O(n) 全表 (1M 条约 38ms/次); 异步分片只保证不长时间阻塞事件循环, 不降低总耗时.
 - 日志 err 通道只捕获经 `process.stderr.write` 的输出; 原生崩溃栈直写不经队列 (进程随即退出, 由托盘启动前轮转兜底); `drainThen` 300ms 超时后极端慢盘下在途日志批次可能部分写入或丢失 (排队行已同步写出).
-- Q-10 E5 独立整体验收未出具, C-32 仍 open; Q-06 领域服务提取 (含搜索服务) 在后续阶段.
+- `loadIndexFile` 整读文件后解析, 峰值内存未采样 (1M 场景仅采样到上述三个 RSS 点); `saveIndexFile` 使用固定 `file+".tmp"`, 同一目标的并发保存未互斥 (verdict-p4 附注 N1, 独立探针两个 8000 条 Map 并发保存时一个 rename ENOENT 且最终盘上为另一个的内容; 真实 server 需旧保存挂起时 reindex 且新扫描抢先保存才可能触发, 未在服务端复现).
+- Q-10 E5 整体独立验收已出具 (`docs/work/T-20261218-13/verdict-e5.md`, accepted with notes); 搜索索引状态与生命周期已随 P5 迁入 `src/search-service.js` (server.js 仅薄包装与 sSt() 读取); C-32 保持 open, 剩余为环境受限项与低风险加固项.
