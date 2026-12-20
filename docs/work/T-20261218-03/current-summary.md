@@ -126,3 +126,8 @@
 - public/sp-shell.js 新增 createSyncGate/createSyncWiring; index.html 改为工厂调用 (CRLF 21752 -> 21735, 裸 LF 0); 行为等价. syncgatecheck 9/0, syncwiringcheck 24/0 重写为真实模块行为测试; q07behavior 125/0, q07syncfail 36/0, synclive 120/0; runall 移除两支 shape:true (默认档 67 支, shape 剩 setcheck/syncaliascheck 2 支); test/README 与 syncaliascheck 基线同步.
 - 完整门禁 d [实测] (gate-full-2026-12-21d.log, 2026-12-21 04:29:38-04:50:59, 1281439ms/21m21s, exit 0, node 26.15.0): quick-static 9/9, doc 6/6, package-smoke 48/0, iso-full 1255.3s selected=92 passed=91 failed=0 skipped=1 (skip p1check 按设计), gate done failed=0; fwlint 711 文件零全角. 提交/CI 见后续补记.
 - 提交与 CI: Q-09 A2 SyncGate/SyncWiring 提交 15f8057 (15f8057bfc30ec0283cae915ef96fdc38dbb664f) 已推送 origin/main; GitHub Actions lanshelf-gate run 50685331708 对该提交 completed/success (2026-12-21 06:00 +08:00). 更早 docs-only 2d86db6 的 CI run 50675755038 success. 本行由随后的 docs-only 提交补记.
+
+## Q-09 A2 续做: SyncBus 工厂化与 syncaliascheck 行为化 (2026-12-21 06:24 +08:00)
+
+- public/sp-stores.js 新增 createSyncBus 工厂并导出; index.html 改为调用 (CRLF 21735 -> 21720, 裸 LF 0); 行为等价. syncaliascheck 重写为真实模块行为测试 11/0; q07behavior 增加 3 条真实页面断言 (128/0); runall 移除 syncaliascheck shape:true (默认档 68 支, shape 仅剩 setcheck 1 支); test/README 同步.
+- 完整门禁 e [实测] (gate-full-2026-12-21e.log, 2026-12-21 06:01:17-06:22:39, 1282679ms/21m23s, exit 0, node 26.15.0): quick-static 9/9, doc 6/6, package-smoke 48/0, iso-full 1256.2s selected=92 passed=91 failed=0 skipped=1 (skip p1check 按设计), gate done failed=0; fwlint 711 文件零全角. 提交/CI 见后续补记.

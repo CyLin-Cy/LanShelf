@@ -63,3 +63,9 @@ C10 提交 `0278080` 已推送 origin/main; GitHub Actions lanshelf-gate run 505
 - 完整门禁 d (gate-full-2026-12-21d.log, 04:29:38-04:50:59, 1281439ms/21m21s, exit 0, node 26.15.0): quick-static 9/9, doc 6/6, package-smoke 48/0, iso-full 1255.3s selected=92 passed=91 failed=0 skipped=1 (skip p1check 按设计), gate done failed=0; fwlint 711 文件零全角. 提交/CI 见后续补记.
 - 仍未做 shape 2 支 (setcheck/syncaliascheck) 与 dpcheck 详情面板沙箱; Q-09 仍 accepted with notes.
 - 提交与 CI: Q-09 A2 SyncGate/SyncWiring 提交 15f8057 (15f8057bfc30ec0283cae915ef96fdc38dbb664f) 已推送 origin/main; GitHub Actions lanshelf-gate run 50685331708 对该提交 completed/success (2026-12-21 06:00 +08:00). 更早 docs-only 2d86db6 的 CI run 50675755038 success. 本行由随后的 docs-only 提交补记.
+
+## Q-09 A2 续做记录 (2026-12-21 06:24 +08:00)
+
+- SyncBus 工厂化: public/sp-stores.js 新增并导出 createSyncBus; index.html 内联字面量改调用 (CRLF 21735 -> 21720, 裸 LF 0); 行为等价. syncaliascheck 重写为真实模块行为测试 11/0; q07behavior 增加 3 条真实 Chrome 断言 (SyncBus 14 键/SP 无 sync 别名/普通可扩展对象), 128/0; runall 移除 syncaliascheck shape:true (默认 68 支, shape 仅剩 setcheck 1 支); test/README 同步.
+- 完整门禁 e (gate-full-2026-12-21e.log, 06:01:17-06:22:39, 1282679ms/21m23s, exit 0, node 26.15.0): quick-static 9/9, doc 6/6, package-smoke 48/0, iso-full 1256.2s selected=92 passed=91 failed=0 skipped=1 (skip p1check 按设计), gate done failed=0; fwlint 711 文件零全角. 提交/CI 见后续补记.
+- 仍未做: shape 仅剩 setcheck 1 支与 dpcheck 详情面板沙箱; Q-09 仍 accepted with notes.

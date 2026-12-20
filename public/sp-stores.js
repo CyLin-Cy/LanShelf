@@ -20,6 +20,28 @@ function resetSpecHadData(specs) {
   return n;
 }
 
+/* Q-09 A2 (T-20261218-08): SyncBus default state factory extracted from index.html so
+   tests can require the real initial state instead of slicing the inline literal.
+   Each call returns an independent plain object with the same key order and defaults. */
+function createSyncBus() {
+  return {
+    specs: {},        // key -> spec 注册表
+    gen: 0,           // 全局作废号, 切分区(无参 leave)/关页(stop) +1
+    timer: 0,         // 唯一心跳句柄 (幂等单实例, 每文档一份)
+    tickMs: 250,      // 心跳周期
+    dedup: {},        // 本轮请求级去重缓存 (URL -> Promise), tick 入口替换引用
+    testFreeze: false,// 测试冻结: true 时 run 入口早退, 供注入式断言隔离总线
+    conn: null,       // SSE AbortController, 文档级单连接
+    connState: 'closed', // connecting / open / closed / auth / shutdown, 只供测试读取, 不进 sig
+    stopped: false,   // 2026-12-15: 收到服务端关闭帧 {reason:'shutdown'} 后置真, 不再重连 (刷新页面才清)
+    connSeq: 0,       // 连接代次, 断连与重连都 +1, 旧响应回来直接作废
+    retryMs: 1000,    // 重连退避当前值, 成功收到事件后回到 1000
+    retryTimer: 0,    // 重连定时器, 由 spSyncDisconnect 统一清掉
+    renderQ: {},      // 分区级 render 合并 (16 轮 R6): sec -> {timer, seq, held}
+    dirtyAt: {},      // dirty 节点首打标时间 (30s 超时兜底)
+  };
+}
+
 function createSpDomains(deps) {
   const d = deps || {};
   const sp = d.sp;
@@ -166,4 +188,4 @@ function createSpDomains(deps) {
   return { config: config, cache: cache, search: search, admin: admin, folders: folders, users: users, audit: audit, identity: identity };
 }
 
-if (typeof module !== 'undefined' && module.exports) module.exports = { createSpDomains, resetSpecHadData };
+if (typeof module !== 'undefined' && module.exports) module.exports = { createSpDomains, resetSpecHadData, createSyncBus };

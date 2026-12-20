@@ -394,7 +394,7 @@ const SUITES = [
   /* T-20261216-19 (5.2 第 4 步): 总线 gate 判读收口为 SyncGate.isAdmin(), 无服务无浏览器, 秒级. */
   { id: 'syncgatecheck', file: 'syncgatecheck.mjs', base: false, note: 'SyncGate: createSyncGate 真实模块行为/动态角色读取/布尔化/依赖校验/实例隔离 (Q-09 A2 行为化)' },
   /* T-20261216-20 (5.2 第 5 步): SP 上的 sync 别名已删, 源码与测试统一经 SyncBus, 无服务无浏览器, 秒级. */
-  { id: 'syncaliascheck', file: 'syncaliascheck.mjs', base: false, shape: true, note: 'SyncBus: SP 无 sync 键 (22 键)/14 子字段键序与初值同 T-19 基线/源码与测试旧名零残留/658 函数' },
+  { id: 'syncaliascheck', file: 'syncaliascheck.mjs', base: false, note: 'SyncBus: createSyncBus 真实模块初值基线 (14 键键序/JSON/普通可扩展对象) 与实例隔离; 真实页面 SP 无 sync 别名由 q07behavior 覆盖 (Q-09 A2 行为化)' },
   /* T-20261218-10 (Q-07): 真实 headless Chrome 行为测试, 随机空闲端口 + 临时目录 + 运行时随机临时管理员, 约 18s. */
   { id: 'q07behavior', file: 'q07behavior.mjs', base: false, note: 'Q-07: /settings 原生刷新与快捷键隔离/dirty 跨分区与切回保留/域保存/登出401自踢清身份与重登 SSE/#srAnnounce' },
   /* T-20261218-10 (Q-07 续): SyncBus 域失败态/退避/可见告警与重试恢复, 真实 headless Chrome + 临时实例. */

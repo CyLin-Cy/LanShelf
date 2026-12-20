@@ -333,6 +333,17 @@ try {
   let ms = await nav(BASE + 'settings',
     'document.readyState === "complete" && document.body && document.body.dataset.page === "settings" && typeof spShowSec === "function" && typeof SP !== "undefined" && !!SP.cfg && SP.admin === true', 10000);
   ok(ms >= 0, '设置页独立文档加载完成且本机管理员可用', ms);
+  const busInfo = JSON.parse(await EV(`JSON.stringify({
+    keys: Object.keys(SyncBus),
+    distinct: SP !== SyncBus,
+    spHasSync: Object.prototype.hasOwnProperty.call(SP, 'sync'),
+    spSyncUndefined: SP.sync === undefined,
+    plain: Object.getPrototypeOf(SyncBus) === Object.prototype && Object.isExtensible(SyncBus)
+  })`) || '{}');
+  const wantBusKeys = ['specs', 'gen', 'timer', 'tickMs', 'dedup', 'testFreeze', 'conn', 'connState', 'stopped', 'connSeq', 'retryMs', 'retryTimer', 'renderQ', 'dirtyAt'];
+  ok(JSON.stringify(busInfo.keys) === JSON.stringify(wantBusKeys), 'SyncBus 运行期 14 个子字段同名同序', JSON.stringify(busInfo.keys));
+  ok(busInfo.distinct === true && busInfo.spHasSync === false && busInfo.spSyncUndefined === true, 'SP 不再持有 SyncBus 别名且两者是不同对象', JSON.stringify(busInfo));
+  ok(busInfo.plain === true, 'SyncBus 是可扩展普通对象', JSON.stringify(busInfo));
 
   await EV(`(function(){
     try { sessionStorage.removeItem('q07-f5-key'); sessionStorage.removeItem('q07-last-err'); } catch (_) {}
