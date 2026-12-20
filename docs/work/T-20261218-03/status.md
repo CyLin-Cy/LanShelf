@@ -157,3 +157,7 @@ C10 提交 `0278080` (0278080598e2627c9baf65df7d6c7edb836b818c, Node 22 全量�
 - 剩余工作执行计划已写回 `docs/work/T-20261218-03/remaining-plan-2026-12-21.md` (与桌面副本同一内容, 仓库副本仅将顿号转为 ASCII 逗号); E4 环境准备另见 T-20261218-13 report 第 13 节.
 - 余量三类不变: A 未完成工程余量 (Q-09 A2/A3, Q-07 C-35 open, Q-06 C-30 部分关闭, Q-10 C-32 低风险加固); B Q-10 E4 环境已就绪但正式实测未执行; C Q-05 B4 C-28 明确不做, C-30/C-32/C-35 保持 open. 下一步执行 P-A E4 实测 (A1->A2->A3->A4), 实测前不得写成通过.
 - docs-only 写回提交 `24d4457` (24d4457a8782d6f78dfb5e07c2b12cc7c0c776a3, 写回 2026-12-21 剩余工作计划与 E4 环境准备记录) 已推送 origin/main; GitHub Actions lanshelf-gate run 50657239052 对该提交 completed/success (2026-12-21 01:33 +08:00). 本行由随后的 docs-only 提交补记.
+## C-35 收口与 E4 实测中间进展 (2026-12-21 02:57 +08:00)
+
+- C-35 fixed: 提交 `833c32b`, CI run 50666143622 success; 独立验收 verdict-c35.md [PASS] accepted with notes; D3 统一 HOST 显式分流取舍经 admin-gate 书面接受. 门禁 a exit 0 (selected=92 passed=91 failed=0 skipped=1, fwlint 705 文件零全角).
+- E4: A1 E: HDD 100k exit 0; A2 SMB+netem 首次 3000 文件因 30s 固定超时 exit 1 (search 105996ms), 加 --reqtimeout/--reindex=0 后 1000 文件 exit 0 (search ~105s, eventLoop max ~105s); A3 2M 部分运行 120s 未完成且仅 warn (RSS 430.47MB), 3M 运行 exit 0 并于 RSS 512.66MB 触发 action 中止扫描 (结果丢弃, RSS 529.18MB, listCache 0); A4 夹具准备中. 详见 T-20261218-13 report 与 CAPACITY 待更新; C-32 保持 open, 不得写成 E4 全部通过.
