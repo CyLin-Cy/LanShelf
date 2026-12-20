@@ -14,6 +14,7 @@
 
 const fs = require('fs');
 const fsp = require('fs/promises');
+const path = require('path');
 
 const defaultYieldMs = 12;
 const defaultChunkBytes = 256 * 1024;
@@ -89,17 +90,38 @@ async function loadIndexFile(file, opts) {
   return Object.assign(parsed, { bytes: Buffer.byteLength(raw, 'utf8'), ms: Date.now() - t0 });
 }
 
+/* Q-10 E5 N1: saves that share one temp path are serialized in call order.
+   Without this, two concurrent saves both open/unlink/rename the same '.tmp':
+   one rename fails with ENOENT and the final index can be a mix of both maps.
+   The queue entry is removed once its tail settles, so no per-file state leaks. */
+const saveQueues = new Map();
+function serializeSave(key, task) {
+  const prev = saveQueues.get(key) || Promise.resolve();
+  const run = prev.then(task, task);
+  const tail = run.then(() => undefined, () => undefined);
+  saveQueues.set(key, tail);
+  tail.then(() => { if (saveQueues.get(key) === tail) saveQueues.delete(key); });
+  return run;
+}
+
 /** Stream a Map to the index file through a temp file + atomic rename.
     opts: { prefix, tmpFile, yieldMs, chunkBytes, shouldAbort, fsp, renameSync }
     returns { ok, bytes, entries, aborted?, error? }. On abort/failure the temp
     file is removed and the existing index file is left untouched.
     The final commit uses a synchronous rename (injectable via renameSync) after a
     shouldAbort check with no await in between: an abort/generation flip cannot
-    land between the check and the overwrite (Q-10 P4 D3). */
-async function saveIndexFile(file, map, opts) {
+    land between the check and the overwrite (Q-10 P4 D3).
+    Concurrent calls that resolve to the same temp path run one at a time in call
+    order (Q-10 E5 N1); each still commits or aborts independently. */
+function saveIndexFile(file, map, opts) {
   const o = opts || {};
-  const f = o.fsp || fsp;
   const tmpFile = o.tmpFile || (file + '.tmp');
+  const key = path.resolve(tmpFile);
+  return serializeSave(key, () => saveIndexFileInner(file, map, o, tmpFile));
+}
+
+async function saveIndexFileInner(file, map, o, tmpFile) {
+  const f = o.fsp || fsp;
   const prefix = String(o.prefix || '');
   const yieldMs = toPositiveInt(o.yieldMs, defaultYieldMs);
   const chunkBytes = toPositiveInt(o.chunkBytes, defaultChunkBytes);

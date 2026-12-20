@@ -112,3 +112,9 @@ ode tools/dev/gate.mjs --full exit 0 (~18m24s): quick-static ok 9/9, doc ok 6/6,
 - 最终门禁 o [实测] (gate-full-2026-12-20o.log, 2026-12-20 12:22:29-12:43:48, 21m19s, exit 0, node 26.15.0): quick-static 9/9 (4.7s), doc 6/6 (4.0s), package-smoke ok 17.5s (packagesmoke 46/0), iso-full ok 1252.9s selected=92 passed=91 failed=0 skipped=1 (唯一 skipped p1check 按设计无 LS_PASS), gate done failed=0; fwlint 695 文件零全角.
 - Q-10 E5 整体独立验收 verdict-e5.md accepted with notes; C-32 保持 open; C-30 部分关闭; C-35 open.
 - 未做余量 (如实记录): Q-09 A2 shape 档 5 支未迁行为测试; admcrypto/mkvfuzz/mkvread/mkvseek/mkvtime/dpcheck 仍 new Function 抽取源码; E4 慢盘/网络盘模拟, 真实 512MB 注入, 长时多路解码/转码未做; load 峰值内存未采样; saveIndexFile 固定 tmp 并发保存未互斥 (N1); Node 22 下 gate --full 未跑. 详见同目录 current-summary.md 与各任务包 report/status/verdict.
+
+## P6 续做 round 11 记录 (2026-12-20 12:58 +08:00)
+
+- Q-10 E5 附注 N1 修复: src/search-index.js saveIndexFile 对解析到同一 tmp 路径的并发保存按调用顺序串行化 (saveQueues/serializeSave, 队列尾自清理), 每次仍独立返回 ok/aborted/error, 提交保持同步 renameSync (D3 不变).
+- 修复前独立探针 [实测]: 两个 8000 条 Map 并发保存同一显式 tmpFile, A ok=true, B ok=false (rename ENOENT), 最终 loadIndexFile 读到 7982 条且 firstKey 属于 B (混合快照). 修复后 test/searchidxasync.mjs 新增 2b 节 4 断言全过, 套件 88/0; quick 9/9; 定向 searchservice 71/0, q06routes 948/0, q10ui 13/0, q10rss 7/0, doc 6/6.
+- 文档: CAPACITY 第 6 节, CONFLICTS C-32 (保持 open, N1 已修复), T-20261218-13 report 12.3 与 status, current-summary 已更新. 仍余: 慢盘/网络盘模拟, 真实 512MB 注入, 长时多路解码/转码, listSingle 同步 readdir, 搜索 O(n), load 峰值内存未采样; Q-09 A2/A3 余量不变. 最终门禁 p [实测] exit 0 (gate-full-2026-12-20p.log, 2026-12-20 12:58:58-13:20:17, 21m19s/1279s, node 26.15.0): quick-static 9/9 (4.7s), doc 6/6 (4.0s), package-smoke ok 17.5s (packagesmoke 46/0), iso-full ok 1253.1s selected=92 passed=91 failed=0 skipped=1 (唯一 skipped p1check 按设计无 LS_PASS), gate done failed=0; fwlint 695 文件零全角, searchidxasync 88/0. 提交与 CI 见后续补记.

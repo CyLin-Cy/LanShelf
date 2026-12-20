@@ -89,5 +89,5 @@ node tools/dev/bench-capacity.mjs --concurrent=4 --scantimeout=600000 --play=1
 - `listSingle` 对单目录的大规模列举仍是同步 readdir (7813 个文件约 734ms, 100k 场景子目录 108ms), 本次 E3 只异步化搜索索引; 列表路径的进一步异步化/服务提取归 Q-06 后续.
 - 搜索遍历仍为 O(n) 全表 (1M 条约 38ms/次); 异步分片只保证不长时间阻塞事件循环, 不降低总耗时.
 - 日志 err 通道只捕获经 `process.stderr.write` 的输出; 原生崩溃栈直写不经队列 (进程随即退出, 由托盘启动前轮转兜底); `drainThen` 300ms 超时后极端慢盘下在途日志批次可能部分写入或丢失 (排队行已同步写出).
-- `loadIndexFile` 整读文件后解析, 峰值内存未采样 (1M 场景仅采样到上述三个 RSS 点); `saveIndexFile` 使用固定 `file+".tmp"`, 同一目标的并发保存未互斥 (verdict-p4 附注 N1, 独立探针两个 8000 条 Map 并发保存时一个 rename ENOENT 且最终盘上为另一个的内容; 真实 server 需旧保存挂起时 reindex 且新扫描抢先保存才可能触发, 未在服务端复现).
+- `loadIndexFile` 整读文件后解析, 峰值内存未采样 (1M 场景仅采样到上述三个 RSS 点). `saveIndexFile` 同临时路径并发保存未互斥 (verdict-p4 附注 N1) 已在 P6 续做修复 (2026-12-20 round 11): 解析到同一 tmp 路径的保存按调用顺序串行 (模块内 saveQueues, 队列尾自清理), 每次仍独立提交或中止; 修复前独立探针两个 8000 条 Map 并发保存时一个 rename ENOENT 且最终索引为混合快照, 修复后 test/searchidxasync.mjs 2b 断言两次均 ok, 无 tmp 残留, 最终为完整后一次快照. 原竞态仍未在真实 server 复现.
 - Q-10 E5 整体独立验收已出具 (`docs/work/T-20261218-13/verdict-e5.md`, accepted with notes); 搜索索引状态与生命周期已随 P5 迁入 `src/search-service.js` (server.js 仅薄包装与 sSt() 读取); C-32 保持 open, 剩余为环境受限项与低风险加固项.

@@ -5,6 +5,7 @@
      2. saveIndexFile/loadIndexFile: round-trip (files+dirs+unicode), atomic rename, no tmp left;
         abort leaves the old index untouched; IO failure is returned as {ok:false,error} without
         touching the old index; load of a missing file returns ok:false.
+       2b. concurrent saves sharing one explicit tmp path are serialized in call order (Q-10 E5 N1).
      3. searchIndexMap: same hits/order/limit as the original inline loop; yields & aborts.
      4. responsiveness: interval heartbeat keeps firing while parse/save/load/search run on big data.
 
@@ -123,6 +124,32 @@ console.log('== 2. saveIndexFile / loadIndexFile: round-trip, atomic tmp, abort,
   ok(fs.readFileSync(file, 'utf8') === 'OLD-INDEX\n' && !fs.existsSync(file + '.tmp'), 'abort at commit point keeps old index and removes tmp');
   const okRename = await saveIndexFile(file, map, { prefix: PREFIX, tmpFile: file + '.tmp', renameSync: spyRename });
   ok(okRename.ok === true && renameCalls === 1 && fs.readFileSync(file, 'utf8').startsWith(PREFIX + '\n'), 'successful save commits through the synchronous rename', JSON.stringify({ ok: okRename.ok, calls: renameCalls }));
+  fs.rmSync(dir, { recursive: true, force: true });
+}
+
+/* Q-10 E5 N1: two saves that share one explicit '.tmp' path must not unlink/rename each other's
+   temp file. Before serialization one of them failed with ENOENT and the final index was a
+   partially interleaved snapshot. Call order decides the final file. */
+console.log('== 2b. concurrent saveIndexFile to the same tmp path (N1) ==');
+{
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ls-idxq-'));
+  const file = path.join(dir, 'search.idx');
+  const tmpFile = file + '.tmp';
+  const mk = (tag) => { const m = new Map(); for (let i = 0; i < 8000; i++) m.set(tag + '/file_' + i + '.mkv', [i + 1, 1700000000000 + i]); return m; };
+  const ma = mk('aaa');
+  const mb = mk('bbb');
+  const [ra, rb] = await Promise.all([
+    saveIndexFile(file, ma, { prefix: PREFIX, tmpFile, yieldMs: 1, chunkBytes: 8 * 1024 }),
+    saveIndexFile(file, mb, { prefix: PREFIX, tmpFile, yieldMs: 1, chunkBytes: 8 * 1024 }),
+  ]);
+  ok(ra.ok === true && rb.ok === true, 'both concurrent saves report ok (no ENOENT rename race)', JSON.stringify({ a: { ok: ra.ok, err: ra.error && ra.error.message }, b: { ok: rb.ok, err: rb.error && rb.error.message } }));
+  ok(!fs.existsSync(tmpFile), 'no tmp file left after concurrent saves');
+  const fin = await loadIndexFile(file, { prefix: PREFIX });
+  const keys = fin.map ? [...fin.map.keys()] : [];
+  const onlyA = keys.length === ma.size && keys.every((k) => k.startsWith('aaa/'));
+  const onlyB = keys.length === mb.size && keys.every((k) => k.startsWith('bbb/'));
+  ok(fin.ok === true && (onlyA || onlyB), 'final index is one complete snapshot (not interleaved)', JSON.stringify({ size: fin.map && fin.map.size, first: keys[0], onlyA, onlyB }));
+  ok(onlyB === true, 'call order preserved: the later save is the final file', JSON.stringify({ size: keys.length, first: keys[0], onlyB }));
   fs.rmSync(dir, { recursive: true, force: true });
 }
 
