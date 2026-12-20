@@ -1,4 +1,4 @@
-# LanShelf Q-01..Q-10 整改当前状态总览 (2026-12-19 20:35 +08:00)
+# LanShelf Q-01..Q-10 整改当前状态总览 (2026-12-20 10:20 +08:00)
 
 说明: 本文件为 T-20261218-03 的收口快照, 按时间顺序的完整流水见同目录 `status.md` 与 `batch2-progress.md`; 各任务包细节见 `docs/work/T-20261218-xx/{report,status,verdict}.md`.
 
@@ -9,10 +9,11 @@
 - P0 检查点: C0 `1afe4a68` (Q-01..Q-10 阶段性成果) 已提交并推送, CI run 50530518065 success; 修复 packagesmoke PowerShell 5.1 Expand-Archive 重载问题 (`cc8be697`) 与 CI 失败注解 (`b336a9e3`).
 - P1 (Q-05 B1-B4 + Q-09 A4): C1 `7f3cd4c9` (+ 文档 `f3eaf8d`, `e8e6383`). B1 getTaskCounts/evProc/readDriveVolumes runChild; B2 src/subtitle-grace.js (25/0); B3 prevMove 迁入 src/task-registry.js + 稳定错误码; B4 beginPlayCommit/endPlayCommit/isPlayCommitLocked (完整 owner-generation 状态机明确不做, C-28); A4 5 次故障注入 + 新增 test/autocleanunit.mjs (12/0). 独立复验 `docs/work/T-20261218-11/verdict-p1.md` accepted with notes (附注已处理). CI run 50534687102 success.
 - P2 (Q-07 D1-D3 第 1 步): C2 `fe067b35` + 修复 `1fa3e63`. 新增 public/sp-stores.js (8 域 store) 与 public/sp-shell.js (分区状态条 #secNotice-<sec> + [重试]); HOST 显式宿主分流; 新增 test/q07stores.mjs 38/0. 独立复验 `docs/work/T-20261218-10/verdict-p2.md` accepted with notes (D2-1 label 缺陷已修). 残留: jobs/conv 两 spec 仍直接写 SP; store.signature 运行期未接线; 无提交内真实浏览器状态条用例; hadData 不随身份清理重置; D3 事件注册未按宿主拆分; C-35 open. CI run 50543243805 success.
+- P4 (Q-10 E3-E4): 已完成, 独立复验 `verdict-p4.md` 第二轮 accepted with notes (首轮 rejected 的 D1/D2/D3 已修复并独立重现确认关闭; 附注 N1 固定 tmp 并发保存未互斥记入残留, N2 文档已收尾, N3 范围残留). 新增 src/search-index.js 与 test/searchidxasync.mjs (84/0, 含 D1/D2/D3 回归与 parse abort/心跳 maxGap 断言); server.js 索引扫描/载入/保存/遍历/idxNoteDir 异步化 (fsp.readdir/fsp.stat 小批并发/60ms 分片/12ms 让出; searchIdxEpoch 保护在途载入与保存, searchIdxLoadEpoch 使单飞按世代隔离; 保存提交为同步 renameSync); 基准 bench-capacity 扩展并重跑实测 100k (scanMs 2288, 事件循环 p95 14.76ms vs 旧 72.81ms, 并发 65 轮 260 请求 0 失败 p95 6.2ms, readyMs 266/353) 与 1M (scanMs 26564, indexed 1000000, 索引 47.2MB, 采样 RSS 325.6/330.87/317.55MB, 搜索 p50 37.7ms, 并发 728 轮 2912 请求 0 失败 p95 3.1ms max 233ms, readyMs 414/310); docs/ops/CAPACITY.md 更新; 最终 gate --full (gate-full-2026-12-20k.log, 09:41:59-10:03:19, exit 0): quick-static 9/9, doc 6/6, package-smoke ok, iso-full ok 1253.2s selected=88 passed=87 failed=0 skipped=1; fwlint 684 零全角; 慢盘/网络盘模拟与真实 512MB 注入与长时多路播放未做. 详见 `docs/work/T-20261218-13/report.md` 第 12 与 12.1 节. C4 提交与 CI run 见 report 12.1 (收尾补记).
 - P3 (Q-10 E1-E2): C3 `745c668` 已推送 origin/main; GitHub Actions run 50557836956 success. 新增 src/log-queue.js 与 test/logqueue.mjs 101/0 (初版 93/0, 独立复验时 97/0); 日志异步有界队列 (out/diag/err), 运行期 out/err 5MB + diag 20MB 轮转, 退出排空, /api/stats.logs; 详见 `docs/work/T-20261218-13/report.md` 第 11 节.
 ## 总体结论
 
-目标尚未全部验收: Q-01..Q-04 与 Q-08 已整改关闭; Q-05 独立验收 accepted with notes; Q-09 独立复验 accepted with notes (21:18, 前次 rejected 已由修补覆盖, 附注跟踪项不阻塞接受); Q-06 路由表迁移主体完成但领域模块/独立服务未提取; Q-07,Q-10 部分完成. 所有剩余项均已如实记录在对应任务包.
+目标尚未全部验收: Q-01..Q-04 与 Q-08 已整改关闭; Q-05 独立验收 accepted with notes; Q-09 独立复验 accepted with notes (21:18, 前次 rejected 已由修补覆盖, 附注跟踪项不阻塞接受); Q-06 路由表迁移主体完成但领域模块/独立服务未提取 (C-30 open); Q-07 部分完成 (C-35 open); Q-10 E1-E4 已完成并经独立复验 accepted with notes (P3 verdict-p3.md, P4 verdict-p4.md 第二轮), E5 整体验收未出具, C-32 open. 所有剩余项均已如实记录在对应任务包.
 
 ## 逐项状态
 
@@ -27,13 +28,13 @@
 | Q-07 拆分双宿主并建立显式状态所有权 | T-20261218-10 | 部分完成: P2 D1-D3 第 1 步已提交 (C2 fe067b35 + 修复 1fa3e63), 独立复验 accepted with notes (verdict-p2.md) | sp-stores.js 8 域 store + sp-shell.js 分区状态条 + HOST 显式分流; q07behavior 125/0, q07syncfail 14/0, q07stores 38/0, setcheck 658/0; gate --full 2026-12-20d exit 0 (selected=86 passed=85 failed=0 skipped=1, 唯一 skip 为 p1check 无 LS_PASS) | jobs/conv 两 spec 直接写 SP; store.signature 运行期未接线; 无提交内真实浏览器状态条用例; hadData 不随身份清理重置; D3 事件注册未按宿主拆分; C-35 open |
 | Q-08 统一异常, 审计, 方法与能力声明 | T-20261218-09 | 已关闭 (有条件接受已书面确认) | q08reliability 29/0, q08methods 81/0, q08auditui 29/0, admsec 233/0; verdict + lead-acceptance | 无 (计划范围内) |
 | Q-09 让发布与测试门禁真实可信 | T-20261218-08 | 独立复验 accepted with notes (2026-12-19 21:18) | 新 gate --full 83 支: selected=83 passed=82 failed=0 skipped=1 (p1check 按设计 skip), gate done failed=0 (gate-full-2026-12-19g.log); packagesmoke 46/0; runallscore 71/0; q09modules 38/0; shape 档 6 支, 默认档 64 支 | shape 档 5 支仍源码形状字面量; 默认档 6 支与 dpcheck 仍 new Function 抽取源码; Node 22 quick/doc/packagesmoke 已实测 (gate --full 未在 Node 22 下跑); 未做迁移故障注入对照 (附注不阻塞接受) |
-| Q-10 建立大库容量边界与可观测性 | T-20261218-13 | 部分完成: P3 E1-E2 完成 (待提交 C3) | listCache 双预算; /api/stats 指标; RSS 软阈值 warn 384/action 512 与 action 跳写 listCache/中止索引扫描; q10rss 7/0; 10 万文件基准 bench-capacity-100k.json; 新增 src/log-queue.js 异步有界日志队列 (out/diag/err, drop/writeErrors/rotations 计数, 退出 flush) + 运行期 out/err 5MB 与 diag 20MB 轮转 + /api/stats.logs; test/logqueue 101/0; 定向隔离套件与 packagesmoke 46/0, trayhealthcheck 156/0 全过; 独立复验 verdict-p3.md accepted with notes (附注已处理: onFlush 批写后广播, eolBytes 精确记账, 轮转先写 .1 后截断, safeErrText 单测, p0fix remainingParts 只数旧夹具子目录) | 搜索索引扫描/载入/保存/遍历异步化 (E3); 百万文件/慢盘/并发播放/真实 512MB 注入基准 (E4); 独立验收 (E5); C-32 open |
+| Q-10 建立大库容量边界与可观测性 | T-20261218-13 | 部分完成: P3 E1-E2 (C3 745c668) 与 P4 E3-E4 (C4) 完成, 独立复验 verdict-p3.md / verdict-p4.md 均 accepted with notes | listCache 双预算; /api/stats 指标; RSS 软阈值 warn 384/action 512 与 action 跳写 listCache/中止索引扫描; q10rss 7/0; 10 万文件旧基准 bench-capacity-100k.json; src/log-queue.js 异步有界日志队列 (out/diag/err, drop/writeErrors/rotations 计数, 退出 flush) + 运行期 out/err 5MB 与 diag 20MB 轮转 + /api/stats.logs, test/logqueue 101/0; src/search-index.js (parseIndexText/loadIndexFile/saveIndexFile 流式 tmp+同步 renameSync/searchIndexMap 分片) 与 server 索引异步化 (searchIdxEpoch, searchIdxLoadEpoch 单飞按世代隔离, 启动旧索引异步块 epoch 复核), test/searchidxasync 84/0 (D1/D2/D3 回归); 基准重跑 100k (scanMs 2288, 事件循环 p95 14.76ms, 并发 260 请求 0 失败 p95 6.2ms, readyMs 266/353) 与 1M (scanMs 26564, indexed 1000000, 索引 47.2MB, 采样 RSS 325.6/330.87/317.55MB, 搜索 p50 37.7ms, 并发 728 轮 2912 请求 0 失败 p95 3.1ms max 233ms, readyMs 414/310), --rsswarn=2048/--rssaction=4096 如实记录; docs/ops/CAPACITY.md 更新; 最终 gate --full gate-full-2026-12-20k.log exit 0 (selected=88 passed=87 failed=0 skipped=1, iso-full 1253.2s); 定向 10/10 + 9/9, quick 9/9, fwlint 684 零全角; verdict-p4.md 第二轮 accepted with notes | 慢盘/网络盘模拟, 真实 512MB 注入, 长时多路解码/转码未做 (仅 2 路 0.3s remux); listSingle 大目录同步 readdir 热点 (~734ms/7813 文件); 搜索仍 O(n) 全表 (~38ms/1M); load 峰值内存未采样; saveIndexFile 固定 tmp 同目标并发保存未互斥 (verdict-p4 附注 N1); E5 独立整体验收未出具; C-32 open |
 
 ## 最新验证基线
 
-- `node tools/dev/gate.mjs --full` (2026-12-19 21:22 启动, 约 20m40s, exit 0): quick-static 9/9 (4.8s), doc 6/6 (4.3s), package-smoke 46/0 (17.9s), iso-full ok 1239.7s `COUNTS selected=83 passed=82 failed=0 skipped=1`, 唯一 skipped 为 p1check (无 LS_PASS 按设计), `[gate] done failed=0`; 日志 `docs/work/T-20261218-08/gate-full-2026-12-19g.log` 与 `check-2026-12-19T13-22-42.log`.
+- `node tools/dev/gate.mjs --full` (2026-12-20 09:41:59 启动, 10:03:19 结束, 整轮约 21m20s, exit 0): quick-static 9/9 (5.0s), doc 6/6 (4.4s), package-smoke 46/0 (17.7s), iso-full ok 1253.2s `COUNTS selected=88 passed=87 failed=0 skipped=1`, 唯一 skipped 为 p1check (无 LS_PASS 按设计), `[gate] done failed=0`; 日志 `docs/work/T-20261218-08/gate-full-2026-12-20k.log`. P4 期间前两轮: i 红 capcheck 8913 启动超时瞬态 (单跑 123/0, 复验人独立单跑亦 123/0); j 全绿但为 D1-D3 修复前版本.
 - 默认档 (未指定 tier 的隔离全量) 64 支, 不含 groupOnly/device/shape; shape 档 5 支 (setcheck/sputilcheck/syncwiringcheck/syncgatecheck/syncaliascheck), p0fix 为 groupOnly 且已无切片; quick 9 支; device 档 p1check; live 档 base 套件.
-- `node test/fwlint.mjs`: 664 文件零全角.
+- `node test/fwlint.mjs`: 684 文件零全角.
 - Q-05 保留项修补已并入上述门禁: 字幕 close 监听前移到首个 await 前; timeout forceKill + leftover PID 诊断; convertPlayable 提交窗口 token.committing/committed 保护; task-registry 冻结门面与显式命令.
 
 ## 验收尝试记录 (2026-12-19 21:10)
@@ -46,8 +47,8 @@
 
 ## 真实阻塞与外部限制
 
-- GitHub Actions 未在 GitHub 实际运行 (仅本地 `.github/workflows/gate.yml` 配置, 已注明仅 quick/doc/package-smoke 不等同 gate --full), 不得宣称 CI 已通过; Node 22 未实测 (本地 v26.15.0, `.node-version` 已固定 26.15.0).
-- Q-10 索引异步化/日志异步队列与轮转/百万级与慢盘基准属于大改, 尚未实施.
+- GitHub Actions 已实际运行: C0/C1/C2/C3 各提交 run 均 success (最新 C3 run 50557836956); C4 提交与 run 见 `docs/work/T-20261218-13/report.md` 12.1 节. Node 22 仅 quick/doc/packagesmoke 已实测, gate --full 未在 Node 22 下跑 (本地 v26.15.0, `.node-version` 已固定 26.15.0).
+- Q-10 E1-E4 已完成 (P3 日志队列/轮转; P4 索引异步化与 100k/1M 重跑基准); 未做慢盘/网络盘模拟, 真实 512MB 注入, 长时多路播放; E5 整体验收未出具; C-32 open.
 - Q-07 前端域 store 与显式外壳属于大改, 尚未实施.
 - Q-06 领域服务提取属于大改, 尚未实施.
 - Q-09 附注跟踪项: shape 档 5 支仍含源码字面量钉子; 默认档 6 支与 dpcheck 仍用 new Function 抽取源码; Node 22 quick/doc/packagesmoke 已实测 (gate --full 未在 Node 22 下跑); 未做迁移故障注入对照.

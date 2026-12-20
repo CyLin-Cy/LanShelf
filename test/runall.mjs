@@ -428,6 +428,8 @@ const SUITES = [
   { id: 'q10ui', file: 'q10ui.mjs', base: false, note: 'Q-10 容量指标展示: 搜索分区运行指标 (内存/事件循环 P95/列表缓存) 来自真实 /api/stats' },
   /* T-20261218-13 (Q-10 E1-E2): 有界异步日志队列与运行期 out/diag 轮转. */
   { id: 'logqueue', file: 'logqueue.mjs', base: false, note: 'Q-10 日志: 有界异步队列 (drop/writeErrors/flushSync/drainThen) + 运行期 out/diag 轮转 + /api/stats.logs' },
+  /* T-20261218-13 (Q-10 E3): 搜索索引异步化 (扫描/载入/保存/遍历). */
+  { id: 'searchidxasync', file: 'searchidxasync.mjs', base: false, note: 'Q-10 索引异步: parse/save/load/searchIndexMap 单元 + 真实 server 扫描/搜索/idxNoteDir/reindex/deleteidx' },
 ];
 
 const miss = ONLY.filter((id) => !SUITES.some((s) => s.id === id) && !GROUPS[id]);

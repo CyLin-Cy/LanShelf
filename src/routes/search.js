@@ -115,7 +115,7 @@ const route = {
       } else {
         engine = 'index';
         fellBack = evWanted && evConfigured;    // 组合索引:本来是问 Everything 的,这回落到了索引
-        const hits = c.searchIndexed(q, scope === 'dir' ? relDir : '', kind, limit, what, user);
+        const hits = await c.searchIndexed(q, scope === 'dir' ? relDir : '', kind, limit, what, user);
         hitCount = hits.length;
         for (const h of hits) {
           const e = c.searchEntryFromIndex(h.rel, what, user);

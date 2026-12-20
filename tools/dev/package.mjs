@@ -83,6 +83,7 @@ export const RELEASE_FILES = [
   'src/routes/stats.js',
   'src/stats-snapshot.js',
   'src/log-queue.js',
+  'src/search-index.js',
   'public/index.html',
   'public/app.css',
   'public/sp-util.js',

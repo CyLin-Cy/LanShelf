@@ -23,7 +23,7 @@
        hit -> markPhase(res,'cache-hit') + 200 {...cachedBody, ...playJobsSnapshot()}
        with {etag, req, cache:'private, no-cache'};
      - miss: mark = (name)=>markPhase(res,name); entries = recursive ? await listRecursive(abs, mediaKind, mark, user, rel)
-       : await listSingle(abs, mark, user, rel); if (!recursive) idxNoteDir(abs, entries);
+        : await listSingle(abs, mark, user, rel); if (!recursive) await idxNoteDir(abs, entries);
        owner = rootFor(abs); parentRel = (owner && abs === owner.path) ? '' : toRel(path.dirname(abs));
        limit = recursive ? RECURSIVE_LIMIT : LIST_LIMIT;
        shown = entries.length > limit ? entries.slice(0, limit) : entries;
@@ -110,7 +110,7 @@ const route = {
       ? await c.listRecursive(abs, mediaKind, mark, user, rel)
       : await c.listSingle(abs, mark, user, rel);
     // 顺手把这一层并进搜索索引(日常浏览就能把索引养热,不必等下一次全量扫描)
-    if (!recursive) c.idxNoteDir(abs, entries);
+    if (!recursive) await c.idxNoteDir(abs, entries);
     const owner = c.rootFor(abs);
     const parentRel = (owner && abs === owner.path) ? '' : c.toRel(c.path.dirname(abs));
     // 单个普通目录也设上限:盘符根上万个文件夹时,几十 MB 的 JSON 会让页面直接卡死.
