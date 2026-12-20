@@ -131,3 +131,10 @@ ode tools/dev/gate.mjs --full exit 0 (~18m24s): quick-static ok 9/9, doc ok 6/6,
 - q09-a3-verifier: docs/work/T-20261218-08/verdict-a3-p6.md 结论 accepted with notes; 独立实测 mkvseek 35/0, mkvread 26/0, mkvtime 31/0, mkvfuzz 12/0, dpcheck 109/0, q09modules 44/0; 逐字等价 (421 + 25 行 SHA-256 一致); 附注已处理 (行数算术更正为删 450 增 6 净减 444, 10342 -> 9898; current-summary 基线区分代码基线 C8 与 docs-only HEAD b35c04b; dpcheck 归 groupOnly; dpcheck 失败提示改为 probeHeaderOnly; server.js 旧区段注释清理).
 - 本轮仅文档/verdict/注释与 dpcheck 错误提示字符串变更, 未重跑完整门禁; 收尾验证: quick 9/9, dpcheck 109/0, doc 6/6, fwlint 698 文件零全角. 仍余: Q-09 A2 shape 5 支, admcrypto (默认档唯一 new Function), groupOnly dpcheck 6 处非 MKV new Function, Node 22 gate --full; Q-10 E4 环境受限项与 listSingle/搜索 O(n)/load 峰值内存采样; Q-07 C-35 open; Q-06 C-30 部分关闭; C-32 open.
 C9 提交 `6aa92e1` (6aa92e1db13e4b3bbc279061ce6a3720f1b640bd, P6 续做独立复验与附注收尾) 已推送 origin/main; GitHub Actions lanshelf-gate run 50589647898 对该提交 completed/success (2026-12-20 14:11:16 +08:00). 本行由随后的 docs-only 提交补记.
+
+## Node 22 全量门禁记录 (2026-12-20 14:35 +08:00)
+
+- 目的: 关闭 Q-09 A1 的 "Node 22 下 gate --full 未跑" 残余.
+- 方法: 使用独立安装的 C:\Users\CyLin\tools\node-v22.24.0-win-x64\node.exe (v22.24.0) 直接运行 tools/dev/gate.mjs --full; gate.mjs 阶段子进程使用 process.execPath, 日志首行 [gate] node 22.24.0; 未改源码/测试/配置.
+- Node 22 全量门禁 [实测] (2026-12-20 14:14:24-14:35:51 +08:00, 耗时 1287s/21m27s, exit 0, node 22.24.0, 日志 `docs/work/T-20261218-08/gate-full-2026-12-20-node22.log`): quick-static ok 5.1s 9/9, doc ok 4.1s 6/6 (fwlint 698 文件零全角, themelint 10 项一致), package-smoke ok 17.6s (packagesmoke 46/0), iso-full ok 1260.1s selected=92 passed=91 failed=0 skipped=1 (唯一 skipped p1check 按设计无 LS_PASS), [gate] done failed=0; mkvseek 35/0, mkvread 26/0, mkvtime 31/0, mkvfuzz 12/0, dpcheck 完成 (直接单跑 109/0), q09modules 44/0, q06routes 948/0, searchidxasync 88/0, searchservice 71/0, q10ui 13/0, logqueue 101/0.
+- 结论: A1 的 Node 22 gate --full 残余关闭; 本地默认 node, .node-version 与 GitHub Actions 仍为 v26.15.0. 仍余: Q-09 A2 shape 5 支, admcrypto 与 groupOnly dpcheck 6 处非 MKV new Function; Q-10 E4 环境受限项与 listSingle/搜索 O(n)/load 峰值内存采样; Q-07 C-35 open; Q-06 C-30 部分关闭; C-32 open. C10 提交与 CI 见后续补记.
