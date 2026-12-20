@@ -166,3 +166,8 @@ C10 提交 `0278080` (0278080598e2627c9baf65df7d6c7edb836b818c, Node 22 全量�
 - Q-10 E4: A1 HDD 100k exit 0; A2 SMB+netem 3000 初跑 exit 1 (固定 30s 超时, 日志保留), 1k 调优重跑 exit 0 (search ~105s, eventLoop p99 ~104.6s); A3 2M 部分 run 120s 未完成仅 warn 430.47MB (不计通过), 3M exit 0 真实默认阈值 RSS 512.66MB 触发 action 中止扫描 (indexed 0, RSS 529.18MB, listCache 0); A4 4 路 60min 720p15 在 1 逻辑核 affinity=1 下 hold 30min, t=900 取消 1 路 (ffmpeg 3/tmp 0), t=960 重启, 优雅关闭 exit 0/ffmpegAfter 0/tmpAfter 0, 详见 T-20261218-13 report §14 与 CAPACITY §3.2/§6; C-32 保持 open.
 - Q-09 A3: FBC 抽 public/fbc.js (admcrypto 40/0); dpcheck 非 MKV 切片提取 (src/mp4-parse.js/encoder-probe.js/container-duration.js, auto-clean export expiredCache, cache-policy export normalizePathKey, dpcheck 110/0); q09modules 48/0, packagesmoke 48/0, syncaliascheck 58/0; shape 5 支与详情面板 sandbox 未做, Q-09 仍 accepted with notes.
 - 完整门禁 b: gate-full-2026-12-21b.log 03:33:24-03:54:47 (1282916ms/21m23s, exit 0, node 26.15.0), quick quick-static 9/9, doc 6/6, package-smoke 48/0, iso-full 1256.4s selected=92 passed=91 failed=0 skipped=1 (skip p1check), gate done failed=0; fwlint 711 文件零全角. 提交/CI 见后续补记.
+## 提交与 CI 总账补记 (2026-12-21 04:00 +08:00)
+
+- C-35 收口提交 833c32b run 50666143622 success; C-35  docs-only e8b8c11 run 50666421482 success.
+- Q-09 A3 提交 2656f09 run 50672636669 success; E4 提交 c346913 run 50672666844 success.
+- 完整门禁 a (C-35 阶段, gate-full-2026-12-21a.log) 与 b (Q-09 A3+E4 工具阶段, gate-full-2026-12-21b.log) 均 exit 0, selected=92 passed=91 failed=0 skipped=1, 唯一 skip p1check 按设计; fwlint 705/711 文件零全角. C-32 保持 open; Q-09 保持 accepted with notes (shape 5 支与详情面板沙箱未做).
