@@ -176,3 +176,4 @@ C10 提交 `0278080` (0278080598e2627c9baf65df7d6c7edb836b818c, Node 22 全量�
 
 - Q-09 A2 sputilcheck 迁出 shape 档: 删除源码形状/调用点/analyze/parts 断言, 保留真实执行基线 (301 ->104/0) + 运行期 API/纯度行为; runall sputilcheck 移除 shape 标记 (默认档 65 支, shape 剩 setcheck/syncwiringcheck/syncgatecheck/syncaliascheck 4 支); test/README 同步. 产品代码未改.
 - 完整门禁 c [实测] (gate-full-2026-12-21c.log, 2026-12-21 04:02:50-04:24:13, 1283383ms/21m23s, exit 0, node 26.15.0): quick-static 9/9, doc 6/6, package-smoke 48/0, iso-full 1256.7s selected=92 passed=91 failed=0 skipped=1 (skip p1check 按设计), gate done failed=0; fwlint 711 文件零全角. 提交/CI 见后续补记.
+- 提交与 CI: Q-09 A2 sputilcheck 提交 5868443 (5868443b79152c5f936846af717dba8393d7e780) 已推送 origin/main; GitHub Actions lanshelf-gate run 50675610242 对该提交 completed/success (2026-12-21 04:26 +08:00). 本行由随后的 docs-only 提交补记.

@@ -55,3 +55,4 @@ C10 提交 `0278080` 已推送 origin/main; GitHub Actions lanshelf-gate run 505
 - sputilcheck 行为化: 删除源码形状/调用点计数/analyze/parts 断言, 保留真实执行基线对拍 + 运行期 API/纯度行为; 301 ->104/0; 移除 shape:true 回默认档 (默认 65 支, shape 剩 4 支: setcheck/syncwiringcheck/syncgatecheck/syncaliascheck); test/README 同步.
 - 实测: sputilcheck 104/0; runallscore 71/0; runall --iso --only=doc,bomlint 7/7; 完整门禁 c (gate-full-2026-12-21c.log, 04:02:50-04:24:13, 1283383ms/21m23s, exit 0, node 26.15.0): quick-static 9/9, doc 6/6, package-smoke 48/0, iso-full 1256.7s selected=92 passed=91 failed=0 skipped=1 (skip p1check 按设计), gate done failed=0; fwlint 711 文件零全角. 提交/CI 见后续补记.
 - 仍未做 shape 4 支与 dpcheck 详情面板沙箱; Q-09 仍 accepted with notes.
+- 提交与 CI: Q-09 A2 sputilcheck 提交 5868443 (5868443b79152c5f936846af717dba8393d7e780) 已推送 origin/main; GitHub Actions lanshelf-gate run 50675610242 对该提交 completed/success (2026-12-21 04:26 +08:00). 本行由随后的 docs-only 提交补记.
