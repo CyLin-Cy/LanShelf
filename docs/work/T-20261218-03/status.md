@@ -150,3 +150,9 @@ C10 提交 `0278080` (0278080598e2627c9baf65df7d6c7edb836b818c, Node 22 全量�
 - goal 预算 16 轮用尽; 已完成 P1-P5 主体与 P6 可执行收口项, C0-C11 全部提交/推送且 GitHub Actions run 均 success; 最新 HEAD d95d1cf (C11 docs-only), 工作区干净.
 - 最终验证: 默认 Node 26.15.0 门禁 s exit 0 (15:07:30-15:28:49, 1279s, selected=92 passed=91 failed=0 skipped=1, gate done failed=0, fwlint 698 零全角; gate-full-2026-12-20s.log); Node 22.24.0 下 gate --full exit 0 (14:14:24-14:35:51, 1287s, 同计数; gate-full-2026-12-20-node22.log). 独立 verdict: Q-05 verdict-p1, Q-07 verdict-p2, Q-10 verdict-p3/p4/e5/n1, Q-06 verdict-p5, Q-09 MKV 增量 verdict-a3-p6 均 accepted with notes.
 - 仍余 (未写成通过): Q-09 A2 shape 5 支, 默认档 admcrypto 与 groupOnly dpcheck 6 处非 MKV new Function; Q-07 C-35 open (jobs/conv 直接写 SP, store.signature 运行期未接线, 无提交内真实浏览器状态条用例, D3 事件注册未按宿主拆模块); Q-06 C-30 部分关闭 (辅助实现仍留 server.js); Q-10 C-32 open (E4 慢盘/网络盘模拟, 真实 512MB 注入, 长时多路解码/转码未做; listSingle 热点, 搜索 O(n), load 峰值内存未采样); Q-05 B4 完整状态机 C-28 明确不做; 环境受限项需相应环境或另立任务. goal 保持 active, 不标 complete/blocked. 详见同目录 current-summary.md Round 16/16 收口快照.
+
+## 2026-12-21 恢复与计划写回记录 (01:31 +08:00)
+
+- 上下文压缩后恢复: HEAD `0db6dfd07be8cae57f0ff5117ef3dbc168823943` (docs-only Round 16/16 收口快照), origin/main 一致, 工作区干净; 最新默认 Node 门禁 s 与 Node 22.24.0 全量门禁均 exit 0 (selected=92 passed=91 failed=0 skipped=1); C0-C11 全部 CI success; 旧 goal 16/16 用尽保持 active.
+- 剩余工作执行计划已写回 `docs/work/T-20261218-03/remaining-plan-2026-12-21.md` (与桌面副本同一内容, 仓库副本仅将顿号转为 ASCII 逗号); E4 环境准备另见 T-20261218-13 report 第 13 节.
+- 余量三类不变: A 未完成工程余量 (Q-09 A2/A3, Q-07 C-35 open, Q-06 C-30 部分关闭, Q-10 C-32 低风险加固); B Q-10 E4 环境已就绪但正式实测未执行; C Q-05 B4 C-28 明确不做, C-30/C-32/C-35 保持 open. 下一步执行 P-A E4 实测 (A1->A2->A3->A4), 实测前不得写成通过.
