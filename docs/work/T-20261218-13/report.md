@@ -228,3 +228,4 @@
 
 - 已准备 E: ST1000DM010-2EP102 SATA HDD 75GB 分区 (约 45GB 可用), VMware Workstation 17.6.3 + Debian 12.12 VM `LanShelf-Samba` + Samba share 映射 Z: + netem ens33 `delay 50ms 10ms rate 20Mbit` (仅 VM 出口; ping 约 44-54ms; 4MB smoke SHA256 一致); 主机 16GB RAM / D: 约 873GB 可用于更大索引与长时转码样本.
 - 边界: E4 正式实测尚未执行 (A1 HDD, A2 SMB+netem, A3 默认阈值 512MB, A4 长时多路); 1M 采样 RSS 仅约 325.6/330.87/317.55MB 未触达默认 512MB action; 长时多路仅小规模 2-4 路可行, 8+ 路 1080p/4K 高规格未覆盖. CAPACITY 第 6 节未实施项保持原样, C-32 保持 open, 不得写成通过. 详见 report 第 13 节与 `remaining-plan-2026-12-21.md`.
+- docs-only 写回提交 `24d4457` (24d4457a8782d6f78dfb5e07c2b12cc7c0c776a3, 写回 2026-12-21 剩余工作计划与 E4 环境准备记录) 已推送 origin/main; GitHub Actions lanshelf-gate run 50657239052 对该提交 completed/success (2026-12-21 01:33 +08:00). 本行由随后的 docs-only 提交补记.
