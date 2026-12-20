@@ -2,14 +2,14 @@
 
 说明: 本文件为 T-20261218-03 的收口快照, 按时间顺序的完整流水见同目录 `status.md` 与 `batch2-progress.md`; 各任务包细节见 `docs/work/T-20261218-xx/{report,status,verdict}.md`.
 
-基线: HEAD `1fa3e63fa3b8e7ada7851719fa13e1b028e0ed43` (P2 阶段最新提交, 2026-12-20 06:05 +08:00); 工作区含 P3 (Q-10 E1-E2) 未提交改动与新增文件 (src/log-queue.js, test/logqueue.mjs, docs/work/T-20261218-13/{report,status,verdict-p3}.md 等), 详见下文阶段进展与 report 第 11 节. 更早基线: C0 `1afe4a68`, C1 `7f3cd4c9`, C2 `fe067b35`.
+基线: HEAD `745c6686a77b5ece07ee9b4bd400b9ecbc237d34` (C3, 2026-12-20 08:10 +08:00, 已推送 origin/main; GitHub Actions run 50557836956 success). 更早基线: C0 `1afe4a68`, C1 `7f3cd4c9`, C2 `fe067b35` + 修复 `1fa3e63`. 工作区干净.
 
 ## 阶段进展 (2026-12-20 P1-P3)
 
 - P0 检查点: C0 `1afe4a68` (Q-01..Q-10 阶段性成果) 已提交并推送, CI run 50530518065 success; 修复 packagesmoke PowerShell 5.1 Expand-Archive 重载问题 (`cc8be697`) 与 CI 失败注解 (`b336a9e3`).
 - P1 (Q-05 B1-B4 + Q-09 A4): C1 `7f3cd4c9` (+ 文档 `f3eaf8d`, `e8e6383`). B1 getTaskCounts/evProc/readDriveVolumes runChild; B2 src/subtitle-grace.js (25/0); B3 prevMove 迁入 src/task-registry.js + 稳定错误码; B4 beginPlayCommit/endPlayCommit/isPlayCommitLocked (完整 owner-generation 状态机明确不做, C-28); A4 5 次故障注入 + 新增 test/autocleanunit.mjs (12/0). 独立复验 `docs/work/T-20261218-11/verdict-p1.md` accepted with notes (附注已处理). CI run 50534687102 success.
 - P2 (Q-07 D1-D3 第 1 步): C2 `fe067b35` + 修复 `1fa3e63`. 新增 public/sp-stores.js (8 域 store) 与 public/sp-shell.js (分区状态条 #secNotice-<sec> + [重试]); HOST 显式宿主分流; 新增 test/q07stores.mjs 38/0. 独立复验 `docs/work/T-20261218-10/verdict-p2.md` accepted with notes (D2-1 label 缺陷已修). 残留: jobs/conv 两 spec 仍直接写 SP; store.signature 运行期未接线; 无提交内真实浏览器状态条用例; hadData 不随身份清理重置; D3 事件注册未按宿主拆分; C-35 open. CI run 50543243805 success.
-- P3 (Q-10 E1-E2): 待提交 C3. 新增 src/log-queue.js 与 test/logqueue.mjs 101/0 (初版 93/0, 独立复验时 97/0); 日志异步有界队列 (out/diag/err), 运行期 out/err 5MB + diag 20MB 轮转, 退出排空, /api/stats.logs; 详见 `docs/work/T-20261218-13/report.md` 第 11 节.
+- P3 (Q-10 E1-E2): C3 `745c668` 已推送 origin/main; GitHub Actions run 50557836956 success. 新增 src/log-queue.js 与 test/logqueue.mjs 101/0 (初版 93/0, 独立复验时 97/0); 日志异步有界队列 (out/diag/err), 运行期 out/err 5MB + diag 20MB 轮转, 退出排空, /api/stats.logs; 详见 `docs/work/T-20261218-13/report.md` 第 11 节.
 ## 总体结论
 
 目标尚未全部验收: Q-01..Q-04 与 Q-08 已整改关闭; Q-05 独立验收 accepted with notes; Q-09 独立复验 accepted with notes (21:18, 前次 rejected 已由修补覆盖, 附注跟踪项不阻塞接受); Q-06 路由表迁移主体完成但领域模块/独立服务未提取; Q-07,Q-10 部分完成. 所有剩余项均已如实记录在对应任务包.
