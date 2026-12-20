@@ -141,7 +141,7 @@ ok(res.rounds === 8, '闭包轮次仍 8', res.rounds);
 let comp = true;
 try { new vm.Script(res.script, { filename: 'index-main.js' }); } catch (e) { comp = false; console.log('  XX ' + e.message); }
 ok(comp, 'index.html 主脚本 vm.Script 编译通过');
-  ok((html.match(/\r\n/g) || []).length === 21920 && !/(?<!\r)\n/.test(html), 'index.html CRLF 21920 (Q-07 D1/D3 域 store/外壳接线后) / 裸 LF 0');
+  ok((html.match(/\r\n/g) || []).length === 21922 && !/(?<!\r)\n/.test(html), 'index.html CRLF 21922 (Q-07 D1/D3 域 store/外壳接线 + P6 续做 round 15 hadData 接线 +2 行后) / 裸 LF 0');
 ok(html.charCodeAt(0) !== 0xFEFF, 'index.html 无 BOM');
 ok((res.script.match(/SyncBus\./g) || []).length > 0, '主脚本经 SyncBus. 访问总线状态');
 

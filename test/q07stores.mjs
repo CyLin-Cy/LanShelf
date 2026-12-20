@@ -11,7 +11,7 @@ import { createRequire } from 'node:module';
 
 const require = createRequire(import.meta.url);
 const ROOT = path.resolve(import.meta.dirname, '..');
-const { createSpDomains } = require(path.join(ROOT, 'public', 'sp-stores.js'));
+const { createSpDomains, resetSpecHadData } = require(path.join(ROOT, 'public', 'sp-stores.js'));
 const { resolveHost, firstFailure, createShell } = require(path.join(ROOT, 'public', 'sp-shell.js'));
 
 let pass = 0, fail = 0;
@@ -171,6 +171,18 @@ console.log('== 3. shell helpers (public/sp-shell.js) ==');
   ok(srv.indexOf("'/sp-stores.js'") > 0 && srv.indexOf("'/sp-shell.js'") > 0 && srv.indexOf('<script src="/sp-stores.js"></script>') > 0 && srv.indexOf('<script src="/sp-shell.js"></script>') > 0, 'server.js serves and injects new scripts');
   const pkg = fs.readFileSync(path.join(ROOT, 'tools', 'dev', 'package.mjs'), 'utf8');
   ok(pkg.indexOf("'public/sp-stores.js'") > 0 && pkg.indexOf("'public/sp-shell.js'") > 0, 'package whitelist includes new public scripts');
+}
+
+/* Q-07 D2 续: 身份清理同时复位 SyncBus spec 的 hadData, 新身份首次失败不复用旧身份状态. */
+{
+  console.log('\n7. resetSpecHadData (identity cleanup clears hadData)');
+  const specs = { config: { hadData: true, fail: { msg: 'x' }, other: 1 }, search: { fail: null }, audit: { hadData: false } };
+  const n = resetSpecHadData(specs);
+  ok(n === 2 && !Object.prototype.hasOwnProperty.call(specs.config, 'hadData') && !Object.prototype.hasOwnProperty.call(specs.audit, 'hadData'), 'resetSpecHadData deletes hadData from every spec', JSON.stringify({ n, keys: Object.keys(specs.config) }));
+  ok(specs.config.fail && specs.config.fail.msg === 'x' && specs.config.other === 1 && specs.search.fail === null, 'resetSpecHadData keeps other spec fields');
+  ok(resetSpecHadData(null) === 0 && resetSpecHadData({}) === 0 && resetSpecHadData({ a: null }) === 0, 'resetSpecHadData tolerates empty/non-object input');
+  const htmlH = fs.readFileSync(path.join(ROOT, 'public', 'index.html'), 'utf8');
+  ok(htmlH.indexOf('resetSpecHadData(SyncBus.specs);') > 0, 'spAuthClear calls resetSpecHadData(SyncBus.specs) on identity cleanup');
 }
 
 console.log(`\nq07stores: ${pass} 通过 / ${fail} 失败`);

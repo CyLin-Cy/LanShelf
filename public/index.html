@@ -9810,6 +9810,8 @@ function spAuthClear() {
   try { sessionStorage.removeItem('fb-admin'); } catch (_) { /* 隐私模式 */ }
   /* Q-07 D1: 身份派生字段清理收口到 SP_DOMAINS.identity.reset() (public/sp-stores.js), 字段集合与清理规则不变. */
   SP_DOMAINS.identity.reset();
+  /* Q-07 D2 续: 清掉 SyncBus 各 spec 的 hadData, 新身份首次失败不复用上一身份的已加载状态. */
+  try { resetSpecHadData(SyncBus.specs); } catch (_) { /* 非浏览器/vm 宿主忽略 */ }
 }
 
 /** 随机 nonce. getRandomValues 在明文 HTTP 下**也**有(它不属于 SubtleCrypto),

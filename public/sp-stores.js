@@ -7,6 +7,19 @@
    deps.stable (稳定序列化, 可选; 缺省 signature 返回 ''), deps.skip (返回易变字段排除集的函数, 可选). */
 'use strict';
 
+/* Q-07 D2 续 (残留 hadData 不随身份清理重置): 身份切换/退出时删除 SyncBus 各 spec 上的
+   hadData 标记, 使新身份的首次加载失败仍按首次失败提示, 不复用上一身份的已加载状态.
+   只删 hadData, 不改 fail/seq/busy 等调度状态; 返回被清除的 spec 数. */
+function resetSpecHadData(specs) {
+  if (!specs || typeof specs !== 'object') return 0;
+  let n = 0;
+  for (const k of Object.keys(specs)) {
+    const s = specs[k];
+    if (s && typeof s === 'object' && Object.prototype.hasOwnProperty.call(s, 'hadData')) { delete s.hadData; n++; }
+  }
+  return n;
+}
+
 function createSpDomains(deps) {
   const d = deps || {};
   const sp = d.sp;
@@ -135,4 +148,4 @@ function createSpDomains(deps) {
   return { config: config, cache: cache, search: search, admin: admin, folders: folders, users: users, audit: audit, identity: identity };
 }
 
-if (typeof module !== 'undefined' && module.exports) module.exports = { createSpDomains };
+if (typeof module !== 'undefined' && module.exports) module.exports = { createSpDomains, resetSpecHadData };
