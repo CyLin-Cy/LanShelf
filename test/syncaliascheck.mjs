@@ -141,7 +141,7 @@ ok(res.rounds === 8, '闭包轮次仍 8', res.rounds);
 let comp = true;
 try { new vm.Script(res.script, { filename: 'index-main.js' }); } catch (e) { comp = false; console.log('  XX ' + e.message); }
 ok(comp, 'index.html 主脚本 vm.Script 编译通过');
-  ok((html.match(/\r\n/g) || []).length === 21752 && !/(?<!\r)\n/.test(html), 'index.html CRLF 21752 (Q-09 A3 FBC 抽到 public/fbc.js, 原 21923 减 171 行加 1 行 script 标签后) / 裸 LF 0');
+  ok((html.match(/\r\n/g) || []).length === 21735 && !/(?<!\r)\n/.test(html), 'index.html CRLF 21735 (Q-09 A2 SyncGate/SyncWiring 工厂化后) / 裸 LF 0');
 ok(html.charCodeAt(0) !== 0xFEFF, 'index.html 无 BOM');
 ok((res.script.match(/SyncBus\./g) || []).length > 0, '主脚本经 SyncBus. 访问总线状态');
 

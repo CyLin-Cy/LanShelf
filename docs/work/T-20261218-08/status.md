@@ -56,3 +56,9 @@ C10 提交 `0278080` 已推送 origin/main; GitHub Actions lanshelf-gate run 505
 - 实测: sputilcheck 104/0; runallscore 71/0; runall --iso --only=doc,bomlint 7/7; 完整门禁 c (gate-full-2026-12-21c.log, 04:02:50-04:24:13, 1283383ms/21m23s, exit 0, node 26.15.0): quick-static 9/9, doc 6/6, package-smoke 48/0, iso-full 1256.7s selected=92 passed=91 failed=0 skipped=1 (skip p1check 按设计), gate done failed=0; fwlint 711 文件零全角. 提交/CI 见后续补记.
 - 仍未做 shape 4 支与 dpcheck 详情面板沙箱; Q-09 仍 accepted with notes.
 - 提交与 CI: Q-09 A2 sputilcheck 提交 5868443 (5868443b79152c5f936846af717dba8393d7e780) 已推送 origin/main; GitHub Actions lanshelf-gate run 50675610242 对该提交 completed/success (2026-12-21 04:26 +08:00). 本行由随后的 docs-only 提交补记.
+
+## Q-09 A2 续做记录 (2026-12-21 05:57 +08:00)
+
+- SyncGate / SyncWiring 工厂化: public/sp-shell.js 新增 createSyncGate/createSyncWiring 并导出; index.html 改调用工厂 (CRLF 21752 -> 21735, 裸 LF 0); 行为等价. syncgatecheck 9/0, syncwiringcheck 24/0 重写为真实模块行为测试; synclive 120/0, q07behavior 125/0, q07syncfail 36/0 通过; runall 移除两支 shape:true (默认 67 支, shape 剩 setcheck/syncaliascheck 2 支); test/README 与 syncaliascheck CRLF 基线 21735 同步.
+- 完整门禁 d (gate-full-2026-12-21d.log, 04:29:38-04:50:59, 1281439ms/21m21s, exit 0, node 26.15.0): quick-static 9/9, doc 6/6, package-smoke 48/0, iso-full 1255.3s selected=92 passed=91 failed=0 skipped=1 (skip p1check 按设计), gate done failed=0; fwlint 711 文件零全角. 提交/CI 见后续补记.
+- 仍未做 shape 2 支 (setcheck/syncaliascheck) 与 dpcheck 详情面板沙箱; Q-09 仍 accepted with notes.

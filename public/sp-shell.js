@@ -20,6 +20,44 @@ function firstFailure(priorHadData) {
     : { kind: 'error', label: '加载失败' };
 }
 
+/* Q-09 A2 (T-20261218-08): SyncGate / SyncWiring factories extracted from index.html.
+   They are pure data/wiring factories: getAdmin and render implementations are injected,
+   so tests can require the real module instead of slicing index.html source text. */
+function createSyncGate(getAdmin) {
+  if (typeof getAdmin !== 'function') throw new TypeError('createSyncGate: missing getAdmin');
+  return { isAdmin: () => !!getAdmin() };
+}
+
+const SYNC_WIRING_FNS = [
+  'spRenderCache', 'spRenderThumb', 'spRenderSearch', 'spRenderPlay', 'spRenderAdmin',
+  'spRenderLog', 'spBgChipRender', 'spFoldersSyncRefresh', 'spRenderUsers',
+];
+
+function createSyncWiring(renderImpl) {
+  const r = renderImpl || {};
+  for (const name of SYNC_WIRING_FNS) {
+    if (typeof r[name] !== 'function') throw new TypeError('createSyncWiring: missing ' + name);
+  }
+  return {
+    render: {
+      cache: () => { r.spRenderCache(); r.spRenderThumb(); },
+      search: () => r.spRenderSearch(),
+      play: () => r.spRenderPlay(),
+      admin: () => r.spRenderAdmin(),
+      log: () => r.spRenderLog(),
+      global: () => r.spBgChipRender(),
+      folders: () => r.spFoldersSyncRefresh(),
+      users: () => r.spRenderUsers(),
+    },
+    containers: {
+      cache: ['#spCacheBody', '#spThumbBody'],
+      search: ['#spSearchBody'], play: ['#spPlayBody'],
+      admin: ['#spAdminBody'], log: ['#spLogBody'],
+      folders: ['#spFoldersBody'], users: ['#spUsersBody'],
+    },
+  };
+}
+
 function createShell(deps) {
   const d = deps || {};
   const doc = d.doc;
@@ -81,4 +119,4 @@ function createShell(deps) {
   return { notice: notice, clear: clear, secState: secState, ensureNotice: ensureNotice };
 }
 
-if (typeof module !== 'undefined' && module.exports) module.exports = { resolveHost, firstFailure, createShell };
+if (typeof module !== 'undefined' && module.exports) module.exports = { resolveHost, firstFailure, createSyncGate, createSyncWiring, createShell };

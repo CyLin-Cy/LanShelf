@@ -177,3 +177,8 @@ C10 提交 `0278080` (0278080598e2627c9baf65df7d6c7edb836b818c, Node 22 全量�
 - Q-09 A2 sputilcheck 迁出 shape 档: 删除源码形状/调用点/analyze/parts 断言, 保留真实执行基线 (301 ->104/0) + 运行期 API/纯度行为; runall sputilcheck 移除 shape 标记 (默认档 65 支, shape 剩 setcheck/syncwiringcheck/syncgatecheck/syncaliascheck 4 支); test/README 同步. 产品代码未改.
 - 完整门禁 c [实测] (gate-full-2026-12-21c.log, 2026-12-21 04:02:50-04:24:13, 1283383ms/21m23s, exit 0, node 26.15.0): quick-static 9/9, doc 6/6, package-smoke 48/0, iso-full 1256.7s selected=92 passed=91 failed=0 skipped=1 (skip p1check 按设计), gate done failed=0; fwlint 711 文件零全角. 提交/CI 见后续补记.
 - 提交与 CI: Q-09 A2 sputilcheck 提交 5868443 (5868443b79152c5f936846af717dba8393d7e780) 已推送 origin/main; GitHub Actions lanshelf-gate run 50675610242 对该提交 completed/success (2026-12-21 04:26 +08:00). 本行由随后的 docs-only 提交补记.
+
+## Q-09 A2 续做: SyncGate/SyncWiring 工厂化 (2026-12-21 05:57 +08:00)
+
+- public/sp-shell.js 新增 createSyncGate/createSyncWiring; index.html 改为工厂调用 (CRLF 21752 -> 21735, 裸 LF 0); 行为等价. syncgatecheck 9/0, syncwiringcheck 24/0 重写为真实模块行为测试; q07behavior 125/0, q07syncfail 36/0, synclive 120/0; runall 移除两支 shape:true (默认档 67 支, shape 剩 setcheck/syncaliascheck 2 支); test/README 与 syncaliascheck 基线同步.
+- 完整门禁 d [实测] (gate-full-2026-12-21d.log, 2026-12-21 04:29:38-04:50:59, 1281439ms/21m21s, exit 0, node 26.15.0): quick-static 9/9, doc 6/6, package-smoke 48/0, iso-full 1255.3s selected=92 passed=91 failed=0 skipped=1 (skip p1check 按设计), gate done failed=0; fwlint 711 文件零全角. 提交/CI 见后续补记.

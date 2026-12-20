@@ -322,8 +322,10 @@ try {
       'covers 与 browse 已进 FILE_SYNC_KEYS');
 
     // 9) 目录层失效统一出口结构 (共享文件夹目录层失效统一出口计划).
-    ok(/folders:\s*\(\)\s*=>\s*spFoldersSyncRefresh\(\)/.test(html),
-      'SEC_RENDER.folders 调用统一出口 spFoldersSyncRefresh');
+    const shellSrc = fs.readFileSync(path.join(ROOT, 'public', 'sp-shell.js'), 'utf8');
+    ok(/const SyncWiring = createSyncWiring\(\{[\s\S]*?spFoldersSyncRefresh/.test(html)
+      && /folders: \(\) => r\.spFoldersSyncRefresh\(\)/.test(shellSrc),
+      'SyncWiring folders 经工厂调用统一出口 spFoldersSyncRefresh');
     ok(/function spFoldersSyncRefresh\(/.test(html) && /function spFoldersPendingConsume\(/.test(html)
       && /function spBrowseVisibleAncestor\(/.test(html),
       '目录层三个 helper 齐备 (refresh / pending / ancestor)');

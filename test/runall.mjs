@@ -390,9 +390,9 @@ const SUITES = [
   /* T-20261216-16 批次 A 第 1 片: 前端纯工具函数迁到 public/sp-util.js, 无服务无浏览器, 秒级. */
   { id: 'sputilcheck', file: 'sputilcheck.mjs', base: false, note: 'sp-util: 无 DOM 沙箱执行真实 public/sp-util.js, 60 个顶层名字输出基线 SHA-256 对拍 + 数值规格 + 运行期 API/纯度行为 (Q-09 A2 已移除源码形状/调用点/analyze/parts 断言)' },
   /* T-20261216-18 (5.2 第 3 步): SEC_RENDER/SEC_CONTAINERS 合并为 SyncWiring 单一接线对象, 无服务无浏览器, 秒级. */
-  { id: 'syncwiringcheck', file: 'syncwiringcheck.mjs', base: false, shape: true, note: 'SyncWiring: 旧表零残留/8+7 键与基线一致/渲染委托序列/总线函数体引用/658 函数' },
+  { id: 'syncwiringcheck', file: 'syncwiringcheck.mjs', base: false, note: 'SyncWiring: createSyncWiring 真实模块行为/8+7 键与渲染委托序列/依赖校验/实例隔离 (Q-09 A2 行为化)' },
   /* T-20261216-19 (5.2 第 4 步): 总线 gate 判读收口为 SyncGate.isAdmin(), 无服务无浏览器, 秒级. */
-  { id: 'syncgatecheck', file: 'syncgatecheck.mjs', base: false, shape: true, note: 'SyncGate: 17 gate + 2 guard/行为对拍 68 组合/658 函数/SP.admin 写点 4' },
+  { id: 'syncgatecheck', file: 'syncgatecheck.mjs', base: false, note: 'SyncGate: createSyncGate 真实模块行为/动态角色读取/布尔化/依赖校验/实例隔离 (Q-09 A2 行为化)' },
   /* T-20261216-20 (5.2 第 5 步): SP 上的 sync 别名已删, 源码与测试统一经 SyncBus, 无服务无浏览器, 秒级. */
   { id: 'syncaliascheck', file: 'syncaliascheck.mjs', base: false, shape: true, note: 'SyncBus: SP 无 sync 键 (22 键)/14 子字段键序与初值同 T-19 基线/源码与测试旧名零残留/658 函数' },
   /* T-20261218-10 (Q-07): 真实 headless Chrome 行为测试, 随机空闲端口 + 临时目录 + 运行时随机临时管理员, 约 18s. */

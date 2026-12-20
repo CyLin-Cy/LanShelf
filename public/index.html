@@ -8579,24 +8579,9 @@ function spFoldersPendingConsume() {
    两张表原为模块级常量, 现合并为单一注入点 SyncWiring;
    总线内所有引用都经 SyncWiring 读取.
    cache 两个都调: 容器静态常驻, 两个渲染函数各自 if(!box) 兜底, 跨分区重画是特性. */
-const SyncWiring = {
-  render: {
-    cache: () => { spRenderCache(); spRenderThumb(); },
-    search: () => spRenderSearch(),
-    play: () => spRenderPlay(),
-    admin: () => spRenderAdmin(),
-    log: () => spRenderLog(),
-    global: () => spBgChipRender(),
-    folders: () => spFoldersSyncRefresh(),
-    users: () => spRenderUsers(),
-  },
-  containers: {
-    cache: ['#spCacheBody', '#spThumbBody'],
-    search: ['#spSearchBody'], play: ['#spPlayBody'],
-    admin: ['#spAdminBody'], log: ['#spLogBody'],
-    folders: ['#spFoldersBody'], users: ['#spUsersBody'],
-  },
-};
+const SyncWiring = createSyncWiring({
+  spRenderCache, spRenderThumb, spRenderSearch, spRenderPlay, spRenderAdmin, spRenderLog, spBgChipRender, spFoldersSyncRefresh, spRenderUsers,
+});
 
 /* 分区级 render 合并 + 焦点门 (16 轮定案 R6).
    同一 50ms 窗内同一 sec 的多次 sig 变化只画一次; 画前若该分区有未提交输入 (dirty 或聚焦),
@@ -8614,9 +8599,7 @@ const SyncDom = {
 };
 /* T-20261216-19 (5.2 第 4 步): 总线内的管理员 gate 判读统一经本适配器; 默认实现读 SP.admin,
    与改前 !!SP.admin 逐次求值等价. 后续把总线整体抽出时, 只需换这里的 isAdmin 注入. */
-const SyncGate = {
-  isAdmin: () => !!SP.admin,
-};
+const SyncGate = createSyncGate(() => SP.admin);
 function spSyncRenderQueue(spec) {
   const sec = spec.sec;
   const q = SyncBus.renderQ[sec] || (SyncBus.renderQ[sec] = { timer: 0, seq: 0, held: false });
