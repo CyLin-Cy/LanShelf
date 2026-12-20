@@ -82,6 +82,7 @@ export const RELEASE_FILES = [
   'src/routes/play-cancel.js',
   'src/routes/stats.js',
   'src/stats-snapshot.js',
+  'src/log-queue.js',
   'public/index.html',
   'public/app.css',
   'public/sp-util.js',

@@ -16,6 +16,7 @@ function createStatsSnapshot(deps) {
       rss: Math.round(process.memoryUsage().rss / (1024 * 1024)),
       memory: d.memoryStats(),
       eventLoop: d.eventLoopStats(),
+      logs: typeof d.logStats === 'function' ? d.logStats() : null,
       reqTotal: val(d.reqTotal),
       requestsPerMin: d.reqStatsSnapshot(),
       audit: d.auditHealthInfo(),

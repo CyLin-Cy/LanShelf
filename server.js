@@ -42,6 +42,7 @@ const { createSessionStore } = require('./src/session-store');
 const { createTaskRegistry } = require('./src/task-registry');
 const { createServerLifecycle } = require('./src/server-lifecycle');
 const { createRouteTable } = require('./src/route-table');
+const { createLogQueue, createOutSink, createDiagSink } = require('./src/log-queue');
 const adminSessionsRoute = require('./src/routes/admin-sessions').route;
 const adminLogoutRoute = require('./src/routes/admin-logout').route;
 const adminSessionRoute = require('./src/routes/admin-session').route;
@@ -647,59 +648,133 @@ const MIME = {
 
 // ---------------------------------------------------------------- utilities
 
-// When stdout is a pipe (the tray redirects it into logs\server.out.log), Node
-// on Windows writes asynchronously, so the log file can stay empty until the
-// buffer flushes. Write straight to the fd in that case. For a real console we
-// keep console.log: Windows then renders CJK through WriteConsoleW instead of
-// pushing raw UTF-8 bytes at a legacy code page.
-const SYNC_STDOUT = !process.stdout.isTTY;
-
-/* 诊断通道 (2026-12-14, 见 test/定案-日志通道分文件-2026-12-14.md).
-   两个文件, 写哪个由"调用哪个函数"决定:
+/* Q-10 E1: 日志写入改为有界异步队列 (src/log-queue.js).
+   三个通道仍按文件名分文件 (2026-12-14 定案, 见 test/定案-日志通道分文件-2026-12-14.md):
      log()  -> server.out.log   业务事件: 启动 / 配置变更 / 清理 / 错误. 用户与运行日志面板看这个.
      diag() -> server.diag.log  诊断行: 每个请求一行 / 分阶段计时 / sync 广播. 排障时 grep 这个.
+     stderr -> server.err.log   本应用只经 process.stderr.write 的输出 (Node 警告 / console.error).
+   ⚠ diag() 绝不广播 (不调 broadcastInvalidate): 诊断行只落 diag, 自激环在结构上不存在.
+   ⚠ server.diag.log 不进 LOG_FILES: 网页"运行日志"分区只认 out/err 两个固定文件名.
 
-   ⚠ diag() 绝不广播 (不调 broadcastInvalidate). 这是这套改动的成败点:
-      以前 log() 写完就广播, 而广播自己也要写一行, 于是靠 logNoBroadcast 计数器
-      压制 log -> 广播 -> 诊断行 log -> 广播 的自激环. 分通道之后自激环在结构上
-      不存在了 -- 诊断行只落 diag, 而 diag 不广播. 计数器随之删除.
-   ⚠ server.diag.log 不进 LOG_FILES: 网页"运行日志"分区只认 out/err 两个固定文件名,
-      diag 只留在文件系统里, 与今天的 out.log 同一可读面, 不新增网页读日志的入口. */
+   - out 通道写 fd 1 (托盘 Start-Process 重定向到 logs/server.out.log; 测试的 stdio
+     文件或管道同理). 运行期超过 OUT_LOG_MAX (默认 5MB) 时把当前文件复制成
+     server.out.1.log 再原地截断 (句柄被继承时改名会 EBUSY), 与托盘启动前轮转同名.
+   - diag 通道由 node 自己持有 fd, 超过 DIAG_MAX (默认 20MB) 时关闭后改名成 .1.
+   - err 通道: 非 TTY 时接管 process.stderr.write 入队, 与 out 同样的 fd 2 轮转
+     (超过 ERR_LOG_MAX 默认 5MB: 复制成 server.err.1.log 后原地截断).
+     绕过 JS 的原生崩溃栈仍直达 fd 2, 进程随即退出, 由托盘启动前轮转兜底.
+   - 队列满 (行数或字节) 时丢弃新行并计数; 写入失败计数且不重排; 退出前同步排空.
+   - 真控制台 (TTY) 仍走 console.log: Windows 下中文经 WriteConsoleW 输出.
+   - admin-audit.log 不在此列: Q-08 的严格追加语义保持同步写 (src/admin-audit.js). */
+const envPositiveInt = (name, def) => {
+  const n = Number(process.env[name]);
+  return Number.isFinite(n) && n > 0 ? Math.floor(n) : def;
+};
+const OUT_LOG_MAX = envPositiveInt('LANSHELF_OUT_LOG_MAX', 5 * 1024 * 1024);
+const DIAG_MAX = envPositiveInt('LANSHELF_DIAG_MAX', 20 * 1024 * 1024);   // 单份上限. 诊断行密度远高于业务行, 给 20MB
+const LOG_QUEUE_MAX_LINES = envPositiveInt('LANSHELF_LOG_QUEUE_LINES', 4000);
+const LOG_QUEUE_MAX_BYTES = envPositiveInt('LANSHELF_LOG_QUEUE_BYTES', 4 * 1024 * 1024);
+const LOG_BATCH_LINES = envPositiveInt('LANSHELF_LOG_BATCH_LINES', 200);
 const DIAG_FILE = path.join(LOG_DIR, 'server.diag.log');
-const DIAG_MAX = 20 * 1024 * 1024;   // 单份上限. 诊断行密度远高于业务行, 给 20MB
-let diagFd = -1;
-let diagSize = 0;
-let diagFail = 0;
+const OUT_LOG_FILE = path.join(LOG_DIR, 'server.out.log');
+const OUT_LOG_ROTATED = path.join(LOG_DIR, 'server.out.1.log');
+const ERR_LOG_MAX = envPositiveInt('LANSHELF_ERR_LOG_MAX', 5 * 1024 * 1024);
+const ERR_LOG_FILE = path.join(LOG_DIR, 'server.err.log');
+const ERR_LOG_ROTATED = path.join(LOG_DIR, 'server.err.1.log');
 
-/** 把当前这份改名成 .1 (覆盖上一份), 下一行重新开头.
-    只留 1 份: 诊断行是"排障时 grep 最近一段", 不需要多份历史. */
-function diagRotate() {
-  try { if (diagFd >= 0) fs.closeSync(diagFd); } catch { /* ignore */ }
-  diagFd = -1;
-  try { fs.renameSync(DIAG_FILE, DIAG_FILE + '.1'); } catch { /* 不存在就算了 */ }
-  diagSize = 0;
-}
-
-function diagWrite(line) {
-  try {
-    if (diagFd < 0) {
-      fs.mkdirSync(LOG_DIR, { recursive: true });
-      diagFd = fs.openSync(DIAG_FILE, 'a');
-      try { diagSize = fs.statSync(DIAG_FILE).size; } catch { diagSize = 0; }
-    }
-    const buf = Buffer.from(line + '\n', 'utf8');
-    fs.writeSync(diagFd, buf);
-    diagSize += buf.length;
-    if (diagSize > DIAG_MAX) diagRotate();
-  } catch (e) {
+const outLogSink = createOutSink({
+  fd: 1,
+  isTTY: !!process.stdout.isTTY,
+  logFile: OUT_LOG_FILE,
+  rotatedFile: OUT_LOG_ROTATED,
+  maxBytes: OUT_LOG_MAX,
+  eol: os.EOL,
+});
+const errLogSink = createOutSink({
+  fd: 2,
+  isTTY: !!process.stderr.isTTY,
+  logFile: ERR_LOG_FILE,
+  rotatedFile: ERR_LOG_ROTATED,
+  maxBytes: ERR_LOG_MAX,
+  eol: os.EOL,
+});
+const diagLogSink = createDiagSink({ file: DIAG_FILE, maxBytes: DIAG_MAX, eol: '\n' });
+let diagWriteWarned = false;
+const outLogQueue = createLogQueue({
+  sink: outLogSink,
+  maxLines: LOG_QUEUE_MAX_LINES,
+  maxBytes: LOG_QUEUE_MAX_BYTES,
+  maxBatchLines: LOG_BATCH_LINES,
+  eolBytes: os.EOL.length,
+  /* 管道/字符设备 (测试捕获 stdout, shell 管道) 沿用旧的同步落盘: 调用方常在
+     HTTP 响应到达后立刻读捕获文本; 文件重定向 (托盘) 与 TTY 仍走异步队列. */
+  syncMode: !process.stdout.isTTY && outLogSink.stats().isFile === false,
+  /* 广播放在一批真正写出之后 (旧实现是写入后立刻广播): 异步写盘时先广播会让
+     /api/log 的增量拉取早于文件可见, 晚一轮才看到新行. syncMode 下同步触发. */
+  onFlush: () => { if (syncReady) broadcastInvalidate(['log']); },
+});
+const diagLogQueue = createLogQueue({
+  sink: diagLogSink,
+  maxLines: LOG_QUEUE_MAX_LINES,
+  maxBytes: LOG_QUEUE_MAX_BYTES,
+  maxBatchLines: LOG_BATCH_LINES,
+  eolBytes: 1,
+  onWriteError: (e) => {
     /* 诊断日志写不进去不影响主流程 (托盘可能把目录设成只读).
        只在 out.log 里提醒一次 -- 它本身就是"排障线索少了"这件事. */
-    diagFail++;
-    if (diagFail === 1) {
-      try { warnOnce('diag-file', '警告:诊断日志写不进去(不影响运行,只是排障线索少了):' + e.message); } catch { /* TDZ 早期 */ }
-    }
-  }
+    if (diagWriteWarned) return;
+    diagWriteWarned = true;
+    try { warnOnce('diag-file', '警告:诊断日志写不进去(不影响运行,只是排障线索少了):' + (e && e.message ? e.message : e)); } catch { /* TDZ 早期 */ }
+  },
+});
+const errLogQueue = createLogQueue({
+  sink: errLogSink,
+  maxLines: LOG_QUEUE_MAX_LINES,
+  maxBytes: LOG_QUEUE_MAX_BYTES,
+  maxBatchLines: LOG_BATCH_LINES,
+  eolBytes: os.EOL.length,
+  syncMode: !process.stderr.isTTY && errLogSink.stats().isFile === false,
+});
+/* Q-10 E2: server.err.log 原本只由 Node 引擎经继承的 fd 2 直写 (本应用从不直接写 stderr).
+   非 TTY 时把 process.stderr.write 接管为入队 (Node 警告与 console.error 都走它),
+   让 err 通道与 out 一样有运行期硬上限轮转. 返回值与回调保持同步语义. */
+if (!process.stderr.isTTY) {
+  try {
+    process.stderr.write = function writeStderrCaptured(chunk, encoding, cb) {
+      try {
+        const s = typeof chunk === 'string' ? chunk : Buffer.from(chunk).toString('utf8');
+        const arr = s.split(/\r?\n/);
+        for (let i = 0; i < arr.length; i++) if (arr[i]) errLogQueue.push(arr[i]);
+      } catch { /* 入队失败不拦调用方 */ }
+      const done = typeof encoding === 'function' ? encoding : cb;
+      if (typeof done === 'function') { try { done(); } catch { /* ignore */ } }
+      return true;
+    };
+  } catch { /* 接管失败时保留原生 stderr 行为 */ }
 }
+
+/* 退出前把三条队列收尾: 有在途异步写先等它完成 (最多 300ms), 再同步排空剩余行,
+   最后才真正退出. 保证关闭日志行不丢. 重复调用只生效一次. */
+let logExitRequested = false;
+function exitAfterLogFlush(code) {
+  if (logExitRequested) return;
+  logExitRequested = true;
+  let pending = 3;
+  const finishOne = () => {
+    pending--;
+    if (pending <= 0) process.exit(code);
+  };
+  try { outLogQueue.drainThen(finishOne, 300); } catch { finishOne(); }
+  try { diagLogQueue.drainThen(finishOne, 300); } catch { finishOne(); }
+  try { errLogQueue.drainThen(finishOne, 300); } catch { finishOne(); }
+}
+
+/* 兜底: 任何直接 process.exit / 自然退出都同步排空尚在排队的行 (exit 事件里允许同步 IO). */
+process.on('exit', () => {
+  try { outLogQueue.flushSync(); } catch { /* ignore */ }
+  try { diagLogQueue.flushSync(); } catch { /* ignore */ }
+  try { errLogQueue.flushSync(); } catch { /* ignore */ }
+});
 
 /* 时间戳带日期: 跨天之后"最早那条日志是今天还是昨天"只能靠文件时间猜,
    而"某个文件夹列目录慢"这种事往往要隔天对比才看得出来. 零成本. */
@@ -778,22 +853,17 @@ let syncReady = false;
 
 function log(...a) {
   const line = redactLogSecrets(`[${stampNow()}] ${flatArgs(a)}`);
-  /* ⚠ 这里原来在 SYNC_STDOUT 分支里写 return, 会跳过函数末尾的广播.
-     两种分支的语义不变: 管道场景写 fd 1, 真控制台走 console.log. */
-  if (SYNC_STDOUT) {
-    try { fs.writeSync(1, line + os.EOL); } catch { /* fd closed */ }
-  } else {
-    try { console.log(line); } catch { /* ignore */ }
-  }
-  /* 写完再广播 (2026-12-13 方案 D): 让 stream 域不再靠到点轮询去发现新内容.
-     syncReady 这道闸不能省, 理由见它声明处那段注释. */
-  if (syncReady) broadcastInvalidate(['log']);
+  /* Q-10 E1: 只入有界队列 (O(1), 不阻塞调用栈); 由队列按批异步写 fd 1 / console.
+     脱敏在入队前完成, 队列里不会出现未脱敏的原始行. */
+  try { outLogQueue.push(line); } catch { /* 日志失败不拦业务 */ }
+  /* 广播由 outLogQueue 的 onFlush 在一批写出之后触发 (2026-12-13 方案 D 的
+     "让 stream 域不再靠到点轮询" 语义不变, 只是时机改成真正落盘之后). */
 }
 
 /** 诊断行. 写 server.diag.log, 不广播 (理由见 DIAG_FILE 那段注释).
     每个请求一行, 分阶段计时, sync 广播都走这里, out.log 里不再出现. */
 function diag(...a) {
-  diagWrite(redactLogSecrets(`[${stampNow()}] ${flatArgs(a)}`));
+  try { diagLogQueue.push(redactLogSecrets(`[${stampNow()}] ${flatArgs(a)}`)); } catch { /* 日志失败不拦业务 */ }
 }
 
 function which(cmd) {
@@ -10651,6 +10721,7 @@ const statsSnapshot = createStatsSnapshot({
   eventLoopStats: () => eventLoopStats(),
   reqStatsSnapshot: () => reqStatsSnapshot(),
   auditHealthInfo: () => auditHealthInfo(),
+  logStats: () => ({ out: outLogQueue.stats(), diag: diagLogQueue.stats(), err: errLogQueue.stats() }),
   cacheFreeBytes: () => cacheFreeBytes(),
   reqTotal: () => reqStatTotal,
   listCache: () => listCache,
@@ -11424,7 +11495,7 @@ const lifecycle = createServerLifecycle({
     if (gp.removed) log(`关闭时清掉本次进程写的半成品 ${gp.removed} 个 (${fmtBytes(gp.freed)})`);
     diag(`shutdown tmp sweep removed=${gp.removed} freed=${gp.freed}`);
   },
-  exit: (code) => process.exit(code),
+  exit: (code) => exitAfterLogFlush(code),
   drainMaxMs: process.env.DRAIN_MAX_MS || 3000,
 });
 /* DRAIN_MAX_MS 当前在 server.js 侧没有代码引用 (它的四处使用都在模块内: 日志文案, 诊断行,
@@ -11742,7 +11813,7 @@ async function main() {
   });
   server.on('error', (e) => {
     log('FATAL server error:', e.message);
-    process.exit(1);
+    exitAfterLogFlush(1);
   });
 }
 

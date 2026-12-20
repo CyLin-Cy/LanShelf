@@ -189,15 +189,19 @@ async function p01() {
       done = z.json;
     }
     // 清理发生在 convertPlayable 的槽位内; ready 之后重新查询实际 play 占用来验证驱逐结果.
+    // 真实产物的键是随机的, 其前两位分片可能与夹具目录 ef 相同 (1/256): 产物文件
+    // 直接落在 play/ef/<40位十六进制>.mp4, 与夹具的 ef/<两位>/<40位>.mp4 两层结构并存.
+    // 所以旧夹具残留只数 ef 下各子目录里的 mp4 (countOldParts), 不计 ef 根下的新产物;
+    // 否则既可能 ENOTDIR (2026-12-20 实测), 也可能把新产物重复计入 remainingParts.
     await sleep(200);
-    const remainingParts = fs.existsSync(path.join(thumb, 'play', 'ef'))
-      ? fs.readdirSync(path.join(thumb, 'play', 'ef')).reduce((s, d) => s + fs.readdirSync(path.join(thumb, 'play', 'ef', d)).length, 0) : 0;
+    const countMp4 = (d) => fs.readdirSync(d, { withFileTypes: true }).reduce((s, it) => s + (it.isDirectory() ? countMp4(path.join(d, it.name)) : (it.name.endsWith('.mp4') ? 1 : 0)), 0);
+    const countOldParts = (d) => fs.readdirSync(d, { withFileTypes: true }).reduce((s, it) => s + (it.isDirectory() ? countMp4(path.join(d, it.name)) : 0), 0);
+    const remainingParts = fs.existsSync(path.join(thumb, 'play', 'ef')) ? countOldParts(path.join(thumb, 'play', 'ef')) : 0;
     const stat2 = await s.read('/api/thumbcache');
     ok(done && done.ready === true && remainingParts < idx && stat2.json && stat2.json.playBytes < Math.round(1.2 * GB),
       '真实转封装前按网页上限实际清理旧缓存并成功产出', JSON.stringify({ ready: done && done.ready, error: done && done.error, tier: done && done.tier, partsBefore: idx, partsAfter: remainingParts, playBytes: stat2.json && stat2.json.playBytes }));
     r = await s.read('/api/thumbcache', { method: 'POST', headers: { 'sec-fetch-site': 'same-origin' }, body: { action: 'cap', capMode: 'unlimited' } });
     ok(r.status === 200 && r.json.capLimit === null && r.json.capModeEffective === 'unlimited', '不限模式返回 null', r.text);
-    const countMp4 = (d) => fs.readdirSync(d, { withFileTypes: true }).reduce((s, it) => s + (it.isDirectory() ? countMp4(path.join(d, it.name)) : (it.name.endsWith('.mp4') ? 1 : 0)), 0);
     const expectPlay = remainingParts + 1;
     ok(countMp4(path.join(thumb, 'play')) === expectPlay, '不限模式不触发清理', JSON.stringify({ actual: countMp4(path.join(thumb, 'play')), expectPlay }));
   } finally { await stop(s); }
