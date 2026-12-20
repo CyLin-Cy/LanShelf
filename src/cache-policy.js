@@ -37,6 +37,11 @@ const GB = 1024 * 1024 * 1024;
 /** 转封装产物文件名 (40 位十六进制 + .mp4). 策略只认这个形状. */
 const DEFAULT_PLAY_RE = /^[0-9a-f]{40}\.mp4$/;
 
+/** 缓存键路径归一化 (纯函数; server.js 与 test/dpcheck.mjs 直接 require 本模块). */
+function normalizePathKey(abs) {
+  return String(abs).replace(/\//g, '\\').toLowerCase();
+}
+
 /**
  * 创建缓存策略实例.
  * @param {object} deps
@@ -252,6 +257,7 @@ function createCachePolicy(deps) {
 
 module.exports = {
   createCachePolicy,
+  normalizePathKey,
   CAP_MODES, DEFAULT_CAP_MODE, DEFAULT_CAP_CEIL_GB, DEFAULT_CAP_RATIO, DEFAULT_CAP_FIXED_GB,
   CAP_FLOOR_GB, CAP_CEIL_MIN_GB, CAP_CEIL_MAX_GB, CAP_FIXED_MIN_GB, CAP_RATIO_MIN, CAP_RATIO_MAX, GB, DEFAULT_PLAY_RE,
 };

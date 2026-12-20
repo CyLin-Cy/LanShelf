@@ -16,44 +16,30 @@ import { createRequire } from 'node:module';
 const ROOT = path.resolve(import.meta.dirname, '..');
 const require = createRequire(import.meta.url);
 const { createMkvParser } = require(path.join(ROOT, 'src', 'mkv-parse.js'));
+const { expiredCache: exp } = require(path.join(ROOT, 'src', 'auto-clean.js'));
+const { normalizePathKey } = require(path.join(ROOT, 'src', 'cache-policy.js'));
+const { createSubtitleService } = require(path.join(ROOT, 'src', 'subtitle-service.js'));
+const { parseTkhdDims } = require(path.join(ROOT, 'src', 'mp4-parse.js'));
+const { createEncoderProbe } = require(path.join(ROOT, 'src', 'encoder-probe.js'));
+const { riffDuration, asfDuration, flvDuration } = require(path.join(ROOT, 'src', 'container-duration.js'));
 const SRC = path.join(ROOT, 'server.js');
 const src = readFileSync(SRC, 'utf8');
 /* Q-06 C1: 播放领域实现 (convertPlayable 等) 已提取到 src/play-service.js. */
 const PLAY_SRC = path.join(ROOT, 'src', 'play-service.js');
 const playSrc = readFileSync(PLAY_SRC, 'utf8');
-/* Q-06 C2: 字幕纯函数 (normStem/srtToVtt/vttNormalize/extSubCachePaths 等) 已提取到 src/subtitle-service.js. */
-const SUB_SVC_SRC = readFileSync(path.join(ROOT, 'src', 'subtitle-service.js'), 'utf8');
-const subSvcFnIndex = (name) => {
-  const re = new RegExp('(?:^|\\n)(?:async\\s+)?function ' + name + '\\b');
-  const m = re.exec(SUB_SVC_SRC);
-  if (!m) throw new Error('src/subtitle-service.js 里找不到函数定义: ' + name);
-  return m.index + (m[0][0] === '\n' ? 1 : 0);
-};
+/* Q-06 C2: 字幕纯函数 (normStem/srtToVtt/vttNormalize/extSubCachePaths 等) 已提取到 src/subtitle-service.js,
+   dpcheck 直接 require 工厂并用最小桩构造实例. */
 const HTML = path.join(ROOT, 'public', 'index.html');
 
 function once(name) {                       // 该函数在源码里只应出现一次
   const n = src.split(name).length - 1;
   if (n !== 1) throw new Error(`标记出现 ${n} 次(应为 1):${name}`);
 }
-/** 找"行首的函数定义"的偏移.⚠ 不能直接 indexOf('function xxx'):注释里也会提到函数名
- *  (踩过:mkvReadTracks 的注释里写了"见 mkvFindTracks",于是截取区间被从中间切断).
- *  ⚠ `async function xxx` 也要认(convertPlayable 就是):过去这里写死 '^function ',
- *  结果 convertPlayable 永远找不到 -- 别改成 ^function,会再踩一次. */
-function findFn(name) {
-  const re = new RegExp('(?:^|\\n)(?:async\\s+)?function ' + name + '\\b');
-  const m = re.exec(src);
-  if (!m) throw new Error(`源码里找不到函数定义:${name}`);
-  return m.index + (m[0][0] === '\n' ? 1 : 0);
-}
-function sliceBetween(aName, bName) { return src.slice(findFn(aName), findFn(bName)); }
-
-const dimsSrc = sliceBetween('parseTkhdDims', 'mp4Tracks');
-/* Q-09 A3 (P6 续做 round 12): Matroska 纯解析函数已迁入 src/mkv-parse.js, dpcheck 直接 require
-   真实模块 (工厂只注入纯函数不需要的 IO 桩), 不再从 server.js 切片 new Function. */
+/* Q-09 A3: MKV/MP4/AVI-ASF-FLV/字幕/过期判据均已迁入 src 真实模块, dpcheck 直接 require
+   并注入最小桩; 仅详情面板 popstate 沙箱仍保留 new Function 行为对拍. */
 const mod = createMkvParser({ readChunkSync: () => null, evictOldest: () => {}, path, rawPlayable: () => false });
 
-// parseTkhdDims 在另一段,单独求值(它只依赖 Buffer)
-const dims = new Function(dimsSrc + 'return { parseTkhdDims };')().parseTkhdDims;
+const dims = parseTkhdDims;
 
 let pass = 0;
 const fails = [];
@@ -322,16 +308,11 @@ ok('mkv spot 越界(长度撒谎)不抛异常',
    "转封装也失败了"让用户无从下手.抠真源码配两版假 ffmpeg 输出跑一遍.
    ====================================================================== */
 {
-  // 只取函数体(从 function 那一行开始到顶格的收尾 }),不带上一条注释的收尾和后面的常量,
-  // 否则抠出来的片段没法在原作用域之外求值.
-  const probeFnSrc = (src.slice(findFn('ffmpegEncoderAvailable')).match(/^function[\s\S]*?\n\}/) || [''])[0];
   const runProbe = (encodersOut) => {
     let calls = 0, lastArgs = null;
     const execFileSync = (ff, args) => { calls++; lastArgs = args; return encodersOut; };
-    // 注释收尾补个换行只是保险:抠出来的片段从 function 那一行开始,本来就不含注释.
-    const fn = new Function('execFileSync', 'x264Probe',
-      '\n' + probeFnSrc + '\nreturn ffmpegEncoderAvailable;')(execFileSync, new Map());
-    return { fn, calls: () => calls, args: () => lastArgs };
+    const probe = createEncoderProbe({ execFileSync });
+    return { fn: probe.ffmpegEncoderAvailable, reset: probe.reset, calls: () => calls, args: () => lastArgs };
   };
   const withX264 = ' V..... libx264              libx264 H.264 / AVC (codec h264)\n'
     + ' V..... libx264rgb           libx264 H.264 RGB\n';
@@ -348,6 +329,9 @@ ok('mkv spot 越界(长度撒谎)不抛异常',
   // 探测是"一个进程一次"的:同一 exe 反复问不该反复起进程(上层每部片子都会调到它)
   p2.fn('X:\\ffmpeg.exe', 'libx264'); p2.fn('X:\\ffmpeg.exe', 'libx264'); p2.fn('X:\\ffmpeg.exe', 'libx264'); p2.fn('X:\\ffmpeg.exe', 'libx264');
   ok('编码器-4 结果按 exe 缓存,探过一次就不再起进程', p2.calls() === 1, `calls=${p2.calls()}`);
+  p2.reset();
+  p2.fn('X:\\ffmpeg.exe', 'libx264');
+  ok('编码器-4b reset() 清空实例缓存后可重新探测 (换 ffmpeg 路径时 resetFfmpeg 用)', p2.calls() === 2, `calls=${p2.calls()}`);
 }
 
 /* ======================================================================
@@ -448,10 +432,8 @@ ok('mkv spot 越界(长度撒谎)不抛异常',
 }
 
 {
-  // AVI / ASF / FLV 三个读头函数:单独抠一段求值(它们只依赖 Buffer 与 path)
-  const durSrc = sliceBetween('riffDuration', 'probeHeaderOnly');
-  if (!durSrc) throw new Error('riffDuration..probeHeaderOnly 那段没抠到');
-  const dm = new Function(durSrc + 'return { riffDuration, asfDuration, flvDuration };')();
+  // AVI / ASF / FLV 三个读头函数:直接 require src/container-duration.js 真实模块.
+  const dm = { riffDuration, asfDuration, flvDuration };
   const le = (n) => { const b = Buffer.alloc(4); b.writeUInt32LE(n); return b; };
   const chunk = (id, body) => Buffer.concat([Buffer.from(id, 'latin1'), le(body.length), body, Buffer.alloc(body.length & 1)]);
 
@@ -626,13 +608,14 @@ ok('mkv spot 越界(长度撒谎)不抛异常',
     srtToVtt / vttNormalize / extSubCachePaths + extSubCache 那个空表声明).
    ⚠ extSubCachePaths 的 dir 必须显式传:默认值里是 subCacheDir() -> cacheDir(),
      测试环境里没有那个配置(也不该有). 传了 dir 就完全不碰它. */
-const subToolSrc = SUB_SVC_SRC.slice(subSvcFnIndex('normStem'), subSvcFnIndex('assToVtt'));
-const npkSrc = sliceBetween('normalizePathKey', 'findCachedThumb');
-const sub = new Function('crypto', 'path', npkSrc + subToolSrc
-  + 'return { normStem, tokenPrefixMatch, safeStem, langTag, isStrictUtf8, srtToVtt, vttNormalize, extSubCachePaths };'
-)({ createHash }, path);
-const exp = new Function(sliceBetween('expiredCache', 'autoCutoffMs')
-  + 'return { expiredCache };')().expiredCache;
+const sub = createSubtitleService({
+  crypto: { createHash }, path, normalizePathKey,
+  subCacheDir: () => '', subCachePaths: () => ({ vtt: '', meta: '' }),
+  ffmpegPath: () => '', runChild: async () => '', log: () => {}, fmtBytes: (n) => String(n),
+  writeFileAtomic: () => {}, assTmpPaths: new Set(), subJobs: new Map(),
+  attachSubtitleWaiter: async () => ({ ready: false, message: '' }),
+  TEXT_SUBS: new Set(), BITMAP_SUBS: new Set(),
+});
 
 ok('字幕-1 srtToVtt: BOM/CRLF/序号有无都能转, 输出是标准 VTT',
   sub.srtToVtt('1\r\n00:00:01,000 --> 00:00:02,500\r\n甲\r\n\r\n00:00:03,000 --> 00:00:04,000\r\n乙\r\n')

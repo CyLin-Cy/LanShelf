@@ -6,6 +6,9 @@
    previous inline functions (four cache classes, per-class cutoff, .meta pair removal,
    sub orphans sweep, statistics merge, single-flight guard). */
 
+/** "这个缓存文件过期了吗" (纯函数; server.js 与 test/dpcheck.mjs 直接从本模块引用). */
+function expiredCache(mtimeMs, cutoffMs) { return mtimeMs < cutoffMs; }
+
 function createAutoClean(deps) {
   const d = deps || {};
   const {
@@ -82,4 +85,4 @@ function createAutoClean(deps) {
   return { cleanOldThumbs, runAutoClean };
 }
 
-module.exports = { createAutoClean };
+module.exports = { createAutoClean, expiredCache };

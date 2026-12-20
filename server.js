@@ -30,7 +30,7 @@ const fsp = require('fs/promises');
 const path = require('path');
 const { attachSubtitleWaiter } = require('./src/subtitle-job-waiters');
 const { createMemoryGuard } = require('./src/memory-guard');
-const { createAutoClean } = require('./src/auto-clean');
+const { createAutoClean, expiredCache } = require('./src/auto-clean');
 const crypto = require('crypto');
 const os = require('os');
 const zlib = require('zlib');
@@ -50,6 +50,9 @@ const { createThumbService } = require('./src/thumb-service');
 const { createSearchService } = require('./src/search-service');
 const { THEME_MODES, themeResolve } = require('./src/theme-resolve');
 const { createMkvParser } = require('./src/mkv-parse');
+const { parseTkhdDims } = require('./src/mp4-parse');
+const { createEncoderProbe } = require('./src/encoder-probe');
+const { riffDuration, asfDuration, flvDuration } = require('./src/container-duration');
 const adminSessionsRoute = require('./src/routes/admin-sessions').route;
 const adminLogoutRoute = require('./src/routes/admin-logout').route;
 const adminSessionRoute = require('./src/routes/admin-session').route;
@@ -98,7 +101,7 @@ const thumbcachePostRoute = require('./src/routes/thumbcache-post').route;
 const statsRoute = require('./src/routes/stats').route;
 const { createStatsSnapshot } = require('./src/stats-snapshot');
 const { monitorEventLoopDelay } = require('perf_hooks');
-const { createCachePolicy, CAP_MODES, DEFAULT_CAP_MODE, DEFAULT_CAP_CEIL_GB, DEFAULT_CAP_RATIO, DEFAULT_CAP_FIXED_GB, CAP_FLOOR_GB, CAP_CEIL_MIN_GB, CAP_CEIL_MAX_GB, CAP_FIXED_MIN_GB, CAP_RATIO_MIN, CAP_RATIO_MAX, GB } = require('./src/cache-policy');
+const { createCachePolicy, normalizePathKey, CAP_MODES, DEFAULT_CAP_MODE, DEFAULT_CAP_CEIL_GB, DEFAULT_CAP_RATIO, DEFAULT_CAP_FIXED_GB, CAP_FLOOR_GB, CAP_CEIL_MIN_GB, CAP_CEIL_MAX_GB, CAP_FIXED_MIN_GB, CAP_RATIO_MIN, CAP_RATIO_MAX, GB } = require('./src/cache-policy');
 /* 配置持久化基础设施 (config-store): 原子写, 错误包装, 保存错误响应.
    依赖在创建时注入: 写盘成功后的广播回调与日志输出仍由 server.js 提供. */
 const configStore = createConfigStore({
@@ -1120,23 +1123,11 @@ function ffmpegPath() {
   return null;
 }
 
-/** 这份 ffmpeg 里有没有 libx264(convertPlayable 第 3 档重编码只认它).
- *  探测的是**编码器**,不是"ffmpeg 能不能跑":-version 跑得通不代表带了 x264
- *  (自编译常带 --disable-gpl,官方构建一般都有).结果按 exe 路径缓存,一个进程只探测一次;
- *  没装/跑不动/超时一律按"没有"处理 -- 第 3 档照跑,让 ffmpeg 自己报错,不会因此改变原有行为. */
-const x264Probe = new Map();       // exe 路径 -> true / false
-function ffmpegEncoderAvailable(ff, enc) {
-  const key = `${ff}|${enc}`;
-  if (x264Probe.has(key)) return x264Probe.get(key);
-  let has = false;
-  try {
-    const out = execFileSync(ff, ['-hide_banner', '-encoders'], { windowsHide: true, timeout: 15000, encoding: 'utf8' });
-    // 按行匹配,免得匹配到 libx264rgb / libx265 之类的别家名字
-    has = String(out).split(/\r?\n/).some((l) => l.trim().split(/\s+/)[1] === enc);
-  } catch (_) { has = false; }
-  x264Probe.set(key, has);
-  return has;
-}
+/* 这份 ffmpeg 里有没有某编码器 (convertPlayable 第 3 档重编码只认 libx264).
+   实现已迁入 src/encoder-probe.js (Q-09 A3), 实例自有 exe 路径缓存;
+   resetFfmpeg 调 encoderProbe.reset() 清空探测结果. */
+const encoderProbe = createEncoderProbe({ execFileSync });
+const ffmpegEncoderAvailable = encoderProbe.ffmpegEncoderAvailable;
 
 /** 这份 ffmpeg 的 aac 编码器支持 `-aac_coder` 吗(2026-10-16 加的一个探针).
  *  为什么要探:见 convertPlayable 里 aac 那段的实测 -- 默认量化器只有 7.7x 实时, 加
@@ -1272,7 +1263,7 @@ function resetFfmpeg() {
   ffmpegResolved = null;
   ffmpegSource = '';
   ffmpegShadowed = '';
-  x264Probe.clear();
+  encoderProbe.reset();
   hwProbe.clear();
   try { clearThumbFailures(); } catch (_) {}
   resetLegacyUsable();
@@ -5646,10 +5637,6 @@ function cacheFilePath(root, media, key, fmt) {
 
 /** 缓存键里用的路径:Windows 上大小写不敏感,同一个文件不能因为盘符/名字大小写不同
  *  就生成两条缓存.统一小写 + 正斜杠(两种写法指的是同一个文件,规范化之后才是同一个键). */
-function normalizePathKey(abs) {
-  return String(abs).replace(/\//g, '\\').toLowerCase();
-}
-
 /**
  * 找一个已经存在的缓存.
  * 命中 **不是** 只 stat 一次:先看本轮引擎那个桶,再退一步看另一个引擎,以及 jpg 那一份.
@@ -5882,7 +5869,7 @@ function indexStat() {
  *  每类三件事: 开没开 / 单位(day|month) / 数值. 见 normalizeThumbCfg 的 auto.
  *
  *  三条必须保留的语义:
- *    ① expiredCache 是纯函数, 签名不能变 (test/dpcheck.mjs 直接断言它).
+ *    ① expiredCache 是纯函数, 签名不能变 (已从 src/auto-clean.js 导出, test/dpcheck.mjs 直接 require 断言).
  *       cutoff 的算法移到这里, 那个函数保持两参数.
  *    ② thumb 那趟要跳过 video / play / subs 三个桶 -- CACHE_NAME_RE 同时匹配
  *       图片和视频封面, 不跳过的话"只开图片封面"会把视频封面一起删掉.
@@ -5890,9 +5877,6 @@ function indexStat() {
  *
  *  .meta 跟着对应的缓存一起删 (它自己 mtime 不更新, 留着就成了孤儿文件).
  */
-/** "这个缓存文件过期了吗"(纯函数:test/dpcheck.mjs 直接断言它) */
-function expiredCache(mtimeMs, cutoffMs) { return mtimeMs < cutoffMs; }
-
 /** 一类的保留期 -> 截止时间(毫秒). 统一按 30 天/月, **不要用 setMonth**.
  *  setMonth 有月份溢出: 3 月 31 日减 1 个月得到的是 3 月 3 日(2 月没有 31 日),
  *  保留期凭空少 28 天. 前端切单位时就是按 x30 算的, 两边必须同口径,
@@ -7566,34 +7550,8 @@ const trackCache = new Map();
  *  再叠一道 det = a*d - b*c(单位是 2^32,规范化成 +=1):真旋转 det≈+1,
  *  镜像 det≈-1 → 不动;投影仪之类畸变矩阵更不像旋转 → 也交给 ffprobe 兜底.
  *
- *  读不到 / 值荒谬(<=0 或 >65535,或旋转后越界)就返回 null,让上层走 ffprobe. */
-function parseTkhdDims(hdr) {
-  if (!hdr || hdr.length < 84) return null;
-  const version = hdr[0];
-  const base = version === 1 ? 88 : 76;
-  if (hdr.length < base + 8) return null;
-  const w = hdr.readUInt32BE(base) / 65536;
-  const h = hdr.readUInt32BE(base + 4) / 65536;
-  if (!(w > 0 && h > 0) || w > 65535 || h > 65535) return null;
-  const mBase = version === 1 ? 52 : 40;
-  // matrix 读不全(极短的假 tkhd)就当它没旋转:存储尺寸已经是合法值,保守返回它.
-  if (hdr.length >= mBase + 36) {
-    const a = hdr.readInt32BE(mBase);
-    const b = hdr.readInt32BE(mBase + 4);
-    const c = hdr.readInt32BE(mBase + 12);
-    const d = hdr.readInt32BE(mBase + 16);
-    const near0 = (v) => Math.abs(v) < 0.001 * 65536;
-    if (near0(a) && near0(d) && !(near0(b) && near0(c))) {
-      const det = (a * d - b * c) / 4294967296;      // 2^16 * 2^16 = 2^32
-      if (Math.abs(det - 1) < 0.01) {
-        const sw = Math.round(h);                     // 90°/270°:交换宽高
-        const sh = Math.round(w);
-        if (sw > 0 && sh > 0 && sw <= 65535 && sh <= 65535) return { width: sw, height: sh };
-      }
-    }
-  }
-  return { width: Math.round(w), height: Math.round(h) };
-}
+ *  读不到 / 值荒谬(<=0 或 >65535,或旋转后越界)就返回 null,让上层走 ffprobe.
+ *  纯解析已迁入 src/mp4-parse.js (Q-09 A3), 顶部 require 后此处只做 IO 调用. */
 
 function readTkhdDimensions(abs, tkhd) {
   return parseTkhdDims(readChunkSync(abs, tkhd.abs, 96));
@@ -8134,66 +8092,8 @@ function outPlayable(p, srcHadAudio) {
 /** AVI(RIFF)的总时长:RIFF > LIST hdrl > avih 里的 dwMicroSecPerFrame * dwTotalFrames.
  *  时长本来就在文件开头那几百字节里, 以前 .avi 却只能靠 ffprobe(没装就没有时长角标). */
 /* ==== raw files: 时长探测 ==== */
-function riffDuration(buf) {
-  if (buf.length < 12) return 0;
-  if (buf.toString('latin1', 0, 4) !== 'RIFF' || buf.toString('latin1', 8, 12) !== 'AVI ') return 0;
-  let us = 0, frames = 0;
-  const walk = (start, end) => {
-    let p = start;
-    while (p + 8 <= end) {
-      const id = buf.toString('latin1', p, p + 4);
-      const size = buf.readUInt32LE(p + 4);
-      const body = p + 8;
-      if (body + size > end) return;
-      if (id === 'LIST' && buf.toString('latin1', body, body + 4) === 'hdrl') {
-        walk(body + 4, Math.min(body + size, end));            // hdrl 里才有 avih
-      } else if (id === 'avih' && size >= 24) {
-        us = buf.readUInt32LE(body);
-        frames = buf.readUInt32LE(body + 16);
-      }
-      if (us > 0 && frames > 0) return;
-      p = body + size + (size & 1);                            // RIFF 的块按偶数字节对齐
-    }
-  };
-  walk(12, buf.length);
-  if (!(us > 0) || !(frames > 0)) return 0;
-  const sec = (us * frames) / 1e6;
-  return (sec > 0 && sec < 7 * 24 * 3600) ? Math.round(sec * 1000) / 1000 : 0;
-}
-
-const ASF_HEADER_GUID = Buffer.from('3026b2758e66cf11a6d900aa0062ce6c', 'hex');
-const ASF_FILEPROP_GUID = Buffer.from('a1dcab8c47a9cf118ee400c00c205365', 'hex');
-/** WMV/ASF 的总时长:File Properties Object 的 Play Duration(100ns 单位) 减掉 Preroll(ms).
- *  不减 Preroll 的话每部片都会多报几秒(典型 3 秒), 进度条末端对不上. */
-function asfDuration(buf) {
-  if (buf.length < 80 || !buf.subarray(0, 16).equals(ASF_HEADER_GUID)) return 0;
-  let p = 30;                                   // 头对象: 16(GUID) + 8(大小) + 4(个数) + 1 + 1
-  while (p + 24 <= buf.length) {
-    const size = Number(buf.readBigUInt64LE(p + 16));
-    if (!(size >= 24) || p + size > buf.length) break;
-    if (buf.subarray(p, p + 16).equals(ASF_FILEPROP_GUID) && size >= 24 + 64) {
-      const body = p + 24;
-      const play = Number(buf.readBigUInt64LE(body + 40));       // Play Duration, 100ns
-      const preroll = Number(buf.readBigUInt64LE(body + 56));    // Preroll, ms
-      if (!(play > 0)) return 0;
-      const sec = play / 1e7 - preroll / 1000;
-      return (sec > 0 && sec < 7 * 24 * 3600) ? Math.round(sec * 1000) / 1000 : 0;
-    }
-    p += size;
-  }
-  return 0;
-}
-
-/** FLV 的总时长:头部之后第一个 script tag 的 onMetaData 里那个 duration(AMF0 double).
- *  这条是**启发式**(在头 1MB 里找 "duration" 再读它后面的 AMF0 number 标记 + 8 字节):
- *  找不到就返回 0, 上层照旧走 ffprobe -- 它只是"省一次 spawn", 不是唯一依据. */
-function flvDuration(buf) {
-  if (buf.length < 16 || buf.toString('latin1', 0, 3) !== 'FLV') return 0;
-  const idx = buf.indexOf(Buffer.from('duration', 'latin1'));
-  if (idx < 0 || idx + 9 > buf.length || buf[idx + 8] !== 0x00) return 0;
-  const sec = buf.readDoubleBE(idx + 9);
-  return (sec > 0 && sec < 7 * 24 * 3600) ? Math.round(sec * 1000) / 1000 : 0;
-}
+/* AVI/ASF/FLV 头部纯解析已迁入 src/container-duration.js (Q-09 A3);
+   server.js 顶部 require riffDuration/asfDuration/flvDuration 后只做 IO 编排. */
 
 /** 只读文件头 + 一个"从头部算时长"的函数:AVI / ASF / FLV 共用(见上面三个).
  *  与 probeMkv 同一个形状, 好让 /api/probe 那条路不必为它写第二套分支. */
@@ -9024,6 +8924,7 @@ async function handle(req, res) {
   /* 前端纯工具函数 (T-20261216-16 从 index.html 迁出). 与 app.css 同类: 随包静态资源,
      无权限或路径校验需求, 不进 /api. 缓存头与 app.css 相同 (no-cache + ETag, 可 304). */
   if (p === '/sp-util.js') return serveStatic(res, path.join(PUBLIC_DIR, 'sp-util.js'), 'text/javascript; charset=utf-8', 'no-cache', req);
+  if (p === '/fbc.js') return serveStatic(res, path.join(PUBLIC_DIR, 'fbc.js'), 'text/javascript; charset=utf-8', 'no-cache', req);
   /* Q-07 D1/D3: 前端域 store 与显式宿主外壳静态模块 (与 sp-util.js 同类). */
   if (p === '/sp-stores.js') return serveStatic(res, path.join(PUBLIC_DIR, 'sp-stores.js'), 'text/javascript; charset=utf-8', 'no-cache', req);
   if (p === '/sp-shell.js') return serveStatic(res, path.join(PUBLIC_DIR, 'sp-shell.js'), 'text/javascript; charset=utf-8', 'no-cache', req);
@@ -9360,6 +9261,7 @@ function serveSettings(req, res) {
       + '<script src="/sp-util.js"></script>\n'
       + '<script src="/sp-shell.js"></script>\n'
       + '<script src="/sp-stores.js"></script>\n'
+      + '<script src="/fbc.js"></script>\n'
       + mainJs + '\n</body>\n</html>\n';
     // 主题注入: 与 serveIndex 相同的占位符替换 + 亮暗可确定时改 theme-color
     const tagRe = /<html\b[^>]*__FB_THEME_ATTRS__[^>]*>/i;

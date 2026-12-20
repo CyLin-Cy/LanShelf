@@ -158,6 +158,9 @@ const waitBox = { on: false };
       if (u.pathname === '/sp-stores.js') {
         return send(200, 'text/javascript; charset=utf-8', fs.readFileSync(path.join(ROOT, 'public', 'sp-stores.js')));
       }
+      if (u.pathname === '/fbc.js') {
+        return send(200, 'text/javascript; charset=utf-8', fs.readFileSync(path.join(ROOT, 'public', 'fbc.js')));
+      }
       if (u.pathname === '/' || u.pathname === '/index.html') {
         return send(200, 'text/html; charset=utf-8', fs.readFileSync(INDEX));
       }
@@ -2201,4 +2204,3 @@ const RMX_PROBE = `(async function(){
   if (fails.length) { fails.forEach((f) => console.log('  FAIL ' + f)); process.exit(1); }
   process.exit(0);
 })().catch((e) => { console.error('自检跑不起来: ' + (e && e.stack || e)); process.exit(1); });
-

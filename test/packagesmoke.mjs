@@ -170,10 +170,10 @@ async function main() {
   const unpackedFiles = listFiles(appDir);
   check('解压目录文件集合与白名单一致', JSON.stringify(unpackedFiles) === JSON.stringify([...RELEASE_FILES].sort()), unpackedFiles.length + ' files');
   check('解压后中文文件名 启动托盘.vbs 存在', fs.existsSync(path.join(appDir, '启动托盘.vbs')));
-  for (const rel of ['server.js', 'package.json', 'tray.ps1', 'tray-supervisor.ps1', 'src/config-store.js', 'src/session-store.js', 'src/task-registry.js', 'src/server-lifecycle.js', 'src/cache-policy.js', 'public/index.html', 'public/app.css', 'public/sp-util.js', 'public/favicon.svg', 'public/cue-preview.mp4', 'public/cue-preview.vtt', 'tools/thumb.ps1', 'tools/everything/ev-helper.ps1', 'tools/everything/Everything64.dll']) {
+  for (const rel of ['server.js', 'package.json', 'tray.ps1', 'tray-supervisor.ps1', 'src/config-store.js', 'src/session-store.js', 'src/task-registry.js', 'src/server-lifecycle.js', 'src/cache-policy.js', 'src/mp4-parse.js', 'src/encoder-probe.js', 'src/container-duration.js', 'public/index.html', 'public/app.css', 'public/sp-util.js', 'public/fbc.js', 'public/favicon.svg', 'public/cue-preview.mp4', 'public/cue-preview.vtt', 'tools/thumb.ps1', 'tools/everything/ev-helper.ps1', 'tools/everything/Everything64.dll']) {
     if (!fs.existsSync(path.join(appDir, rel))) { check('解压文件存在: ' + rel, false); throw new Error('缺文件 ' + rel); }
   }
-  check('解压目录关键依赖文件齐全 (18 项)', true);
+  check('解压目录关键依赖文件齐全 (22 项)', true);
   const parsePs = spawnSync('powershell.exe', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-Command',
     "$ErrorActionPreference='Stop'; $bad=0; foreach($f in @('tray.ps1','tray-supervisor.ps1','tools/thumb.ps1','tools/everything/ev-helper.ps1')){ $e=$null; [void][System.Management.Automation.Language.Parser]::ParseFile((Join-Path '" + esc(appDir) + "' $f),[ref]$null,[ref]$e); if($e.Count){ Write-Output ($f + ': ' + $e.Count + ' parse errors'); $bad=1 } }; if($bad){ exit 1 }"],
   { encoding: 'utf8', timeout: 60000, windowsHide: true });
@@ -211,6 +211,7 @@ async function main() {
   const assets = [
     ['/app.css', 100000, /text\/css/i],
     ['/sp-util.js', 10000, /javascript/i],
+    ['/fbc.js', 5000, /javascript/i],
     ['/favicon.svg', 100, /svg/i],
     ['/cue-preview.vtt', 10, /text\/vtt|plain/i],
     ['/cue-preview.mp4', 4000, /video\/mp4|octet-stream/i],

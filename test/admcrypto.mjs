@@ -3,17 +3,19 @@
    (明文 HTTP 下 crypto.subtle 不存在, 详见 index.html 那段注释). 手写密码学的错误
    通常不是"崩了", 而是"某一种长度下算错一位" -- 只有和 node:crypto 逐位对拍才看得见.
 
-   做法: 把 index.html 里 `const FBC = (function(){...})()` 整段抠出来, 在 vm 里跑,
-   和 node:crypto 比 sha256 / hmac / pbkdf2, 再加一组 NIST 风格的定值向量.
+   做法: 直接 require public/fbc.js 真实模块, 和 node:crypto 比 sha256 / hmac / pbkdf2,
+   再加一组 NIST 风格的定值向量.
 
    用法: node test/admcrypto.mjs
 */
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
+import { createRequire } from 'node:module';
 
 const ROOT = path.resolve(import.meta.dirname, '..');
 const HTML = path.join(ROOT, 'public', 'index.html');
+const require = createRequire(import.meta.url);
 
 let pass = 0, fail = 0;
 const ok = (c, label, extra) => {
@@ -21,15 +23,11 @@ const ok = (c, label, extra) => {
   else { fail++; console.log('  XX  ' + label + (extra ? '  -> ' + String(extra).slice(0, 240) : '')); }
 };
 
+const FBC = require(path.join(ROOT, 'public', 'fbc.js'));
 const html = fs.readFileSync(HTML, 'utf8');
-const a = html.indexOf('const FBC = (function () {');
-const b = html.indexOf('/* ==================== 管理通道密码学原语 END');
-if (a < 0 || b < 0 || b < a) {
-  console.log('XX  没在 public/index.html 里找到纯 JS 密码学那一段(标记被改了?)');
-  process.exit(1);
-}
-const src = html.slice(a, b);
-const FBC = new Function(src + '\nreturn FBC;')();
+const srv = fs.readFileSync(path.join(ROOT, 'server.js'), 'utf8');
+ok(html.indexOf('const FBC = (function () {') < 0 && html.includes('<script src="/fbc.js"></script>'), 'index.html no longer inlines FBC and loads /fbc.js');
+ok(srv.includes("'/fbc.js'") && srv.includes('<script src="/fbc.js"></script>'), 'server.js serves /fbc.js and injects it into serveSettings');
 
 const B = (x) => Buffer.from(x);
 const hex = (u8) => Buffer.from(u8).toString('hex');
