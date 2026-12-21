@@ -155,3 +155,4 @@
 - 测试 [实测]: test/searchservice.mjs 新增 6 条断言, 71/0 -> 77/0; q06routes 953/0, searchidxasync 88/0, q09modules 48/0; fwlint 714 文件零全角, commentlint 0.
 - 独立复验 c30-timer-verifier: [PASS] 无阻塞问题; 新函数与 HEAD 逐句等价, 默认回退与裸全局等价, server 仅薄包装无残留; 附注为测试未直接断言 startSearchScan 被调及未覆盖挂载后切 everything/rebuildHours<=0 清旧定时器 (不阻塞); verdict-c30-timer.md.
 - 完整门禁 h [实测] (gate-full-2026-12-21h.log, 2026-12-21 08:06:53 开始, 1281714ms/21m22s, exit 0, node 26.15.0): quick-static 9/9, doc 6/6, package-smoke 48/0, iso-full 1255.2s selected=92 passed=91 failed=0 skipped=1 (skip p1check 按设计), gate done failed=0; commentlint 0, fwlint 714 文件零全角; searchservice 77/0. C-30 仍部分关闭 (余 rootCmpKey, Everything 客户端, 缩略图底层生成器, cacheFilePath/cacheTmpName 等). 提交与 CI 见后续补记.
+- 提交与 CI: Q-06 C-30 重建定时器下沉提交 b9c9d0c (b9c9d0cec9c622760fdaa7ce347b045663f139de) 已推送 origin/main; GitHub Actions lanshelf-gate run 50701104345 对该提交 completed/success (2026-12-21 08:30 +08:00). 本行由随后的 docs-only 提交补记.
