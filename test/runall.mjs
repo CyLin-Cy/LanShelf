@@ -117,7 +117,7 @@ const GROUPS = {
   phone: ['mobilecheck', 'mobmenu', 'landscapecheck', 'commentlint'],
   folders: ['setcheck', 'commentlint'],
   overlay: ['setovroot', 'commentlint'],
-  settings: ['setcheck', 'setovroot', 'dlgback', 'guardback', 'landscapecheck', 'logpoll', 'logboundcheck', 'commentlint'],
+  settings: ['setcheck', 'setovroot', 'dlgback', 'guardback', 'landscapecheck', 'logpoll', 'logboundcheck', 'logselectcheck', 'commentlint'],
   /* sec 只放"没进默认全量"的那两支. admcheck / admui / synclive 已经在默认表里,
      不必重复列 -- 列了也只是再跑一遍, 白花时间. */
   sec: ['admsec', 'admcrypto'],
@@ -191,6 +191,7 @@ const SUITES = [
   { id: 'landscapecheck', file: 'landscapecheck.mjs', base: false, note: '横屏中间档(胶囊/侧栏/930 边界, 自起实例)' },
   { id: 'logpoll', file: 'logpoll.mjs', base: false, note: '运行日志/审计轮询自激与只读态(自起实例)' },
   { id: 'logboundcheck', file: 'logboundcheck.mjs', base: false, note: '900000 裁剪/rotated 回退/5MB 档(自起实例)' },
+  { id: 'logselectcheck', file: 'logselectcheck.mjs', base: false, note: '方案 B 流式文本区: 增量追加/选区保护/裁剪/轮转/审计局部更新(自起实例 + Chrome)' },
   /* 远程管理员 UI: 唯一覆盖"远程视角 + 服务端 403 矩阵镜像"的用例, 属安全相关,
      2026-11-12 起纳入(此前在表外, 6 条假红潜伏了没人知道). 自起实例, 无真局域网时自 skip. */
   { id: 'admui', file: 'admui.mjs', base: false, note: '远程管理员 UI / 403 矩阵镜像(自起实例, 无 LAN 时跳过)' },
@@ -288,7 +289,7 @@ const SUITES = [
        少了这一步, 一支"什么都没做"的套件也会全绿.
      实测: 修复后 5 通过 / 0 失败 (约 25s); 把修复回退后 A/C 两条立刻红 (跳 7425px),
      两个方向都抓得住 -- 注入故障验过, 不是恒绿套件. */
-  { id: 'sbrepaint', file: 'sbrepaint.mjs', base: true, note: '重画后滚动位置不变: 审计四组合 + 日志对照(节点必须真换)' },
+  { id: 'sbrepaint', file: 'sbrepaint.mjs', base: true, note: '管理页刷新保滚动/选区: 审计 pre 节点不换 + 会话面板确实更新(方案 B) + 日志显式重建对照' },
   /* 三支结构性盲区 (2026-12-12 晚纳入, 来源见桌面草案-三支结构性盲区套件-2026-12-12).
      共同背景: 2026-12-12 修滚动条时四支套件全绿, 却漏掉一个会让整个 :root 变量块
      失效的 BOM 故障. 三次故障有同一个形状 -- "我改 A -> B 坏了 -> 现有套件结构性看不见 B":

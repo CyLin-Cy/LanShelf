@@ -8,9 +8,9 @@
 
 ## server.js
 
-`server.js` 共 13383 行, 419 个顶层函数, 34 个分区.
+`server.js` 共 9850 行, 443 个顶层函数, 34 个分区.
 
-归属来自 `tools/dev/sections.mjs` 的函数名精确匹配 (400/419 已归类).
+归属来自 `tools/dev/sections.mjs` 的函数名精确匹配 (366/443 已归类).
 
 > 注意: 函数在文件里的**物理顺序与分区不一致** (例如 `writeFileAtomic` 属 utilities,
 > 但物理位置排在 ffmpeg 家族之后). 所以下表是"逻辑归属", 不是"物理边界".
@@ -18,13 +18,13 @@
 
 | 分区 | 函数数 | 函数 |
 | --- | --- | --- |
-| ffmpeg 探测与编码器 | 12 | `normFfmpegEnv` `ffmpegCandidates` `ffmpegPath` `ffmpegEncoderAvailable` `aacFastCoderAvailable` `hwProbeKey` `hwProbeEncoder` `ffmpegEncoderStatus` `resolutionBucket` `hwEncoderPreflight` `resetFfmpeg` `isNativeVideoExt` |
-| utilities | 37 | `dirWritable` `localAppDataDir` `isProgramFilesDir` `portableFlagState` `baseDirOnRemovableVolume` `dimsInlineWanted` `isSysDirName` `diagRotate` `diagWrite` `stampNow` `log` `diag` `which` `warnOnce` `samePath` `writeFileAtomic` `kindOf` `normRelKey` `sha256Hex` `b64` `unb64` `hmacHex` `hmacB64` `xorBuf` `cookieValue` `mimeOf` `mapLimit` `clampInt` `sortEntries` `fmtBytes` `normDir` `noteReqStat` `reqStatsSnapshot` `lanUrls` `excCountInWindow` `noteServerError` `noteReqOk` |
+| ffmpeg 探测与编码器 | 11 | `normFfmpegEnv` `ffmpegCandidates` `ffmpegPath` `aacFastCoderAvailable` `hwProbeKey` `hwProbeEncoder` `ffmpegEncoderStatus` `resolutionBucket` `hwEncoderPreflight` `resetFfmpeg` `isNativeVideoExt` |
+| utilities | 35 | `dirWritable` `localAppDataDir` `isProgramFilesDir` `portableFlagState` `baseDirOnRemovableVolume` `dimsInlineWanted` `isSysDirName` `stampNow` `log` `diag` `which` `warnOnce` `samePath` `writeFileAtomic` `kindOf` `normRelKey` `sha256Hex` `b64` `unb64` `hmacHex` `hmacB64` `xorBuf` `cookieValue` `mimeOf` `mapLimit` `clampInt` `sortEntries` `fmtBytes` `normDir` `noteReqStat` `reqStatsSnapshot` `lanUrls` `excCountInWindow` `noteServerError` `noteReqOk` |
 | utilities: 图片元数据 | 4 | `exifOrientation` `parseImageSize` `readImageSize` `readImageSizeCached` |
 | utilities: Range / HTTP 响应 | 11 | `etagOf` `parseRanges` `serveRaw` `markPhase` `sendJson` `sendError` `clientIp` `isLocalRequest` `requireLocalPage` `isLocalPageRequest` `readJsonBody` |
-| utilities: 主题 | 8 | `themeResolve` `normalizeThemeCfg` `writeThemeCfgFile` `readThemeCfgFile` `getThemeCfg` `setThemeCfg` `themePrefFor` `themeInfoFor` |
+| utilities: 主题 | 7 | `normalizeThemeCfg` `writeThemeCfgFile` `readThemeCfgFile` `getThemeCfg` `setThemeCfg` `themePrefFor` `themeInfoFor` |
 | utilities: 错误页与登录页 | 7 | `errPageHead` `wantsHtml` `loginPageHtml` `sendAuthRequired` `sendConfigBroken` `sendNoAccount` `sendTooManyAuth` |
-| 文件夹(根目录)配置 | 26 | `normalizeUsers` `normalizeOverrides` `validOverrideKey` `writeRootsFile` `readRootsFile` `normalizeRoots` `getBrowseOpts` `setBrowseOpts` `normalizeHidden` `relInRoot` `isHiddenUnder` `readDriveVolumes` `driveVolumes` `driveDisplayName` `listDrives` `getRoots` `getOverrides` `setRootsSorted` `underRoot` `rootFor` `realRoot` `resolvePathUnfiltered` `resolvePath` `toRel` `rootCmpKey` `rootsCoveredByIndex` |
+| 文件夹(根目录)配置 | 26 | `normalizeUsers` `normalizeOverrides` `validOverrideKey` `writeRootsFile` `readRootsFile` `normalizeRoots` `getBrowseOpts` `setBrowseOpts` `normalizeHidden` `relInRoot` `isHiddenUnder` `readDriveVolumes` `driveVolumes` `driveDisplayName` `listDrives` `getRoots` `getOverrides` `setRootsSorted` `underRoot` `rootFor` `realRoot` `resolvePathUnfiltered` `resolvePath` `toRel` `rootsCoveredByIndex` `rootCmpKey` |
 | 共享文件夹的用户权限 | 5 | `rootsFor` `overrideFor` `canAccessOne` `canAccess` `logDenied` |
 | 登录与用户 | 15 | `normRole` `hashPassword` `scramFromK` `makeUserRecord` `writeUsersFile` `readUsersFile` `getUsers` `reloadUsers` `publicUsers` `findUser` `ensureLocalToken` `writeTokenFile` `pbkdf2Async` `verifyUser` `checkAuth` |
 | 限速 | 3 | `authBackoffMs` `noteAuthFail` `clearAuthFail` |
@@ -34,32 +34,34 @@
 | 远程管理员通道: 配置与权限 | 14 | `normAdminPerms` `normPermLog` `clampAdminNum` `normUiUnits` `readAdminCfg` `normUserPerms` `permListDelta` `adminCfgDiff` `getAdminCfg` `writeAdminCfg` `adminSecretKey` `adminDecoy` `admPerm` `lookupUserPerms` |
 | 远程管理员通道: 登录协议 | 10 | `adminAuthMessage` `adminWaitMs` `noteAdminFail` `clearAdminFail` `requireAdmin` `requireAdminInner` `sendAdminDenied` `adminChallenge` `adminLoginVerify` `handleAdminApi` |
 | 远程管理员通道: 会话与失效信号 | 4 | `syncAdminStillValid` `syncCloseClient` `broadcastInvalidate` `handleSyncEvents` |
-| 搜索索引 (含 Everything 加速) | 45 | `normalizeSearchCfg` `writeSearchCfgFile` `readSearchCfgFile` `getSearchCfg` `setSearchCfg` `applySearchCfgChange` `searchCfgEffective` `searchEngineMode` `searchReady` `resyncSearchEngine` `idxKey` `readIdxSidecar` `writeIdxSidecar` `readIdxMeta` `applyIdxMeta` `loadSearchIdx` `dropSearchIdxFiles` `saveSearchIdx` `ensureSearchIdxLoaded` `idxNoteDir` `startSearchScan` `abortSearchScan` `scheduleSearchRebuild` `armSearchRebuildTimer` `evCheckDll` `evNoteOk` `evNoteFail` `evFallbackNote` `evScheduleRestart` `evInterrupt` `startEverything` `evAsk` `evProbe` `evApplyProbe` `evVersionText` `evStatus` `evStateSignature` `evBroadcastIfChanged` `searchViaEverything` `searchIdxFresh` `searchIndexed` `searchEntryFromIndex` `indexStat` `reindexSearch` `deleteSearchIdx` |
-| 缩略图缓存位置与自动清理 | 26 | `ensureCacheRoot` `cacheFreeBytes` `collectPrevFiles` `prevCopyBytes` `runPrevMove` `startPrevMove` `normalizeThumbCfg` `writeThumbCfgFile` `readThumbCfgFile` `getThumbCfg` `setThumbCfg` `dirHasCache` `prevSafe` `invalidatePrevStat` `prevStatCached` `cacheDir` `cacheStat` `invalidateCacheStat` `cacheStatCached` `dropEmptyShards` `clearCache` `expiredCache` `cleanOldThumbs` `sweepCacheTmps` `sweepSubOrphans` `sweepOwnCacheTmps` |
+| 搜索索引 (含 Everything 加速) | 45 | `normalizeSearchCfg` `writeSearchCfgFile` `readSearchCfgFile` `getSearchCfg` `setSearchCfg` `applySearchCfgChange` `searchCfgEffective` `searchEngineMode` `searchReady` `resyncSearchEngine` `idxKey` `readIdxSidecar` `writeIdxSidecar` `readIdxMeta` `applyIdxMeta` `loadSearchIdx` `dropSearchIdxFiles` `saveSearchIdx` `ensureSearchIdxLoaded` `idxNoteDir` `startSearchScan` `abortSearchScan` `scheduleSearchRebuild` `searchIdxFresh` `searchIndexed` `reindexSearch` `deleteSearchIdx` `armSearchRebuildTimer` `evCheckDll` `evNoteOk` `evNoteFail` `evFallbackNote` `evScheduleRestart` `evInterrupt` `startEverything` `evAsk` `evProbe` `evApplyProbe` `evVersionText` `evStatus` `evStateSignature` `evBroadcastIfChanged` `searchViaEverything` `searchEntryFromIndex` `indexStat` |
+| 缩略图缓存位置与自动清理 | 24 | `ensureCacheRoot` `cacheFreeBytes` `collectPrevFiles` `prevCopyBytes` `runPrevMove` `startPrevMove` `normalizeThumbCfg` `writeThumbCfgFile` `readThumbCfgFile` `getThumbCfg` `setThumbCfg` `dirHasCache` `prevSafe` `invalidatePrevStat` `prevStatCached` `cacheDir` `cacheStat` `invalidateCacheStat` `cacheStatCached` `dropEmptyShards` `clearCache` `sweepCacheTmps` `sweepSubOrphans` `sweepOwnCacheTmps` |
 | 缩略图: 封面 | 11 | `normalizeCovers` `writeCoversFile` `readCoversFile` `getCovers` `coverPrefixHit` `findCover` `putCoverCache` `coverCached` `withCoverDims` `coverFromCache` `coverCacheStat` |
-| 缩略图: 缓存路径与并发闸 | 15 | `isCacheMediaDir` `cacheMedia` `shardOf` `shard2Of` `cacheFilePath` `normalizePathKey` `findCachedThumb` `walkCacheFiles` `eachCacheFile` `writeCacheMeta` `readCacheEngine` `cacheTmpName` `collectCacheKeys` `purgeCacheBucket` `purgeVideoThumbs` |
-| 缩略图: 生成 | 20 | `runChild` `runPsThumb` `thumbFormatName` `clientWantsWebp` `defaultThumbFormat` `effectiveThumbFormat` `runSharpThumb` `withSharpTimeout` `runImageThumb` `sharpCapableExt` `legacyThumbUsable` `resetLegacyUsable` `clearThumbFailures` `imageThumbsInfo` `thumbSourceMaxMB` `thumbBrowseInfo` `runFfmpegOnce` `thumbWritten` `runFfmpegThumb` `ensureThumb` |
+| 缩略图: 缓存路径与并发闸 | 7 | `isCacheMediaDir` `cacheMedia` `walkCacheFiles` `eachCacheFile` `collectCacheKeys` `purgeCacheBucket` `purgeVideoThumbs` |
+| 缩略图: 生成 | 20 | `ensureThumb` `runChild` `runPsThumb` `thumbFormatName` `clientWantsWebp` `defaultThumbFormat` `effectiveThumbFormat` `runSharpThumb` `withSharpTimeout` `runImageThumb` `sharpCapableExt` `legacyThumbUsable` `resetLegacyUsable` `clearThumbFailures` `imageThumbsInfo` `thumbSourceMaxMB` `thumbBrowseInfo` `runFfmpegOnce` `thumbWritten` `runFfmpegThumb` |
 | 缩略图: 图片引擎 (sharp / 兜底) | 9 | `sharpCandidates` `loadSharpFrom` `isSharpLike` `canLoadSharpFrom` `sharpActivePath` `detectSharp` `resetSharp` `imageEngine` `imageEngineFor` |
 | 列表 | 6 | `makeEntry` `syncBroadcastForFile` `entryKindOf` `listSingle` `listRecursive` `listRoots` |
 | 列表: 目录缓存 | 4 | `listCacheKey` `listCacheGet` `listCachePut` `listEtag` |
-| 播放用转封装 | 28 | `notePlayDone` `playJobsSnapshot` `trimPlayCache` `playFingerprint` `playTarget` `touchPlayCache` `playCacheHit` `ffprobePath` `probeMissRecently` `noteProbeMiss` `evictOldest` `probeDurationSec` `probeVideoDims` `makePlayProgress` `rmRetry` `convertPlayable` `ensurePlayable` `playStatus` `playReason` `playPlan` `probeSubInfo` `subInfoKey` `forgetSubInfo` `rawPlayable` `probeAudioInfo` `forgetAudioInfo` `clampAudioIdx` `outPlayable` |
-| 字幕 | 18 | `subCacheDir` `subCachePaths` `normStem` `tokenPrefixMatch` `safeStem` `langTag` `isStrictUtf8` `readTextSmart` `srtToVtt` `vttNormalize` `extSubCachePaths` `probeExtSubs` `checkExtSub` `assToVtt` `extractExtSubtitle` `readSubCache` `extractSubtitle` `subToVtt` |
+| 播放用转封装 | 28 | `notePlayDone` `playJobsSnapshot` `trimPlayCache` `playFingerprint` `playTarget` `touchPlayCache` `playCacheHit` `makePlayProgress` `convertPlayable` `ensurePlayable` `playStatus` `playReason` `playPlan` `ffprobePath` `probeMissRecently` `noteProbeMiss` `evictOldest` `probeDurationSec` `probeVideoDims` `rmRetry` `probeSubInfo` `subInfoKey` `forgetSubInfo` `rawPlayable` `probeAudioInfo` `forgetAudioInfo` `clampAudioIdx` `outPlayable` |
+| 字幕 | 18 | `subCacheDir` `subCachePaths` `normStem` `tokenPrefixMatch` `safeStem` `langTag` `isStrictUtf8` `readTextSmart` `srtToVtt` `vttNormalize` `extSubCachePaths` `assToVtt` `extractExtSubtitle` `readSubCache` `extractSubtitle` `subToVtt` `probeExtSubs` `checkExtSub` |
 | MPEG-TS 探测 | 4 | `readChunkSync` `parseTsChunk` `tsToMp4` `probeTs` |
-| MP4 box 解析 | 12 | `findBox` `mp4TopBox` `probeMp4` `boxAt` `seekBox` `parseTkhdDims` `readTkhdDimensions` `mp4AvcProfile` `mp4Tracks` `videoTrackOk` `badAvcProfile` `mp4CodecsOk` |
-| Matroska / WebM | 17 | `ebmlId` `ebmlSize` `eachEbml` `mkvElement` `mkvSeekIndex` `mkvSeekTarget` `mkvCodecId` `mkvFindTracks` `mkvTrackSpots` `readEbmlUint` `mkvInfoDuration` `mkvHeaderDuration` `mkvReadTracks` `mkvFastElement` `mkvTracks` `mediaTracks` `probeMkv` |
-| raw files: 时长探测 | 5 | `riffDuration` `asfDuration` `flvDuration` `probeHeaderOnly` `probeFile` |
+| MP4 box 解析 | 11 | `findBox` `mp4TopBox` `probeMp4` `boxAt` `seekBox` `readTkhdDimensions` `mp4AvcProfile` `mp4Tracks` `videoTrackOk` `badAvcProfile` `mp4CodecsOk` |
+| Matroska / WebM | 1 | `mediaTracks` |
+| raw files: 时长探测 | 2 | `probeHeaderOnly` `probeFile` |
 | raw files: 直链签名 | 4 | `fileTokenSecret` `fileTokenTag` `fileToken` `fileTokenOk` |
 | raw files: 静态文件 | 8 | `acceptGzip` `staticGz` `derivedDocGet` `derivedDocPut` `readStaticCached` `serveIndex` `serveSettings` `serveStatic` |
 | 路由 | 2 | `handleContentLogin` `handle` |
 | 初始化 | 2 | `consoleSupportsUtf8` `main` |
-| (未归类) | 19 | `canonicalDataDirKey` `instanceLockPipeName` `probeInstanceLockHolder` `acquireInstanceLock` `anyAutoOn` `userKeyEpoch` `persistCfgOrThrow` `effectiveCapMode` `effectiveCapLimit` `autoCutoffMs` `runAutoClean` `planTrim` `applyTrim` `admitPlay` `playAdmissionError` `mp4AudioChannels` `mp4AacChannels` `parseAscChannels` `sendCfgSaveError` |
+| (未归类) | 77 | `canonicalDataDirKey` `instanceLockPipeName` `probeInstanceLockHolder` `acquireInstanceLock` `anyAutoOn` `exitAfterLogFlush` `cleanLogText` `redactLogSecrets` `sanitizeReqUrlForLog` `winPathNorm` `isDriveAbsoluteLocal` `pathUnder` `toolTempRoots` `toolTrustedRoots` `canonicalToolPath` `inspectSharpCandidate` `inspectFfmpegCandidate` `verifyFfmpegExe` `updateBrowseOpts` `updateRootsCfg` `resolveCandidate` `resolvePathUnfilteredAsync` `resolvePathAsync` `userKeyEpoch` `updateAdminCfg` `auditHealthInfo` `appendAuditRaw` `scheduleAuditRetry` `flushAuditRetry` `adminAuditStrict` `auditToolPath` `isLoopbackIp` `verifyLocalToken` `evaluateSource` `isTrustedLocalSource` `resolvePrincipal` `isDocumentRoutePath` `persistCfgOrThrow` `updateSearchCfg` `getSearchSvc` `sSt` `updateCovers` `updateThumbCfg` `effectiveCapMode` `effectiveCapLimit` `readCapState` `eventLoopStats` `memoryStats` `getThumbSvc` `autoCutoffMs` `planTrim` `applyTrim` `admitPlay` `playAdmissionError` `getPlaySvc` `getLastTranscode` `getSubSvc` `mp4AudioChannels` `mp4AacChannels` `parseAscChannels` `readChunkFromHandle` `mp4TopBoxAsync` `boxAtAsync` `seekBoxAsync` `readTkhdDimensionsAsync` `mp4AvcProfileAsync` `mp4AacChannelsAsync` `mp4AudioChannelsAsync` `mp4TracksAsync` `mp4CodecsOkAsync` `rawPlayableAsync` `rawContentPolicy` `contentDispositionName` `sendMethodNotAllowed` `sendCfgSaveError` `validateHostShell` `validateHostShellOnce` |
 
 ### 代码里的锚点路标
 
-这 31 个锚点按文件顺序排列, 用来快速跳到某一段附近.
+这 32 个锚点按文件顺序排列, 用来快速跳到某一段附近.
 它们**不划边界** -- 两个锚点之间的函数可能属于不同分区.
 
 - `/* ==== utilities ==== */`
+- `/* ==== Q-04 日志与审计脱敏 ==== */`
+- `/* ==== Q-02 工具路径可信策略 ==== */`
 - `/* ==== ffmpeg 探测与编码器 ==== */`
 - `/* ==== 文件夹(根目录)配置 ==== */`
 - `/* ==== 共享文件夹的用户权限 ==== */`
@@ -83,7 +85,6 @@
 - `/* ==== 字幕 ==== */`
 - `/* ==== MPEG-TS 探测 ==== */`
 - `/* ==== MP4 box 解析 ==== */`
-- `/* ==== Matroska / WebM ==== */`
 - `/* ==== raw files: 时长探测 ==== */`
 - `/* ==== utilities: Range / HTTP 响应 ==== */`
 - `/* ==== raw files: 直链签名 ==== */`
@@ -93,7 +94,7 @@
 
 ## public/index.html
 
-`public/index.html` 共 21613 行, 676 个函数, 102 个分区 (含文件头).
+`public/index.html` 共 22350 行, 687 个函数, 102 个分区 (含文件头).
 
 这里的归属按锚点区间算 -- index.html 的锚点是逐段写的, 物理顺序与逻辑分区基本一致.
 
@@ -136,7 +137,6 @@
 | 多选返回键的 intercept 吞并 | 1 | `spGuardHit` |
 | 前进/刷新恢复的"激活闭环" | 28 | `spCurIdx` `spSyncIdx` `spCurrentTop` `spResumeIsCompact` `spResumeSetCompact` `spResumeDismiss` `spResumeOverlayShow` `spResumeMaybeShow` `spResumeBoot` `spGuardHeal` `spGuardRecheck` `spMarkChainBroken` `spFrameUrl` `spFrame` `spFrameReplace` `spGoSync` `spPushTrail` `spJumpUp` `spCloseTo` `spIsFloor` `spAtFloor` `spFloorGoto` `spGoto` `spExitTop` `spFloorPress` `applyCueStyle` `saveCueStyle` `syncCueUI` |
 | 预览窗: 三段场景在同一个文件里, 靠 seek 切 | 4 | `spSeekScene` `startSpPreview` `stopSpPreview` `spShowMissing` |
-| 管理通道密码学原语 (纯 JS) BEGIN | 15 | `words` `compress` `out` `hashPrefix` `sha256` `hmacPre` `hmacRun` `hmac` `pbkdf2` `utf8` `toBytes` `b64` `unb64` `hex` `xor` |
 | 设置页: 管理分区 | 1 | `spFetch` |
 | 统一数据-画面同步总线 SyncBus | 27 | `spSyncMerge` `spSyncStable` `spSyncStableKey` `spBrowseVisibleAncestor` `spFoldersSyncRefresh` `spFoldersPendingConsume` `spSyncRenderQueue` `spSyncRenderHeld` `spSyncRenderFlush` `spSyncRenderRelease` `spSyncRenderFocusTimeout` `spSyncMarkDirty` `spSyncClearDirty` `spSyncClearAllDirty` `spSyncWatchDirty` `spSyncDedupFetch` `spSyncFrozen` `spSyncTick` `spSyncStart` `spSyncBackoff` `spSyncRun` `spSyncKick` `spSyncRestart` `spSyncPause` `spSyncLeave` `spSyncStop` `spSyncCatchUp` |
 | 失效信号长连接 | 5 | `spSyncDisconnect` `spSyncScheduleRetry` `spSyncAuthLeave` `spSyncConnect` `spSyncInvalidate` |
@@ -161,13 +161,15 @@
 | 分区: 用户与账号 */ | 7 | `spFlipCard` `spRenderUsers` `spSaveUser` `spUserFormCheck` `spUserFields` `spUserWire` `spAddUser` |
 | 分区: 封面图 / 缓存 | 17 | `spLoadThumb` `spAutoFlush` `spSegPress` `spCapFlush` `spAcc` `spCovNameBad` `spCovStartRename` `spCovOrderTo` `spCovDragDown` `spCovRowKey` `spRenderThumb` `spCacheAutoOutHtml` `spRenderCacheAutoOut` `spCapPanel` `spCapLimitFormula` `spRenderCache` `spSharpSource` |
 | 分区: 视频播放 | 3 | `spRenderPlay` `spJobPanelBody` `spLoadJobs` |
-| 分区: 搜索与索引 */ | 3 | `spLoadSearch` `spEvState` `spEvPanelBody` |
+| 分区: 搜索与索引 */ | 1 | `spLoadSearch` |
+| 分区: 运行状态 */ | 10 | `spLoadStatus` `spStatusBytes` `spStatusUptime` `spStatusHtml` `spStatusTime` `spRenderStatus` `spStatusRefresh` `spOnStatus` `spEvState` `spEvPanelBody` |
 | 搜索数值框: 失焦即存 (2026-11-13) */ | 7 | `srLimIsDefault` `spSrCfgFromDom` `spSrCfgToUi` `spSrUiToCfg` `spSrLimFlush` `spSrRefreshDefaultLock` `spRenderSearch` |
 | 分区: 运行日志 */ | 3 | `spFollowSet` `spMoreMenuToggle` `spBindMenuKey` |
-| 自绘滚动条 | 8 | `spBarAttach` `spBarSync` `spPreWrap` `spRenderLog` `spStreamPull` `spLogPull` `spLogStart` `spLogStop` |
+| 自绘滚动条 | 4 | `spBarAttach` `spBarSync` `spPreWrap` `spRenderLog` |
+| T-20261221-01 (方案 B): 流式文本区增量追加与选区保护 | 19 | `spStreamPrepareRender` `spStreamBind` `spStreamFullRender` `spStreamAppend` `spStreamSetNotice` `spStreamDomOk` `spStreamRangeHits` `spStreamSelectionIn` `spStreamHasInteraction` `spStreamPointOffset` `spStreamTrimConflict` `spStreamTrim` `spStreamSelSync` `spStreamDragEnd` `spStreamWake` `spStreamPull` `spLogPull` `spLogStart` `spLogStop` |
 | 管理审计 | 5 | `spAuditSnap` `spRenderAudit` `spAuditPull` `spAuditStart` `spAuditStop` |
 | 窄档分区折叠 | 10 | `spNavSet` `spSyncSecTitles` `spNavLabel` `spSecReadonly` `spNavRoTag` `spApplySec` `spShowSec` `spLoadSec` `spLoadConfig` `spEnter` |
-| 全部权限项数据(照样板 GROUPS/PRIV 逐字搬) | 32 | `spPerm` `spOwnPerms` `spAdmTargetName` `spCurPerms` `spAdmInherited` `spAdminAccounts` `spPermTally` `spPermTier` `spPermFoldAuto` `spPermFoldOpen` `spPermFoldSet` `spPermRosterHtml` `spPermRowsHtml` `spPermAsk` `spLoadAdmin` `spHm` `spAdminSessRows` `spAdmSeg` `spPermRow` `spPresetOf` `spPrivOnText` `spClosingNames` `spClosingSentence` `spTierPt` `spLastEdit` `panelPerms` `panelChan` `panelSess` `spRenderAdmin` `spSaveAdmin` `spAuditFullscreen` `spOnAdmin` |
+| 全部权限项数据(照样板 GROUPS/PRIV 逐字搬) | 35 | `spPerm` `spOwnPerms` `spAdmTargetName` `spCurPerms` `spAdmInherited` `spAdminAccounts` `spPermTally` `spPermTier` `spPermFoldAuto` `spPermFoldOpen` `spPermFoldSet` `spPermRosterHtml` `spPermRowsHtml` `spPermAsk` `spLoadAdmin` `spHm` `spAdminSessRows` `spAdmSeg` `spPermRow` `spPresetOf` `spPrivOnText` `spClosingNames` `spClosingSentence` `spTierPt` `spLastEdit` `panelPerms` `panelChan` `panelSess` `spAdminPanelBd` `spAdminShellOk` `spAdminSetPanelHtml` `spRenderAdmin` `spSaveAdmin` `spAuditFullscreen` `spOnAdmin` |
 | 事件绑定(一次性) */ | 2 | `spSegOf` `spCloseTopLayer` |
 | 各分区的动作 */ | 1 | `spOnFolders` |
 | 手机多选态的三条纯界面动作(方案 C) | 1 | `spOnUsers` |
@@ -188,16 +190,7 @@
 
 从 handle() 里的 p 相等判断分支提取.
 
-共 43 条:
+共 5 条:
 
-`/api/admin/challenge` `/api/admin/login` `/api/admin/logout` `/api/admin/sessions`
-`/api/admin/session` `/api/admin/audit` `/api/admin/config` `/api/sync/events`
-`/api/login` `/api/logout` `/api/shutdown` `/file`
-`/api/users` `/api/covers` `/api/thumbcache` `/api/playcfg`
-`/api/searchcfg` `/api/browseopts` `/api/roots` `/api/play/cancel`
-`/api/play/ack` `/` `/settings` `/api/stats`
-`/api/config` `/api/browse` `/api/log` `/api/search`
-`/api/list` `/api/cover` `/api/thumb` `/api/dims`
-`/api/probe` `/api/fileinfo` `/api/play/jobs` `/api/play/done`
-`/api/play/status` `/api/play/plan` `/api/subtitle` `/api/subtitle/ext`
-`/api/subtitle/ext/file` `/api/subtitle/file` `/api/play`
+`/` `/settings` `/file` `/api/play/start`
+`/api/thumbcache`

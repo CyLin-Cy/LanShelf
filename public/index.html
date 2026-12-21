@@ -8300,12 +8300,16 @@ const SP = {
      (2026-10-30 合并), 差别只有地址与落点, 偏移/轮转/裁剪那套逻辑不再抄两份. */
   log: {
     src: 'out', off: 0, timer: 0, follow: true, text: '', busy: false, big: false,
+    domReady: false, domLen: -1, holdTrim: false, holdPaused: false, selecting: false,
+    pendingText: null, pendingView: null,
     el: 'spLogText', missing: '(暂无日志文件)', fail: '读不到日志: ',
   },
   /* 管理审计(2026-10-30 推翻重做, 对齐运行日志): 同一套动作行 + 同一个文本窗 + 字节偏移增量.
      记录由服务端渲染成人读行, 前端不解析 JSON. */
   audit: {
     off: 0, timer: 0, follow: true, text: '', busy: false, big: false,
+    domReady: false, domLen: -1, holdTrim: false, holdPaused: false, selecting: false,
+    pendingText: null, pendingView: null,
     /* 放大前的滚动位置: 进放大态要回顶(放大块钉在 padding-box 顶), 还原时退回这里.
        只在一次点击的两步之间有用, 不落盘. */
     preScroll: 0,
@@ -16400,6 +16404,15 @@ function spRenderSearch() {
 
 /* ---------------------------------------------------------------- 分区: 运行日志 */
 
+/* T-20261221-01 (方案 B): 流式文本区改为增量追加文本节点, 不再每轮整段 textContent 重写.
+   选区存在时, 追加到末尾不破坏已有文本节点; 前缀裁剪若与选区相交则推迟, 达到硬上限时暂停拉取.
+   显式重建 (全屏/切来源/重新载入) 仍允许清选区并整段回填. */
+const SP_STREAM_TRIM_AT = 900000;
+const SP_STREAM_KEEP = 600000;
+const SP_STREAM_SEL_HOLD_MAX = 2000000;
+const SP_STREAM_END_PX = 4;
+let spStreamDragSt = null;
+
 /** 跟随状态统一落点(2026-11-12, 同日二次收敛): 页面上的开关可能同时存在两颗
  *  (常规档动作行一颗, 全屏工具条一颗), 谁被点都走这里, 一起翻, 否则切档重画时读到旧值.
  *  k: 'lg' | 'au'. on: 目标态(调用方自己取反后传进来). */
@@ -16688,7 +16701,10 @@ function spRenderLog() {
   spBindMenuKey($('lgMenu'), 'lg');
   const pre = $('spLogText');
   if (pre) {
-    pre.textContent = SP.log.text || '(读取中)';
+    /* T-20261221-01 (方案 B): 显式重画/切全屏时清掉选区相关挂起, 再从缓冲整段回填. */
+    spStreamPrepareRender(SP.log);
+    if (SP.log.text) spStreamFullRender(pre, SP.log, SP.log.text);
+    else spStreamSetNotice(pre, SP.log, '(读取中)');
     if (SP.log.follow && atEnd) pre.scrollTop = pre.scrollHeight;
     else pre.scrollTop = oldTop;
     /* 自绘条: 必须在 textContent 与 scrollTop 都定好之后再同步,
@@ -16698,6 +16714,260 @@ function spRenderLog() {
   }
 }
 
+/* ===== T-20261221-01 (方案 B): 流式文本区增量追加与选区保护 =====
+   文本区 pre 内每个增量块一个文本节点. 正常增量只 appendChild, 不重写旧节点,
+   因此已有选区的 Range 锚点保持不变. 前缀裁剪只删除旧节点; 若删除范围与选区相交,
+   则推迟裁剪 (holdTrim). 选区持续存在时缓冲达到硬上限就暂停后续拉取 (holdPaused),
+   选区清除后由 selectionchange 统一恢复. 轮转需要整体替换时也延迟到选区清除后再应用. */
+
+/** 把某条流的状态整理成"即将显式重建 DOM"的形态: 应用挂起的轮转文本,
+   清掉选区相关的延迟标志, 并把超出软阈值的缓冲裁回保留长度. 只由全屏/切来源等显式重画入口调用. */
+function spStreamPrepareRender(st) {
+  if (!st) return;
+  if (st.pendingText !== null && st.pendingText !== undefined) st.text = st.pendingText;
+  st.pendingText = null;
+  st.pendingView = null;
+  if (st.text && st.text.length > SP_STREAM_TRIM_AT) st.text = st.text.slice(-SP_STREAM_KEEP);
+  st.holdTrim = false;
+  st.holdPaused = false;
+  st.selecting = false;
+  st.domReady = false;
+  st.domLen = -1;
+  if (spStreamDragSt === st) spStreamDragSt = null;
+}
+
+/** 给当前 pre 绑定拖选起点. DOM 每次显式重建都会换新节点, 所以每次取到 pre 都可幂等调用. */
+function spStreamBind(pre, st) {
+  if (!pre) return;
+  if (pre.__spStreamBound === st) return;
+  pre.__spStreamBound = st;
+  pre.addEventListener('pointerdown', () => {
+    spStreamDragSt = st;
+    st.selecting = true;
+  });
+}
+
+/** 全量回填: 用一个文本节点承载整段文本, 并记录 DOM 与缓冲的一致性标记. */
+function spStreamFullRender(pre, st, text) {
+  pre.textContent = text;
+  st.domReady = true;
+  st.domLen = text.length;
+  pre.__spStreamSt = st;
+  pre.__spStreamLen = text.length;
+  pre.__spStreamFirst = pre.firstChild;
+  pre.__spStreamLast = pre.lastChild;
+  spStreamBind(pre, st);
+}
+
+/** 增量追加: 只在末尾加入新文本节点, 不碰旧节点. 调用方保证 DOM 与缓冲一致 (spStreamDomOk). */
+function spStreamAppend(pre, st, text) {
+  const node = document.createTextNode(text);
+  pre.appendChild(node);
+  if (!pre.__spStreamFirst) pre.__spStreamFirst = node;
+  pre.__spStreamLast = node;
+  pre.__spStreamSt = st;
+  pre.__spStreamLen = (pre.__spStreamLen >= 0 ? pre.__spStreamLen : 0) + text.length;
+  st.domLen = (st.domLen >= 0 ? st.domLen : 0) + text.length;
+}
+
+/** 空态/缺失/错误/占位文案: 写入后 domReady=false, 下一次真实数据到达走全量重建. */
+function spStreamSetNotice(pre, st, msg) {
+  pre.textContent = msg;
+  st.domReady = false;
+  st.domLen = -1;
+  pre.__spStreamSt = st;
+  pre.__spStreamLen = -1;
+  pre.__spStreamFirst = null;
+  pre.__spStreamLast = null;
+  spStreamBind(pre, st);
+}
+
+/** 当前 DOM 是否仍是这条流上次写入的那份文本.
+   外部直接清空 SP.log.text 或直接改 pre.textContent 的调试/测试路径会令标记不一致,
+   此时退回全量回填, 不把新块追加到错误内容后面. */
+function spStreamDomOk(pre, st) {
+  if (!pre || !st || !st.domReady) return false;
+  if (pre.__spStreamSt !== st) return false;
+  if (st.domLen !== st.text.length) return false;
+  if (pre.__spStreamLen !== st.domLen) return false;
+  if (pre.__spStreamFirst !== pre.firstChild || pre.__spStreamLast !== pre.lastChild) return false;
+  return true;
+}
+
+/** Range 是否与 pre 相交. 优先 intersectsNode; 老引擎退回端点包含判断. */
+function spStreamRangeHits(r, pre) {
+  if (!r || !pre) return false;
+  try {
+    if (typeof r.intersectsNode === 'function') return r.intersectsNode(pre);
+  } catch (_) {}
+  return pre.contains(r.startContainer) || pre.contains(r.endContainer);
+}
+
+/** pre 内存在非折叠选区时返回 true. 用于跳过自动滚动与延迟轮转重建. */
+function spStreamSelectionIn(pre) {
+  if (!pre) return false;
+  let sel = null;
+  try { sel = window.getSelection(); } catch (_) { return false; }
+  if (!sel || !sel.rangeCount) return false;
+  for (let i = 0; i < sel.rangeCount; i++) {
+    const r = sel.getRangeAt(i);
+    if (!r.collapsed && spStreamRangeHits(r, pre)) return true;
+  }
+  return false;
+}
+
+/** 选中或拖选中的交互态. 拖选途中选区可能还是折叠的, selecting 用来覆盖这一段. */
+function spStreamHasInteraction(pre, st) {
+  return !!((st && st.selecting) || spStreamSelectionIn(pre));
+}
+
+/** 把选区边界点换算成相对 pre 文本开头的字符偏移. 边界不在 pre 内返回 null. */
+function spStreamPointOffset(pre, node, offset) {
+  if (!pre || !node) return null;
+  if (node === pre) {
+    let acc = 0;
+    const kids = pre.childNodes;
+    const n = Math.max(0, Math.min(Number(offset) || 0, kids.length));
+    for (let i = 0; i < n; i++) {
+      const k = kids[i];
+      if (k.nodeType === 3 && k.data) acc += k.data.length;
+    }
+    return acc;
+  }
+  if (!pre.contains(node)) return null;
+  if (node.nodeType === 3) {
+    let acc = 0;
+    for (let i = 0; i < pre.childNodes.length; i++) {
+      const k = pre.childNodes[i];
+      if (k === node) return acc + Math.max(0, Math.min(Number(offset) || 0, k.data.length));
+      if (k.nodeType === 3 && k.data) acc += k.data.length;
+    }
+  }
+  return null;
+}
+
+/** 前缀删除 [0, drop) 是否会碰到当前选区.
+    选区起点在 drop 之后 (只选中保留区内容) 时允许裁剪, 删除旧节点不移动该节点.
+    拖选途中一律视为冲突. 起点不在 pre 内 (选区从外部跨进来) 也保守视为冲突. */
+function spStreamTrimConflict(pre, drop, st) {
+  if (!(drop > 0)) return false;
+  if (st && st.selecting) return true;
+  let sel = null;
+  try { sel = window.getSelection(); } catch (_) { return false; }
+  if (!sel || !sel.rangeCount) return false;
+  for (let i = 0; i < sel.rangeCount; i++) {
+    const r = sel.getRangeAt(i);
+    if (r.collapsed || !spStreamRangeHits(r, pre)) continue;
+    const off = spStreamPointOffset(pre, r.startContainer, r.startOffset);
+    if (off === null || off < drop) return true;
+  }
+  return false;
+}
+
+/** 删除 pre 前部的 drop 个字符并同步缓冲. 调用方已确认不与选区冲突. */
+function spStreamTrim(pre, st, drop) {
+  let left = drop;
+  while (left > 0 && pre.firstChild) {
+    const n = pre.firstChild;
+    if (n.nodeType === 3) {
+      const len = n.data.length;
+      if (len <= left) { pre.removeChild(n); left -= len; continue; }
+      n.deleteData(0, left);
+      left = 0;
+      break;
+    }
+    pre.removeChild(n);
+  }
+  st.text = st.text.slice(drop);
+  st.domLen = st.text.length;
+  if (!pre.firstChild && st.text) {
+    const node = document.createTextNode(st.text);
+    pre.appendChild(node);
+  }
+  pre.__spStreamSt = st;
+  pre.__spStreamLen = st.text.length;
+  pre.__spStreamFirst = pre.firstChild;
+  pre.__spStreamLast = pre.lastChild;
+}
+
+/** 选区/拖选状态变化后的统一恢复: 能安全裁剪就裁剪, 能恢复拉取就唤醒所属流, 能应用延迟轮转就重建. */
+function spStreamSelSync() {
+  for (const st of [SP.log, SP.audit]) {
+    if (!st) continue;
+    const pre = $(st.el);
+    const pending = st.pendingText !== null && st.pendingText !== undefined;
+    if (!pending && !st.holdTrim && !st.holdPaused) continue;
+    if (!pre) {
+      st.holdTrim = false;
+      st.holdPaused = false;
+      continue;
+    }
+    if (pending) {
+      if (spStreamHasInteraction(pre, st)) continue;
+      const pv = st.pendingView || {};
+      const wasPaused = !!st.holdPaused;
+      st.text = st.pendingText;
+      st.pendingText = null;
+      st.pendingView = null;
+      if (st.text.length > SP_STREAM_TRIM_AT) st.text = st.text.slice(-SP_STREAM_KEEP);
+      st.holdTrim = false;
+      st.holdPaused = false;
+      if (st.text) spStreamFullRender(pre, st, st.text);
+      else spStreamSetNotice(pre, st, '(空的)');
+      if (st.follow && pv.atEnd) pre.scrollTop = pre.scrollHeight;
+      else {
+        const maxTop = Math.max(0, pre.scrollHeight - pre.clientHeight);
+        pre.scrollTop = Math.min(Math.max(0, pv.top || 0), maxTop);
+      }
+      spBarSync(pre);
+      if (wasPaused) spStreamWake(st);
+      continue;
+    }
+    const wasPaused = !!st.holdPaused;
+    if ((st.holdTrim || st.holdPaused) && st.text.length > SP_STREAM_TRIM_AT && spStreamDomOk(pre, st)) {
+      const drop = st.text.length - SP_STREAM_KEEP;
+      if (!spStreamTrimConflict(pre, drop, st)) {
+        const sh0 = pre.scrollHeight;
+        const top0 = pre.scrollTop;
+        spStreamTrim(pre, st, drop);
+        const delta = sh0 - pre.scrollHeight;
+        if (delta) pre.scrollTop = Math.max(0, top0 - delta);
+        spBarSync(pre);
+        st.holdTrim = false;
+        st.holdPaused = false;
+      }
+    }
+    if (!spStreamHasInteraction(pre, st)) {
+      st.holdTrim = false;
+      st.holdPaused = false;
+    }
+    if (wasPaused && !st.holdPaused) spStreamWake(st);
+  }
+}
+
+/** 拖选结束: 清 selecting 标记并立即做一次恢复检查. selectionchange 可能先到或后到, 二者都幂等. */
+function spStreamDragEnd() {
+  const st = spStreamDragSt;
+  if (!st) return;
+  spStreamDragSt = null;
+  st.selecting = false;
+  spStreamSelSync();
+}
+
+/** 选区保护解除后唤醒被硬上限暂停的流. 只唤醒当前仍处于 active 的同一条流. */
+function spStreamWake(st) {
+  const key = st === SP.log ? 'log' : (st === SP.audit ? 'audit' : '');
+  if (!key || typeof SyncBus === 'undefined' || !SyncBus.specs) return;
+  const spec = SyncBus.specs[key];
+  if (!spec || !spec.active) return;
+  try { spSyncKick(key); } catch (_) {}
+}
+
+document.addEventListener('selectionchange', () => { spStreamSelSync(); });
+document.addEventListener('pointerup', () => { spStreamDragEnd(); }, true);
+document.addEventListener('pointercancel', () => { spStreamDragEnd(); }, true);
+window.addEventListener('blur', () => { spStreamDragEnd(); });
+
 /** 拉一段流式文本. reset=true 从尾巴重新来(切来源 / 点了重新载入).
  *  ⚠ 这里的 off 是**字节偏移**, 不是行号: /api/log 为了不把几 MB 整个读出来,
  *    按字节切片返回, 客户端只负责把 next 记下来下次带回去.
@@ -16706,7 +16976,14 @@ function spRenderLog() {
  *  st 需要: el(落点 id) / missing / fail(出错前缀) / off / text / busy / follow.
  *  onDenied(第 5 参, 2026-11-12): 401/403 时由调用方停掉自己那支轮询. */
 async function spStreamPull(st, path, query, reset, onDenied, guard) {
-  if (st.busy) return;
+  if (!st || st.busy) return;
+  if (st.holdPaused) {
+    if (!reset) return;
+    st.holdPaused = false;
+    st.holdTrim = false;
+    st.pendingText = null;
+    st.pendingView = null;
+  }
   st.busy = true;
   try {
     const qs = new URLSearchParams(query || {});
@@ -16724,43 +17001,144 @@ async function spStreamPull(st, path, query, reset, onDenied, guard) {
       spAuditHealthSync();
     }
     const pre = $(st.el);
-    if (reset) st.text = '';
+    if (st.domReady === undefined) st.domReady = false;
+    if (st.domLen === undefined) st.domLen = -1;
+    if (st.holdTrim === undefined) st.holdTrim = false;
+    if (st.holdPaused === undefined) st.holdPaused = false;
+    if (st.selecting === undefined) st.selecting = false;
+    if (st.pendingText === undefined) st.pendingText = null;
+    if (st.pendingView === undefined) st.pendingView = null;
+    if (pre) spStreamBind(pre, st);
+    if (reset) {
+      st.text = '';
+      st.pendingText = null;
+      st.pendingView = null;
+      st.holdTrim = false;
+      st.holdPaused = false;
+      st.domReady = false;
+      st.domLen = -1;
+    }
     if (d.missing) {
-      if (pre) { pre.textContent = st.missing; spBarSync(pre); }
+      st.pendingText = null;
+      st.pendingView = null;
+      st.holdTrim = false;
+      st.holdPaused = false;
+      if (pre) { spStreamSetNotice(pre, st, st.missing || '(暂无数据)'); spBarSync(pre); }
       return;
     }
-    if (d.rotated) {
-      // 轮转了(off 比文件还大): 服务端已经改成"从头给一段", 这里把本地缓冲也清掉
-      st.text = '';
+    const incoming = typeof d.text === 'string' ? d.text : '';
+    /* 已有挂起的整体重建 (轮转或 DOM 失配): 新数据继续并入挂起文本, 不碰当前 DOM 与选区.
+       等选区清除后由 spStreamSelSync 一次性整体应用. */
+    if (st.pendingText !== null) {
+      if (d.rotated) st.pendingText = incoming;
+      else if (incoming) st.pendingText += incoming;
+      st.off = d.next;
+      if (pre && st.pendingText.length > SP_STREAM_SEL_HOLD_MAX && spStreamHasInteraction(pre, st)) {
+        st.holdPaused = true;
+        st.holdTrim = true;
+      }
+      return;
     }
-    st.off = d.next;
-    if (d.text) {
-      st.text += d.text;
-      /* 2026-11-12: 裁剪必须排在**渲染之前**.
-         原来这句在 pre.textContent 之后, 触发裁剪的那一轮面板上留着裁剪前的全文
-         (实测 979565 字符)而缓冲已经是 600000, 要等下一次轮询才截掉 --
-         观感是日志顶部突然跳一段. 挪到渲染前, 两者始终一致(见 test/logboundcheck.mjs).
-         位置放在 append 之后: maxKB 最大可到 2048, 放在 append 之前挡不住大块增量. */
-      if (st.text.length > 900000) st.text = st.text.slice(-600000);
+    const atEndBefore = pre
+      ? (pre.scrollHeight - pre.scrollTop - pre.clientHeight < SP_STREAM_END_PX)
+      : true;
+    if (d.rotated) {
+      /* 轮转了(off 比文件还大): 服务端已按新文件从尾部给一段.
+         有选区时先保存为 pendingText, 保留旧 DOM 让用户复制完; 选区清除后再整体替换. */
+      st.off = d.next;
+      if (pre && spStreamHasInteraction(pre, st)) {
+        st.pendingText = incoming;
+        st.pendingView = { top: pre.scrollTop, atEnd: atEndBefore };
+        st.holdTrim = false;
+        if (incoming.length > SP_STREAM_SEL_HOLD_MAX) st.holdPaused = true;
+        return;
+      }
+      st.text = incoming;
+      st.pendingView = null;
+      st.holdTrim = false;
+      st.holdPaused = false;
       if (pre) {
-        /* 2026-12-11 修: 追加新内容时"要不要跟到底"必须同时看两个条件 --
-           [跟随] 开着, 且**追加之前**用户就停在底部.
-           原来只判 st.follow: 用户开着跟随往上翻十几屏, 1.5 秒后被一行代码
-           直接拽回底部, 翻到哪都白翻. 浏览器没有"跟随开关"这个概念, 它的行为
-           就是"在底部才跟", 这里补上后半句.
-           ⚠ 判定必须在 textContent 赋值**之前**: 赋值后 scrollHeight 变长,
-             "在不在底部"就已经算错了. */
-        const atEndBefore = pre.scrollHeight - pre.scrollTop - pre.clientHeight < 4;
-        pre.textContent = st.text;
-        if (st.follow && atEndBefore) pre.scrollTop = pre.scrollHeight;
-        /* 自绘条必须跟着重算: 内容变长时 ResizeObserver 收不到通知
-           (pre 的 border box 没变), 漏了这句拇指就不动了. */
+        if (st.text) spStreamFullRender(pre, st, st.text);
+        else spStreamSetNotice(pre, st, '(空的)');
+        if (st.follow && atEndBefore && !spStreamHasInteraction(pre, st)) pre.scrollTop = pre.scrollHeight;
+        spBarSync(pre);
+      } else {
+        st.domReady = false;
+        st.domLen = -1;
+      }
+      return;
+    }
+    if (!incoming) {
+      st.off = d.next;
+      if (pre && !st.text) {
+        spStreamSetNotice(pre, st, '(空的)');
         spBarSync(pre);
       }
-    } else if (pre && !st.text) {
-      pre.textContent = '(空的)';
-      spBarSync(pre);
+      return;
     }
+    const combined = st.text + incoming;
+    if (!pre) {
+      st.text = combined.length > SP_STREAM_TRIM_AT ? combined.slice(-SP_STREAM_KEEP) : combined;
+      st.domReady = false;
+      st.domLen = -1;
+      st.holdTrim = false;
+      st.holdPaused = false;
+      st.off = d.next;
+      return;
+    }
+    if (spStreamDomOk(pre, st)) {
+      const interacting = spStreamHasInteraction(pre, st);
+      /* 硬上限: 选区让前缀裁剪无法执行时, 若再追加这一块会超过上限, 本次响应不落地,
+         off 也不推进; 清除选区后从同一偏移重取. */
+      if (interacting && combined.length > SP_STREAM_SEL_HOLD_MAX) {
+        const dropNeed = combined.length - SP_STREAM_KEEP;
+        if (spStreamTrimConflict(pre, dropNeed, st)) {
+          st.holdPaused = true;
+          st.holdTrim = true;
+          return;
+        }
+      }
+      spStreamAppend(pre, st, incoming);
+      st.text = combined;
+      if (st.text.length > SP_STREAM_TRIM_AT) {
+        const drop = st.text.length - SP_STREAM_KEEP;
+        if (spStreamHasInteraction(pre, st) && spStreamTrimConflict(pre, drop, st)) {
+          st.holdTrim = true;
+        } else {
+          const sh0 = pre.scrollHeight;
+          const top0 = pre.scrollTop;
+          spStreamTrim(pre, st, drop);
+          const delta = sh0 - pre.scrollHeight;
+          if (delta) pre.scrollTop = Math.max(0, top0 - delta);
+          st.holdTrim = false;
+        }
+      }
+      /* 跟随: 追加前在底部, 且当前没有选区/拖选时, 才滚到底. 有选区时保持视口不动. */
+      if (st.follow && atEndBefore && !spStreamHasInteraction(pre, st)) {
+        pre.scrollTop = pre.scrollHeight;
+      }
+      st.off = d.next;
+      spBarSync(pre);
+      return;
+    }
+    /* DOM 与缓冲失配 (例如缓冲被外部清空/改写, 或节点被直接替换): 不能把新块接在旧文本后.
+       有选区时先挂起合并后的文本, 保留旧 DOM 与选区; 选区清除后整体重建. */
+    if (spStreamHasInteraction(pre, st)) {
+      st.pendingText = combined;
+      st.pendingView = { top: pre.scrollTop, atEnd: atEndBefore };
+      st.off = d.next;
+      if (combined.length > SP_STREAM_SEL_HOLD_MAX) st.holdPaused = true;
+      return;
+    }
+    st.text = combined.length > SP_STREAM_TRIM_AT ? combined.slice(-SP_STREAM_KEEP) : combined;
+    st.holdTrim = false;
+    st.pendingText = null;
+    st.pendingView = null;
+    spStreamFullRender(pre, st, st.text);
+    if (st.follow && atEndBefore) pre.scrollTop = pre.scrollHeight;
+    st.off = d.next;
+    spBarSync(pre);
+    return;
   } catch (e) {
     /* catch 入口先查 guard: 作废轮 (gen/seq 已变) 连 401/403 文案也不写, 直接 return
        (第 7 节 onDenied 条定案 (a)); 未作废轮文案属日志自身语义, 照常写. */
@@ -16777,13 +17155,19 @@ async function spStreamPull(st, path, query, reset, onDenied, guard) {
     const forbidden = !!e && e.status === 403;
     if (expired || forbidden) {
       st.off = 0; st.text = '';
+      st.pendingText = null;
+      st.pendingView = null;
+      st.holdTrim = false;
+      st.holdPaused = false;
+      st.selecting = false;
+      if (spStreamDragSt === st) spStreamDragSt = null;
       if (onDenied) onDenied();
     }
     const pre = $(st.el);
     if (pre) {
-      pre.textContent = expired ? st.fail + '已停止, 请重新登录后查看'
+      spStreamSetNotice(pre, st, expired ? st.fail + '已停止, 请重新登录后查看'
         : forbidden ? st.fail + (e.message || '权限不足')
-        : st.fail + e.message;
+        : st.fail + e.message);
       /* 换成一句错误文案后内容可能比原来短很多, 拇指必须跟着重算 */
       spBarSync(pre);
     }
@@ -16957,7 +17341,10 @@ function spRenderAudit(snap) {
   spAuditHealthSync();
   const pre = $('spAuditText');
   if (pre) {
-    pre.textContent = SP.audit.text || '(读取中)';
+    /* T-20261221-01 (方案 B): 显式重画/切全屏时清掉选区相关挂起, 再从缓冲整段回填. */
+    spStreamPrepareRender(SP.audit);
+    if (SP.audit.text) spStreamFullRender(pre, SP.audit, SP.audit.text);
+    else spStreamSetNotice(pre, SP.audit, '(读取中)');
     if (SP.audit.follow && atEnd) pre.scrollTop = pre.scrollHeight;
     else pre.scrollTop = oldTop;
     spBarAttach(pre);
@@ -18044,6 +18431,36 @@ function panelSess() {
     + spAdminSessRows();
 }
 
+/** 取管理页某个折叠面板的正文容器 (.acc > .bd). */
+function spAdminPanelBd(box, key) {
+  const acc = box && box.querySelector('.acc[data-acc="' + key + '"]');
+  if (!acc) return null;
+  for (let i = 0; i < acc.children.length; i++) {
+    const ch = acc.children[i];
+    if (ch.classList && ch.classList.contains('bd')) return ch;
+  }
+  return null;
+}
+
+/** 管理页面板外壳是否完整. 四个 .acc 与审计占位都在时才能走局部更新, 否则整壳重建. */
+function spAdminShellOk(box) {
+  if (!box) return false;
+  for (const k of ['chan', 'sess', 'perms', 'audit']) {
+    if (!box.querySelector('.acc[data-acc="' + k + '"]')) return false;
+  }
+  const ab = box.querySelector('#spAuditBox');
+  return !!(ab && ab.closest('.acc[data-acc="audit"]'));
+}
+
+/** 只替换一个面板的正文 HTML (与旧整块重建的语义一致: 非法输入提交时靠重画回填保存值).
+    审计面板不走这里, 所以 #spAuditText 节点与选区保持. */
+function spAdminSetPanelHtml(box, key, html) {
+  const bd = spAdminPanelBd(box, key);
+  if (!bd) return false;
+  bd.innerHTML = html;
+  return true;
+}
+
 function spRenderAdmin() {
   const box = $('spAdminBody');
   if (!box || !SP.cfg) return;
@@ -18064,16 +18481,33 @@ function spRenderAdmin() {
      权限之后; 单列档代价是看审计要先滚过 1044 像素的开关堆, 这是用户认下的取舍.
      两栏档(>=1440)完全不受 DOM 顺序影响: 视觉位置全由 CSS 的 data-acc 网格区决定,
      审计仍在左列第三, 权限仍是右栏整条 -- 两栏的位置这次一个字都没动. */
+  const htmls = {
+    chan: panelChan(),
+    sess: panelSess(),
+    perms: panelPerms(),
+  };
+  /* T-20261221-01 (方案 B): adm/sess 周期刷新只更新对应面板正文, 不重建 #spAdminBody.
+     审计面板 (含 #spAuditText) 原节点保留, 选区与滚动不因周期刷新丢失.
+     只有外壳缺失或审计自身权限状态变化时才整壳重建 / 调 spRenderAudit. */
+  if (spAdminShellOk(box)) {
+    for (const k of ['chan', 'sess', 'perms']) spAdminSetPanelHtml(box, k, htmls[k]);
+    const ab = box.querySelector('#spAuditBox');
+    const pre = ab ? ab.querySelector('#spAuditText') : null;
+    const denied = spSecDenied('audit');
+    if (!ab || (denied && pre) || (!denied && !pre)) {
+      const snap = spAuditSnap();
+      spRenderAudit(snap);
+    }
+    spAccSyncReset();
+    return;
+  }
   /* 审计文本区的滚动位置必须在这里先记下来 (2026-12-12).
-     下面这句 innerHTML 会把旧的 #spAuditText 一起删掉, 等 spRenderAudit 跑到
-     "先记旧 pre 的位置"那两句时, 它已经查不到节点了 -- 位置退成 0 / atEnd 退成 true,
-     于是跟随关就跳顶, 跟随开就跳底, 每 10 秒一次. 这是用户真机报的那个跳动.
-     先记再换, 把结果当第一参传进去. */
+     整壳 innerHTML 会删掉旧 #spAuditText; 先记下 where, 新 pre 建好后再恢复. */
   const snap = spAuditSnap();
   box.innerHTML =
-    spAcc('chan', '远程管理', panelChan())
-    + spAcc('sess', '当前会话', panelSess())
-    + spAcc('perms', '远程管理员权限', panelPerms())
+    spAcc('chan', '远程管理', htmls.chan)
+    + spAcc('sess', '当前会话', htmls.sess)
+    + spAcc('perms', '远程管理员权限', htmls.perms)
     /* 管理审计整块交给 spRenderAudit 画(2026-10-30 重做): 它的内容与这一页的管理配置无关,
        独立渲染才能在"改完配置整块重画"之后把文本缓冲原样接回去(不闪 / 不跳滚动).
        2026-10-31 起包进 acc(样板 B 方案): 面板头就是标题, 块内不再重复画 h3 与说明行.
