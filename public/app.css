@@ -1874,6 +1874,10 @@
   .sp-main{overflow-y:auto;padding:20px 22px 32px;overscroll-behavior:contain;
     scrollbar-gutter:stable}
   .sp-sec{max-width:620px}
+  /* 运行状态标题行的更新时间与刷新按钮: 与全部展开/收起并排, 窄档允许换行. */
+  #spStatusMeta{min-width:0;flex-wrap:wrap;justify-content:flex-end}
+  #spStatusMeta #spStatusUpdated{font-variant-numeric:tabular-nums;white-space:nowrap}
+  #spStatusBody .sp-cur{font-variant-numeric:tabular-nums}
   /* 分区标题行 (2026-11-10 重设计, 样板 A): 9 个分区统一骨架.
      固定 height 而非 min-height 是硬要求: folders 的 [+ 添加文件夹] 是 32px,
      其余分区那格是空的, min-height 会让两档差 11px, 切分区整块上跳.

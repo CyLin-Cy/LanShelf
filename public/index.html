@@ -432,6 +432,10 @@
         <span class="nvi"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6"/><path d="M15.8 15.8L20 20"/></svg></span>
         <span class="nvt"><span class="nvl">搜索与索引</span><span class="nvd">重建 / 范围</span></span>
       </button>
+      <button type="button" data-sec="status">
+        <span class="nvi"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12h4l2.2-5 4.1 10 2.3-5H21"/></svg></span>
+        <span class="nvt"><span class="nvl">运行状态</span><span class="nvd">版本 / 资源 / 队列</span></span>
+      </button>
       <button type="button" data-sec="log">
         <span class="nvi"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4.5" width="18" height="15" rx="2.5"/><path d="M7 10l2.4 2L7 14M12.5 15h4.5"/></svg></span>
         <span class="nvt"><span class="nvl">运行日志</span><span class="nvd">查看 / 导出</span></span>
@@ -442,7 +446,7 @@
       </button>
     </nav>
     <div class="sp-main">
-      <!-- cue 是九个设置分区的**静态默认**(唯一不带 hidden 的那个, 导航 aria-current 也默认钉在这).
+      <!-- cue 是十个设置分区的**静态默认**(唯一不带 hidden 的那个, 导航 aria-current 也默认钉在这).
            刷新驻留恢复时 boot 必须在 #setPage.show 之前先调 spApplySec(SP.sec) 把 hidden 翻对:
            spEnter 里的 spShowSec 要等 /api/config 回来才跑, 中间的空档画的就是这一节 --
            以前没这一步, 表现为"停在共享文件夹按刷新, 瞬间闪一下字幕样式"(2026-10-23 修). -->
@@ -613,6 +617,19 @@
         <div id="spSearchBody"><div class="sp-empty">读取中...</div></div>
       </section>
 
+      <section class="sp-sec" id="spStatus" hidden aria-labelledby="spStatusH">
+        <div class="sp-sechd">
+          <span class="sp-sechd-ic" aria-hidden="true"></span>
+          <h2 id="spStatusH">运行状态</h2>
+          <span class="sp-sechd-meta" id="spStatusMeta">
+            <span id="spStatusUpdated">尚未更新</span>
+            <button type="button" class="sp-btn" id="spStatusRefresh">刷新</button>
+          </span>
+          <span class="sp-sechd-act sp-acc-all" data-sec="status"></span>
+        </div>
+        <div id="spStatusBody"><div class="sp-empty">读取中...</div></div>
+      </section>
+
       <section class="sp-sec" id="spLog" hidden aria-labelledby="spLogH">
         <div class="sp-sechd">
           <span class="sp-sechd-ic" aria-hidden="true"></span>
@@ -635,7 +652,7 @@
           <span class="sp-sechd-meta"></span>
           <!-- 折叠面板的[全部展开]/[全部收起](2026-11-12): 内容由 spAccSyncReset 填,
                这一格空着时 .sp-sechd-act:empty 连占位一起收掉, 行高不受影响.
-               同样的挂载点在有折叠面板的另外四个分区标题行上(thumb/cache/play/search),
+               同样的挂载点在有折叠面板的另外五个分区标题行上(thumb/cache/play/search/status),
                统一带 .sp-acc-all + data-sec, 一颗 JS 扫一遍全填上. -->
           <span class="sp-sechd-act sp-acc-all" data-sec="admin"></span>
         </div>
@@ -7481,8 +7498,8 @@ if (moreMenu) {
 }
 
 /* ------------------------------------------------------------------ 设置页(2026-10-21)
-   这一页九个分区都已落地, 没有占位(字幕样式 / 共享文件夹 / 用户与账号 / 封面图 / 缓存 /
-   视频播放 / 搜索与索引 / 运行日志 / 管理员与远程访问; 2026-10-25 起"缩略图与缓存"
+   这一页十个分区都已落地, 没有占位(字幕样式 / 共享文件夹 / 用户与账号 / 封面图 / 缓存 /
+   视频播放 / 搜索与索引 / 运行状态 / 运行日志 / 管理员与远程访问; 2026-10-25 起"缩略图与缓存"
    拆成"封面图"+"缓存"两页). 下面这四条只讲"字幕样式"那一节,
    其余各节的数据读取与保存各在自己的 sp* 函数里.
    四件事在这里一次说清:
@@ -8276,6 +8293,7 @@ const SP = {
   cfg: null,        // /api/config 的返回(full 优先, 拿不到就是过滤版)
   admin: false,     // 本机管理可用
   sec: 'cue',       // 当前分区
+  status: { data: null, updatedAt: 0, busy: false, error: '', qOpen: false }, // /api/stats 的最近一次成功快照
   thumb: {},        // /api/thumbcache; 首帧前也是合法空对象, 注入式断言不会撞 null
   search: null,     // /api/searchcfg
   /* el / missing / fail 是交给 spStreamPull 的"落点"与文案: 运行日志与管理审计共用那一支
@@ -8346,6 +8364,7 @@ const SP_DOMAINS = createSpDomains({ sp: SP, merge: spSyncMerge, stable: spSyncS
 const SECTION_RETRY = {
   folders: () => spLoadSec("folders"), users: () => spLoadSec("users"), cache: () => spLoadSec("cache"),
   play: () => spLoadSec("play"), search: () => spLoadSec("search"), admin: () => spLoadSec("admin"),
+  status: () => spLoadSec("status"),
 };
 const SHELL = createShell({
   doc: document,
@@ -9230,11 +9249,7 @@ function spIdxHtml() {
   /* 索引面板唯一 HTML 来源: 整页渲染与 sridx 局部刷新共用, 避免两处按钮登记漂移. */
   const slot = spSearchSlot();
   const st = slot.status;
-  /* Q-10: 运行指标来自 /api/stats 的真实快照 (spLoadSearch 写入 slot.stats); 未取到不显示. */
-  const rt = slot.stats && typeof slot.stats === 'object' ? slot.stats : null;
-  const rtRss = rt && rt.memory ? Number(rt.memory.rssMB) || 0 : 0;
-  const rtP95 = rt && rt.eventLoop ? Number(rt.eventLoop.p95Ms) || 0 : 0;
-  const rtBytes = rt && rt.cacheBytes && rt.cacheBytes.listCache ? Number(rt.cacheBytes.listCache) || 0 : 0;
+
   const srRO = spIsRemotePage() && !spPerm('search');
   const roBtn = srRO ? ' aria-disabled="true" data-lock="' + LOCK_DENIED + '"' : '';
   const scanning = !!st.scanning;
@@ -9282,9 +9297,6 @@ function spIdxHtml() {
         + ' 个, 扫描已提前停止, 结果可能不完整. 请调高上方[文件上限] (0 表示不限) 后重建索引.</p>'
       : '')
     + (st.scanError ? '<p class="sp-warn">' + spEsc(st.scanError) + '</p>' : '')
-    + (rt
-      ? '<p class="sp-note">运行指标: 内存占用 ' + rtRss.toFixed(1) + ' MB; 主线程延迟 P95 ' + rtP95.toFixed(1) + ' ms; 列表缓存 ' + spSize(rtBytes) + '</p>'
-      : '')
     + '<div class="sp-foot">'
     + '<button type="button" class="sp-btn lv2" data-a="sr-reindex"' + (reDis || roBtn)
     + '>重建索引</button>'
@@ -15800,11 +15812,168 @@ async function spLoadSearch() {
     spSyncRestart('sridx'),
     spSyncRestart('everything'),
   ]);
-  /* Q-10: 取一次真实 /api/stats 作为容量指标展示; 失败不影响搜索面板本身. */
+}
+
+/* ---------------------------------------------------------------- 分区: 运行状态 */
+
+/** 拉取真实运行快照. 失败保留上一次成功数据, 不写入猜测值; 返回是否刷新成功. */
+async function spLoadStatus() {
+  if (!SP.admin) return false;
   try {
-    const statsObj = await spFetch('/api/stats');
-    if (statsObj && SP.search) SP.search.stats = statsObj;
-  } catch (_) { /* 指标只作展示 */ }
+    const data = await spFetch('/api/stats');
+    SP.status.data = data;
+    SP.status.updatedAt = Date.now();
+    SP.status.error = '';
+    SHELL.clear('status');
+    return true;
+  } catch (e) {
+    SP.status.error = (e && e.message) || '请求失败';
+    SHELL.notice('status', SP.status.error, SP.status.data ? 'stale' : 'error');
+    return false;
+  }
+}
+
+/** 字节 -> 运行状态的面额. 1024 进制; 整数 MB 与一位小数 GB 对齐样板口径. */
+function spStatusBytes(b) {
+  if (b === null || b === undefined || b === '') return '';
+  const n = Number(b);
+  if (!Number.isFinite(n) || n < 0) return '';
+  const one = (v, unit) => (Math.abs(v - Math.round(v)) < 1e-9 ? String(Math.round(v)) : v.toFixed(1)) + ' ' + unit;
+  if (n >= 1073741824) return one(n / 1073741824, 'GB');
+  if (n >= 1048576) return one(n / 1048576, 'MiB');
+  return spSize(n);
+}
+
+/** 秒 -> 紧凑时长: 天 / 小时 / 分, 只列非零高位, 不足一分钟显示秒. */
+function spStatusUptime(sec) {
+  const n = Number(sec);
+  if (!Number.isFinite(n) || n < 0) return '';
+  let rest = Math.floor(n);
+  const d = Math.floor(rest / 86400); rest -= d * 86400;
+  const h = Math.floor(rest / 3600); rest -= h * 3600;
+  const m = Math.floor(rest / 60); rest -= m * 60;
+  const out = [];
+  if (d) out.push(d + ' 天');
+  if (h) out.push(h + ' 小时');
+  if (m) out.push(m + ' 分');
+  if (!out.length) out.push(rest + ' 秒');
+  return out.join(' ');
+}
+
+/** 运行状态四块面板的唯一 HTML 来源. */
+function spStatusHtml() {
+  const s = SP.status && SP.status.data;
+  if (!s || typeof s !== 'object') return '';
+  const num = (v) => (v === null || v === undefined || v === '' || !Number.isFinite(Number(v))) ? null : Number(v);
+  const mem = (s.memory && typeof s.memory === 'object') ? s.memory : {};
+  const loop = (s.eventLoop && typeof s.eventLoop === 'object') ? s.eventLoop : {};
+  const cb = (s.cacheBytes && typeof s.cacheBytes === 'object') ? s.cacheBytes : {};
+  const queue = (s.playQueue && typeof s.playQueue === 'object') ? s.playQueue : {};
+  const row = (lab, val) => '<div class="sp-linerow"><span class="lab">' + lab
+    + '</span><div class="grow sp-cur">' + val + '</div></div>';
+  const miss = '<span class="src">暂无数据</span>';
+  const up = num(s.uptime);
+  const po = num(s.port);
+  const infoBody = row('程序版本', (s.version !== null && s.version !== undefined && String(s.version) !== '') ? spEsc(String(s.version)) : miss)
+    + row('运行时长', up !== null ? spEsc(spStatusUptime(up)) : miss)
+    + row('监听端口', po !== null ? spEsc(String(po)) : miss);
+  const rv = num(mem.rssMB);
+  const pv = num(loop.p95Ms);
+  const rss = rv !== null ? rv.toFixed(1) + ' MB' : miss;
+  const p95 = pv !== null ? 'P95 ' + pv.toFixed(1) + ' ms' : miss;
+  const resBody = row('内存占用', rss) + row('主线程延迟', p95);
+  const used = num(cb.listCache);
+  const max = num(cb.listCacheMax);
+  let cacheText;
+  if (used === null || used < 0) cacheText = miss;
+  else if (max === null || max < 0) cacheText = spEsc(spStatusBytes(used));
+  else cacheText = spEsc(spStatusBytes(used)) + ' / ' + (max > 0 ? spEsc(spStatusBytes(max)) : '不限');
+  const free = spStatusBytes(s.diskFree);
+  const cacheBody = row('列表缓存<i class="sp-q" data-a="stq" data-q="spListCacheQ" role="button" tabindex="0" aria-expanded="false" aria-controls="spListCacheQ" aria-label="列表缓存说明">?</i>', cacheText)
+    + '<p class="sp-qnote" id="spListCacheQ" hidden>缓存 /api/list 返回的目录条目信息: 名称, 路径, 类型, 大小, 修改时间, 扩展名; 视频另含是否可直接播放, 图片可能含宽高, 文件夹可能含封面.</p>'
+    + row('缓存盘可用', free ? spEsc(free) : miss);
+  const q = num(queue.queued);
+  const a = num(queue.active);
+  const play = (q !== null && a !== null) ? q + ' 排队 / ' + a + ' 运行' : miss;
+  const sv = num(s.syncClients);
+  const sync = sv !== null ? sv + ' 个' : miss;
+  const connBody = row('播放队列', play) + row('同步连接', sync);
+  return spAcc('stinfo', '程序信息', infoBody)
+    + spAcc('stres', '资源与响应', resBody)
+    + spAcc('stcache', '缓存与存储', cacheBody)
+    + spAcc('stconn', '播放与连接', connBody);
+}
+
+/** 更新时间只认 /api/stats 成功响应的本地时刻. */
+function spStatusTime(ms) {
+  if (!ms) return '尚未更新';
+  const d = new Date(ms);
+  const p2 = (v) => (v < 10 ? '0' + v : String(v));
+  return '上次更新 ' + p2(d.getHours()) + ':' + p2(d.getMinutes()) + ':' + p2(d.getSeconds());
+}
+
+function spRenderStatus() {
+  const box = $('spStatusBody');
+  if (!box || !SP.cfg) return;
+  const btn = $('spStatusRefresh');
+  const meta = $('spStatusUpdated');
+  if (btn) {
+    btn.disabled = !!SP.status.busy;
+    btn.textContent = SP.status.busy ? '刷新中...' : '刷新';
+  }
+  if (meta) meta.textContent = spStatusTime(SP.status.updatedAt);
+  if (!SP.admin) {
+    box.classList.remove('sp-lockhost');
+    box.innerHTML = spReadonlyNote();
+    if (meta) meta.hidden = true;
+    if (btn) btn.hidden = true;
+    spAccSyncReset();
+    return;
+  }
+  if (meta) meta.hidden = false;
+  if (btn) btn.hidden = false;
+  const html = spStatusHtml();
+  box.classList.remove('sp-lockhost');
+  box.innerHTML = html || '<div class="sp-empty">' + spEsc(SP.status.error || (SP.status.busy ? '读取中...' : '暂无运行数据')) + '</div>';
+  if (!html) {
+    spAccSyncReset();
+    return;
+  }
+  /* 重画保留说明的展开状态; 新节点按 HTML 默认收起, 这里只把旧的已展开节点重新打开. */
+  const note = $('spListCacheQ');
+  const qBtn = box.querySelector('.sp-q[data-q="spListCacheQ"]');
+  if (note && qBtn && SP.status.qOpen) {
+    note.hidden = false;
+    qBtn.setAttribute('aria-expanded', 'true');
+  }
+  spAccSyncReset();
+}
+
+async function spStatusRefresh() {
+  if (!SP.admin) return;
+  if (SP.status.busy) return;
+  SP.status.busy = true;
+  spRenderStatus();
+  try {
+    await spLoadStatus();
+  } finally {
+    SP.status.busy = false;
+    spRenderStatus();
+  }
+}
+
+async function spOnStatus(b) {
+  const a = b.dataset.a;
+  if (!a) return;
+  if (!SP.admin) { toast('只读: 请先用管理员账号登录(或在那台电脑上打开)'); return; }
+  if (a === 'acc') { spToggleAcc(b); return; }
+  if (a === 'stq') {
+    const q = $('spListCacheQ');
+    if (!q) return;
+    q.hidden = !q.hidden;
+    SP.status.qOpen = !q.hidden;
+    b.setAttribute('aria-expanded', q.hidden ? 'false' : 'true');
+  }
 }
 
 /* spEvSig 已删 (16 轮定案 R6): sig 由 spSyncReg 从 state 整槽派生,
@@ -16809,10 +16978,10 @@ function spAuditStop() { spSyncPause('audit'); }
 
 /* ---------------------------------------------------------------- 分区切换与加载 */
 
-const SP_SECS = ['cue', 'folders', 'users', 'thumb', 'cache', 'play', 'search', 'log', 'admin'];
+const SP_SECS = ['cue', 'folders', 'users', 'thumb', 'cache', 'play', 'search', 'status', 'log', 'admin'];
 const SP_EL = {
   cue: 'spCue', folders: 'spFolders', users: 'spUsers', thumb: 'spThumb', cache: 'spCache',
-  play: 'spPlay', search: 'spSearch', log: 'spLog', admin: 'spAdmin',
+  play: 'spPlay', search: 'spSearch', status: 'spStatus', log: 'spLog', admin: 'spAdmin',
 };
 
 /* ---------------- 窄档分区折叠 (2026-11-02) ----------------
@@ -16991,6 +17160,12 @@ async function spLoadSec(sec) {
       return;
     }
     if (sec === 'search') { await spLoadSearch(); SP.acc = spAccLoad(); spRenderSearch(); return; }
+    if (sec === 'status') {
+      SP.acc = spAccLoad();
+      spRenderStatus();
+      await spStatusRefresh();
+      return;
+    }
     /* 2026-11-12: !SP.admin 时 spRenderLog 只画只读提示(没有 #spLogText),
        不能再启轮询 -- 否则每 1.5s 一次 403, 失败又写日志, 面板上却什么都没有.
        2026-11-16: 同一条理由扩到"有身份但没权限", 判据必须与 spRenderLog 那个空态一致. */
@@ -18403,7 +18578,7 @@ async function spOnAdmin(b) {
     ['spFoldersBody', spOnFolders], ['spUsersBody', spOnUsers],
     ['spThumbBody', spOnCover], ['spCacheBody', spOnCache],
     ['spPlayBody', spOnPlay], ['spSearchBody', spOnSearch], ['spLogBody', spOnLog],
-    ['spAdminBody', spOnAdmin],
+    ['spAdminBody', spOnAdmin], ['spStatusBody', spOnStatus],
   ];
   for (const [id, fn] of bound) {
     const el = $(id);
@@ -18422,7 +18597,7 @@ async function spOnAdmin(b) {
   }
   /* 封面名单: 拖拽排序 + 键盘 alt+上下(议题二 8.4.2). 与上面同一条委托思路 --
      名单每次重画是整段 innerHTML, 逐行绑的监听器会被换掉; 绑在容器上只绑这一次.
-     这两条只有封面面板需要, 其余七个分区不挂. */
+     这两条只有封面面板需要, 其余九个分区不挂. */
   {
     const thumbDragHost = $('spThumbBody');
     if (thumbDragHost) {
@@ -18430,9 +18605,9 @@ async function spOnAdmin(b) {
       thumbDragHost.addEventListener('keydown', spCovRowKey);
     }
   }
-  /* 有折叠面板的五个分区, 标题行里那颗[全部展开]/[全部收起](2026-11-12): 它们都在
+  /* 有折叠面板的六个分区, 标题行里那颗[全部展开]/[全部收起](2026-11-12): 它们都在
      #spXxxBody **之外**(与 body 是兄弟), 上面那圈按容器的委托挂不到.
-     用 document 一次兜住而不是给五个容器各绑一次: 按钮由 spAccSyncReset 动态重建,
+     用 document 一次兜住而不是给六个容器各绑一次: 按钮由 spAccSyncReset 动态重建,
      绑在容器上要跟着重绑, 绑在 document 上这辈子只绑一次. */
   document.addEventListener('click', (e) => {
     const b = e.target.closest && e.target.closest('[data-a="acc-all-toggle"]');
@@ -18533,6 +18708,20 @@ async function spOnAdmin(b) {
       }
     });
   }
+  /* 运行状态页: ? 说明圆点走与管理员页相同的通用键盘路径; 刷新按钮在标题行,
+     不归 #spStatusBody 的点击委托, 单独绑定. */
+  const statusBody = $('spStatusBody');
+  if (statusBody) {
+    statusBody.addEventListener('keydown', (e) => {
+      if ((e.key === 'Enter' || e.key === ' ') && e.target && e.target.matches
+        && e.target.matches('[data-q]')) {
+        e.preventDefault();
+        e.target.click();
+      }
+    });
+  }
+  const statusRefresh = $('spStatusRefresh');
+  if (statusRefresh) statusRefresh.addEventListener('click', () => { spStatusRefresh(); });
   /* 标题行那三项(2026-11-10 D4'')也在 #spFoldersBody 外面, 上面的委托够不着, 单挂一条.
      [.. 视图] 的展开在 spOnFolders 的纯界面动作段, 排在管理员闸门之前;
      [查看] 没有 data-a, 由 document 上那条 [data-viewbtn] 委托处理. */
@@ -19213,7 +19402,7 @@ async function spOnUsers(b) {
              用 sessionStorage. 两者性质不同, 刻意不统一 -- 关标签页丢掉"我刚才在看全屏",
              但保留"我把哪几块折起来了".
    ⚠ 第一版只做了管理员页那四块, 用户当场指出"高级设置页里的折叠面板都要". 现在覆盖
-     全部五个有面板的分区(2026-11-13 起 20 块), 一处 spLoadSec 漏改就是"这个分区记不住".
+     全部六个有面板的分区(2026-11-13 起 20 块, 2026-12-21 加运行状态四块), 一处 spLoadSec 漏改就是"这个分区记不住".
    ⚠ 只存"收起过"的: spAcc 的判定是 SP.acc[key] === false 才收起, 所以 true 与不存在
      完全等价. 只写 false 让这个对象长期只有寥寥几个键, 也免了"手点展开过"与"从没点过"
      在存储里长得不一样. */
@@ -19223,13 +19412,14 @@ const SP_ACC_GROUPS = {
   play:   ['ff', 'tr', 'job'],
   search: ['sreng', 'everything', 'sridx', 'srlim'],
   admin:  ['chan', 'sess', 'perms', 'audit'],
+  status: ['stinfo', 'stres', 'stcache', 'stconn'],
 };
-/* 21 个 key 逐个核对过, **全局不重名** -- 所以一个扁平对象存得下. 分组只干两件事:
+/* 25 个 key 逐个核对过, **全局不重名** -- 所以一个扁平对象存得下. 分组只干两件事:
    回答"这个分区此刻有几块收起着", 以及让一次保存只覆盖本分区的键(别把别区的记录带跑). */
 const SP_ACC_KEYS = Object.values(SP_ACC_GROUPS).flat();
 const SP_ACC_HOST = {
   thumb: 'spThumbBody', cache: 'spCacheBody', play: 'spPlayBody',
-  search: 'spSearchBody', admin: 'spAdminBody',
+  search: 'spSearchBody', admin: 'spAdminBody', status: 'spStatusBody',
 };
 
 function spAccLoad() {

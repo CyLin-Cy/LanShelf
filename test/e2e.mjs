@@ -165,9 +165,9 @@ try {
   await sleep(3200);
   await healthCheck('设置页首屏');
 
-  /* ---- 2. 依次点 9 个分区 ---- */
-  console.log('\n=== 2. 依次点侧栏 9 个分区 ===');
-  const secs = ['cue', 'folders', 'users', 'thumb', 'cache', 'play', 'search', 'log', 'admin'];
+  /* ---- 2. 依次点 10 个分区 ---- */
+  console.log('\n=== 2. 依次点侧栏 10 个分区 ===');
+  const secs = ['cue', 'folders', 'users', 'thumb', 'cache', 'play', 'search', 'status', 'log', 'admin'];
   /* cue(字幕样式) 是个特例: 它的内容**静态写死在 HTML 里**, 没有 div[id$="Body"] 容器,
      也没有渲染函数. 实测踩过: 按 "spCueBody" 去找得到 null, 被误报成"分区坏了".
      它的判据只能是"section 存在且里面有内容", 不是"body 有子节点". */
@@ -218,7 +218,7 @@ try {
 
   /* ---- 3. 折叠面板: 全部收起 -> 全部展开 ---- */
   console.log('\n=== 3. 折叠面板全收全展 ===');
-  for (const sec of ['thumb', 'cache', 'play', 'search', 'admin']) {
+  for (const sec of ['thumb', 'cache', 'play', 'search', 'status', 'admin']) {
     const r = await EV(`(async function(){
       var host = document.querySelector('.sp-acc-all[data-sec="${sec}"]');
       if (!host) return 'no-host';

@@ -126,7 +126,7 @@ const GROUPS = {
 };
 
 const SUITES = [
-  { id: 'setcheck', file: 'setcheck.mjs', base: true, shape: true, note: '设置页九分区, 列表与网格几何' },
+  { id: 'setcheck', file: 'setcheck.mjs', base: true, shape: true, note: '设置页十分区, 列表与网格几何' },
   /* 视频缓存上限的三处验证 (2026-12-13 纳入). 背景: Q1 落码之后, envLocked 的置灰 /
      #3 说明的三个分支 / capCeil 与 capFixed 的独立性 三条路径都只靠读码判断"应该没问题",
      从来没跑过. 实跑之后**两处是坏的**: 环境变量接管时三档与数值框都没锁, 而且锁定态
@@ -426,8 +426,8 @@ const SUITES = [
   { id: 'q09modules', file: 'q09modules.mjs', base: false, note: 'Q-09 模块契约: 直接 require 真实 src 模块 + 真实 HTTP 加载, 不依赖桩' },
   /* T-20261218-08 (Q-09 第 1-2 步): 发布白名单打包 + 解压后真实启动/托盘 smoke, 耗时较长, 仅全量档. */
   { id: 'packagesmoke', file: 'packagesmoke.mjs', base: false, groupOnly: true, note: 'Q-09 发布门禁: 白名单打包/缺文件拒绝/解压后启动与托盘 smoke' },
-  /* T-20261218-13 (Q-10): 设置页搜索分区展示真实 /api/stats 容量指标, 真实 headless Chrome + 临时实例. */
-  { id: 'q10ui', file: 'q10ui.mjs', base: false, note: 'Q-10 容量指标展示: 搜索分区运行指标 (内存/事件循环 P95/列表缓存) 来自真实 /api/stats' },
+  /* T-20261218-13 (Q-10): 设置页运行状态分区展示真实 /api/stats 运行快照, 真实 headless Chrome + 临时实例. */
+  { id: 'q10ui', file: 'q10ui.mjs', base: false, note: 'Q-10 运行状态: 四面板真实数据/刷新/折叠/问号说明/失败保留与重试' },
   /* T-20261218-13 (Q-10 E1-E2): 有界异步日志队列与运行期 out/diag 轮转. */
   { id: 'logqueue', file: 'logqueue.mjs', base: false, note: 'Q-10 日志: 有界异步队列 (drop/writeErrors/flushSync/drainThen) + 运行期 out/diag 轮转 + /api/stats.logs' },
   /* T-20261218-13 (Q-10 E3): 搜索索引异步化 (扫描/载入/保存/遍历). */

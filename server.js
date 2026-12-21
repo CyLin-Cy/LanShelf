@@ -8727,6 +8727,8 @@ async function handleContentLogin(req, res) {
 }
 
 const statsSnapshot = createStatsSnapshot({
+  appVersion: APP_VERSION,
+  port: PORT,
   memoryStats: () => memoryStats(),
   eventLoopStats: () => eventLoopStats(),
   reqStatsSnapshot: () => reqStatsSnapshot(),

@@ -23,7 +23,7 @@
 
 - `GET /api/stats` (需授权或本机同源/托盘令牌): 返回真实 `memory` (rss/heapUsed/heapTotal/external/arrayBuffers MB, rssLevel/rssWarnMB/rssActionMB/rssTransitions), `eventLoop` (perf_hooks `monitorEventLoopDelay` 的 p50/p95/p99/max/mean ms), `cacheBytes` (listCache 字节/总预算/单条上限/跳过/命中/未命中), `search` (loaded/entries/hitLimit/scanLimit), `limits`, 以及 `logs.{out,diag,err}` (队列 depth/bytes/limits/enqueued/flushed/dropped/droppedBytes/writeErrors/writeFailedLines/batches/peak, sink 的 rotations/rotateErrors/bytesWritten/maxBytes). `logs` 不暴露任何服务器路径.
 - `GET /api/searchcfg`: `status` 给出 `indexed/dirs/ready/scanning/hitLimit/limitUsed/scanError/indexLoaded/dirsDone/pendingDirs/indexScanMs/indexBytes/indexSavedAt/indexAgeMs/engine/indexMaintained/indexCoversRoots/lastQuery/everything`. 扫描进行中 `indexed` 会随异步分片推进.
-- 设置页搜索分区展示真实 `/api/stats` 指标 (内存/主线程延迟 P95/列表缓存/搜索索引) 与触顶提醒; 运行日志分区通过 `/api/log` 增量拉取 out/err, diag 仅供本机排障 grep.
+- 设置页运行状态分区展示真实 `/api/stats` 快照 (版本/运行时长/端口/内存/主线程延迟 P95/列表缓存与预算/缓存盘可用/播放队列/同步连接), 在 `搜索与索引` 与 `运行日志` 之间, 标题行 `上次更新` + `[刷新]`, 四折叠面板与列表缓存 `?` 说明; 搜索与索引分区只保留搜索配置, 索引状态与触顶提醒; 运行日志分区通过 `/api/log` 增量拉取 out/err, diag 仅供本机排障 grep.
 - 运行日志与诊断日志位置由 `LANSHELF_LOG_DIR` 决定, 默认在项目 `logs/` 下; 隔离测试实例使用临时目录.
 
 ## 3. 已实测基准 (2026-12-20, 异步索引后, 修正计量后重跑)

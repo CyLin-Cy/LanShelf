@@ -1,6 +1,6 @@
 /* 设置页(管理分区)检查 (2026-10-21): 把托盘那 15 个窗口搬到网页之后, 用 headless Chrome
-   把九个分区逐个打开(字幕样式 / 共享文件夹 / 用户与账号 / 封面图 / 缓存 / 视频播放 /
-   搜索与索引 / 运行日志 / 管理员与远程访问), 断言"每个分区都渲染出了东西 / 没有 JS 异常 /
+   把十个分区逐个打开(字幕样式 / 共享文件夹 / 用户与账号 / 封面图 / 缓存 / 视频播放 /
+   搜索与索引 / 运行状态 / 运行日志 / 管理员与远程访问), 断言"每个分区都渲染出了东西 / 没有 JS 异常 /
    没有落进 403 或读取中", 并抓桌面 + 手机两张图.
 
    为什么必须有这一支: 这几个分区的数据全部来自服务端, 而它们**只在运行时才知道**渲染成
@@ -267,6 +267,7 @@ try {
     ['cache', '缓存与清理', ['缓存', '占用与清理', '自动清理']],
     ['play', '视频播放', ['FFmpeg', '转码器', '转换队列']],
     ['search', '搜索与索引', ['索引文件', '重建索引']],
+    ['status', '运行状态', ['程序信息', '资源与响应', '缓存与存储', '播放与连接']],
     ['log', '运行日志', ['来源']],
   ];
   for (const [sec, title, musts] of SECS) {
@@ -6393,9 +6394,9 @@ try {
   await freezeSync();
   ok(await EV('document.body.dataset.page === "settings"'
     + ' && document.getElementById("setPage").classList.contains("show")'
-    + ' && document.querySelectorAll("#spNav button[data-sec]").length === 9'
+    + ' && document.querySelectorAll("#spNav button[data-sec]").length === 10'
     + ' && !!document.querySelector(\'#spNav button[aria-current="true"]\')'),
-    '独立文档: /settings 组装页 boot 即开(SET_DOC + show + 九分区 + 当前分区高亮)');
+    '独立文档: /settings 组装页 boot 即开(SET_DOC + show + 十分区 + 当前分区高亮)');
 /* ---- 拆出的 [Sharp] 独立面板 (2026-11-13 用户点单) ----
    单独放末尾: 不碰前面各分区探针的注入顺序, 自己点分区, 自己注入, 自己还原.
    判据全部走 DOM 与 localStorage, 不读 SP.acc(切分区会被置 null, 拿它当证据会假红). */
@@ -7003,10 +7004,10 @@ await sleep(500);
 
   /* 守门(§8.8-7)与 P2 断言都要扫全部 `.acc > .bd`. 议题八 C 结束时停在一个浮层上,
      上面各段又整段重画过, 不先铺开就会扫到**空集** -- 那种"通过"是假的(第一次跑 P2
-     就吃到了: [0,[]]). 按 VM 目检同款手法逐个点开九个分区, 只读, 不写配置. */
+     就吃到了: [0,[]]). 按 VM 目检同款手法逐个点开十个分区, 只读, 不写配置. */
   await EV(`(function(){ if (typeof openSetPage === 'function') openSetPage(document.body); return 1; })()`);
   await sleep(650);
-  for (const sec of ['cue', 'folders', 'users', 'thumb', 'cache', 'play', 'search', 'log', 'admin']) {
+  for (const sec of ['cue', 'folders', 'users', 'thumb', 'cache', 'play', 'search', 'status', 'log', 'admin']) {
     await EV(`(function(){ var b=document.querySelector('#spNav [data-sec="${sec}"]'); if(b) b.click(); return 1; })()`);
     await sleep(420);
   }

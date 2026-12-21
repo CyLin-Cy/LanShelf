@@ -12,6 +12,8 @@ function createStatsSnapshot(deps) {
   return function snapshot() {
     const searchScan = val(d.searchScan) || {};
     return {
+      version: typeof d.appVersion === 'string' ? d.appVersion : '',
+      port: Number.isFinite(d.port) ? d.port : null,
       uptime: Math.round(process.uptime()),
       rss: Math.round(process.memoryUsage().rss / (1024 * 1024)),
       memory: d.memoryStats(),
