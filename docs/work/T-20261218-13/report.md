@@ -293,3 +293,10 @@
 - 完整门禁 n [实测] (`docs/work/T-20261218-08/gate-full-2026-12-21n.log`, 2026-12-21 12:35:28 开始, 1284649ms/21m24s, exit 0, node 26.15.0): quick-static 9/9 (4.7s), doc 6/6 (3.9s), package-smoke 48/0 (17.5s), iso-full ok 1258.5s selected=94 passed=93 failed=0 skipped=1 (唯一 skip p1check 按设计), gate done failed=0; commentlint 0, fwlint 734 文件零全角; rootrealpath 30/0, q09modules 49 项/失败 0, q06routes 953/0.
 - 状态: 回归测试已入库; P2 残余 search 约 7.2s 与高规格未覆盖不变; C-32 仍 accepted with residual. 提交与 CI 见后续补记.
 - 提交与 CI: P2 回归测试入库提交 b336603 (b3366033d4cc8158409ecea3c72b6e7a8654c78a, test(Q-10): P2 根映射模块化与映射盘/UNC 回归测试入库) 已推送 origin/main; GitHub Actions lanshelf-gate run 50731739934 对该提交 completed/success (2026-12-21 13:10 +08:00). 本行由随后的 docs-only 提交补记.
+
+## 20. 收尾决定 (2026-12-21 13:15 +08:00)
+
+- 用户同意 admin-gate (lead) 的建议: P1 异步 MP4 native 判定, P2 native realpath 与根映射回归测试均已落地并过完整门禁/CI, 当前阶段收口.
+- 方案 A (`size < 8` fast path) 不做, 继续保留为 backlog: 只对空/损坏/极小文件生效, 对真实 MP4 的 SMB 延迟无改善; 当前基准为 1 字节占位 MP4, 加入后只会美化占位文件基准, 容易误读; 仅在未来出现大量极小/损坏文件且有 profiling 证据时再评估.
+- 暂不做: search 从约 7.2s 继续压缩 (极端 50ms netem SMB 下已从原始 31.8s 改善约 4.4x, 进一步优化需触及 realpath 缓存或逐条校验语义); P1 并发参数调整 (当前 RSS 57.9MB, eventLoop p99 123.47ms, 0 请求失败, 仅监控); P3 (C-30 剩余模块化) 继续暂不启动.
+- 本轮只补收尾记录, 不改代码; 代码/测试提交见 127b99b, 6fa8e4b, b336603; 文档补记 e7dc4ed, 818665e, f6c7616.

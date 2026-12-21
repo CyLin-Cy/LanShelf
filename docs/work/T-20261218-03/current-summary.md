@@ -211,3 +211,4 @@
 - 独立复验 p2-test-verifier: 第一轮 [FAIL] (fsNoNative 恒等值无法证明回退; README default 70 应为 79); 修复后第二轮 [PASS] (fallback 返回不同值并断言调用一次; README default 79/full 94; subst 清理等待 exit), rootrealpath 30/0, 无残留; 附注: 子进程提前退出时 finally 可能等满 2s, 仅延迟. 详见 verdict-p2-tests.md.
 - 完整门禁 n [实测] (gate-full-2026-12-21n.log, 2026-12-21 12:35:28 开始, 1284649ms/21m24s, exit 0, node 26.15.0): quick-static 9/9, doc 6/6, package-smoke 48/0, iso-full 1258.5s selected=94 passed=93 failed=0 skipped=1 (skip p1check 按设计), gate done failed=0; commentlint 0, fwlint 734 文件零全角; rootrealpath 30/0, q09modules 49/0. 提交与 CI 见后续补记.
 - 提交与 CI: P2 回归测试入库提交 b336603 (b3366033d4cc8158409ecea3c72b6e7a8654c78a) 已推送 origin/main; GitHub Actions lanshelf-gate run 50731739934 对该提交 completed/success (2026-12-21 13:10 +08:00). 本行由随后的 docs-only 提交补记.
+- 收尾决定 (2026-12-21 13:15 +08:00, 用户同意): P1/P2 与根映射回归测试收口; 方案 A (`size < 8` fast path) 不做, 保留 backlog; search 从约 7.2s 继续压缩, P1 并发参数调整暂不做 (仅监控), P3 暂不启动. 本轮只补收尾记录, 不改代码.
