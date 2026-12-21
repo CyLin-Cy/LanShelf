@@ -34,6 +34,19 @@ LanShelf 的版本与决策目录.
 - 纯工具函数迁入 `public/sp-util.js` (57 个顶层名字); 批次 D 清理 `scheduleBgPoll`, `bgPollTimer`, `spBarDetach`, `spAuditFollow` 旧 id, `spConfirm`, `/api/play/background` 与 `background` 字段全链.
 - 测试: `setcheck` 隔离复跑 658/0; `commentlint` 清零 (基线 32 -> 0); 新增 p0fix, p0-gate, p1lock, configstore, sessionstore, cachepolicy, taskregistry, serverlifecycle, sputilcheck, syncwiringcheck, syncgatecheck, syncaliascheck 等回归.
 
+## 1.12.0 (2026-12-22)
+
+三阶段改进路线计划收口版本. 最终判定, 书面接受残余与发版决定见 `docs/decisions/D-20261222-01-three-phase-closure.md`; 任务包与验证见 `docs/work/T-20261222-01/`.
+
+- 安全边界: 本机免密统一走 `resolvePrincipal` 与 Host/Origin/Sec-Fetch-Site/托盘令牌校验 (Q-01, C-23); Sharp/FFmpeg 路径改为独立权限 `sharpPath`/`ffmpegPath` 默认关闭并拒绝非法路径 (Q-02, C-24); 访问/诊断日志与审计脱敏直链令牌, HTML/SVG 等活动内容强制附件与安全响应头 (Q-04, C-25).
+- 配置一致性: 新增字段级 `createConfigUpdater`, 迁移 `setDir`/`prevClear` 等写回点, 修复并发保存覆盖 (Q-03, C-26); 管理员配置保存的权限/时长计算移入更新锁内 (C-33).
+- 可靠性与接口语义: 未捕获异常默认单次写 fatal 后受控退出并由托盘监督重启, 审计写入失败健康计数与严格审计 (Q-08, C-27/C-36/C-37); `GET /api/thumbcache` 与 `GET /api/play/status` 纯读, 新增 `POST /api/play/start`; 关键路由 405 带 `Allow`; 删除误导性 `tls` 字段; 失败限速与挑战表有界 (C-29, C-33).
+- 任务与模块边界: 声明式路由表与 44 个路由模块, 播放/字幕/缩略图/搜索领域服务提取 (Q-06, C-30); 任务注册表冻结门面与显式命令, 播放/字幕单飞, 取消, 等待真实退出与优雅关闭 (Q-05, C-28); 残余按 accepted with residual 管理.
+- 前端与测试交付: 前端域 store, 分区状态条与统一 HOST 显式分流, 身份清理与草稿保护 (Q-07, C-34/C-35); 测试档位/结构化 skip, 白名单打包与解压 smoke, Node 版本固定与 Windows CI 快速检查 (Q-09, C-31); shape 仅余 setcheck, dpcheck 余 1 处 new Function.
+- 容量与可观测性: 列表缓存 32 MiB/256 KiB 字节预算, RSS 384/512 MB 软阈值, 日志异步有界队列与运行期轮转, `/api/stats` 指标与设置页运行状态分区, 搜索索引异步分片, 100k/1M/3M 文件与 HDD/SMB/长时多路基准 (Q-10, C-32); 残余按 accepted with residual 管理.
+- 文本区: 运行日志与管理审计改为增量追加文本节点并保护选区与滚动位置, 管理页局部更新 (T-20261221-01, C-38).
+- 未纳入本版: R3-04 配置自动迁移/回退与 request id/日志等级作为书面接受残余, 见 `D-20261222-01`; 发布门禁为本地 `node tools/dev/gate.mjs --full`, CI 仅跑 quick/doc/package-smoke.
+
 ## 未发版 (1.10.1 之后, 2026-11-09 到 2026-12-15)
 
 以下条目来自 `test/` 下的定案文档, 日期是文档标注的定案日期. 2026-12-10 之前的是基线快照一并导入的原始决策记录.

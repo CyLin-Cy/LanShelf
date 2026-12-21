@@ -1,6 +1,6 @@
 # T-20261218-13 状态
 任务编号: T-20261218-13
-当前状态: running
+当前状态: passed (2026-12-22 台账同步; C-32 accepted with residual)
 当前负责人: lead
 已完成的交付: `analysis.md` 只读分析; 前端索引触顶告知 (`spIdxHtml`, `sp-warn` 文案); `/api/stats` 可观测性字段 (`memory`/`eventLoop`/`cacheBytes`/`search`/`limits`); `listCache` 双预算 (32 MiB 总预算 + 256 KiB 单条上限) 与命中/跳过计数; `tools/dev/bench-capacity.mjs` 容量基准工具; `docs/ops/CAPACITY.md` 运维说明; 实测 6000 与 30000 文件基准并记录于 `report.md`; `docs/current/ARCHITECTURE.md` 第 6 节与 `CONFLICTS.md` C-32 已同步.
 最新续做 (2026-12-19 13:52): 补齐 10 万文件容量基准实测 (bench-capacity.mjs --files=100000 --dirs=64 --rounds=5, 结果存 docs/work/T-20261218-13/bench-capacity-100k.json): 生成 21.54s; 大目录 list p50 137.3ms/p95 340.9ms 全部 200 未截断; 子目录 p50 126.9ms/p95 3385.5ms (一次尖峰); 搜索 p50 36.8ms/p95 38.9ms 全部 200; RSS 66.6->139.28MB, heapUsed 53.02MB; search entries 100065 未触顶; listCache 1.18MB. 局限: 本机 SSD/占位文件, 无慢盘/并发播放/百万文件.

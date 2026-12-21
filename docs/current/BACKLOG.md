@@ -2,22 +2,22 @@
 
 状态: current (工作清单, 不是契约; 完成一项后在对应任务包里留证据)
 
-最后核对: 2026-12-18
+最后核对: 2026-12-22
 
 写入原因: 用户 2026-12-16 要求把收口后剩下的任务记在本地, 供压缩上下文后恢复. 2026-12-18 由 admin-gate 刷新当前基线; 本文件纳入 git 跟踪.
 
-## 0. 当前基线 (2026-12-18 核对)
+## 0. 当前基线 (2026-12-22 核对)
 
-- 仓库: `E:\LanShelf`, 分支 `main`, 无 remote (未 push). 本轮基线核对起点为提交 `7925226f6a9153938436b162357bb5cb20c81da3`; T-20261218-02 收尾后当前 HEAD 以 `git rev-parse HEAD` 为准. `[实测]`
-- 版本: `1.11.0` (`server.js` APP_VERSION 与 `package.json` version 一致).
-- 计划状态: `LanShelf 分阶段整改计划` 已收口; `docs/work/` 共 38 个任务目录全部 passed. 最近完成任务: T-20261217-01 (收口后待办收尾), T-20261217-02 (全屏文本选区), T-20261217-03 (视频缓存上限整改), T-20261218-01 (高级设置数值框统一校验与 toast), T-20261218-02 (本基线刷新). 待办清单 B-1..B-5 口径下无在办必做项. `[实测 + 文档]`
-- 最新全量 (T-20261218-01 实测记录): `OPORT=8951 APORT=8952 node test/runall.mjs --iso --timeout=600000` -> SUMMARY 56/56 通过, 17m03s, exit 0; `p1check` 因未提供 `LS_PASS` 按设计 skip. 本次 BACKLOG 刷新未重跑全量. `[文档]`
-- 最近回归与文档终检 (T-20261218-01 实测记录): `setcheck` 658/0, `capcheck` 123/0, `numcheck` 75/0, `admui` 188/0, `sputilcheck` 301/0; `node test/runall.mjs --only=doc` 6/6, `fwlint` 零全角, `bomlint` 无 BOM, `commentlint` 基线 0. `[文档]`
+- 仓库: `E:\LanShelf`, 分支 `main`, 已配置 `origin` 并推送. 本轮台账同步的代码基线为提交 `606118d0c73ce58913d8e34c72402f29f1a9ce81`; T-20261222-01 收口改动在工作区, 是否提交以 `git status` 与后续提交记录为准. `[实测]`
+- 版本: `1.12.0` (`server.js` APP_VERSION 与 `package.json` version 一致, CHANGELOG 有 1.12.0 小节).
+- 计划状态: `LanShelf 分阶段整改计划` 已收口; `LanShelf 三阶段改进路线计划` 于 2026-12-22 完成最终判定与书面残余接受, 见 `docs/decisions/D-20261222-01-three-phase-closure.md`. 第一阶段完成; 第二阶段主体完成并收口; 第三阶段 R3-03 完成, R3-01/R3-02/R3-05/R3-06 按残余接受, R3-04 未实施并按残余接受. 待办清单 B-1..B-5 口径下无在办必做项. `[实测 + 文档]`
+- 最新全量 (T-20261222-01 实测): `node tools/dev/gate.mjs --full` (1.12.0) -> exit 0, node 26.15.0, 21m08s; quick-static 9/9, doc 6/6, package-smoke 48/0, iso-full ok 1268.5s `COUNTS selected=95 passed=94 failed=0 skipped=1`; 唯一 skip 为 p1check 按设计无 LS_PASS; 日志 `docs/work/T-20261222-01/gate-full-2026-12-22b.log`. `[实测]`
+- 最近回归与文档终检 (T-20261222-01 实测): `node test/runall.mjs --only=doc` 6/6, `fwlint` 零全角, `bomlint` 无 BOM, `commentlint` 违规 0, versionlint 1.12.0; 完整结果见 `docs/work/T-20261222-01/verdict.md`. `[实测]`
 - 运行环境: 真实服务, `config/`, `logs/` 与隔离测试无关; 整组测试优先 `--iso` 自起临时实例. 当前有效授权与边界以 `AGENTS.md` 为准.
 
 ## 1. 待办 (按建议优先顺序)
 
-状态 (2026-12-18): B-1, B-2, B-3, B-4 已全部完成, 实测证据见 `docs/work/T-20261217-01/report.md`. B-5 为可选项保留; 当前无在办必做任务, T-20261218-02 基线刷新已结案.
+状态 (2026-12-22): B-1, B-2, B-3, B-4 已全部完成, 实测证据见 `docs/work/T-20261217-01/report.md`. B-5 为可选项保留; 当前无在办必做任务, 三阶段路线计划已按 `D-20261222-01` 收口.
 
 ### B-1 `--iso` 的 npm 包装与默认回退 (已完成)
 
@@ -45,14 +45,14 @@
 
 - 历史文档里 "commentlint 5 处 / 基线 32" 的旧记录保留原样 (属历史快照); D-05 残余事项与 ARCHITECTURE 第 7 节已注记清零/发版.
 - `transcodecheck` 等未注册进 SUITES 的取证/工具脚本 (约 36 个 on-disk, 含 faultinject, logstreamcheck, sbdevice14, tmodel-phone, vresize 等) 按设计不进默认全量, 需要时单跑.
-- 仓库无 remote; 若将来加 remote 或公开仓库, 已复查 tracked 文本无调试账号/口令 (`Beta_Root`/`Beta_NoRoot` 0 处; `12345678` 命中均为十六进制串/字符表/二进制), 无需清理凭据字样. 之前对话里的 "历史文档含调试凭据" 是误报, 已作废.
-- 发版节奏: 当前 1.11.0; T-20261217-03 与 T-20261218-01 的行为变更未伴随发版, 后续由维护者决定是否升 1.12.0 并同步 CHANGELOG / versionlint.
+- 仓库已配置 origin 并推送; 已复查 tracked 文本无调试账号/口令 (`Beta_Root`/`Beta_NoRoot` 0 处; `12345678` 命中均为十六进制串/字符表/二进制), 无需清理凭据字样. 之前对话里的 "历史文档含调试凭据" 是误报, 已作废.
+- 发版节奏: 当前 1.12.0; 2026-12-22 发布 1.12.0 版本记录, 覆盖 Q-01 至 Q-10 与 T-20261221-01 的行为变更, CHANGELOG 已同步, versionlint 通过. 发布门禁为本地 `node tools/dev/gate.mjs --full`; CI 只负责 quick / doc / package-smoke 快速检查.
 - 原桌面计划副本 `C:\Users\CyLin\Desktop\LanShelf\LanShelf-分阶段整改计划-2026-12-16.md` 只在头部加收口指引与提交哈希 (正文未动, 核对时 9363 字节, SHA-256 `E86BB364B28022DD05897141E86C794092DF324BF1DA1F6CFCCBDC388DFE6F78`); 2026-12-17 核对还原文件大小与 SHA-256 均与记录一致后, 按甲方指示归档为 `docs/archive/LanShelf-分阶段整改计划-2026-12-16.md` 并删除桌面副本. 归档版在首个标题前加 historical 标记, 全角标点归一为 ASCII 且换行统一为 LF, 正文语义未改; 归档后 8996 字节, SHA-256 `c3c7cbbd6391beb6aee340c9ea4497389578183486a62ecd542c3f3837d6d44d`. 只作历史追溯, 不是当前事实源.
 - 已知非阻断质量遗留 (均未立项): T-20261217-03 的 `capcheck` 实时可用空间容差, 公式显示近似与部分边界测试盲区, 见 `docs/work/T-20261217-03/verdict.md`; T-20261218-01 的小数档不校验 step, 存储换算显示近似, 手动 TB 下界提示近似, 搜索异步保存在飞交错无慢网专项, `numcheck` 保留临时目录, 见 `docs/work/T-20261218-01/manager-close.md` 第 5 节. T-20261217-02 留有可选桌面 Chrome 人工复验项.
 
-## 2. 2026-12-16 当时明确未做 (2026-12-17 已完成, 历史快照)
+## 2. 2026-12-16 当时明确未做 (2026-12-17 已完成, 2026-12-22 复核, 历史快照)
 
-- 未设置 git remote, 未 push (仍未做, 属可选项).
+- 未设置 git remote, 未 push -> 2026-12-22 已配置 origin 并推送, 见第 0 节.
 - 未给 `--iso` 加 npm 脚本, 未改默认 `npm test` 行为 -> 2026-12-17 已加 `check:iso`, 默认行为有意不改.
 - 未在 `--iso` 下整组跑 12 条 groupOnly 套件 -> 已跑, 12/12.
 - 未做临时目录自动清理 -> 已做 (成功删, 失败留, `--iso-keep`).
@@ -65,13 +65,14 @@
 1. `AGENTS.md`
 2. `docs/current/README.md`
 3. `docs/current/ARCHITECTURE.md` 第 10 节 (治理入口)
-4. `docs/current/CONFLICTS.md` (C-01..C-22; open 0)
+4. `docs/current/CONFLICTS.md` (C-01..C-38; open 0)
 5. `docs/current/BACKLOG.md` (本文件)
-6. `docs/decisions/D-20261216-05-plan-closure.md` (阶段与任务映射, 最终度量, 残余事项)
-7. 最近任务包: `docs/work/T-20261218-02/` (本基线刷新), `docs/work/T-20261218-01/` (数值框整改), `docs/work/T-20261217-03/` (视频缓存上限), `docs/work/T-20261217-02/`, `docs/work/T-20261217-01/`
-8. `git status` / `git log --oneline -8` / `git rev-parse HEAD`
+6. `docs/decisions/D-20261222-01-three-phase-closure.md` (三阶段路线计划最终判定, 书面残余与 1.12.0 发版决定)
+7. `docs/decisions/D-20261216-05-plan-closure.md` (分阶段整改计划收口记录)
+8. 最近任务包: `docs/work/T-20261222-01/` (三阶段路线计划收口与 1.12.0 版本记录), `docs/work/T-20261221-01/` (日志文本区选区保护), `docs/work/T-20261218-03/` (Q 系列管理与 current-summary)
+9. `git status` / `git log --oneline -8` / `git rev-parse HEAD`
 
-核对结果: 38 个任务包全部 passed; B-1..B-4 已完成, B-5 为可选遗留. 后续工作按甲方新目标另立任务包, 当前 HEAD 以 `git rev-parse HEAD` 为准.
+核对结果: B-1..B-4 已完成, B-5 为可选遗留; 三阶段路线计划已按 `D-20261222-01` 收口, 第三阶段部分完成项按书面残余接受. 后续工作按甲方新目标另立任务包, 当前 HEAD 以 `git rev-parse HEAD` 为准.
 
 ## 4. 纪律提醒 (压缩后别丢)
 

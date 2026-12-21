@@ -41,8 +41,8 @@
 | `public/` | 网页运行资产: `index.html`, `app.css`, `sp-util.js`, `sp-shell.js`, `sp-stores.js`, `fbc.js`, `favicon.svg`, `cue-preview.mp4`, `cue-preview.vtt`. `public/parts.json` 是开发期函数归属清单, 不进发布包 |
 | `tools/` | 运行时资产: `thumb.ps1` (缩略图兜底引擎) 与 `everything/ev-helper.ps1`, `everything/Everything64.dll` (可选搜索后端). 这些不能删. `tools/dev/` 是开发辅助脚本 (打包/快照/比对), 不进发布包 |
 
-> 发版注意: `package.json` 的 `version` 与 `server.js` 里的 `APP_VERSION` 是两处独立定义
-> (JSON 无法引用 JS 常量), 改版本号时两处一起改.
+> 发版注意: 当前版本 `1.12.0`. `package.json` 的 `version` 与 `server.js` 里的 `APP_VERSION` 是两处独立定义
+> (JSON 无法引用 JS 常量), 改版本号时两处一起改, 并同步 `CHANGELOG.md` 与 `server.js` 版本注释.
 
 ### 运行时生成 (首次运行或改过设置后出现, 不要打进发布包)
 
@@ -86,6 +86,7 @@
 - `npm run pack:release:zip`: 同上并额外生成 `dist/LanShelf-<version>.zip`.
 - `npm run check:package`: 生成发布包, 解压到临时目录, 隔离启动 `server.js` 检查 `/` `/settings` 与静态资源, 用真实 `tray.ps1` 检查托盘拉起/退出与端口/PID 回收, 并验证缺 `src/config-store.js` 或 `tray-supervisor.ps1` 时打包失败.
 - `dist/` 是打包产物, 已被 `.gitignore` 忽略. 白名单定义在 `tools/dev/package.mjs` 的 `RELEASE_FILES`; 新增运行时模块或静态资产时需同步该清单.
+- 发布门禁: 发版前在本地执行 `node tools/dev/gate.mjs --full` (含隔离全量档与全部登记套件). `.github/workflows/gate.yml` 只负责 quick, doc 与 package-smoke 快速检查, 不替代本地全量发布门禁.
 
 ### 文档在哪
 

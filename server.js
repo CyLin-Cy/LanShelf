@@ -542,7 +542,11 @@ const PLAY_CONCURRENCY = Number(process.env.PLAY_CONCURRENCY || 1);
 //   同步总线脱离 SP (SyncDom / SyncBus / SyncWiring / SyncGate 四个注入适配器), 纯工具函数迁入 public/sp-util.js, 批次 D 清理
 //   死代码与旧兼容 (零调用薄包装, 旧 id 判断, 确认壳与后台字段历史路由; 细节见 docs/decisions/D-20261216-04-dead-code-cleanup-assessment.md),
 //   以及测试夹具与注释体检清零 (commentlint 0 违规, setcheck 隔离 658/0).
-const APP_VERSION = '1.11.0';
+// 1.12.0 (2026-12-22): 三阶段路线计划收口与 Q-01 至 Q-10 整改版本 -- 本机信任统一与工具路径权限, 日志脱敏与活动内容隔离,
+//   配置字段级原子更新, 声明式路由与播放/字幕/缩略图/搜索领域服务, 任务注册表冻结门面与单飞/取消/关闭, 前端域 store 与 HOST 显式分流,
+//   测试档位/白名单打包/解压 smoke/Windows CI, 日志异步有界队列与运行状态分区, 搜索索引异步化与容量基准, 运行日志与审计文本区增量追加并保护选区.
+//   残余范围见 docs/decisions/D-20261222-01-three-phase-closure.md.
+const APP_VERSION = '1.12.0';
 // 列目录时并发做 stat / realpath 的上限,避免几千个条目同时打出去触发 EMFILE
 const ENTRY_CONCURRENCY = 32;
 

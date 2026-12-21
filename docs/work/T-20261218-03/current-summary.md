@@ -213,3 +213,11 @@
 - 提交与 CI: P2 回归测试入库提交 b336603 (b3366033d4cc8158409ecea3c72b6e7a8654c78a) 已推送 origin/main; GitHub Actions lanshelf-gate run 50731739934 对该提交 completed/success (2026-12-21 13:10 +08:00). 本行由随后的 docs-only 提交补记.
 - 收尾决定 (2026-12-21 13:15 +08:00, 用户同意): P1/P2 与根映射回归测试收口; 方案 A (`size < 8` fast path) 不做, 保留 backlog; search 从约 7.2s 继续压缩, P1 并发参数调整暂不做 (仅监控), P3 暂不启动. 本轮只补收尾记录, 不改代码.
 - 归档收尾 (2026-12-21 13:20 +08:00): 桌面 12.18 目录 4 份计划原文已归档到 `docs/archive/` (加 historical 标记, 正文标点按 fwlint 转 ASCII), `docs/archive/README.md` 登记为只读历史; 权威状态仍以 current-summary/CONFLICTS/任务包为准.
+
+## 三阶段路线计划收口与 1.12.0 版本记录 (T-20261222-01, 2026-12-22)
+
+- 后续提交: `d6a8d75` 设置页新增运行状态分区与真实运行快照展示 (Q-10); `449c36a` 运行日志与管理审计文本区增量追加并保护选区 (T-20261221-01); `4dba6e1` 与 `606118d` docs-only 收尾. 最近完整门禁 `docs/work/T-20261221-01/gate-full-2026-12-21c.log` exit 0 (selected=95 passed=94 failed=0 skipped=1, 唯一 skip 为 p1check 按设计).
+- 三阶段路线计划最终判定 (见 `docs/decisions/D-20261222-01-three-phase-closure.md`): 第一阶段 R1-01 至 R1-06 完成; 第二阶段 R2-01 至 R2-06 主体完成并收口 (附注与残余按原验收记录); 第三阶段仅 R3-03 完成, R3-01/R3-02/R3-05/R3-06 部分完成并按书面残余接受, R3-04 未实施并按书面残余接受.
+- 书面接受残余: R3-04 配置自动迁移/dry-run/自动备份/回退/fsync 评估不做; R3-02 request id 与日志等级不做; R3-01 默认 scanLimit=0, 高延迟 SMB search 约 7.2s, 1k listSub p50/p95 约 5.5s/10.1s, O(n), load 峰值未采样, 高规格未覆盖; R3-05 CI 只做 quick/doc/package-smoke, 发布门禁为本地 `node tools/dev/gate.mjs --full`; R3-06 Everything 客户端/缩略图底层生成器等注入实现与 setcheck shape/dpcheck 1 处 new Function 保留.
+- 台账同步: `docs/archive/LanShelf-三阶段改进路线计划-2026-12-18.md` 归档 (桌面副本删除); CONFLICTS C-27 由 open 更正为 fixed (accepted), open 行清零; CAPACITY 更新 3.4 与第 6 节; BACKLOG 刷新到 1.12.0; T-20261218-03/10/12/13 状态头改为 passed.
+- 版本: 1.12.0; `package.json`, `server.js` APP_VERSION 与版本注释, `CHANGELOG.md` 同步; README 写明本地全量发布门禁与 CI 快速检查分工. 本轮 T-20261222-01 改动仍在工作区, 未 git commit/push, 等待甲方明确指示.

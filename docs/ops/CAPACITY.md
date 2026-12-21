@@ -9,7 +9,7 @@
 | 列表缓存总字节预算 | 32 MiB | `LIST_CACHE_MAX_BYTES`, 0 = 不限 | 新条目超预算不缓存, 按 FIFO 淘汰旧条目到预算内; `/api/stats.cacheBytes.listCache` 可见跳过计数 |
 | 列表缓存单条目上限 | 256 KiB | `LIST_CACHE_ENTRY_MAX_BYTES`, 0 = 不限 | 大目录响应仍正常返回, 但不进缓存; `listCacheSkipped` 递增 |
 | 列表缓存条数 | 代码内置上限 | 见 `listCache` 相关常量 | 超出按 FIFO 淘汰最旧条目 |
-| 目录扫描条目上限 | 见 `/api/list` 响应 `hitLimit` / `limitUsed` | 设置页 [文件上限] 或重建索引 | 前端显示提醒条 "结果可能不完整", 并提示调高上限或重建索引 |
+| 目录扫描条目上限 | 默认 0 (不限); 见 `/api/list` 响应 `hitLimit` / `limitUsed` | 设置页 [文件上限] 或重建索引 | 前端显示提醒条 "结果可能不完整", 并提示调高上限或重建索引; 内存由 RSS 384/512 MB 软阈值兜底 |
 | 搜索索引文件 | `search.idx` (v2 文本) + `search.idx.meta` | `LANSHELF_CACHE` 下缓存目录 | `indexStat` 返回 `indexBytes/indexSavedAt/indexAgeMs`; 重建/删除可见 |
 | 搜索索引异步让出阈值 | 12 ms | `LANSHELF_IDX_YIELD_MS` (基准微调用) | 扫描/载入/保存/遍历到点 setImmediate 让出, 不让长任务占住主线程 |
 | 搜索索引 RSS 软阈值 | warn 384 MB / action 512 MB | `LANSHELF_RSS_WARN_MB` / `LANSHELF_RSS_ACTION_MB` | 进 action 清空 listCache 并跳过其后非关键写入; 下次索引扫描 step 中止 (rssActionAborts++) |
@@ -92,6 +92,17 @@ node tools/dev/bench-capacity.mjs --files=1000000 --dirs=128 --rounds=3 --rsswar
 - 复测前独立复验发现初版 fsp.realpath 在映射盘返回 UNC 形式, 与盘符形式 r.path 比对失败导致合法命中全部被 dropped (初版 statsAfter.search.entries 709); 改用 promisify(fs.realpath) 后 entries 保持 1009, 复验结论 [PASS]. 详见 `docs/work/T-20261218-13/verdict-c32-search.md`.
 - search 仍需约 31.8s: 非 native realpath 对每个路径分量逐个 lstat 走 SMB; listSub 仍约 15.2-15.6s, 本轮未改 listSingle. 收尾 rmSync 报 ENOTEMPTY, 临时目录残留由 PowerShell 手工删除.
 
+### 3.4 P1/P2 慢速 SMB 优化复测 (2026-12-21, `[实测]`)
+
+环境同 A2-1000 (VMware Samba + netem `delay 50ms 10ms rate 20Mbit`, 仅 VM 出口; TEMP/TMP 重定向 Z:). 证据在 `docs/work/T-20261218-13/` 的 `bench-capacity-125-smb-netem-*.json` 与 `bench-capacity-1k-smb-netem-*.json`; 完整记录见 `docs/work/T-20261218-03/current-summary.md` 的 P1/P2 段.
+
+| 阶段 | 改动 | 125 文件结果 | 1k 文件结果 |
+| --- | --- | --- | --- |
+| P1 | `listSingle` 的 `makeEntry` 改用异步 MP4 解析链 (`rawPlayableAsync` -> `mp4TracksAsync`), 同步 `rawPlayable` 保留给播放判定; 新增 `test/mp4async.mjs` 19/0 | listSub 14602.8ms -> 4328.3ms (约 3.37x) | listSub p50/p95 5515.2/10115.2ms (基线 15469.2/15479.4ms); statsAfter eventLoop p99 24.44ms (基线 114.43ms); RSS 58.52MB; 0 请求失败; search 仍约 32.3s |
+| P2 | `resolvePathUnfilteredAsync` 改用 native `fsp.realpath`, 新增 `realRootNative` 缓存与 `mapNativeRealToConfigured`, 映射盘 UNC 回写盘符根; 抽出 `src/root-realpath.js` 与 `test/rootrealpath.mjs` 30/0 | search 17577.7ms -> 6922.4ms (约 2.54x) | search p50/p95 7235.4/7523.5ms (P1 基线 32272.1/33333.6ms, 约 4.46x/4.43x); entries 1009 未丢; statsAfter eventLoop p99 123.47ms; RSS 57.91MB; 0 请求失败 |
+
+残余: search 约 7.2s, listSub 约 5.5s/10.1s (1k 文件), 搜索 O(n), load 峰值未采样, 高规格未覆盖; C-32 状态为 accepted with residual, 不再称全部 fixed. 详见 `docs/decisions/D-20261222-01-three-phase-closure.md`.
+
 ## 4. 慢盘 / 日志写失败 / 高负载时的行为
 
 - 搜索索引: 扫描/载入/保存/遍历均为异步分片 (fsp.readdir / fsp.stat 小批并发 / fsp.readFile+分片解析 / 流式写 .tmp+同步 rename 提交 / 分片遍历), 每片 12ms (可调) 或扫描 60ms 后 setImmediate 让出; 在途索引载入/保存在 reindex/deleteidx/切引擎 时由 `searchIdxEpoch` 失效 (载入单飞按世代隔离, 启动旧索引载入结束后核对世代, 保存提交为同步 rename 且提交前检查 abort), 不会覆盖新状态或撤销删除. 扫描仍受 RSS action 软阈值约束 (rssActionAborts++ 后丢弃本次结果, 不写盘). 索引命中转换为异步 `searchEntryFromIndex` (await resolvePathAsync 的异步 realpath + fsp.stat), 路由以 16 并发有界转换并保持顺序; 失效条目仅在当前索引仍是命中来源同一张表时删除.
@@ -116,11 +127,11 @@ node tools/dev/bench-capacity.mjs --concurrent=4 --scantimeout=600000 --play=1
 ## 6. 已实测范围与已知限制 (如实记录, 不在此文档的承诺范围内)
 
 - E4 已补齐 (2026-12-21, 见 3.2): E: HDD 100k 基准, SMB+netem 失败初跑与 1k 调优重跑, 默认阈值 512MB 真实 3M 文件负载触发 action (2M 仅部分运行且未触发), 4 路 60 分钟 720p15 长时转码 30 分钟 (含取消 1 路, 5s 后 ffmpegProcs 3 且 tmpFiles 0, 1 分钟后重启恢复 4 路, 优雅关闭 exit 0 与 0 个残留 ffmpeg/.tmp). 原 "慢盘/网络盘模拟, 真实 512MB 注入, 长时多路解码/转码未做" 已由本轮实测覆盖, 但仍有下列范围限制.
-- A2 高延迟 SMB 实证 (2026-12-21 已部分加固, C-32 仍 open): 旧同步版 `searchEntryFromIndex` 对每条命中执行 `resolvePath` (fs.realpathSync) 与 fs.statSync, 在 SMB + netem 50ms 下 100 条命中实测约 105s 且阻塞事件循环 (statsAfter eventLoop p99 104622.72ms, max 105293.81ms). 本轮改为 async + 有界并发 16 后复测 (`3.3`): search p50 31783.7ms (约 3.3x 改善), statsAfter p99 115.08ms, max 3672.11ms, entries 1009 未丢. 仍余: search 约 31.8s (非 native realpath 逐分量 lstat 走 SMB), listSingle 子目录列举约 15.2-15.6s (本轮未改; 其 readdir/stat 已是异步, 但 makeEntry 内 rawPlayable -> mp4CodecsOk 仍对每个 MP4 占位文件同步解析, 具体耗时占比未单独剖析), 搜索 O(n) 全表, load 峰值未采样, 高规格未覆盖.
-- `listSingle` 的 readdir 已是 `fsp.readdir`, stat 已走 `mapLimit(ENTRY_CONCURRENCY=32)`, 但子目录含视频条目时 `makeEntry` 仍同步调用 `rawPlayable`/`mp4CodecsOk` 解析 MP4 box, 在 SMB + netem 下 listSub 实测 15.2-15.6s (旧文档曾误写为同步 readdir); 本机 SSD 7813 个文件约 734ms 为旧版基准读数, 未区分同步媒体解析占比. 进一步把同步媒体解析移出主线程/服务提取归 Q-06/Q-10 后续.
+- A2 高延迟 SMB 实证 (2026-12-21 已加固, C-32 accepted with residual): 旧同步版 `searchEntryFromIndex` 对每条命中执行 `resolvePath` (fs.realpathSync) 与 fs.statSync, 在 SMB + netem 50ms 下 100 条命中实测约 105s 且阻塞事件循环 (statsAfter eventLoop p99 104622.72ms, max 105293.81ms). `searchEntryFromIndex` 异步化 (`3.3`) 后 search p50 31783.7ms; P2 native realpath (`3.4`) 后 125 文件 6922.4ms, 1k 文件 p50/p95 7235.4/7523.5ms, entries 1009 未丢, statsAfter eventLoop p99 123.47ms. 仍余: search 约 7.2s, 搜索 O(n) 全表, load 峰值未采样, 高规格未覆盖.
+- `listSingle` 的 readdir 与 stat 已异步; P1 后 `makeEntry` 对视频条目改用异步 MP4 解析链 (`rawPlayableAsync`/`mp4TracksAsync`), 同步 `rawPlayable` 保留给 playReason/playStatus/mkv-parse. SMB + netem 下 listSub: 125 文件 14602.8ms -> 4328.3ms, 1k 文件 p50/p95 5515.2/10115.2ms (基线 15469.2/15479.4ms); 1k statsAfter eventLoop p99 24.44ms. 本机 SSD 7813 文件约 734ms 为旧版基准读数.
 - 搜索遍历仍为 O(n) 全表 (1M 条约 38ms/次); 异步分片只保证不长时间阻塞事件循环, 不降低总耗时.
 - `loadIndexFile` 整读文件后解析, 峰值内存仍只采样到首扫就绪后 / 列表与搜索测量后 / 结束三点, 加载瞬间峰值未单独采样; 3M 默认阈值的 action 证据来自扫描阶段 RSS 512.66MB, 不是 load 峰值.
 - 日志 err 通道只捕获经 `process.stderr.write` 的输出; 原生崩溃栈直写不经队列 (进程随即退出, 由托盘启动前轮转兜底); `drainThen` 300ms 超时后极端慢盘下在途日志批次可能部分写入或丢失 (排队行已同步写出).
 - `saveIndexFile` 同临时路径并发保存曾未互斥 (verdict-p4 附注 N1), 已于 P6 续做修复 (2026-12-20 round 11): 解析到同一 tmp 路径的保存按调用顺序串行 (模块内 saveQueues, 队列尾自清理), 每次仍独立提交或中止; 修复前独立探针两个 8000 条 Map 并发保存时一个 rename ENOENT 且最终索引为混合快照, 修复后 test/searchidxasync.mjs 2b 断言两次均 ok, 无 tmp 残留, 最终为完整后一次快照. 原竞态仍未在真实 server 复现. 独立复验 `docs/work/T-20261218-13/verdict-n1.md` accepted with notes; 边界附注见该 verdict (Windows 大小写别名不共享队列等).
 - A4 范围限制: 4 路 60 分钟 720p15 mpeg4/ASP MKV, 软件 libx264 veryfast crf23, Windows affinity mask=1 (1 逻辑核) 以维持 30 分钟长时窗口; 未覆盖 6 核全速吞吐上限, 未覆盖 8+ 路 1080p/4K 高规格, 未验证真实浏览器播放器取流 (HTTP 播放端到端), 未落盘独立 CPU 时间序列. A2 netem 只作用 VM 出口方向, 未覆盖对称双向或更慢 USB2.0 盘; A2 临时目录 rmSync 在 SMB 上收尾 EPERM (只剩余空 logs 目录), 已 SSH 清理.
-- Q-10 E5 整体独立验收已出具 (`docs/work/T-20261218-13/verdict-e5.md`, accepted with notes); 搜索索引状态与生命周期已随 P5 迁入 `src/search-service.js` (server.js 仅薄包装与 sSt() 读取); C-32 保持 open, 剩余为低风险加固项 (searchEntryFromIndex 同步热点已异步化并复测, 仍余 listSingle 子目录同步媒体解析/搜索 O(n)/load 峰值/高延迟 SMB 下 search 约 31.8s) 与高规格未覆盖项.
+- Q-10 E5 整体独立验收已出具 (`docs/work/T-20261218-13/verdict-e5.md`, accepted with notes); 搜索索引状态与生命周期已随 P5 迁入 `src/search-service.js` (server.js 仅薄包装与 sSt() 读取); C-32 自 2026-12-21 起为 accepted with residual (admin-gate/lead 书面接受, 见 `docs/work/T-20261218-03/lead-acceptance-residuals-2026-12-21.md`), P1/P2 后续结果见 `3.4`; 残余为 search 约 7.2s, listSub 慢速 SMB 延迟, 搜索 O(n), load 峰值未采样, 高规格未覆盖.
