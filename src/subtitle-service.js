@@ -15,7 +15,20 @@ function createSubtitleService(deps) {
     crypto, fs, fsp, path,
     normalizePathKey, subCacheDir, subCachePaths, ffmpegPath, runChild,
     log, fmtBytes, writeFileAtomic, assTmpPaths, subJobs, attachSubtitleWaiter, TEXT_SUBS, BITMAP_SUBS,
+    evictOldest, resolvePath, kindOf,
   } = d;
+
+// .srt/.vtt 在 JS 里转; .ass/.ssa 交给 ffmpeg.
+const EXT_SUB_EXT = new Set(['.srt', '.vtt', '.ass', '.ssa']);
+// 认得出来但挂不上的外挂字幕: 照旧列进菜单并标注原因.
+const EXT_SUB_OTHER = new Set(['.sup', '.sub', '.idx', '.smi', '.sami', '.ttxt']);
+const EXT_SUB_OTHER_WHY = {
+  '.sup': 'image', '.sub': 'maybe-image', '.idx': 'maybe-image',
+  '.smi': 'other', '.sami': 'other', '.ttxt': 'other',
+};
+const EXT_SUB_LANG = /\.(zh|chs|cht|chi|eng|en|jpn|jp|kor|kr|zh-cn|zh-tw|zh-hans|zh-hant)([-_].+)?$/i;
+/* 外挂字幕扫描结果缓存: 键 = 目录, 值只缓存 readdir 文件清单, 不缓存 size/mtime. */
+const extSubCache = new Map();
 
 /** 文件名归一化: . _ 空格 - 统一成 '.', 转小写, 去首尾 '.' */
 function normStem(s) {
@@ -120,6 +133,86 @@ function extSubCachePaths(videoAbs, videoSt, subAbs, subSt, dir) {
   const sStem = safeStem(path.basename(subAbs, path.extname(subAbs)), 16) || 's';
   const base = path.join(root, `${vStem}.${sStem}.ext-${h}`);
   return { vtt: base + '.vtt', meta: base + '.json' };
+}
+
+/** 找视频旁边的外挂字幕.
+ *  want='ok'(默认) -> 能挂上的四种(.srt/.vtt/.ass/.ssa), 带 size/mtime.
+ *  want='other'    -> 认得出来但挂不上的(.sup / VobSub / SAMI...), 只给名字和原因.
+ *  rank 越小越优先: 0=完全同名, 1=视频名+语言标签, 2=双向 token 前缀. */
+async function probeExtSubs(abs, want) {
+  const wantOther = want === 'other';
+  const dir = path.dirname(abs);
+  const vBase = path.basename(abs, path.extname(abs));
+  const vLow = vBase.toLowerCase();
+  let dirMtime = 0;
+  try { dirMtime = Math.round((await fsp.stat(dir)).mtimeMs); } catch { return []; }
+  const dirKey = normalizePathKey(dir);
+  let rec = extSubCache.get(dirKey);
+  if (!rec || rec.dirMtime !== dirMtime) {
+    let items = [];
+    try { items = await fsp.readdir(dir, { withFileTypes: true }); } catch { /* 读不了就当没有 */ }
+    const files = [];
+    for (const it of items) {
+      if (!it.isFile()) continue;
+      const ext = path.extname(it.name).toLowerCase();
+      const ok = EXT_SUB_EXT.has(ext);
+      if (!ok && !EXT_SUB_OTHER.has(ext)) continue;
+      const stem = path.basename(it.name, ext);
+      files.push({ name: it.name, ext, stem, low: stem.toLowerCase(), norm: normStem(stem), ok });
+    }
+    rec = { dirMtime, files };
+    if (extSubCache.size > 200) evictOldest(extSubCache, 200);
+    extSubCache.set(dirKey, rec);
+  }
+  const out = [];
+  for (const f of rec.files) {
+    let rank = 99, lang = '';
+    if (f.low === vLow) rank = 0;
+    else if (f.low.startsWith(vLow + '.') || f.low.startsWith(vLow + '_') || f.low.startsWith(vLow + '-')) {
+      const tail = f.stem.slice(vBase.length + 1);
+      if (EXT_SUB_LANG.test('.' + tail)) { rank = 1; lang = tail; }
+    }
+    if (rank === 99 && tokenPrefixMatch(f.norm, vBase)) rank = 2;
+    if (rank === 99) continue;
+    if (f.ok === wantOther) continue;             // 两张单子分别取(ok / other)
+    if (wantOther) {
+      out.push({ name: f.name, kind: f.ext.slice(1), rank, lang: '', why: EXT_SUB_OTHER_WHY[f.ext] || 'other' });
+      continue;
+    }
+    let stt = null;
+    try { stt = await fsp.stat(path.join(dir, f.name)); } catch { continue; }
+    out.push({ name: f.name, lang, kind: f.ext.slice(1), rank,
+               size: stt.size, mtimeMs: Math.round(stt.mtimeMs) });
+  }
+  // 排序: rank 优先, 再按语言码. "挂不上"那一类没有 lang, 必须容错.
+  out.sort((a, b) => (a.rank - b.rank) || String(a.lang || '').localeCompare(String(b.lang || '')));
+  return out;
+}
+
+/** 校验一条外挂字幕请求(两个接口共用同一条链):
+ *  1) basename: 挡 name 里的 '..\\' 与绝对路径; 2) 成员校验: 必须在刚扫出来的清单里;
+ *  3) realpath: 符号链接不能指到视频目录之外.
+ *  返回 { abs, st, subAbs, subSt } 或 { err: [状态码, 文案] }. */
+async function checkExtSub(rel, name, user) {
+  const abs = resolvePath(rel, user);
+  if (!abs) return { err: [404, '这个文件不在列表里,或路径越界'] };
+  let st;
+  try { st = await fsp.stat(abs); } catch { return { err: [404, '文件不存在'] }; }
+  if (!st.isFile()) return { err: [400, '这不是文件'] };
+  if (kindOf(abs) !== 'video') return { err: [400, '这不是视频'] };
+  if (!name || path.basename(name) !== name) return { err: [400, '字幕文件名不合法'] };
+  const list = await probeExtSubs(abs);
+  if (!list.some((x) => x.name === name)) return { err: [404, '这个外挂字幕不在视频旁边'] };
+  const subAbs = path.join(path.dirname(abs), name);
+  let subSt;
+  try { subSt = await fsp.stat(subAbs); } catch { return { err: [404, '字幕文件不存在'] }; }
+  if (!subSt.isFile()) return { err: [400, '字幕不是一个文件'] };
+  try {
+    const real = fs.realpathSync(subAbs);
+    const parent = fs.realpathSync(path.dirname(abs));
+    if (!real.startsWith(parent + path.sep)) return { err: [404, '字幕路径不合法'] };
+  } catch { return { err: [404, '字幕路径不合法'] }; }
+  return { abs, st, subAbs, subSt };
 }
 
 /** ASS/SSA -> WebVTT: 交给 ffmpeg(-c:s webvtt). 见 extractExtSubtitle.
@@ -292,6 +385,7 @@ function subToVtt(codec) {
 
   return {
     normStem, tokenPrefixMatch, safeStem, langTag, isStrictUtf8, readTextSmart, srtToVtt, vttNormalize, extSubCachePaths,
+    probeExtSubs, checkExtSub, getExtSubCache: () => extSubCache,
     assToVtt, extractExtSubtitle, readSubCache, extractSubtitle, subToVtt,
     extSubJobsSize: () => extSubJobs.size,
   };

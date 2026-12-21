@@ -60,6 +60,9 @@ function makeDeps(over) {
     subJobs: new Map(),
     attachSubtitleWaiter,
     TEXT_SUBS, BITMAP_SUBS,
+    evictOldest: (map, n) => { while (map.size > n) map.delete(map.keys().next().value); },
+    resolvePath: () => null,
+    kindOf: (abs) => ['.mp4', '.mkv'].includes(path.extname(abs).toLowerCase()) ? 'video' : 'file',
     logs,
   };
   return Object.assign(deps, over || {});
@@ -263,6 +266,69 @@ async function main() {
   fs.writeFileSync(path.join(subsDir, 'bad3.json'), '{oops');
   ok(svc.readSubCache(path.join(subsDir, 'bad3.json')) === null, 'readSubCache: 损坏 json -> null');
   ok(svc.readSubCache(path.join(subsDir, 'missing.json')) === null, 'readSubCache: 不存在 -> null');
+
+  /* 13. C-30 probeExtSubs / checkExtSub moved into subtitle-service */
+  const media = path.join(tmp, 'media');
+  fs.mkdirSync(media, { recursive: true });
+  const videoAbs = path.join(media, 'Movie.mp4');
+  fs.writeFileSync(videoAbs, 'video');
+  fs.writeFileSync(path.join(media, 'Movie.srt'), '1\n00:00:01,000 --> 00:00:02,000\nA\n');
+  fs.writeFileSync(path.join(media, 'Movie.zh.srt'), '1\n00:00:01,000 --> 00:00:02,000\nB\n');
+  fs.writeFileSync(path.join(media, 'Movie.eng.vtt'), 'WEBVTT\n\n00:00:01.000 --> 00:00:02.000\nC\n');
+  fs.writeFileSync(path.join(media, 'Movie.sup'), 'sup');
+  fs.writeFileSync(path.join(media, 'Movie.idx'), 'idx');
+  fs.writeFileSync(path.join(media, 'Movie.sub'), 'sub');
+  fs.writeFileSync(path.join(media, 'Other.srt'), 'other');
+  fs.writeFileSync(path.join(media, 'notes.txt'), 'not a subtitle');
+  fs.mkdirSync(path.join(media, 'folder'));
+
+  const resolveMap = {
+    'media/Movie.mp4': videoAbs,
+    'media/notes.txt': path.join(media, 'notes.txt'),
+    'media/folder': path.join(media, 'folder'),
+    'media/missing.mp4': path.join(media, 'missing.mp4'),
+  };
+  const resolveCalls = [];
+  const kindOfStub = (abs) => path.extname(abs).toLowerCase() === '.mp4' ? 'video' : 'file';
+  const svcC = createSubtitleService(makeDeps({
+    resolvePath: (rel, user) => { resolveCalls.push([rel, user]); return resolveMap[rel] || null; },
+    kindOf: kindOfStub,
+  }));
+
+  const ext1 = await svcC.probeExtSubs(videoAbs);
+  ok(ext1.length === 3 && ext1[0].name === 'Movie.srt' && ext1[0].rank === 0 && ext1[0].lang === '' && ext1[0].kind === 'srt' && ext1[0].size === fs.statSync(path.join(media, 'Movie.srt')).size && ext1[0].mtimeMs === Math.round(fs.statSync(path.join(media, 'Movie.srt')).mtimeMs), 'probeExtSubs: 精确同名 rank 0 优先, 带 size/mtime/kind');
+  const byName = new Map(ext1.map((x) => [x.name, x]));
+  ok(byName.has('Movie.zh.srt') && byName.get('Movie.zh.srt').rank === 1 && byName.get('Movie.zh.srt').lang === 'zh' && byName.has('Movie.eng.vtt') && byName.get('Movie.eng.vtt').rank === 1 && byName.get('Movie.eng.vtt').lang === 'eng', 'probeExtSubs: 视频名+语言标签 rank 1 且 lang 正确');
+  ok(!byName.has('Other.srt') && !byName.has('Movie.sup') && !byName.has('Movie.idx') && !byName.has('Movie.sub'), 'probeExtSubs: 不匹配的文本字幕与挂不上的位图字幕不进默认清单');
+
+  const oldSize = byName.get('Movie.zh.srt').size;
+  fs.writeFileSync(path.join(media, 'Movie.zh.srt'), '1\n00:00:01,000 --> 00:00:02,000\nB plus more bytes\n');
+  const ext2 = await svcC.probeExtSubs(videoAbs);
+  const zh2 = ext2.find((x) => x.name === 'Movie.zh.srt');
+  ok(zh2 && zh2.size > oldSize && zh2.size === fs.statSync(path.join(media, 'Movie.zh.srt')).size, 'probeExtSubs: 清单缓存不缓存 size/mtime, 原地改字幕内容后 size 当场更新');
+  ok(svcC.getExtSubCache().size === 1 && svcC.getExtSubCache().get(normalizePathKey(media)).files.length === 7, 'probeExtSubs: extSubCache 只缓存目录清单, 当前目录 1 条记录 7 个候选文件');
+
+  const others = await svcC.probeExtSubs(videoAbs, 'other');
+  const otherMap = new Map(others.map((x) => [x.name, x]));
+  ok(others.length === 3 && otherMap.get('Movie.sup').why === 'image' && otherMap.get('Movie.idx').why === 'maybe-image' && otherMap.get('Movie.sub').why === 'maybe-image' && otherMap.get('Movie.sup').lang === '', 'probeExtSubs(other): 位图字幕带 why 且 lang 为空, 排序不抛错');
+  eq(await svcC.probeExtSubs(path.join(tmp, 'no-such-dir', 'x.mp4')), [], 'probeExtSubs: 目录不存在 -> 空清单');
+
+  const okChk = await svcC.checkExtSub('media/Movie.mp4', 'Movie.zh.srt', 'alice');
+  ok(okChk.abs === videoAbs && okChk.subAbs === path.join(media, 'Movie.zh.srt') && okChk.st.isFile() && okChk.subSt.isFile() && okChk.subSt.size === fs.statSync(okChk.subAbs).size && resolveCalls[resolveCalls.length - 1].join('|') === 'media/Movie.mp4|alice', 'checkExtSub: 合法成员返回 abs/st/subAbs/subSt 并经 resolvePath 带 user');
+  const errOf = (r) => r && r.err ? r.err.join('|') : '';
+  eq(errOf(await svcC.checkExtSub('media/private.mp4', 'Movie.srt', 'u')), '404|这个文件不在列表里,或路径越界', 'checkExtSub: resolvePath 失败 -> 404 路径越界文案');
+  eq(errOf(await svcC.checkExtSub('media/missing.mp4', 'Movie.srt', 'u')), '404|文件不存在', 'checkExtSub: 视频 stat 失败 -> 404 文件不存在');
+  eq(errOf(await svcC.checkExtSub('media/folder', 'Movie.srt', 'u')), '400|这不是文件', 'checkExtSub: 非文件 -> 400 这不是文件');
+  eq(errOf(await svcC.checkExtSub('media/notes.txt', 'Movie.srt', 'u')), '400|这不是视频', 'checkExtSub: 非视频 -> 400 这不是视频');
+  eq(errOf(await svcC.checkExtSub('media/Movie.mp4', '../Movie.srt', 'u')), '400|字幕文件名不合法', 'checkExtSub: basename 校验挡住 ..\\ 路径');
+  eq(errOf(await svcC.checkExtSub('media/Movie.mp4', 'Other.srt', 'u')), '404|这个外挂字幕不在视频旁边', 'checkExtSub: 不在刚扫出清单里的字幕 -> 404');
+  eq(errOf(await svcC.checkExtSub('media/Movie.mp4', 'Movie.txt', 'u')), '404|这个外挂字幕不在视频旁边', 'checkExtSub: 非字幕扩展名不在清单 -> 404');
+
+  const fakeFs = Object.assign(Object.create(fs), {
+    realpathSync: (p) => p === path.join(media, 'Movie.srt') ? path.join(tmp, 'outside.srt') : media,
+  });
+  const svcOut = createSubtitleService(makeDeps({ fs: fakeFs, resolvePath: (rel) => resolveMap[rel] || null, kindOf: kindOfStub }));
+  eq(errOf(await svcOut.checkExtSub('media/Movie.mp4', 'Movie.srt', 'u')), '404|字幕路径不合法', 'checkExtSub: realpath 指到视频目录之外 -> 404 字幕路径不合法');
 }
 
 main().catch((e) => { fail++; console.log('XX  unexpected: ' + (e && e.stack || e)); }).finally(() => {

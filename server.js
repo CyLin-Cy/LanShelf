@@ -7132,27 +7132,13 @@ function subCachePaths(abs, st, track, codec) {
    .ass / .ssa 交给 ffmpeg(-c:s webvtt, 见 assToVtt).
    ⚠ 别把 .ass 塞进 srtToVtt:它的正文是 "Dialogue: 0,0:00:01.00,..." 没有 '-->',
      解不出来会静默产出一个只有 WEBVTT 头的空字幕(表现为"挂上了但没内容").
-   图片字幕(.sup / VobSub)挂不上 -- 但仍然列给用户看并说明原因(见 EXT_SUB_OTHER). */
-
-// .srt/.vtt 在 JS 里转;.ass/.ssa 交给 ffmpeg(ASS 有 Dialogue 行 + 大量 {\pos}{\an} 覆盖标签,
-// 自己解析必踩坑, ffmpeg 是这个格式的权威)
-const EXT_SUB_EXT = new Set(['.srt', '.vtt', '.ass', '.ssa']);
-// 认得出来但**挂不上**的外挂字幕:照旧列进菜单, 但标注原因,不给点.
-// 为什么要列:蓝光原盘旁边常见 .sup, 菜单里"干脆没有"会让用户以为功能坏了(实际是位图).
-//   image       = 位图(PGS/VobSub), 只能整片重编码烧进去
-//   maybe-image = .sub/.idx:有同名 .idx 就是 VobSub(位图);单独一个 .sub 可能是 MicroDVD(文本, 我们也不认)
-//   other       = SAMI/MPL2 这类我们不认的文本格式 -> 提示用 Subtitle Edit 转 .srt
-const EXT_SUB_OTHER = new Set(['.sup', '.sub', '.idx', '.smi', '.sami', '.ttxt']);
-const EXT_SUB_OTHER_WHY = {
-  '.sup': 'image', '.sub': 'maybe-image', '.idx': 'maybe-image',
-  '.smi': 'other', '.sami': 'other', '.ttxt': 'other',
-};
-const EXT_SUB_LANG = /\.(zh|chs|cht|chi|eng|en|jpn|jp|kor|kr|zh-cn|zh-tw|zh-hans|zh-hant)([-_].+)?$/i;
+   图片字幕(.sup / VobSub)挂不上 -- 但仍然列给用户看并说明原因(见 src/subtitle-service.js 的 EXT_SUB_OTHER). */
 
 /* Q-06 C2 (T-20261218-12): 字幕领域实现已提取到 src/subtitle-service.js.
    移出的函数: normStem / tokenPrefixMatch / safeStem / langTag / isStrictUtf8 / readTextSmart /
    srtToVtt / vttNormalize / extSubCachePaths / assToVtt / extractExtSubtitle / readSubCache /
-   extractSubtitle / subToVtt; subJobs 与 assTmpPaths 仍由 server.js 持有并注入 (关闭清扫与半成品登记共用同一引用).
+   extractSubtitle / subToVtt; Q-06 C-30 续做再移入 probeExtSubs / checkExtSub 与 extSubCache
+   (常量 EXT_SUB_* 同迁); subJobs 与 assTmpPaths 仍由 server.js 持有并注入 (关闭清扫与半成品登记共用同一引用).
    以下薄包装保持原函数名与签名, 既有调用点与路由上下文注入不需要改. */
 let subSvcInstance = null;
 function getSubSvc() {
@@ -7160,6 +7146,7 @@ function getSubSvc() {
     subSvcInstance = createSubtitleService({
       crypto, fs, fsp, path, normalizePathKey, subCacheDir, subCachePaths, ffmpegPath, runChild,
       log, fmtBytes, writeFileAtomic, assTmpPaths, subJobs, attachSubtitleWaiter, TEXT_SUBS, BITMAP_SUBS,
+      evictOldest, resolvePath, kindOf,
     });
   }
   return subSvcInstance;
@@ -7178,94 +7165,8 @@ function extractExtSubtitle(...a) { return getSubSvc().extractExtSubtitle(...a);
 function readSubCache(...a) { return getSubSvc().readSubCache(...a); }
 function extractSubtitle(...a) { return getSubSvc().extractSubtitle(...a); }
 function subToVtt(...a) { return getSubSvc().subToVtt(...a); }
-
-/** 外挂字幕扫描结果的缓存: 键 = 目录, 值只缓存 readdir 出来的文件清单.
- *  ⚠ 缓存里**不能**存 size/mtime: Windows 上原地改 .srt 的内容不改目录 mtime,
- *    缓存住的属性会一直是旧的 -> 前端(subCache 键)与 extSubCachePaths(hash)都失效不了.
- *    所以匹配完对最终命中的那 1~2 条**当场 stat**(见下面). */
-const extSubCache = new Map();
-
-/** 找视频旁边的外挂字幕.
- *  want='ok'(默认) -> 能挂上的四种(.srt/.vtt/.ass/.ssa), 带 size/mtime(缓存键要用)
- *  want='other'    -> 认得出来但挂不上的(.sup / VobSub / SAMI...), 只给名字和原因
- *  rank 越小越优先: 0=完全同名, 1=视频名+语言标签, 2=双向 token 前缀. */
-async function probeExtSubs(abs, want) {
-  const wantOther = want === 'other';
-  const dir = path.dirname(abs);
-  const vBase = path.basename(abs, path.extname(abs));
-  const vLow = vBase.toLowerCase();
-  let dirMtime = 0;
-  try { dirMtime = Math.round((await fsp.stat(dir)).mtimeMs); } catch { return []; }
-  const dirKey = normalizePathKey(dir);
-  let rec = extSubCache.get(dirKey);
-  if (!rec || rec.dirMtime !== dirMtime) {
-    let items = [];
-    try { items = await fsp.readdir(dir, { withFileTypes: true }); } catch { /* 读不了就当没有 */ }
-    const files = [];
-    for (const it of items) {
-      if (!it.isFile()) continue;
-      const ext = path.extname(it.name).toLowerCase();
-      const ok = EXT_SUB_EXT.has(ext);
-      if (!ok && !EXT_SUB_OTHER.has(ext)) continue;
-      const stem = path.basename(it.name, ext);
-      files.push({ name: it.name, ext, stem, low: stem.toLowerCase(), norm: normStem(stem), ok });
-    }
-    rec = { dirMtime, files };
-    if (extSubCache.size > 200) evictOldest(extSubCache, 200);
-    extSubCache.set(dirKey, rec);
-  }
-  const out = [];
-  for (const f of rec.files) {
-    let rank = 99, lang = '';
-    if (f.low === vLow) rank = 0;
-    else if (f.low.startsWith(vLow + '.') || f.low.startsWith(vLow + '_') || f.low.startsWith(vLow + '-')) {
-      const tail = f.stem.slice(vBase.length + 1);
-      if (EXT_SUB_LANG.test('.' + tail)) { rank = 1; lang = tail; }
-    }
-    if (rank === 99 && tokenPrefixMatch(f.norm, vBase)) rank = 2;
-    if (rank === 99) continue;
-    if (f.ok === wantOther) continue;             // 两张单子分别取(ok / other)
-    if (wantOther) {
-      out.push({ name: f.name, kind: f.ext.slice(1), rank, lang: '', why: EXT_SUB_OTHER_WHY[f.ext] || 'other' });
-      continue;
-    }
-    let stt = null;
-    try { stt = await fsp.stat(path.join(dir, f.name)); } catch { continue; }
-    out.push({ name: f.name, lang, kind: f.ext.slice(1), rank,
-               size: stt.size, mtimeMs: Math.round(stt.mtimeMs) });
-  }
-  // 排序: rank 优先, 再按语言码.
-  // ⚠ lang 一定要容错: "挂不上"那一类没有 lang(见上面的 push), 直接 a.lang.localeCompare
-  //   会在 .sup/.idx 这种目录里抛 TypeError(整个 /api/fileinfo 500).
-  out.sort((a, b) => (a.rank - b.rank) || String(a.lang || '').localeCompare(String(b.lang || '')));
-  return out;
-}
-
-/** 校验一条"外挂字幕"请求(两个接口共用同一条链):
- *  ① basename: 挡 name 里的 '..\' 与绝对路径; ② 成员校验: 必须在**刚扫出来的清单**里
- *  (不是只查扩展名); ③ realpath: 符号链接不能指到视频目录之外.
- *  返回 { abs, st, subAbs, subSt } 或 { err: [状态码, 文案] }. */
-async function checkExtSub(rel, name, user) {
-  const abs = resolvePath(rel, user);
-  if (!abs) return { err: [404, '这个文件不在列表里,或路径越界'] };
-  let st;
-  try { st = await fsp.stat(abs); } catch { return { err: [404, '文件不存在'] }; }
-  if (!st.isFile()) return { err: [400, '这不是文件'] };
-  if (kindOf(abs) !== 'video') return { err: [400, '这不是视频'] };
-  if (!name || path.basename(name) !== name) return { err: [400, '字幕文件名不合法'] };
-  const list = await probeExtSubs(abs);
-  if (!list.some((x) => x.name === name)) return { err: [404, '这个外挂字幕不在视频旁边'] };
-  const subAbs = path.join(path.dirname(abs), name);
-  let subSt;
-  try { subSt = await fsp.stat(subAbs); } catch { return { err: [404, '字幕文件不存在'] }; }
-  if (!subSt.isFile()) return { err: [400, '字幕不是一个文件'] };
-  try {
-    const real = fs.realpathSync(subAbs);
-    const parent = fs.realpathSync(path.dirname(abs));
-    if (!real.startsWith(parent + path.sep)) return { err: [404, '字幕路径不合法'] };
-  } catch { return { err: [404, '字幕路径不合法'] }; }
-  return { abs, st, subAbs, subSt };
-}
+function probeExtSubs(...a) { return getSubSvc().probeExtSubs(...a); }
+function checkExtSub(...a) { return getSubSvc().checkExtSub(...a); }
 
 /** 正在跑的字幕抽取:key -> { abort, at }.用户中途关页面(请求断开)时要能停下 ffmpeg --
  *  没有这一手,"点一下又要提取两小时的字幕"就再也没人管了(和转封装同一个问题).
@@ -8728,7 +8629,7 @@ const statsSnapshot = createStatsSnapshot({
   fpCache: () => getPlaySvc().getFpCache(),
   durCache: () => durCache,
   videoDimsCache: () => videoDimsCache,
-  extSubCache: () => extSubCache,
+  extSubCache: () => getSubSvc().getExtSubCache(),
   probeCache: () => probeCache,
   trackCache: () => trackCache,
   mkvCache: () => mkvCache,

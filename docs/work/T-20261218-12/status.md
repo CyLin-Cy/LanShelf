@@ -30,3 +30,11 @@ C5 提交 70aa7e7 已推送 origin/main; GitHub Actions lanshelf-gate run 505790
 最后更新时间: 2026-12-20 12:50 +08:00
 最新续做 (2026-12-20 12:43): P6 最终门禁 o [实测] (gate-full-2026-12-20o.log, 12:22:29-12:43:48, 21m19s, exit 0) 覆盖 P5 服务提取后的工作区: quick-static 9/9, doc 6/6, package-smoke ok (packagesmoke 46/0), iso-full ok 1252.9s selected=92 passed=91 failed=0 skipped=1 (唯一 skipped p1check 按设计), gate done failed=0; 其中 playservice 41/0, subtitleservice 58/0, thumbservice 42/0, searchservice 71/0, q06routes 948/0 复跑通过; verdict-p5.md accepted with notes 与 C-30 部分关闭不变.
 C6 提交 `b588faa` (P6 收口) 已推送 origin/main; GitHub Actions lanshelf-gate run 50582494057 对该提交 completed/success (2026-12-20 12:47:39 +08:00). 本行由随后的 docs-only 提交补记.
+
+## Q-06 C-30 二次下沉续做 (2026-12-21 08:05 +08:00): probeExtSubs/checkExtSub 迁入 subtitle-service
+
+- 改动: src/subtitle-service.js 新增注入 evictOldest/resolvePath/kindOf, 模块内持有 EXT_SUB_*/extSubCache 与 probeExtSubs/checkExtSub (实现与原 server.js 逐字一致), 导出 probeExtSubs/checkExtSub/getExtSubCache; server.js 删除本地常量/extSubCache/两函数, 保留同名薄包装与路由注入, stats extSubCache getter 改为 getSubSvc().getExtSubCache().
+- 测试 [实测]: test/subtitleservice.mjs 新增 16 条断言, 58/0 -> 74/0; q06routes 953/0, statscheck 30/0, dpcheck 110/0; fwlint 713 文件零全角, commentlint 0.
+- 独立复验 c30-verifier: [PASS] 行为等价无阻塞问题; 复验实测 subtitleservice 74/0, q06routes 953/0, dpcheck 110/0, statscheck 30/0, 隔离端口 E2E 15/0, 边界探针覆盖 rank2/大小写/other/mtime 失效/超过 200 条淘汰; 详见 verdict-c30-subsvc.md.
+- 完整门禁 g [实测] (gate-full-2026-12-21g.log, 2026-12-21 07:39:34 开始, 1280986ms/21m21s, exit 0, node 26.15.0): quick-static 9/9, doc 6/6, package-smoke 48/0, iso-full 1254.5s selected=92 passed=91 failed=0 skipped=1 (skip p1check 按设计), gate done failed=0; commentlint 0, fwlint 713 文件零全角; subtitleservice 74/0.
+- 状态: C-30 仍部分关闭; 本轮关闭外挂字幕探测/校验辅助残留, 仍余 rootCmpKey/armSearchRebuildTimer, Everything 客户端, 缩略图底层生成器, cacheFilePath/cacheTmpName 等. 提交与 CI 见后续补记.
