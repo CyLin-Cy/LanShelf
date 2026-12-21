@@ -58,3 +58,11 @@ C9 提交 `6aa92e1` (P6 续做独立复验 verdict-a3-p6 与 verdict-n1 及附�
 - server profile (125 文件): openSync 127 次 6834.1ms, readSync 127 次 6723.0ms, closeSync 127 次 4.3ms; 合计约 13.56s, 占 listSub 14.60s 约 92.9%. 根因确认为 makeEntry -> rawPlayable -> mp4CodecsOk -> mp4Tracks -> mp4TopBox -> readChunkSync 每视频条目同步 open/read/close; 占位 1 字节 MP4 每轮冷缓存, 125 文件累计约 13.6s 且阻塞主线程.
 - 结论与推荐: 仅加 size<8 fast path 不足以解决真实 MP4 慢盘; 推荐方案 B (async MP4 读取路径, 仅 listSingle 的 native 判定, 保留 sync 版本给其他调用点) 作为 P1 主实现, 方案 A 作为附带微优化; C 延迟 native 判定会改变前端 `e.native === false` 语义不推荐; D worker 作为备选. 详见 `p1-listsingle-profiling-2026-12-21.md`.
 - 证据: `bench-capacity-1k-smb-netem-listprof.json/.log`, `bench-capacity-125-smb-netem-listprof.json/.log`, `prof-125-smb-netem-server.json`.
+
+## P1 实现: listSingle/listRecursive 异步 MP4 native 判定 (2026-12-21 11:20 +08:00)
+
+- server.js 新增 10 个 async MP4 解析函数 (mp4TopBoxAsync/boxAtAsync/seekBoxAsync/readTkhdDimensionsAsync/mp4AvcProfileAsync/mp4AacChannelsAsync/mp4AudioChannelsAsync/mp4TracksAsync/mp4CodecsOkAsync/rawPlayableAsync) 与 readChunkFromHandle; 逻辑与同步版逐句对应, 共享 trackCache 与白名单; mp4TracksAsync 每文件单句柄 finally 关闭; makeEntry 改为 await rawPlayableAsync, 同步 rawPlayable 保留给 playReason/playStatus/mkv-parse.
+- 新增 test/mp4async.mjs 19/0 (ffmpeg 夹具 native/fast/mov/ac3/mpeg4/tiny; list native 期望值, list/plan parity, probe 元数据 64x64 与编码); runall 登记 (default 69, full 93); README 同步. 定向回归 q06routes 953/0, playcancel 19/0, transcodecheck 131/0, channels 10/0, thumbservice 47/0, q09modules 48/0.
+- SMB+netem: 125 文件 listSub 14602.8ms -> 4328.3ms (约 3.37x); 1k 完整基准 listSub p50/p95 5515.2/10115.2ms (基线 15469.2/15479.4ms; p50 约 2.8x), eventLoop statsAfter p99 24.44ms (基线 114.43ms), RSS 58.52MB, 0 请求失败; search 仍约 32.3s (P2).
+- 独立复验 p1-mp4-verifier: [PASS] 无阻塞问题; 附注: parity 经共享 trackCache 回读非独立对拍; 未直接覆盖多音轨/字幕轨/avcC/esds channels/64 位 box/缓存淘汰/open 失败/并发上限; 32 并发 2MB 头缓冲瞬时约 64MB, 共享默认 4 线程池可能拖慢其他 fsp 请求但不阻塞事件循环. 详见 verdict-p1-mp4.md.
+- 完整门禁 k [实测] (gate-full-2026-12-21k.log, 2026-12-21 10:50:17 开始, 1284096ms/21m24s, exit 0, node 26.15.0): quick-static 9/9, doc 6/6, package-smoke 48/0, iso-full 1257.7s selected=93 passed=92 failed=0 skipped=1 (skip p1check 按设计), gate done failed=0; commentlint 0, fwlint 725 文件零全角; mp4async 19/0. 提交与 CI 见后续补记.

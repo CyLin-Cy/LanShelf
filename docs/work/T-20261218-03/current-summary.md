@@ -186,3 +186,10 @@
 - 用户已将桌面任务清单 `C:\Users\CyLin\Desktop\12.18\LanShelf-后续优化任务清单-2026-12-21.md` 的规划/管理权交给 admin-gate (lead), 并允许自行增删人员.
 - P1 profiling 完成 (未改生产代码): 1k SMB+netem listSub p50/p95 15469.2/15479.4ms; 125 文件聚焦基准 listSub 14602.8ms; server profile openSync 127 次 6834.1ms + readSync 127 次 6723.0ms + closeSync 4.3ms 约 13.56s, 占 listSub 约 92.9%. 根因确认: makeEntry -> rawPlayable -> mp4CodecsOk -> mp4Tracks -> readChunkSync 对每个视频同步 open/read/close; 1 字节占位 MP4 每轮冷缓存.
 - 评审结论: 推荐方案 B (仅 listSingle 的 async native 判定, 保留 sync 版本给 playReason/playStatus/mkv-parse) 作为 P1 主实现, A (size<8 fast path) 作为附带微优化; C 延迟 native 会改变前端 `e.native === false` 语义不推荐; D worker 作为备选. 详见 docs/work/T-20261218-13/p1-listsingle-profiling-2026-12-21.md.
+
+## P1 实现与门禁 k (2026-12-21 11:20 +08:00)
+
+- 方案 B 落地: server.js 新增 10 个 async MP4 解析函数 + readChunkFromHandle, makeEntry 改为 await rawPlayableAsync, 同步 rawPlayable 保留; 新增 test/mp4async.mjs 19/0, runall 登记 mp4async (default 69, full 93), README 同步.
+- SMB+netem: 125 文件 listSub 14602.8ms -> 4328.3ms (约 3.37x); 1k listSub p50/p95 5515.2/10115.2ms (基线 15469.2/15479.4ms; p50 约 2.8x), eventLoop statsAfter p99 24.44ms (基线 114.43ms), RSS 58.52MB, 0 请求失败; search 仍约 32.3s (P2).
+- 独立复验 p1-mp4-verifier [PASS] 无阻塞问题; 附注为非独立 sync/async 对拍与多音轨/字幕轨/avcC/esds channels/64 位 box/缓存淘汰/open 失败/并发上限未直接覆盖, 32 并发 2MB 头缓冲瞬时约 64MB, 共享默认 4 线程池可能拖慢其他 fsp 请求但不阻塞事件循环. 详见 docs/work/T-20261218-13/verdict-p1-mp4.md.
+- 完整门禁 k [实测] (gate-full-2026-12-21k.log, 2026-12-21 10:50:17 开始, 1284096ms/21m24s, exit 0, node 26.15.0): quick-static 9/9, doc 6/6, package-smoke 48/0, iso-full 1257.7s selected=93 passed=92 failed=0 skipped=1 (skip p1check 按设计), gate done failed=0; commentlint 0, fwlint 725 文件零全角; mp4async 19/0. 提交与 CI 见后续补记.
