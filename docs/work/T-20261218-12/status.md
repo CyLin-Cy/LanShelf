@@ -38,3 +38,4 @@ C6 提交 `b588faa` (P6 收口) 已推送 origin/main; GitHub Actions lanshelf-g
 - 独立复验 c30-verifier: [PASS] 行为等价无阻塞问题; 复验实测 subtitleservice 74/0, q06routes 953/0, dpcheck 110/0, statscheck 30/0, 隔离端口 E2E 15/0, 边界探针覆盖 rank2/大小写/other/mtime 失效/超过 200 条淘汰; 详见 verdict-c30-subsvc.md.
 - 完整门禁 g [实测] (gate-full-2026-12-21g.log, 2026-12-21 07:39:34 开始, 1280986ms/21m21s, exit 0, node 26.15.0): quick-static 9/9, doc 6/6, package-smoke 48/0, iso-full 1254.5s selected=92 passed=91 failed=0 skipped=1 (skip p1check 按设计), gate done failed=0; commentlint 0, fwlint 713 文件零全角; subtitleservice 74/0.
 - 状态: C-30 仍部分关闭; 本轮关闭外挂字幕探测/校验辅助残留, 仍余 rootCmpKey/armSearchRebuildTimer, Everything 客户端, 缩略图底层生成器, cacheFilePath/cacheTmpName 等. 提交与 CI 见后续补记.
+- 提交与 CI: c0a6278 (c0a62781900ae023f03bf3eb8fdb62fd8c60cf40) 已推送 origin/main; GitHub Actions lanshelf-gate run 50698185184 对该提交 completed/success (2026-12-21 08:03 +08:00). 本行由随后的 docs-only 提交补记.
