@@ -1,0 +1,49 @@
+{
+  "pid": 19020,
+  "argv": [
+    "C:\\Program Files\\nodejs\\node.exe",
+    "E:\\LanShelf\\server.js"
+  ],
+  "stats": {
+    "realpathSync": {
+      "count": 72,
+      "totalMs": 946.7,
+      "maxMs": 577.2
+    },
+    "readFileSync": {
+      "count": 80,
+      "totalMs": 566.1,
+      "maxMs": 118.7
+    },
+    "fstatSync": {
+      "count": 2,
+      "totalMs": 373.9,
+      "maxMs": 207.6
+    },
+    "existsSync": {
+      "count": 19,
+      "totalMs": 261.2,
+      "maxMs": 59.1
+    },
+    "statSync": {
+      "count": 57,
+      "totalMs": 5310.6,
+      "maxMs": 225
+    },
+    "openSync": {
+      "count": 127,
+      "totalMs": 6834.1,
+      "maxMs": 61.2
+    },
+    "readSync": {
+      "count": 127,
+      "totalMs": 6723,
+      "maxMs": 60.7
+    },
+    "closeSync": {
+      "count": 127,
+      "totalMs": 4.3,
+      "maxMs": 0.1
+    }
+  }
+}

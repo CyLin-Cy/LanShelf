@@ -253,3 +253,13 @@
 - 范围与结论: 本轮只关闭 searchEntryFromIndex 的同步 realpath/stat 热点; search 仍需约 31.8s (非 native realpath 对每个路径分量逐个 lstat 走 SMB), listSingle 子目录列举仍约 15.2-15.6s, 搜索 O(n) 全表, loadIndexFile 峰值未单独采样, 高规格 6 核全速/8+ 路/对称 netem/USB2.0 未覆盖. C-32 保持 open.
 - 完整门禁 f [实测] (`docs/work/T-20261218-08/gate-full-2026-12-21f.log`, 2026-12-21 07:12:12 开始, 耗时 1281542ms/21m21s, exit 0, node 26.15.0): quick-static 9/9 (4.6s), doc 6/6 (3.9s), package-smoke ok 17.4s (packagesmoke 48/0), iso-full ok 1255.5s selected=92 passed=91 failed=0 skipped=1 (唯一 skip p1check 按设计无 LS_PASS), gate done failed=0; commentlint 违规 0, fwlint 712 文件零全角; q06routes 953/0, q02pathguard 29/0, searchidxasync 88/0. 首次 f 运行仅 commentlint 失败 1 处 (server.js 注释含盘符路径示例), 改写为盘符形式路径后重跑全绿; 失败日志已被最终成功日志覆盖.
 - 提交与 CI: C-32 搜索异步化提交 f492990 (f4929904bcfed30233485e59fad554534692eaf9, fix(Q-10): C-32 搜索索引命中转换异步化与 SMB 复测) 已推送 origin/main; GitHub Actions lanshelf-gate run 50695493133 对该提交 completed/success (2026-12-21 07:36 +08:00). 本行由随后的 docs-only 提交补记.
+
+## 16. P1 profiling: listSingle 同步媒体解析 (2026-12-21 10:40 +08:00)
+
+- 依据用户交付的 `C:\Users\CyLin\Desktop\12.18\LanShelf-后续优化任务清单-2026-12-21.md` P1 第一步: 先 profiling, 不改生产代码.
+- 方法: `bench-capacity.mjs` + 临时 preload (包装 fs 同步调用计数/耗时, 每秒快照), SMB+netem (`delay 50ms 10ms rate 20Mbit`, Z: 映射, TEMP/TMP 重定向到 Z:). 1k 基准 listSub p50/p95 15469.2/15479.4ms, search p50/p95 32311/36162.5ms, eventLoop statsAfter p99 114.43ms; 125 文件聚焦基准 listSub 14602.8ms, search 28947.1ms.
+- server profile (125 文件运行, pid 19020): openSync 127 次 6834.1ms, readSync 127 次 6723.0ms, closeSync 127 次 4.3ms; open+read+close 合计约 13.56s, 占 listSub 14.60s 约 92.9%. statSync 57 次 5310.6ms 含启动/配置/索引阶段, 不全部归因于 listSub.
+- 结论: makeEntry -> rawPlayable -> mp4CodecsOk -> mp4Tracks -> mp4TopBox -> readChunkSync 对每个视频条目同步 open/read/close; benchmark 的 1 字节占位 MP4 每轮冷缓存 (trackCache 上限 500, 不同子目录), 125 个文件累计约 13.6s 且占用主线程. 该同步路径对真实 MP4 同样存在; 只加 `size < 8` fast path 只会让占位文件基准变快, 不能宣称 SMB 慢盘问题已解决.
+- 候选评审: A tiny/invalid fast path 可作为附带微优化; B async MP4 读取路径 (仅 listSingle 的 native 判定, 保留 sync 版本给 playReason/playStatus/mkv-parse) 推荐作为 P1 主方案; C 延迟 native 判定会改变前端 `e.native === false` 语义, 不推荐直接做; D worker 线程作为备选; E 预热不解决首次访问.
+- 证据: `docs/work/T-20261218-13/p1-listsingle-profiling-2026-12-21.md`, `bench-capacity-1k-smb-netem-listprof.json/.log`, `bench-capacity-125-smb-netem-listprof.json/.log`, `prof-125-smb-netem-server.json`. 本轮未改生产代码, 无完整门禁; 仅文档检查与提交/CI.
+- 下一步: 按 B 方案先实现 listSingle 的 async native 判定 (最小范围) + A 的 low-risk fast path, 补 parity/并发测试与 SMB 复测; 若 profiling 后发现 B 改动面过大, 再评估 D.

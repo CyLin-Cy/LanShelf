@@ -180,3 +180,9 @@
 - C-30 accepted with residual: 已完成路由迁移, P5 四领域服务提取, probeExtSubs/checkExtSub, armSearchRebuildTimer, 缩略图缓存路径/元数据辅助等二次下沉; 接受 server.js 保留 rootCmpKey, Everything 客户端, 缩略图底层生成器 runImageThumb/runSharpThumb/runPsThumb/runFfmpegThumb 及 sharpCapableExt/legacyThumbUsable 等, cacheMedia (供清理使用) 作为注入实现/装配层残留.
 - C-32 accepted with residual: E1-E4/E5/N1/searchEntryFromIndex 异步化与 SMB 复测已完成 (search 105183.6ms -> 31783.7ms, eventLoop p99 104622.72ms -> 115.08ms, entries 1009 未丢); 接受余量: SMB search 约 31.8s, listSingle 同步媒体解析 15.2-15.6s, 搜索 O(n), loadIndexFile 峰值未采样, 高规格未覆盖.
 - C-35 fixed; Q-09 维持 accepted with notes. 本轮目标按书面接受收口; 不再把 C-30/C-32 称全部 fixed.
+
+## 后续优化计划接管与 P1 profiling (2026-12-21 10:40 +08:00)
+
+- 用户已将桌面任务清单 `C:\Users\CyLin\Desktop\12.18\LanShelf-后续优化任务清单-2026-12-21.md` 的规划/管理权交给 admin-gate (lead), 并允许自行增删人员.
+- P1 profiling 完成 (未改生产代码): 1k SMB+netem listSub p50/p95 15469.2/15479.4ms; 125 文件聚焦基准 listSub 14602.8ms; server profile openSync 127 次 6834.1ms + readSync 127 次 6723.0ms + closeSync 4.3ms 约 13.56s, 占 listSub 约 92.9%. 根因确认: makeEntry -> rawPlayable -> mp4CodecsOk -> mp4Tracks -> readChunkSync 对每个视频同步 open/read/close; 1 字节占位 MP4 每轮冷缓存.
+- 评审结论: 推荐方案 B (仅 listSingle 的 async native 判定, 保留 sync 版本给 playReason/playStatus/mkv-parse) 作为 P1 主实现, A (size<8 fast path) 作为附带微优化; C 延迟 native 会改变前端 `e.native === false` 语义不推荐; D worker 作为备选. 详见 docs/work/T-20261218-13/p1-listsingle-profiling-2026-12-21.md.

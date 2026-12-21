@@ -50,3 +50,11 @@ C9 提交 `6aa92e1` (P6 续做独立复验 verdict-a3-p6 与 verdict-n1 及附�
 - 余量: C-32 保持 open; search 约 31.8s (非 native realpath 逐分量 lstat 走 SMB), listSingle 子目录 15.2-15.6s (readdir/stat 已异步, makeEntry 内 rawPlayable/mp4CodecsOk 同步媒体解析仍在主线程), 搜索 O(n) 全表, load 峰值未单独采样, 高规格 6 核全速/8+ 路/对称 netem/USB2.0/真实浏览器取流未覆盖. 提交与 CI 见后续补记.
 - 提交与 CI: f492990 (f4929904bcfed30233485e59fad554534692eaf9) 已推送 origin/main; GitHub Actions lanshelf-gate run 50695493133 对该提交 completed/success (2026-12-21 07:36 +08:00). 本行由随后的 docs-only 提交补记.
 - 收口 (2026-12-21 10:15 +08:00): admin-gate/lead 书面接受 C-32 残余范围 (见 docs/work/T-20261218-03/lead-acceptance-residuals-2026-12-21.md); 状态 accepted with residual, 不再称全部 fixed; 高规格未覆盖与慢盘余量保留记录.
+
+## P1 profiling: listSingle 同步媒体解析 (2026-12-21 10:40 +08:00)
+
+- 依据桌面任务清单 `C:\Users\CyLin\Desktop\12.18\LanShelf-后续优化任务清单-2026-12-21.md` P1 第一步, 只做 profiling, 未改生产代码.
+- 1k SMB+netem 基准: listSub p50/p95 15469.2/15479.4ms, search p50/p95 32311/36162.5ms, eventLoop statsAfter p99 114.43ms. 125 文件聚焦基准: listSub 14602.8ms, search 28947.1ms.
+- server profile (125 文件): openSync 127 次 6834.1ms, readSync 127 次 6723.0ms, closeSync 127 次 4.3ms; 合计约 13.56s, 占 listSub 14.60s 约 92.9%. 根因确认为 makeEntry -> rawPlayable -> mp4CodecsOk -> mp4Tracks -> mp4TopBox -> readChunkSync 每视频条目同步 open/read/close; 占位 1 字节 MP4 每轮冷缓存, 125 文件累计约 13.6s 且阻塞主线程.
+- 结论与推荐: 仅加 size<8 fast path 不足以解决真实 MP4 慢盘; 推荐方案 B (async MP4 读取路径, 仅 listSingle 的 native 判定, 保留 sync 版本给其他调用点) 作为 P1 主实现, 方案 A 作为附带微优化; C 延迟 native 判定会改变前端 `e.native === false` 语义不推荐; D worker 作为备选. 详见 `p1-listsingle-profiling-2026-12-21.md`.
+- 证据: `bench-capacity-1k-smb-netem-listprof.json/.log`, `bench-capacity-125-smb-netem-listprof.json/.log`, `prof-125-smb-netem-server.json`.
