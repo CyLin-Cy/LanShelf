@@ -27,11 +27,7 @@ const http = require('http');
 const net = require('net');
 const fs = require('fs');
 const fsp = require('fs/promises');
-const { promisify } = require('util');
 const path = require('path');
-/* 必须用回调版 fs.realpath (非 native): 在 Windows 映射网络盘上它与 fs.realpathSync 一样
-   返回盘符形式路径, 而 fsp.realpath / realpathSync.native 返回 UNC, 会与 r.path 比对失败. */
-const realpathAsync = promisify(fs.realpath);
 const { attachSubtitleWaiter } = require('./src/subtitle-job-waiters');
 const { createMemoryGuard } = require('./src/memory-guard');
 const { createAutoClean, expiredCache } = require('./src/auto-clean');
@@ -1620,6 +1616,7 @@ function getRoots() {
     : fromFile.folders);
   setRootsSorted(roots);
   realRootCache.clear();      // 清单变了,根目录的真实路径要重新解析
+  realRootNativeCache.clear();
   return roots;
 }
 
@@ -1644,6 +1641,7 @@ const rootsUpdater = createConfigUpdater({
     rootsBroken = false;
     setRootsSorted(roots);
     realRootCache.clear();
+    realRootNativeCache.clear();
     rootsCheckedAt = Date.now();
     try { rootsStamp = fs.statSync(CONFIG_FILE).mtimeMs; } catch { rootsStamp = -1; }
   },
@@ -1686,6 +1684,32 @@ function realRoot(p) {
   try { real = fs.realpathSync(p); } catch { /* 盘没插上/没映射,就按字面路径算 */ }
   realRootCache.set(p, real);
   return real;
+}
+
+/** native realpath 的根解析缓存. 与 realRoot 的区别: Windows 映射盘上 native 返回 UNC,
+   而 realRoot (非 native) 返回盘符形式; 两者都要缓存, 供异步解析做越界判定与回写. */
+const realRootNativeCache = new Map();
+function realRootNative(p) {
+  if (realRootNativeCache.has(p)) return realRootNativeCache.get(p);
+  let real = p;
+  try {
+    const native = typeof fs.realpathSync.native === 'function' ? fs.realpathSync.native : fs.realpathSync;
+    real = native(p);
+  } catch { /* 盘没插上/没映射,就按字面路径算 */ }
+  realRootNativeCache.set(p, real);
+  return real;
+}
+
+/** 把 native realpath 的结果映射回配置根的形式 (仅当 real 落在该根的 native 真实路径内).
+ *  Windows 映射盘: fsp.realpath 返回 UNC, 这里按 native 根前缀替换回配置的盘符根;
+ *  非映射根/UNC 根: 与同步版一样直接返回 real. 不在任何允许根内返回 null. */
+function mapNativeRealToConfigured(real, r) {
+  if (underRoot(real, r.path) || underRoot(real, realRoot(r.path))) return real;
+  const nr = realRootNative(r.path);
+  if (!nr || !underRoot(real, nr)) return null;
+  const suffix = real.slice(nr.length);
+  if (!suffix) return r.path;
+  return r.path.replace(/[\\/]+$/, '') + suffix;
 }
 
 // ------------------------------------------------- 共享文件夹的用户权限
@@ -1802,9 +1826,10 @@ async function resolvePathUnfilteredAsync(rel) {
   if (!cand) return null;
   const { abs, r } = cand;
   try {
-    const real = await realpathAsync(abs);
-    if (!underRoot(real, r.path) && !underRoot(real, realRoot(r.path))) return null;
-    return real;
+    // 用 native realpath (比回调非 native 快, 不用逐分量 lstat); 映射盘 UNC 结果经
+    // mapNativeRealToConfigured 映射回配置盘符形式, 越界语义与同步版一致.
+    const real = await fsp.realpath(abs);
+    return mapNativeRealToConfigured(real, r);
   } catch {
     return abs; // 不存在,交给调用方返回 404
   }

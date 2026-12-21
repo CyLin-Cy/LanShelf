@@ -1,0 +1,39 @@
+{
+  "pid": 3976,
+  "argv": [
+    "C:\\Program Files\\nodejs\\node.exe",
+    "E:\\LanShelf\\server.js"
+  ],
+  "stats": {
+    "p:readdir": {
+      "count": 9,
+      "totalMs": 1001.3,
+      "maxMs": 228.9,
+      "errors": 4
+    },
+    "p:stat": {
+      "count": 353,
+      "totalMs": 21880.4,
+      "maxMs": 868.8,
+      "errors": 0
+    },
+    "p:open": {
+      "count": 126,
+      "totalMs": 32088.2,
+      "maxMs": 475.3,
+      "errors": 0
+    },
+    "cb:lstat": {
+      "count": 700,
+      "totalMs": 247510.9,
+      "maxMs": 1304.2,
+      "errors": 0
+    },
+    "cb:realpath": {
+      "count": 100,
+      "totalMs": 247522.8,
+      "maxMs": 5987.2,
+      "errors": 0
+    }
+  }
+}
