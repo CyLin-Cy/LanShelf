@@ -29,6 +29,7 @@ const fs = require('fs');
 const fsp = require('fs/promises');
 const path = require('path');
 const { attachSubtitleWaiter } = require('./src/subtitle-job-waiters');
+const { createRootRealpath } = require('./src/root-realpath');
 const { createMemoryGuard } = require('./src/memory-guard');
 const { createAutoClean, expiredCache } = require('./src/auto-clean');
 const crypto = require('crypto');
@@ -1616,7 +1617,7 @@ function getRoots() {
     : fromFile.folders);
   setRootsSorted(roots);
   realRootCache.clear();      // 清单变了,根目录的真实路径要重新解析
-  realRootNativeCache.clear();
+  rootRealpath.clear();
   return roots;
 }
 
@@ -1641,7 +1642,7 @@ const rootsUpdater = createConfigUpdater({
     rootsBroken = false;
     setRootsSorted(roots);
     realRootCache.clear();
-    realRootNativeCache.clear();
+    rootRealpath.clear();
     rootsCheckedAt = Date.now();
     try { rootsStamp = fs.statSync(CONFIG_FILE).mtimeMs; } catch { rootsStamp = -1; }
   },
@@ -1686,31 +1687,9 @@ function realRoot(p) {
   return real;
 }
 
-/** native realpath 的根解析缓存. 与 realRoot 的区别: Windows 映射盘上 native 返回 UNC,
-   而 realRoot (非 native) 返回盘符形式; 两者都要缓存, 供异步解析做越界判定与回写. */
-const realRootNativeCache = new Map();
-function realRootNative(p) {
-  if (realRootNativeCache.has(p)) return realRootNativeCache.get(p);
-  let real = p;
-  try {
-    const native = typeof fs.realpathSync.native === 'function' ? fs.realpathSync.native : fs.realpathSync;
-    real = native(p);
-  } catch { /* 盘没插上/没映射,就按字面路径算 */ }
-  realRootNativeCache.set(p, real);
-  return real;
-}
-
-/** 把 native realpath 的结果映射回配置根的形式 (仅当 real 落在该根的 native 真实路径内).
- *  Windows 映射盘: fsp.realpath 返回 UNC, 这里按 native 根前缀替换回配置的盘符根;
- *  非映射根/UNC 根: 与同步版一样直接返回 real. 不在任何允许根内返回 null. */
-function mapNativeRealToConfigured(real, r) {
-  if (underRoot(real, r.path) || underRoot(real, realRoot(r.path))) return real;
-  const nr = realRootNative(r.path);
-  if (!nr || !underRoot(real, nr)) return null;
-  const suffix = real.slice(nr.length);
-  if (!suffix) return r.path;
-  return r.path.replace(/[\\/]+$/, '') + suffix;
-}
+/* native realpath 的根解析缓存与映射盘 UNC -> 配置盘符回写 (src/root-realpath.js).
+   clear() 与 realRootCache.clear() 同点调用 (getRoots / rootsUpdater.commit). */
+const rootRealpath = createRootRealpath({ fs, underRoot, realRoot });
 
 // ------------------------------------------------- 共享文件夹的用户权限
 // 三类身份:null = 本机(超级用户,永远全可见)/ 字符串 = 局域网账号 / '' 或缺失 = 匿名(一律不可见).
@@ -1829,7 +1808,7 @@ async function resolvePathUnfilteredAsync(rel) {
     // 用 native realpath (比回调非 native 快, 不用逐分量 lstat); 映射盘 UNC 结果经
     // mapNativeRealToConfigured 映射回配置盘符形式, 越界语义与同步版一致.
     const real = await fsp.realpath(abs);
-    return mapNativeRealToConfigured(real, r);
+    return rootRealpath.mapNativeRealToConfigured(real, r);
   } catch {
     return abs; // 不存在,交给调用方返回 404
   }

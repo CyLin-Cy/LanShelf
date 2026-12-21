@@ -32,7 +32,7 @@ const ok = (cond, label, extra) => {
 
 /* ---------------- 1. direct require of each real module ---------------- */
 const mods = {};
-const modNames = ['config-store', 'session-store', 'cache-policy', 'rate-limit', 'config-update', 'play-service', 'subtitle-service', 'thumb-service', 'search-service', 'theme-resolve', 'mkv-parse', 'auto-clean', 'mp4-parse', 'encoder-probe', 'container-duration'];
+const modNames = ['config-store', 'session-store', 'cache-policy', 'rate-limit', 'config-update', 'play-service', 'subtitle-service', 'thumb-service', 'search-service', 'theme-resolve', 'mkv-parse', 'auto-clean', 'mp4-parse', 'encoder-probe', 'container-duration', 'root-realpath'];
 for (const name of modNames) {
   try { mods[name] = require(path.join(ROOT, 'src', name + '.js')); ok(true, 'require src/' + name + '.js'); }
   catch (e) { ok(false, 'require src/' + name + '.js', e && e.message); }

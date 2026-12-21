@@ -51,7 +51,7 @@ npm test              # = node test/runall.mjs --tier=quick (9 支)
 npm run check:quick   # 同上
 npm run check         # 同上 (安全默认)
 
-# 档位: quick 静态体检 / default(未指定 tier) 非 groupOnly 非 device 非 shape 套件 (69 支) / full 全部登记套件 (93 支)
+# 档位: quick 静态体检 / default(未指定 tier) 非 groupOnly 非 device 非 shape 套件 (79 支) / full 全部登记套件 (94 支)
 #       device 仅设备扩展套件 (p1check, 无设备/凭据时按套件规则跳过)
 #       live 仅依赖现成实例的 base 套件 (默认 8787, 可 --base 覆盖; 必须显式运行)
 #       shape 源码形状钉子/切片求值套件 (setcheck; 658 函数/CRLF/字面量等); 默认档不包含, 结构重构后显式运行; trimplan/admit/sputilcheck/syncwiringcheck/syncgatecheck/syncaliascheck 已行为化回到默认档; p0fix 已改用真实 createCachePolicy 与 createAutoClean 模块, 仅因 groupOnly 不在默认档
@@ -146,6 +146,7 @@ grep SUMMARY /tmp/check.out
 | `mobmenu.mjs` | 共享文件夹的**手机**手势与 ⋮ 菜单. 361x780 触摸模拟: 长按进选择模式 / 多选只剩批量动作 / 批量隐藏与全部恢复 / 菜单在 361 宽不截断不出屏 | Chrome |
 | `playcancel.mjs` | "取消转封装"只做减法 - 不许起任务, 不许落缓存. 对 native 视频与从没打开过的非原生视频都要成立 | 无 |
 | `mp4async.mjs` | P1 listSingle 异步 MP4 native 判定 parity (2026-12-21 起). 用 ffmpeg 生成 H.264+AAC, H.264+AC3, MPEG-4 Part 2+AAC, faststart/moov-at-end, MOV 与 1 字节坏文件, 断言 `/api/list` 的 `entry.native` 与 `/api/play/plan` 的 native 一致; 覆盖异步 mp4Tracks 的编码白名单/默认兜底 | ffmpeg |
+| `rootrealpath.mjs` | P2 native realpath 根映射回归 (2026-12-21 起). 纯函数单测注入 fs/underRoot/realRoot, 覆盖映射盘根/子根, UNC, junction/SUBST, 根自身, 尾随斜杠, 大小写, 根外/前缀伪装/缺失, 缓存与 native 不可用回退; Windows 上额外用 `subst` 映射临时盘并起临时实例验证 `/api/search` 的 rel/absPath 为盘符形式 | Windows subst 可选 |
 | `cachecheck.mjs` | 静态文件 `no-store` -> `no-cache` 后 304 协商是否真通; 以及 `/api/thumbcache` 的缓存数字口径 | 无 |
 | `perfcheck.mjs` | 静态文件"全量 200" vs "304 协商"两条路径的耗时对比 | 无 |
 | `mkvseek.mjs` | MKV/WebM 两段式读取的纯解析函数 (2026-12-15 加): `mkvSeekIndex` 解析 SeekHead 拿到 Tracks / Info 相对 Segment 负载起点的偏移, `mkvSeekTarget` 校验偏移处元素 ID 与声明长度. 覆盖正常 SeekHead / 没有 SeekHead / SeekHead 在 64KB 窗口外 / 未知长度 Segment / 错误 SeekID / 偏移越界 / 目标元素跨出窗口. 从 `server.js` 抠 `ebmlId..mkvReadTracks` 求值, 不启动服务 | 无 |
@@ -265,6 +266,7 @@ BASE=http://127.0.0.1:8799/ node test/setcheck.mjs
 | `MPORT` / `CDP_PORT` | `mobmenu.mjs` | 临时端口, 默认 8908 / 9352. ⚠ 端口被占用会直接报错退出, 不静默跑在别人的实例上 |
 | `PLAYCANCEL_PORT` | `playcancel.mjs` | 临时端口 |
 | `MP4ASYNC_PORT` | `mp4async.mjs` | 临时端口 |
+| `ROOTREALPATH_PORT` | `rootrealpath.mjs` (subst 集成) | 临时端口 |
 
 ## 约定
 

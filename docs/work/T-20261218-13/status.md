@@ -76,3 +76,10 @@ C9 提交 `6aa92e1` (P6 续做独立复验 verdict-a3-p6 与 verdict-n1 及附�
 - 独立复验 p2-rp-verifier [PASS] 无阻塞项; 29 例映射/UNC/junction/SUBST/越界与同步一致; 附注: 映射盘/UNC 新断言未入库 (独立探针覆盖), 旧 Node 无 native 时可能保守返回 null; docs/current 旧 promisify 表述已同步. 详见 verdict-p2-rp.md.
 - 完整门禁 l [实测] (gate-full-2026-12-21l.log, 2026-12-21 11:32:16 开始, 1284469ms/21m24s, exit 0, node 26.15.0): quick-static 9/9, doc 6/6, package-smoke 48/0, iso-full 1258.4s selected=93 passed=92 failed=0 skipped=1 (skip p1check 按设计), gate done failed=0; commentlint 0, fwlint 731 文件零全角; mp4async 19/0. 提交与 CI 见后续补记.
 - 提交与 CI: 6fa8e4b (6fa8e4b5a0e52a176c9f7ec18f36b0e7c6258d3d) 已推送 origin/main; GitHub Actions lanshelf-gate run 50724354533 对该提交 completed/success (2026-12-21 11:58 +08:00). 本行由随后的 docs-only 提交补记.
+
+## P2 回归测试入库: root-realpath 模块化 (2026-12-21 13:05 +08:00)
+
+- 新增 src/root-realpath.js (createRootRealpath({fs, underRoot, realRoot}); 导出 realRootNative/mapNativeRealToConfigured/clear); server.js 改为 require 并创建单例 rootRealpath, getRoots 与 rootsUpdater.commit 调 clear; 删除内联实现. 新增 test/rootrealpath.mjs (纯函数单测 + Windows subst 集成验证 /api/search rel/absPath); 同步 package.mjs 白名单, README (src 69/顶层 25), q09modules (49 项), runall (default 79/full 94), test/README.
+- 测试 [实测]: rootrealpath 30/0, q09modules 49/0, packagesmoke 48/0, q06routes 953/0, q02pathguard 29/0, searchidxasync 88/0, mp4async 19/0; fwlint 734 文件零全角, commentlint 0.
+- 独立复验 p2-test-verifier: 第一轮 [FAIL] (fsNoNative 恒等值无法证明回退; README default 70 应为 79); 修复后第二轮 [PASS] (fallback 返回不同值并断言调用一次; README default 79/full 94; subst 清理等待 exit), rootrealpath 30/0, 无残留; 附注: 子进程提前退出时 finally 可能等满 2s, 仅延迟. 详见 verdict-p2-tests.md.
+- 完整门禁 n [实测] (gate-full-2026-12-21n.log, 2026-12-21 12:35:28 开始, 1284649ms/21m24s, exit 0, node 26.15.0): quick-static 9/9, doc 6/6, package-smoke 48/0, iso-full 1258.5s selected=94 passed=93 failed=0 skipped=1 (skip p1check 按设计), gate done failed=0; commentlint 0, fwlint 734 文件零全角; rootrealpath 30/0, q09modules 49/0. 提交与 CI 见后续补记.

@@ -40,6 +40,7 @@ export const RELEASE_FILES = [
   'src/encoder-probe.js',
   'src/container-duration.js',
   'src/route-table.js',
+  'src/root-realpath.js',
   'src/routes/admin-sessions.js',
   'src/routes/admin-config.js',
   'src/routes/admin-logout.js',
