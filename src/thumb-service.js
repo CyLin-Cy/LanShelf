@@ -14,12 +14,41 @@ function createThumbService(deps) {
     getThumbCfg, thumbFormatName, imageEngineFor, cacheDir,
     THUMB_QUALITY, THUMB_BG, THUMB_MEDIA, PLAY_CACHE_SUB,
     CACHE_MEDIA_RE, CACHE_META_RE, CACHE_NAME_RE, CACHE_PLAY_RE, CACHE_PLAY_TMP_RE, CACHE_SHARD_RE,
-    isCacheMediaDir, mapLimit, findCachedThumb, readCacheEngine, writeCacheMeta,
+    isCacheMediaDir, mapLimit, readCacheEngine, writeCacheMeta,
     runImageThumb, runFfmpegThumb, ffmpegPath, log,
-    inFlight, withGenSlot, cacheFilePath, cacheTmpName, taskRegistry,
+    inFlight, withGenSlot, taskRegistry,
   } = d;
 
   let lastGeneratedEngine = '';
+
+/** 内容类型 -> 缓存桶名: 图片按输出格式分(jpg/webp), 视频单独一个桶. */
+function cacheMedia(media) {
+  return media === 'video' ? THUMB_MEDIA.video : THUMB_MEDIA.image;
+}
+function shardOf(key) { return key.slice(0, 2); }
+function shard2Of(key) { return key.slice(2, 4); }
+/** 一条缓存的正式路径: <缓存根>/<桶>/<一级分片>/<二级分片>/<key>.<fmt> */
+function cacheFilePath(root, media, key, fmt) {
+  return path.join(root, cacheMedia(media), shardOf(key), shard2Of(key), `${key}.${fmt}`);
+}
+/** 生成中的临时文件名: 必须带真实扩展名, 且含 pid/时间戳供关闭清理识别. */
+function cacheTmpName(key, fmt) {
+  return `${key}.${fmt}.${process.pid}.${Date.now()}.tmp`;
+}
+/** 查找一份已存在的缓存: 非空普通文件才算命中.
+ *  图片槽位还要在同一 key 下退一步看 jpg: sharp 失败回退 legacy 时写出的实际格式是 jpg,
+ *  但 key 仍按预测的 webp+sharp 计算, 只查 slot.fmt 会漏掉这份可用缓存. */
+async function findCachedThumb(root, kind, slot) {
+  const fmts = kind === 'video' ? [slot.fmt] : [slot.fmt, 'jpg'];
+  for (const fmt of fmts) {
+    const p = cacheFilePath(root, kind, slot.key, fmt);
+    try {
+      const st = await fsp.stat(p);
+      if (st.isFile() && st.size > 0) return { out: p, st };
+    } catch (_) { /* 这一份就没有 */ }
+  }
+  return null;
+}
 
 async function cacheStat(root) {
   const paths = [];                     // { p, kind }: img / vid / meta / play

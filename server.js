@@ -5640,37 +5640,6 @@ function cacheMedia(media) {
   return media === 'video' ? THUMB_MEDIA.video : THUMB_MEDIA.image;
 }
 
-/** 一级分片(两位十六进制).老版本就是这一层直接放文件,所以它也是"旧缓存"的所在 */
-function shardOf(key) { return key.slice(0, 2); }
-/** 二级分片(key 的第三,四位) */
-function shard2Of(key) { return key.slice(2, 4); }
-
-/** 一条缓存的正式路径:<缓存根>\<桶>\<一级分片>\<二级分片>\<key>.<fmt> */
-function cacheFilePath(root, media, key, fmt) {
-  return path.join(root, cacheMedia(media), shardOf(key), shard2Of(key), `${key}.${fmt}`);
-}
-
-/** 缓存键里用的路径:Windows 上大小写不敏感,同一个文件不能因为盘符/名字大小写不同
- *  就生成两条缓存.统一小写 + 正斜杠(两种写法指的是同一个文件,规范化之后才是同一个键). */
-/**
- * 找一个已经存在的缓存.
- * 命中 **不是** 只 stat 一次:先看本轮引擎那个桶,再退一步看另一个引擎,以及 jpg 那一份.
- *   1) 换过引擎(--> 缓存键不同):旧引擎那份还能用,不必重新生成;
- *   2) sharp 单张失败退了 PowerShell:那条缓存的键是按**预测**引擎(sharp)算的,
- *      所以本轮键也能直接命中,报出来的引擎由 .meta 决定(见 readCacheEngine);
- *   3) 格式:认 webp 的浏览器要 webp,不认的要 jpg -- 同一张图只该存一份可用的,
- *      缺哪个格式就退到另一份,而不是又生成一份.
- *  返回 null 表示没有任何一份可用的缓存.
- */
-async function findCachedThumb(root, kind, slot) {
-  const p = cacheFilePath(root, kind, slot.key, slot.fmt);
-  try {
-    const st = await fsp.stat(p);
-    if (st.isFile() && st.size > 0) return { out: p, st };
-  } catch (_) { /* 这一份就没有 */ }
-  return null;
-}
-
 /** 递归往下收(不管分片有几级):自己建的桶 -> 两位十六进制分片 ... -> 缓存文件.
  *  同一层里的文件是并发处理的(逐个 await 在几万条的缓存上会慢得离谱,而
  *  cacheStat / 自动清理本来就在等这个结果). */
@@ -5720,7 +5689,8 @@ async function eachCacheFile(root, match, fn, skip) {
  *  现在: 一趟 readdir 只收集"文件 + 它属于哪一类"(不 stat), 再用 mapLimit 有界并发取
  *  size, **等全部回来**才求和; 读不到大小的单独计数并记日志, 不再让"悄悄少算"发生. */
 /* Q-06 C3 (T-20261218-12): 缓存统计与缩略图生成已提取到 src/thumb-service.js.
-   移出的函数: cacheStat / invalidateCacheStat / cacheStatCached / ensureThumb; lastGeneratedEngine 由服务持有,
+   移出的函数: cacheStat / invalidateCacheStat / cacheStatCached / ensureThumb; Q-06 C-30 续做再移入
+   findCachedThumb / cacheFilePath / cacheTmpName (含内部 cacheMedia/shardOf/shard2Of); lastGeneratedEngine 由服务持有,
    经 getThumbSvc().getLastGeneratedEngine() 读取. 依赖在首次使用时一次性注入; 以下薄包装保持原名称与签名. */
 let thumbSvcInstance = null;
 function getThumbSvc() {
@@ -5729,9 +5699,9 @@ function getThumbSvc() {
       crypto, fsp, path, getThumbCfg, thumbFormatName, imageEngineFor, cacheDir,
       THUMB_QUALITY, THUMB_BG, THUMB_MEDIA, PLAY_CACHE_SUB,
       CACHE_MEDIA_RE, CACHE_META_RE, CACHE_NAME_RE, CACHE_PLAY_RE, CACHE_PLAY_TMP_RE, CACHE_SHARD_RE,
-      isCacheMediaDir, mapLimit, findCachedThumb, readCacheEngine, writeCacheMeta,
+      isCacheMediaDir, mapLimit, readCacheEngine, writeCacheMeta,
       runImageThumb, runFfmpegThumb, ffmpegPath, log,
-      inFlight, withGenSlot, cacheFilePath, cacheTmpName, taskRegistry,
+      inFlight, withGenSlot, taskRegistry,
     });
   }
   return thumbSvcInstance;
@@ -6586,11 +6556,6 @@ async function readCacheEngine(out, fallback) {
     return rec.engine || rec.attempted || fallback;     // **实际** 优先于 预测
   } catch (_) { /* 还没有这个文件 */ }
   return fallback;
-}
-
-/** 生成中的临时文件名:必须带**真实扩展名**(sharp/ffmpeg 靠它认格式,后面再 rename 成正式名) */
-function cacheTmpName(key, fmt) {
-  return `${key}.${fmt}.${process.pid}.${Date.now()}.tmp`;
 }
 
 /* ---------------- 关闭时精确清理本次进程留下的半成品 (2026-12-15 第 5 步) ----------------

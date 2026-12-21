@@ -156,3 +156,11 @@
 - 独立复验 c30-timer-verifier: [PASS] 无阻塞问题; 新函数与 HEAD 逐句等价, 默认回退与裸全局等价, server 仅薄包装无残留; 附注为测试未直接断言 startSearchScan 被调及未覆盖挂载后切 everything/rebuildHours<=0 清旧定时器 (不阻塞); verdict-c30-timer.md.
 - 完整门禁 h [实测] (gate-full-2026-12-21h.log, 2026-12-21 08:06:53 开始, 1281714ms/21m22s, exit 0, node 26.15.0): quick-static 9/9, doc 6/6, package-smoke 48/0, iso-full 1255.2s selected=92 passed=91 failed=0 skipped=1 (skip p1check 按设计), gate done failed=0; commentlint 0, fwlint 714 文件零全角; searchservice 77/0. C-30 仍部分关闭 (余 rootCmpKey, Everything 客户端, 缩略图底层生成器, cacheFilePath/cacheTmpName 等). 提交与 CI 见后续补记.
 - 提交与 CI: Q-06 C-30 重建定时器下沉提交 b9c9d0c (b9c9d0cec9c622760fdaa7ce347b045663f139de) 已推送 origin/main; GitHub Actions lanshelf-gate run 50701104345 对该提交 completed/success (2026-12-21 08:30 +08:00). 本行由随后的 docs-only 提交补记.
+
+## Q-06 C-30 二次下沉续做 3: 缩略图缓存路径辅助迁入 thumb-service (2026-12-21 09:05 +08:00)
+
+- 代码: src/thumb-service.js 内部实现 cacheMedia/shardOf/shard2Of/cacheFilePath/cacheTmpName/findCachedThumb, 不再注入三项; server.js 删除三函数与 shardOf/shard2Of (cacheMedia 保留供清理), 调用点不变.
+- 行为变化: findCachedThumb 对图片槽位增加同 key 下 jpg 回退 (符合原注释/测试桩契约; HEAD 单格式). 回退产物可被后续请求命中, sharp 恢复后不再重试升级 webp, 缺 .meta 时 engine 由 fallback 推断; 已记入 report/CONFLICTS/ARCHITECTURE.
+- 测试 [实测]: thumbservice 42/0 -> 45/0 (连续 4 次稳定), q06routes 953/0, statscheck 30/0, capcheck 123/0, q09modules 48/0; fwlint 715 文件零全角, commentlint 0.
+- 独立复验 c30-thumb-verifier: [PASS] 无阻塞问题; 路径生成/临时名等价, jpg 回退为行为变化已记录, sleep(30) 未掩盖去重但固定时延可能不稳定 (附注); verdict-c30-thumb.md.
+- 完整门禁 i [实测] (gate-full-2026-12-21i.log, 2026-12-21 08:39:51 开始, 1281318ms/21m21s, exit 0, node 26.15.0): quick-static 9/9, doc 6/6, package-smoke 48/0, iso-full 1255.4s selected=92 passed=91 failed=0 skipped=1 (skip p1check 按设计), gate done failed=0; commentlint 0, fwlint 715 文件零全角; thumbservice 45/0. 前两次启动因并行复验进程占端口中止, 非断言失败. C-30 仍部分关闭 (余 rootCmpKey, Everything 客户端, 缩略图底层生成器 runImageThumb/runFfmpegThumb/readCacheEngine 等). 提交与 CI 见后续补记.

@@ -42,9 +42,6 @@ const mapLimit = async (items, limit, fn) => {
   await Promise.all(Array.from({ length: Math.min(limit, items.length) }, worker));
   return out;
 };
-const cacheFilePath = (root, media, key, fmt) => path.join(root, media === 'video' ? 'video' : 'jpg', key.slice(0, 2), key.slice(2, 4), `${key}.${fmt}`);
-const cacheTmpName = (key, fmt) => `${key}.${fmt}.tmp`;
-
 function makeDeps(over) {
   const logs = [];
   const slotCalls = [];
@@ -57,13 +54,6 @@ function makeDeps(over) {
     THUMB_QUALITY: 80, THUMB_BG: '0b0e12', THUMB_MEDIA, PLAY_CACHE_SUB,
     CACHE_MEDIA_RE, CACHE_META_RE, CACHE_NAME_RE, CACHE_PLAY_RE, CACHE_PLAY_TMP_RE, CACHE_SHARD_RE,
     isCacheMediaDir, mapLimit,
-    findCachedThumb: async (root, kind, slot) => {
-      for (const fmt of (kind === 'video' ? [slot.fmt] : [slot.fmt, 'jpg'])) {
-        const p = cacheFilePath(root, kind, slot.key, fmt);
-        if (fs.existsSync(p) && fs.statSync(p).size > 0) return { out: p, st: fs.statSync(p) };
-      }
-      return null;
-    },
     readCacheEngine: async (out, fallback) => { try { return JSON.parse(fs.readFileSync(out + '.meta', 'utf8')).engine || fallback; } catch { return fallback; } },
     writeCacheMeta: (out, info) => { try { fs.writeFileSync(out + '.meta', JSON.stringify(info)); } catch { /* ignore */ } },
     runImageThumb: async (absIn, tmpOut, size, fmt, rel) => { fs.writeFileSync(tmpOut, 'IMG-' + fmt + '-' + size); return 'sharp'; },
@@ -72,7 +62,6 @@ function makeDeps(over) {
     log: (...a) => logs.push(a.map(String).join(' ')),
     inFlight: new Map(),
     withGenSlot: (fn, key, token) => { slotCalls.push({ key, token }); return fn(); },
-    cacheFilePath, cacheTmpName,
     taskRegistry: { countActiveConversions: () => 0 },
     logs, slotCalls,
   };
@@ -136,6 +125,8 @@ async function main() {
   const t1 = await sT.ensureThumb('a/pic.png', img, 'image', 320, true, null);
   ok(t1.fresh === true && t1.engine === 'sharp' && t1.format === 'webp' && t1.requested === 'sharp', 'ensureThumb(image): 首次生成 fresh=true sharp/webp', JSON.stringify(t1));
   ok(t1.out.endsWith('.webp') && fs.existsSync(t1.out) && fs.readFileSync(t1.out, 'utf8') === 'IMG-webp-320', 'ensureThumb(image): 产物落盘为 webp 且是 runImageThumb 的输出');
+  const key1 = t1.out.replace(/\.webp$/, '').split(path.sep).pop();
+  ok(/^[0-9a-f]{40}$/.test(key1) && path.dirname(t1.out).endsWith(path.join('jpg', key1.slice(0, 2), key1.slice(2, 4))), 'ensureThumb: 缓存路径由内部 cacheFilePath 按 桶/一级分片/二级分片 生成', t1.out);
   const meta1 = JSON.parse(fs.readFileSync(t1.out + '.meta', 'utf8'));
   eq([meta1.engine, meta1.attempted, meta1.format, meta1.size], ['sharp', 'sharp', 'webp', 320], 'ensureThumb: .meta 记实际引擎/预测引擎/格式/尺寸');
   ok(sT.getLastGeneratedEngine() === 'sharp', 'ensureThumb: 成功生成后 lastGeneratedEngine=sharp');
@@ -145,6 +136,19 @@ async function main() {
   const t2 = await sT.ensureThumb('a/pic.png', img, 'image', 320, true, null);
   ok(t2.fresh === false && t2.engine === 'sharp' && t2.format === 'webp' && t2.out === t1.out, 'ensureThumb(image): 二次调用命中缓存 fresh=false 同路径', JSON.stringify(t2));
   eq([dT.slotCalls.length], [1], 'ensureThumb: 缓存命中不再走 withGenSlot');
+
+  /* 4b. internal cacheTmpName + findCachedThumb */
+  let seenTmp = '';
+  const dG = makeDeps({ cacheDir: () => cRoot, runImageThumb: async (absIn, tmpOut) => { seenTmp = tmpOut; fs.writeFileSync(tmpOut, 'TMP-OK'); return 'sharp'; } });
+  const sG = createThumbService(dG);
+  const img5 = path.join(tmp, 'pic5.png');
+  fs.writeFileSync(img5, Buffer.alloc(10, 8));
+  const t6 = await sG.ensureThumb('a/pic5.png', img5, 'image', 111, true, null);
+  const key6 = t6.out.replace(/\.webp$/, '').split(path.sep).pop();
+  ok(t6.fresh === true && t6.out.endsWith('.webp') && new RegExp('^' + key6 + '\\.webp\\.' + process.pid + '\\.\\d+\\.tmp$').test(path.basename(seenTmp)), 'ensureThumb: 内部 cacheTmpName 生成 <key>.<fmt>.<pid>.<ts>.tmp', seenTmp);
+  fs.writeFileSync(t6.out, '');
+  const t7 = await sG.ensureThumb('a/pic5.png', img5, 'image', 111, true, null);
+  ok(t7.fresh === true && t7.out === t6.out && fs.readFileSync(t7.out, 'utf8') === 'TMP-OK', 'ensureThumb: 内部 findCachedThumb 把空缓存文件视为未命中并重新生成', JSON.stringify({ fresh: t7.fresh, same: t7.out === t6.out }));
 
   /* 5. ensureThumb: sharp falls back to legacy -> actual format jpg in .meta; next lookup finds it */
   const img2 = path.join(tmp, 'pic2.png');
@@ -198,6 +202,7 @@ async function main() {
   const p1 = sD.ensureThumb('a/pic3.png', img3, 'image', 200, false, token);
   await sleep(30);
   const p2 = sD.ensureThumb('a/pic3.png', img3, 'image', 200, false, 'another-token');
+  await sleep(30);
   ok(dD.inFlight.size === 1 && runs === 1, 'ensureThumb: 同键在途共享任务 (inFlight 1 条, 只生成一次)', 'inFlight=' + dD.inFlight.size + ' runs=' + runs);
   ok(dD.slotCalls[dD.slotCalls.length - 1].token === token, 'ensureThumb: 首个调用把 cancelToken 透传给 withGenSlot');
   release();
