@@ -230,3 +230,10 @@ C10 提交 `0278080` (0278080598e2627c9baf65df7d6c7edb836b818c, Node 22 全量�
 - 独立复验 c30-meta-verifier: [PASS] 无阻塞问题; 时序安全, 两函数与 HEAD 逐条一致, auto-clean/stats 共用同一 Map 不受影响, server 无残留; 复验实测 thumbservice 47/0, q06routes 953/0, 临时探针验证磁盘回填/FIFO/写失败忽略/null .meta 回退; 附注为新测试未直接覆盖这些分支且存在创建后未写完即读的微小竞态 (不阻塞, 建议补测); verdict-c30-meta.md.
 - 完整门禁 j [实测] (gate-full-2026-12-21j.log, 2026-12-21 09:30:08 开始, 1281990ms/21m22s, exit 0, node 26.15.0): quick-static 9/9, doc 6/6, package-smoke 48/0, iso-full 1255.9s selected=92 passed=91 failed=0 skipped=1 (skip p1check 按设计), gate done failed=0; commentlint 0, fwlint 716 文件零全角; thumbservice 47/0. C-30 仍部分关闭 (余 rootCmpKey, Everything 客户端, 缩略图底层生成器 runImageThumb/runFfmpegThumb 等); C-32 open; Q-09 accepted with notes. 提交与 CI 见后续补记.
 - 提交与 CI: Q-06 C-30 缩略图元数据辅助下沉提交 b050922 (b050922f8baba6cf795b03892b18580408d8b922) 已推送 origin/main; GitHub Actions lanshelf-gate run 50710311115 对该提交 completed/success (2026-12-21 09:53 +08:00). 本行由随后的 docs-only 提交补记.
+
+## 残余范围书面接受与目标收口 (admin-gate/lead, 2026-12-21 10:15 +08:00)
+
+- 依据甲方授权 (admin-gate/lead 可按授权自主规划与写书面取舍), 已出具 `docs/work/T-20261218-03/lead-acceptance-residuals-2026-12-21.md`, 并在 CONFLICTS 追加接受记录, 更新主行状态.
+- C-30 accepted with residual: 已完成路由迁移, P5 四领域服务提取, 以及 probeExtSubs/checkExtSub, armSearchRebuildTimer, 缩略图缓存路径/元数据辅助等二次下沉; 接受继续留在 server.js 的 rootCmpKey, Everything 客户端, 缩略图底层生成器 runImageThumb/runSharpThumb/runPsThumb/runFfmpegThumb 及 sharpCapableExt/legacyThumbUsable 等, cacheMedia (供清理使用) 作为注入实现/装配层残留. 不再称全部 fixed.
+- C-32 accepted with residual: 已完成 E1-E4 实测, E5 验收, N1 修复, searchEntryFromIndex 异步化与 SMB+netem 复测 (search 105183.6ms -> 31783.7ms, eventLoop p99 104622.72ms -> 115.08ms, entries 1009 未丢); 接受余量: SMB search 约 31.8s, listSingle 同步媒体解析 15.2-15.6s, 搜索 O(n), loadIndexFile 峰值未采样, 6 核全速/8+ 路 1080p/4K/对称 netem/USB2.0/真实浏览器取流未覆盖. 不再称全部 fixed, 不把未测项写成通过.
+- C-35 fixed; Q-09 维持 accepted with notes (setcheck shape 1 支与 dpcheck 详情面板沙箱 1 处为测试结构残余). 本轮目标按上述书面接受收口; 所有残余与限制均已列明.
