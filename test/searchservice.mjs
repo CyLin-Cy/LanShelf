@@ -53,6 +53,7 @@ function makeDeps(over) {
     toRel: (abs) => path.relative(mediaRoot, abs).replace(/\\/g, '/'),
     rootFor: (abs) => (abs === mediaRoot || abs.startsWith(mediaRoot + path.sep) ? { name: 'Root', path: mediaRoot } : null),
     searchCfgEffective: () => ({ scanLimit: cfg.scanLimit, staleHours: cfg.staleHours }),
+    getSearchCfg: () => cfg,
     searchEngineMode: () => cfg.engine,
     memoryGuard: { evaluate: () => ({ level: guard.level, rssMB: 123 }) },
     rootCmpKey, canAccess: () => true, kindOf,
@@ -280,6 +281,39 @@ async function main() {
   stC.scan.running = false;
   ok(sC.scheduleSearchRebuild('文件夹清单变了') === true && stC.scan.running === true, 'scheduleSearchRebuild: 空闲 -> 立刻起扫返回 true');
   sC.abortSearchScan('收尾');
+
+  /* armSearchRebuildTimer (C-30 续做迁入服务) */
+  const timerCalls = { set: [], cleared: [] };
+  let timerHours = 2;
+  const dT = makeDeps({
+    getSearchCfg: () => ({ rebuildHours: timerHours }),
+    setIntervalImpl: (fn, ms) => { const id = { id: timerCalls.set.length + 1 }; timerCalls.set.push({ id, fn, ms }); return id; },
+    clearIntervalImpl: (id) => timerCalls.cleared.push(id),
+  });
+  const sT = createSearchService(dT); const stT = sT.state;
+  dT.base.cfg.engine = 'everything';
+  sT.armSearchRebuildTimer();
+  ok(timerCalls.set.length === 0 && dT.logs.some((l) => l.includes('不做内置索引维护')), 'armSearchRebuildTimer: everything 模式不挂定时器并记日志');
+  dT.base.cfg.engine = 'index';
+  timerHours = 0;
+  sT.armSearchRebuildTimer();
+  ok(timerCalls.set.length === 0 && dT.logs.some((l) => l.includes('定时重建已关闭')), 'armSearchRebuildTimer: rebuildHours=0 不挂定时器并记日志');
+  timerHours = 2;
+  sT.armSearchRebuildTimer();
+  ok(timerCalls.set.length === 1 && timerCalls.set[0].ms === 7200000 && dT.logs.some((l) => l.includes('每 2 小时一次')), 'armSearchRebuildTimer: 挂 setInterval 间隔 h*3600*1000 并记日志');
+  const firstTimer = timerCalls.set[0].id;
+  timerHours = 3;
+  sT.armSearchRebuildTimer();
+  ok(timerCalls.cleared.length === 1 && timerCalls.cleared[0] === firstTimer && timerCalls.set.length === 2 && timerCalls.set[1].ms === 10800000, 'armSearchRebuildTimer: 再次挂载先 clearInterval 旧定时器');
+  const beforeLogs = dT.logs.length;
+  stT.scan.running = true;
+  timerCalls.set[1].fn();
+  ok(dT.logs.length === beforeLogs, 'armSearchRebuildTimer: 回调发现扫描中直接返回, 不记日志不重复起扫');
+  stT.scan.running = false;
+  timerCalls.set[1].fn();
+  ok(dT.logs.some((l) => l.includes('定时重建(每 3 小时一次)')), 'armSearchRebuildTimer: 空闲回调记日志并调用 startSearchScan');
+  await waitFor(() => stT.scan.running === true || stT.scan.done === true, 2000);
+  sT.abortSearchScan('收尾');
 }
 
 main().catch((e) => { fail++; console.log('XX  unexpected: ' + (e && e.stack || e)); }).finally(() => {

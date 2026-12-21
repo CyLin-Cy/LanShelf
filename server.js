@@ -4175,8 +4175,7 @@ const EV_CANDIDATE_FACTOR = Number(process.env.SEARCH_EVERYTHING_FACTOR || 4);
 
 /* Q-06 C3 (T-20261218-12): 索引状态 (searchIdx/searchIdxLoaded/searchIdxEpoch/searchIdxLoadPromise/searchIdxLoadEpoch/
    searchScan/searchScanTimer/searchScanDirty/searchScanGen) 已迁入 src/search-service.js, 由 getSearchSvc().state 持有;
-   装配层经 sSt() 读取, 函数体经薄包装调用. searchLast/evFailStreak/searchRebuildTimer 仍在本文件. */
-let searchRebuildTimer = null;
+   装配层经 sSt() 读取, 函数体经薄包装调用. searchLast/evFailStreak 仍在本文件; 定时重建器已随 C-30 续做迁入服务. */
 /** 最近一次搜索走的哪条路(接口回给前端 + 窗口显示"上次搜索:Everything 35 ms").
  *  静默回退到自建索引这件事用户否则永远看不见. */
 let searchLast = { engine: '', ms: 0, at: 0, q: '' };
@@ -4200,7 +4199,7 @@ function getSearchSvc() {
     searchSvcInstance = createSearchService({
       fs, fsp, path, log, loadIndexFile, saveIndexFile, searchIndexMap, writeFileAtomic,
       SEARCH_IDX_FILE, SEARCH_IDX_META, SEARCH_IDX_PREFIX, SEARCH_IDX_YIELD_MS,
-      getRoots, toRel, rootFor, searchCfgEffective, searchEngineMode, memoryGuard, rootCmpKey, canAccess, kindOf,
+      getRoots, toRel, rootFor, searchCfgEffective, getSearchCfg, searchEngineMode, memoryGuard, rootCmpKey, canAccess, kindOf,
     });
   }
   return searchSvcInstance;
@@ -4224,6 +4223,7 @@ function searchIdxFresh(...a) { return getSearchSvc().searchIdxFresh(...a); }
 function searchIndexed(...a) { return getSearchSvc().searchIndexed(...a); }
 function reindexSearch(...a) { return getSearchSvc().reindexSearch(...a); }
 function deleteSearchIdx(...a) { return getSearchSvc().deleteSearchIdx(...a); }
+function armSearchRebuildTimer(...a) { return getSearchSvc().armSearchRebuildTimer(...a); }
 
 /** 索引旁边那个小文件(search.idx.meta)里记的条目数.
  *  **必须用 size+mtime 校验**:索引刚重建过 / 被换掉时,旁边这个旧数字就不能再信了
@@ -4295,24 +4295,6 @@ function rootCmpKey(p) {
 /** 运行中的"自动重建"定时器.以前是写死的 setInterval(24 小时一次),既看不到也改不了;
  *  现在间隔来自 search.json,保存设置后立刻重挂一次(见 /api/searchcfg 的 set 动作).
  *  rebuildHours = 0 表示关掉定时重建 -- 启动时那次"偏旧检查"仍然有效. */
-function armSearchRebuildTimer() {
-  if (searchRebuildTimer) { clearInterval(searchRebuildTimer); searchRebuildTimer = null; }
-  // "只用 Everything"模式下内置索引根本不参与搜索:一份用不到,还可能上百 MB 的索引,
-  // 不该继续花时间去扫和重建(设置页里选了这个模式就是这个意思).
-  if (searchEngineMode() === 'everything') {
-    log('搜索索引:引擎是"只用 Everything",不做内置索引维护(不扫描也不重建)');
-    return;
-  }
-  const h = getSearchCfg().rebuildHours;
-  if (!(h > 0)) { log('搜索索引:定时重建已关闭(rebuildHours=0)'); return; }
-  log(`搜索索引:定时重建已改为每 ${h} 小时一次`);
-  searchRebuildTimer = setInterval(() => {
-    if (sSt().scan.running) return;
-    log(`搜索索引:定时重建(每 ${h} 小时一次)`);
-    startSearchScan();
-  }, h * 3600 * 1000);
-}
-
 /* ---------------- Everything 客户端(可选引擎) ----------------
  * 常驻一个 PowerShell 助手进程(启动+编译 P/Invoke 约 0.5 s,只做一次),
  * 之后每行 JSON 一问一答.一次只发一条(助手是单线程循环),失败/超时丢弃并退回索引.

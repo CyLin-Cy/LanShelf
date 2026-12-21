@@ -16,8 +16,11 @@ function createSearchService(deps) {
   const {
     fs, fsp, path, log, loadIndexFile, saveIndexFile, searchIndexMap, writeFileAtomic,
     SEARCH_IDX_FILE, SEARCH_IDX_META, SEARCH_IDX_PREFIX, SEARCH_IDX_YIELD_MS,
-    getRoots, toRel, rootFor, searchCfgEffective, searchEngineMode, memoryGuard, rootCmpKey, canAccess, kindOf,
+    getRoots, toRel, rootFor, searchCfgEffective, getSearchCfg, searchEngineMode, memoryGuard, rootCmpKey, canAccess, kindOf,
+    setIntervalImpl, clearIntervalImpl,
   } = d;
+  const setInt = setIntervalImpl || setInterval;
+  const clearInt = clearIntervalImpl || clearInterval;
 
   /* 状态对象命名为 S: 模块内多个函数有局部变量 st (文件 stat 等), 避免遮蔽. */
   const S = {
@@ -32,6 +35,7 @@ function createSearchService(deps) {
     },
     scanTimer: null, scanDirty: false, scanGen: 0,
   };
+  let rebuildTimer = null;
 function idxKey(rel) {
   return String(rel == null ? '' : rel).replace(/\\/g, '/').replace(/^\/+/, '').replace(/\/+$/, '').toLowerCase();
 }
@@ -459,7 +463,25 @@ function deleteSearchIdx() {
   return { ok: true, running: false, had, freed };
 }
 
-  return { state: S, idxKey, readIdxSidecar, writeIdxSidecar, readIdxMeta, applyIdxMeta, loadSearchIdx, dropSearchIdxFiles, saveSearchIdx, ensureSearchIdxLoaded, idxNoteDir, startSearchScan, abortSearchScan, rootsCoveredByIndex, scheduleSearchRebuild, searchIdxFresh, searchIndexed, reindexSearch, deleteSearchIdx };
+/** 文件夹清单变了要重扫时统一走这里之外, 运行中的"自动重建"定时器也由本服务持有:
+ *  rebuildHours=0 关闭定时重建; Everything 模式不做内置索引维护. */
+function armSearchRebuildTimer() {
+  if (rebuildTimer) { clearInt(rebuildTimer); rebuildTimer = null; }
+  if (searchEngineMode() === 'everything') {
+    log('搜索索引:引擎是"只用 Everything",不做内置索引维护(不扫描也不重建)');
+    return;
+  }
+  const h = getSearchCfg().rebuildHours;
+  if (!(h > 0)) { log('搜索索引:定时重建已关闭(rebuildHours=0)'); return; }
+  log(`搜索索引:定时重建已改为每 ${h} 小时一次`);
+  rebuildTimer = setInt(() => {
+    if (S.scan.running) return;
+    log(`搜索索引:定时重建(每 ${h} 小时一次)`);
+    startSearchScan();
+  }, h * 3600 * 1000);
+}
+
+  return { state: S, idxKey, readIdxSidecar, writeIdxSidecar, readIdxMeta, applyIdxMeta, loadSearchIdx, dropSearchIdxFiles, saveSearchIdx, ensureSearchIdxLoaded, idxNoteDir, startSearchScan, abortSearchScan, rootsCoveredByIndex, scheduleSearchRebuild, searchIdxFresh, searchIndexed, reindexSearch, deleteSearchIdx, armSearchRebuildTimer };
 }
 
 module.exports = { createSearchService };
