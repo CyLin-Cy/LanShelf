@@ -14,7 +14,7 @@ function createThumbService(deps) {
     getThumbCfg, thumbFormatName, imageEngineFor, cacheDir,
     THUMB_QUALITY, THUMB_BG, THUMB_MEDIA, PLAY_CACHE_SUB,
     CACHE_MEDIA_RE, CACHE_META_RE, CACHE_NAME_RE, CACHE_PLAY_RE, CACHE_PLAY_TMP_RE, CACHE_SHARD_RE,
-    isCacheMediaDir, mapLimit, readCacheEngine, writeCacheMeta,
+    isCacheMediaDir, mapLimit, metaCache, META_CACHE_MAX,
     runImageThumb, runFfmpegThumb, ffmpegPath, log,
     inFlight, withGenSlot, taskRegistry,
   } = d;
@@ -48,6 +48,27 @@ async function findCachedThumb(root, kind, slot) {
     } catch (_) { /* 这一份就没有 */ }
   }
   return null;
+}
+/** 写一条缓存的旁路元数据(谁生成的). 异步写失败不影响请求, 只影响命中时报告的引擎精度. */
+function writeCacheMeta(out, info) {
+  const rec = { ...info, at: Date.now() };
+  metaCache.set(out, rec);
+  if (metaCache.size > META_CACHE_MAX) metaCache.delete(metaCache.keys().next().value);
+  fsp.writeFile(`${out}.meta`, JSON.stringify(rec)).catch(() => {});
+}
+/** 这条缓存实际是谁生成的: 内存 -> .meta 文件 -> 兜底.
+ *  校验落在缓存文件本身非空; 命中后回填 metaCache. */
+async function readCacheEngine(out, fallback) {
+  const hit = metaCache.get(out);
+  if (hit) return hit.engine || hit.attempted || fallback;
+  try {
+    const rec = JSON.parse(await fsp.readFile(`${out}.meta`, 'utf8'));
+    const cs = await fsp.stat(out);
+    if (!rec || !cs.size) return fallback;
+    metaCache.set(out, rec);
+    return rec.engine || rec.attempted || fallback;
+  } catch (_) { /* 还没有这个文件 */ }
+  return fallback;
 }
 
 async function cacheStat(root) {

@@ -5699,7 +5699,7 @@ function getThumbSvc() {
       crypto, fsp, path, getThumbCfg, thumbFormatName, imageEngineFor, cacheDir,
       THUMB_QUALITY, THUMB_BG, THUMB_MEDIA, PLAY_CACHE_SUB,
       CACHE_MEDIA_RE, CACHE_META_RE, CACHE_NAME_RE, CACHE_PLAY_RE, CACHE_PLAY_TMP_RE, CACHE_SHARD_RE,
-      isCacheMediaDir, mapLimit, readCacheEngine, writeCacheMeta,
+      isCacheMediaDir, mapLimit, metaCache, META_CACHE_MAX,
       runImageThumb, runFfmpegThumb, ffmpegPath, log,
       inFlight, withGenSlot, taskRegistry,
     });
@@ -6523,39 +6523,6 @@ function resetLegacyUsable() { legacyUsable = null; }
 function clearThumbFailures() {
   thumbFailed.clear();
   thumbFailReason.clear();
-}
-
-/** 写一条缓存的旁路元数据(谁生成的).这是异步的,失败的,幂等的小文件:
- *  丢了只是"缓存命中时报的引擎不够准",绝不能让请求失败. */
-function writeCacheMeta(out, info) {
-  const rec = { ...info, at: Date.now() };
-  metaCache.set(out, rec);
-  // 已经有一处 FIFO 上限了(这里按插入顺序删最老).保持用 delete(最老) 而不是 evictOldest:
-  // 这两个是同一个意思,但这行在热路径上,少一次函数调用.
-  if (metaCache.size > META_CACHE_MAX) metaCache.delete(metaCache.keys().next().value);
-  fsp.writeFile(`${out}.meta`, JSON.stringify(rec)).catch(() => {});
-}
-
-/** 这条缓存实际是谁生成的:
- *  内存 -> .meta 文件 -> (老缓存,没这个文件)按扩展名反推的兜底.
- *  以前只有第三步,所以"sharp 可用,但这张是 sharp 失败后由 PowerShell 生成的"会被报成 sharp. */
-async function readCacheEngine(out, fallback) {
-  const hit = metaCache.get(out);
-  if (hit) return hit.engine || hit.attempted || fallback;
-  try {
-    const rec = JSON.parse(await fsp.readFile(`${out}.meta`, 'utf8'));
-    // ⚠ 2026-10-17 修:以前这里 `fsp.stat(`${out}.meta`)` 之后拿 **源图片的 mtime**
-    //   (rec.mtimeMs,writeCacheMeta 写进去的是源的)去比 **.meta 文件自己的 mtime** --
-    //   两个量永不相等,于是磁盘上每条 .meta 都被判"作废":白读一次盘,而且报出来的永远是
-    //   "预测"的引擎(与"engine = 这条缓存实际是谁生成的"的契约正好相反).
-    //   校验落在**缓存文件本身**才说得通:它还在,非空,这条记录就还能用(缓存键里已经带了
-    //   源 size/mtime/期望引擎,键相同就意味着身份相同,不需要再比时间戳).
-    const cs = await fsp.stat(out);
-    if (!rec || !cs.size) return fallback;
-    metaCache.set(out, rec);
-    return rec.engine || rec.attempted || fallback;     // **实际** 优先于 预测
-  } catch (_) { /* 还没有这个文件 */ }
-  return fallback;
 }
 
 /* ---------------- 关闭时精确清理本次进程留下的半成品 (2026-12-15 第 5 步) ----------------

@@ -24,6 +24,7 @@ const ok = (c, label, extra) => {
 };
 const eq = (a, b, label) => ok(JSON.stringify(a) === JSON.stringify(b), label, 'got=' + JSON.stringify(a) + ' want=' + JSON.stringify(b));
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const waitFile = async (p) => { for (let i = 0; i < 400; i++) { if (fs.existsSync(p)) return true; await sleep(5); } return false; };
 
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'lanshelf-thumbsvc-'));
 const THUMB_MEDIA = { image: 'jpg', video: 'video' };
@@ -54,8 +55,7 @@ function makeDeps(over) {
     THUMB_QUALITY: 80, THUMB_BG: '0b0e12', THUMB_MEDIA, PLAY_CACHE_SUB,
     CACHE_MEDIA_RE, CACHE_META_RE, CACHE_NAME_RE, CACHE_PLAY_RE, CACHE_PLAY_TMP_RE, CACHE_SHARD_RE,
     isCacheMediaDir, mapLimit,
-    readCacheEngine: async (out, fallback) => { try { return JSON.parse(fs.readFileSync(out + '.meta', 'utf8')).engine || fallback; } catch { return fallback; } },
-    writeCacheMeta: (out, info) => { try { fs.writeFileSync(out + '.meta', JSON.stringify(info)); } catch { /* ignore */ } },
+    metaCache: new Map(), META_CACHE_MAX: 4000,
     runImageThumb: async (absIn, tmpOut, size, fmt, rel) => { fs.writeFileSync(tmpOut, 'IMG-' + fmt + '-' + size); return 'sharp'; },
     runFfmpegThumb: async (absIn, tmpOut, size, second) => { fs.writeFileSync(tmpOut, 'FF-' + second + '-' + size); },
     ffmpegPath: () => 'ffmpeg',
@@ -127,6 +127,7 @@ async function main() {
   ok(t1.out.endsWith('.webp') && fs.existsSync(t1.out) && fs.readFileSync(t1.out, 'utf8') === 'IMG-webp-320', 'ensureThumb(image): 产物落盘为 webp 且是 runImageThumb 的输出');
   const key1 = t1.out.replace(/\.webp$/, '').split(path.sep).pop();
   ok(/^[0-9a-f]{40}$/.test(key1) && path.dirname(t1.out).endsWith(path.join('jpg', key1.slice(0, 2), key1.slice(2, 4))), 'ensureThumb: 缓存路径由内部 cacheFilePath 按 桶/一级分片/二级分片 生成', t1.out);
+  ok(await waitFile(t1.out + '.meta'), 'ensureThumb: 内部 writeCacheMeta 异步写出 .meta');
   const meta1 = JSON.parse(fs.readFileSync(t1.out + '.meta', 'utf8'));
   eq([meta1.engine, meta1.attempted, meta1.format, meta1.size], ['sharp', 'sharp', 'webp', 320], 'ensureThumb: .meta 记实际引擎/预测引擎/格式/尺寸');
   ok(sT.getLastGeneratedEngine() === 'sharp', 'ensureThumb: 成功生成后 lastGeneratedEngine=sharp');
@@ -159,6 +160,7 @@ async function main() {
   const t3 = await sF.ensureThumb('a/pic2.png', img2, 'image', 320, true, null);
   ok(t3.fresh === true && t3.engine === 'legacy' && t3.format === 'jpg' && t3.requested === 'sharp' && t3.out.endsWith('.jpg'), 'ensureThumb(image): sharp 回退 legacy 时实际格式 jpg, requested 仍为 sharp', JSON.stringify(t3));
   ok(sF.getLastGeneratedEngine() === 'legacy', 'ensureThumb: 回退后 lastGeneratedEngine=legacy');
+  ok(await waitFile(t3.out + '.meta'), 'ensureThumb: 回退产物 .meta 异步写出');
   const meta3 = JSON.parse(fs.readFileSync(t3.out + '.meta', 'utf8'));
   eq([meta3.engine, meta3.attempted, meta3.format], ['legacy', 'sharp', 'jpg'], 'ensureThumb: 回退 .meta 记 engine=legacy/attempted=sharp/format=jpg');
   ok(dF.logs.some((l) => l.startsWith('thumb[legacy/webp] 320px ')), 'ensureThumb(image): 日志方括号内是预测格式 webp + 实际引擎 legacy');

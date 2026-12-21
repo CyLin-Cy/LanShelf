@@ -222,3 +222,10 @@ C10 提交 `0278080` (0278080598e2627c9baf65df7d6c7edb836b818c, Node 22 全量�
 - 独立复验 c30-thumb-verifier: [PASS] 无阻塞问题; 路径生成/临时名等价, jpg 回退为行为变化已记录, sleep(30) 未掩盖去重但固定时延可能不稳定 (附注); verdict-c30-thumb.md.
 - 完整门禁 i [实测] (gate-full-2026-12-21i.log, 2026-12-21 08:39:51 开始, 1281318ms/21m21s, exit 0, node 26.15.0): quick-static 9/9, doc 6/6, package-smoke 48/0, iso-full 1255.4s selected=92 passed=91 failed=0 skipped=1 (skip p1check 按设计), gate done failed=0; commentlint 0, fwlint 715 文件零全角; thumbservice 45/0. 前两次启动因并行复验进程占端口中止, 非断言失败. C-30 仍部分关闭 (余 rootCmpKey, Everything 客户端, 缩略图底层生成器 runImageThumb/runFfmpegThumb/readCacheEngine 等); C-32 open; Q-09 accepted with notes. 提交与 CI 见后续补记.
 - 提交与 CI: Q-06 C-30 缩略图缓存路径辅助下沉提交 3f53390 (3f53390f2f9dd01581421cec6d79026d4095675d) 已推送 origin/main; GitHub Actions lanshelf-gate run 50707447336 对该提交 completed/success (2026-12-21 09:27 +08:00). 本行由随后的 docs-only 提交补记.
+
+## Q-06 C-30 二次下沉续做 4: readCacheEngine/writeCacheMeta 迁入 thumb-service (2026-12-21 09:55 +08:00)
+
+- src/thumb-service.js 新增注入 metaCache/META_CACHE_MAX (Map 与常量仍由 server.js 持有, auto-clean/stats 共用), 内部实现 writeCacheMeta/readCacheEngine (与 HEAD 逐条一致), ensureThumb 改用内部实现; server.js 删除两函数与注入项.
+- 测试 [实测]: thumbservice 45/0 -> 47/0 (改用真实 metaCache Map 与 META_CACHE_MAX, waitFile 等待异步 .meta 写出, 新增 2 条断言), q06routes 953/0, q09modules 48/0; fwlint 716 文件零全角, commentlint 0.
+- 独立复验 c30-meta-verifier: [PASS] 无阻塞问题; 时序安全, 两函数与 HEAD 逐条一致, auto-clean/stats 共用同一 Map 不受影响, server 无残留; 复验实测 thumbservice 47/0, q06routes 953/0, 临时探针验证磁盘回填/FIFO/写失败忽略/null .meta 回退; 附注为新测试未直接覆盖这些分支且存在创建后未写完即读的微小竞态 (不阻塞, 建议补测); verdict-c30-meta.md.
+- 完整门禁 j [实测] (gate-full-2026-12-21j.log, 2026-12-21 09:30:08 开始, 1281990ms/21m22s, exit 0, node 26.15.0): quick-static 9/9, doc 6/6, package-smoke 48/0, iso-full 1255.9s selected=92 passed=91 failed=0 skipped=1 (skip p1check 按设计), gate done failed=0; commentlint 0, fwlint 716 文件零全角; thumbservice 47/0. C-30 仍部分关闭 (余 rootCmpKey, Everything 客户端, 缩略图底层生成器 runImageThumb/runFfmpegThumb 等); C-32 open; Q-09 accepted with notes. 提交与 CI 见后续补记.
