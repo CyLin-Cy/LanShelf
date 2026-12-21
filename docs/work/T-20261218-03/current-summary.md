@@ -220,4 +220,4 @@
 - 三阶段路线计划最终判定 (见 `docs/decisions/D-20261222-01-three-phase-closure.md`): 第一阶段 R1-01 至 R1-06 完成; 第二阶段 R2-01 至 R2-06 主体完成并收口 (附注与残余按原验收记录); 第三阶段仅 R3-03 完成, R3-01/R3-02/R3-05/R3-06 部分完成并按书面残余接受, R3-04 未实施并按书面残余接受.
 - 书面接受残余: R3-04 配置自动迁移/dry-run/自动备份/回退/fsync 评估不做; R3-02 request id 与日志等级不做; R3-01 默认 scanLimit=0, 高延迟 SMB search 约 7.2s, 1k listSub p50/p95 约 5.5s/10.1s, O(n), load 峰值未采样, 高规格未覆盖; R3-05 CI 只做 quick/doc/package-smoke, 发布门禁为本地 `node tools/dev/gate.mjs --full`; R3-06 Everything 客户端/缩略图底层生成器等注入实现与 setcheck shape/dpcheck 1 处 new Function 保留.
 - 台账同步: `docs/archive/LanShelf-三阶段改进路线计划-2026-12-18.md` 归档 (桌面副本删除); CONFLICTS C-27 由 open 更正为 fixed (accepted), open 行清零; CAPACITY 更新 3.4 与第 6 节; BACKLOG 刷新到 1.12.0; T-20261218-03/10/12/13 状态头改为 passed.
-- 版本: 1.12.0; `package.json`, `server.js` APP_VERSION 与版本注释, `CHANGELOG.md` 同步; README 写明本地全量发布门禁与 CI 快速检查分工. 本轮 T-20261222-01 改动仍在工作区, 未 git commit/push, 等待甲方明确指示.
+- 版本: 1.12.0; `package.json`, `server.js` APP_VERSION 与版本注释, `CHANGELOG.md` 同步; README 写明本地全量发布门禁与 CI 快速检查分工. T-20261222-01 已提交 `13ffd84402687ff40a8c900980cce40765f846a9` 并推送 `origin/main` (`606118d..13ffd84`); 推送后工作区干净, main 与 origin/main 同步.

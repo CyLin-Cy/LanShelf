@@ -35,7 +35,7 @@
 ## 3. 残余与未提交
 
 - 书面接受残余见 `D-20261222-01` 第 2 节; 本轮不把三阶段路线计划表述为 18 项全部 fixed.
-- 本轮改动仍在工作区, 未 git commit/push; 交付后需甲方明确指示再提交推送.
+- 本轮改动已提交 `13ffd84402687ff40a8c900980cce40765f846a9` 并推送 origin/main; 详细记录见 report.md 与 status.md.
 - 未新增 CI 夜间或手动 full job; README 已写明发布门禁为本地 `node tools/dev/gate.mjs --full`, CI 只做快速检查.
 
 ## 4. 结论

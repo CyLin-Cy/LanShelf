@@ -68,7 +68,7 @@
 ## 5. 未纳入本轮的事项
 
 - 不实施 R3-04 配置自动迁移工具, dry-run, 自动备份, 回退与 fsync 评估; 不实施 request id 与日志等级; 不新增 CI 夜间或手动 full job. 这些均已在 D-20261222-01 中书面接受为残余并写明后续触发条件.
-- 本轮未执行 git commit 与 git push; 改动保留在工作区, 等待甲方明确指示.
+- 本轮已按甲方 2026-12-22 确认提交并推送: 提交 `13ffd84402687ff40a8c900980cce40765f846a9` (23 files changed, 566 insertions, 31 deletions), 推送 `606118d..13ffd84 main -> main`; 推送后 main 与 origin/main 同步.
 
 ## 6. 风险与回退
 

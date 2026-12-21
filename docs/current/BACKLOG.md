@@ -8,7 +8,7 @@
 
 ## 0. 当前基线 (2026-12-22 核对)
 
-- 仓库: `E:\LanShelf`, 分支 `main`, 已配置 `origin` 并推送. 本轮台账同步的代码基线为提交 `606118d0c73ce58913d8e34c72402f29f1a9ce81`; T-20261222-01 收口改动在工作区, 是否提交以 `git status` 与后续提交记录为准. `[实测]`
+- 仓库: `E:\LanShelf`, 分支 `main`, 已配置 `origin` 并推送. 本轮收口提交为 `13ffd84402687ff40a8c900980cce40765f846a9` (父提交 `606118d0c73ce58913d8e34c72402f29f1a9ce81`), 已推送 `origin/main`. `[实测]`
 - 版本: `1.12.0` (`server.js` APP_VERSION 与 `package.json` version 一致, CHANGELOG 有 1.12.0 小节).
 - 计划状态: `LanShelf 分阶段整改计划` 已收口; `LanShelf 三阶段改进路线计划` 于 2026-12-22 完成最终判定与书面残余接受, 见 `docs/decisions/D-20261222-01-three-phase-closure.md`. 第一阶段完成; 第二阶段主体完成并收口; 第三阶段 R3-03 完成, R3-01/R3-02/R3-05/R3-06 按残余接受, R3-04 未实施并按残余接受. 待办清单 B-1..B-5 口径下无在办必做项. `[实测 + 文档]`
 - 最新全量 (T-20261222-01 实测): `node tools/dev/gate.mjs --full` (1.12.0) -> exit 0, node 26.15.0, 21m08s; quick-static 9/9, doc 6/6, package-smoke 48/0, iso-full ok 1268.5s `COUNTS selected=95 passed=94 failed=0 skipped=1`; 唯一 skip 为 p1check 按设计无 LS_PASS; 日志 `docs/work/T-20261222-01/gate-full-2026-12-22b.log`. `[实测]`
