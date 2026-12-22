@@ -13,11 +13,12 @@
 - 计划状态: `LanShelf 分阶段整改计划` 已收口; `LanShelf 三阶段改进路线计划` 于 2026-12-22 完成最终判定与书面残余接受, 见 `docs/decisions/D-20261222-01-three-phase-closure.md`. 第一阶段完成; 第二阶段主体完成并收口; 第三阶段 R3-03 完成, R3-01/R3-02/R3-05/R3-06 按残余接受, R3-04 未实施并按残余接受. 待办清单 B-1..B-5 口径下无在办必做项. `[实测 + 文档]`
 - 最新全量 (T-20261222-01 实测): `node tools/dev/gate.mjs --full` (1.12.0) -> exit 0, node 26.15.0, 21m08s; quick-static 9/9, doc 6/6, package-smoke 48/0, iso-full ok 1268.5s `COUNTS selected=95 passed=94 failed=0 skipped=1`; 唯一 skip 为 p1check 按设计无 LS_PASS; 日志 `docs/work/T-20261222-01/gate-full-2026-12-22b.log`. `[实测]`
 - 最近回归与文档终检 (T-20261222-01 实测): `node test/runall.mjs --only=doc` 6/6, `fwlint` 零全角, `bomlint` 无 BOM, `commentlint` 违规 0, versionlint 1.12.0; 完整结果见 `docs/work/T-20261222-01/verdict.md`. `[实测]`
+- 最新任务 (T-20261222-02, 2026-12-22): 字幕样式默认值与字色调色板已实施并收口, 本地提交 `569042a3926832c0ebaa9431a75471953987e0eb` (`main` 领先 `origin/main` 1 个提交, 未推送). 验收 `verdict.md` 与修订复核 `verdict-r2.md` 均为 `[PASS]`; `cuecheck` 162/0, 隔离 UI 子集 7/7, 桌面探针 140/0, 模拟器 Chrome 真实触摸 45/0; `doc` 6/6, `fwlint` 740 文件零全角, `bomlint` 723 文件无 BOM. 残余 N2/N3/N5/N6 与未单独验证的 Via/其他内核/真机输入法, `gate.mjs --full` 未运行, 触发条件见 `docs/work/T-20261222-02/report.md` 第 8 节与 `docs/current/CONFLICTS.md` 的 T-20261222-02 记录. `[实测]`
 - 运行环境: 真实服务, `config/`, `logs/` 与隔离测试无关; 整组测试优先 `--iso` 自起临时实例. 当前有效授权与边界以 `AGENTS.md` 为准.
 
 ## 1. 待办 (按建议优先顺序)
 
-状态 (2026-12-22): B-1, B-2, B-3, B-4 已全部完成, 实测证据见 `docs/work/T-20261217-01/report.md`. B-5 为可选项保留; 当前无在办必做任务, 三阶段路线计划已按 `D-20261222-01` 收口.
+状态 (2026-12-22): B-1, B-2, B-3, B-4 已全部完成, 实测证据见 `docs/work/T-20261217-01/report.md`. B-5 为可选项保留; 当前无在办必做任务, 三阶段路线计划已按 `D-20261222-01` 收口. T-20261222-02 (字幕样式默认值与字色调色板) 已完成并收口, 非阻断残余见任务包与 `CONFLICTS.md` 对应记录, 当前无新增必做项.
 
 ### B-1 `--iso` 的 npm 包装与默认回退 (已完成)
 

@@ -270,3 +270,10 @@
 - 判定摘要: 第一阶段 R1-01 至 R1-06 完成; 第二阶段 R2-01 至 R2-06 主体完成并收口; 第三阶段 R3-03 完成, R3-01/R3-02/R3-05/R3-06 部分完成并按残余接受, R3-04 未实施并按残余接受.
 - 台账同步: C-27 状态由 open 更正为 fixed (accepted), 依据 `docs/work/T-20261218-09/lead-acceptance.md` 与 C-33/C-36/C-37; C-30/C-32 维持 accepted with residual; 当前冲突列表无 open 行.
 - 本记录不改变任何产品行为; 版本记录与验证见 `docs/work/T-20261222-01/`.
+
+## 字幕样式默认值与字色调色板 (T-20261222-02, 2026-12-22)
+
+- 任务结论: `verdict.md` `[PASS]` (独立验收者 cue-verify); 修订 1 复核 `verdict-r2.md` `[PASS]` (子代理配额中断后由 lead 复用验收者探针补记); 本地提交 `569042a3926832c0ebaa9431a75471953987e0eb`, 未推送. 详情与证据见 `docs/work/T-20261222-02/report.md` 与 `status.md`.
+- 本任务未产生新的当前契约与代码不一致条目; 现有 C-01..C-38 无 open 行. 契约同步: `docs/current/ARCHITECTURE.md` 第 7 节新增字幕样式默认值, 五档文字边缘, 10 预设加调色浮层与 `fb-cue-recent` 的当前行为说明.
+- 本任务内发现并已关闭的缺陷: D1 (损坏存档 `color` 为 `constructor`/`__proto__` 等原型链继承键时, `normalizeCueColor` 误取 Object.prototype 成员导致设置页 `toUpperCase` 抛错; 已改为自有键校验并同步加固 `CUE_EDGE` 查表), 状态 fixed; N1 (手机档 38px 点击区在 9px 间隙重叠 3px; 已改为 36px 居中盒加 clip-path 收边), 状态 fixed; N4 (最近色点击重建列表后焦点落 body; 已还给同名新按钮), 状态 fixed. 回归见 `test/cuecheck.mjs` 162 条与 `test-manual/cue-verify/probe.mjs` 140/0, `mobile-probe.mjs` 45/0.
+- 接受残余 (不阻断验收, 触发条件见任务包 `report.md` 第 8 节): N2 产品无可见 `清空最近使用` 按钮, 仅全局函数 `clearCueRecent()` (触发: 需要用户可见入口时再评估); N3 产品预览背板/粗细随控件动态变化, 字号固定 100% (触发: 甲方要求预览与样板一样固定背板 0%/粗细 400 时再评估; 当前符合计划 1.4/5.6); N5 561px 中间档打开浮层时超出行内容盒约 10px 但仍在视口内, 文档无横向滚动 (触发: 该宽度档出现可见溢出时); N6 HEX 输入 Enter 时 change 与 blur 可能重复提交但幂等 (触发: 引入非幂等提交副作用时). Via/其他浏览器内核/真机输入法未单独验证 (触发: 在 Via 或真机使用触摸/输入法时实测); `gate.mjs --full` 未运行 (触发: 进入发版流程时).

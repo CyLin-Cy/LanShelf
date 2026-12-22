@@ -156,5 +156,27 @@
 
 未解决事项:
 
-- 待验收者对修订 1 出具复核结论 `verdict-r2.md`. [推断]
-- 其余附注 N2/N3/N5/N6 维持验收结论中的可接受判断, 未改.
+- 验收者对修订 1 的复核结论 `verdict-r2.md` 已由 lead 在子代理配额中断后补记并给出 `[PASS]`. [实测]
+- 其余附注 N2/N3/N5/N6 维持验收结论中的可接受判断, 未改; 残余登记见第 8 节.
+
+## 8. 收口记录 (2026-12-22 13:50-14:00 +08:00, lead)
+
+1. 提交状态: 本地提交 `569042a3926832c0ebaa9431a75471953987e0eb` (`feat(T-20261222-02): 字幕样式新默认值与字色调色板`), 基线 `c96d8eb`; 分支 `main` 领先 `origin/main` 1 个提交, 未推送. 收口阶段未执行新的 commit 或 push. [实测]
+2. 收口复测 (工作区干净, 提交内容与测试对象一致) [实测]:
+   - `git status -sb`: `## main...origin/main [ahead 1]`, 无未提交改动.
+   - `git diff --check`: exit 0.
+   - `node test/runall.mjs --only=doc`: 6/6 通过 (commentlint 0 违规, fwlint 740 文件零全角, versionlint, themelint, partlint, changeloglint 通过), exit 0; 日志 `C:/Users/CyLin/AppData/Local/Temp/lanshelf-check/check-2026-12-22T05-50-25.log`.
+   - `node test/fwlint.mjs`: 740 文件零全角, exit 0.
+   - `node test/bomlint.mjs`: 723 文件无 BOM, exit 0.
+   - `node test/cuecheck.mjs`: 162 通过 / 0 失败, exit 0; 产物 `test-manual/cuecheck/`.
+   - `node test/sputilcheck.mjs` 104/0; `syncaliascheck` 11/0; `syncgatecheck` 9/0; `syncwiringcheck` 24/0; `dpcheck` 110/0, 均 exit 0.
+   - `node test/runall.mjs --iso --only=setcheck,e2e,selftest,q07behavior,q07stores,q07syncfail,cuecheck`: 7/7 通过, 5m30s, exit 0; setcheck 666/0, cuecheck 162/0, selftest 284/0, e2e 33/0, q07behavior 128/0, q07syncfail 36/0, q07stores 70/0; 日志 `C:/Users/CyLin/AppData/Local/Temp/lanshelf-check/check-2026-12-22T05-51-07.log`.
+3. 收口前一轮已完成的独立探针结果保持有效: 验收者桌面探针 `test-manual/cue-verify/probe.mjs` 140/0, 验收者移动端探针 `test-manual/cue-verify/mobile-probe.mjs` 45/0 (真实模拟器 OnePlus_Ace5 + Chrome for Android 156 + 局域网 IP + 两道登录墙). 收口阶段未重复运行移动端探针. [实测]
+4. 未验证项与残余 (触发条件):
+   - Via 与其他浏览器内核/真机输入法: 本次移动端实测仅覆盖模拟器内 Chrome for Android 156; 在 Via 或真机使用触摸拖动/输入法时需另行实测. [推断]
+   - `node tools/dev/gate.mjs --full`: 仅在发版流程触发时运行; 本任务非发版任务, 已运行 brief 要求的全部套件. [推断]
+   - 附注 N2: 产品界面无 `清空最近使用` 可见按钮, 仅提供全局函数 `clearCueRecent()`; 仅在需要用户可见的清空入口时触发后续评估 (计划明确不把样板调试区带入产品). [读码]
+   - 附注 N3: 产品预览的背板与粗细随控件动态变化, 字号固定 100%; 若后续甲方要求预览与样板一样固定背板 0%/粗细 400 再评估 (当前符合计划 1.4/5.6). [读码]
+   - 附注 N5: 561px 宽度打开浮层时超出字色行内容盒约 10px 但仍在视口内, 文档无横向滚动; 仅在 561..640 中间档出现, 无可见溢出. [实测]
+   - 附注 N6: HEX 输入 Enter 时 change 与 blur 可能重复提交, 结果幂等; 若后续引入非幂等提交副作用需去重. [读码]
+5. 清理: 收口阶段删除 aborted verifier 留下的 `%TEMP%/ls-cue-3zUNv0`; 模拟器已关闭, `adb devices` 无设备, `adb forward --list` 为空; 无本任务遗留后台作业或子代理 (cue-impl 与 cue-verify 均已结束). 桌面 `12.22` 目录保留甲方已确认的计划与样板 5 个文件, 未含测试产物. [实测]

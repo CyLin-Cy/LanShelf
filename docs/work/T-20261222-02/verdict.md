@@ -143,3 +143,11 @@
 - 15 条验收标准全部通过独立核对 (见第 3 节), 计划第 5 节与第 10 节的关键设计点符合 (见第 4 节).
 - 所有 brief 要求的自动检查通过, 隔离 UI 子集 7/7, 新增 cuecheck 150/0, 真实移动端 (模拟器 + Chrome + 局域网 IP + 两道登录墙 + 真实触摸) 45/0.
 - 附非阻断缺陷 D1 (仅手工构造的损坏存档 color=constructor/__proto__ 触发设置页 TypeError, 建议按 hasOwnProperty 修复) 与附注 N1-N6; 均不阻断本次验收.
+
+## 11. 收口补记 (2026-12-22 14:00 +08:00, lead)
+
+- 本文件为独立验收者 cue-verify 对初始实施的原始结论, 正文保持原样. 修订 1 (D1/N1/N4 修复, cuecheck 150 -> 162 条) 的复核见同目录 `verdict-r2.md`: `[PASS]`; 原验收者收到复核请求后因模型配额中断, 由 lead 在最终工作区复用验收者探针 `probe.mjs` (140/0) 与 `mobile-probe.mjs` (45/0) 复测并补记, 角色限制已在 verdict-r2.md 说明.
+- 提交: 本地提交 `569042a3926832c0ebaa9431a75471953987e0eb`, 分支 `main` 领先 `origin/main` 1 个提交, 未推送.
+- 收口复测 (提交后工作区干净): `git diff --check` exit 0; `runall --only=doc` 6/6; `fwlint` 740 文件零全角; `bomlint` 723 文件无 BOM; `cuecheck` 162/0; `sputilcheck` 104/0; `syncaliascheck` 11/0; `syncgatecheck` 9/0; `syncwiringcheck` 24/0; `dpcheck` 110/0; `runall --iso --only=setcheck,e2e,selftest,q07behavior,q07stores,q07syncfail,cuecheck` 7/7 (5m30s). [实测]
+- 残余: N2/N3/N5/N6 维持可接受判断; Via/其他内核/真机输入法未单独验证; `gate.mjs --full` 未运行 (仅发版流程). 触发条件登记在 `report.md` 第 8 节与 `docs/current/CONFLICTS.md` 的 T-20261222-02 记录.
+- 最终结论: `[PASS]` 保持有效; 任务已收口.
