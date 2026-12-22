@@ -15,13 +15,14 @@
 - verdict-r2.md: 修订 1 复核 [PASS] (子代理配额中断后由 lead 复用验收者探针复测并记录); 原 verdict.md 保持有效. [实测]
 - 本地提交: 569042a3926832c0ebaa9431a75471953987e0eb (`feat(T-20261222-02): 字幕样式新默认值与字色调色板`), 分支 main 领先 origin/main 1 个提交, 未推送. [实测]
 - 收口复测: git status -sb 干净; git diff --check exit 0; doc 6/6; fwlint 740 零全角; bomlint 723 无 BOM; cuecheck 162/0; sputilcheck 104/0, syncaliascheck 11/0, syncgatecheck 9/0, syncwiringcheck 24/0, dpcheck 110/0; 隔离 UI 子集 7/7 (setcheck 666/0, cuecheck 162/0, selftest 284/0, e2e 33/0, q07behavior 128/0, q07syncfail 36/0, q07stores 70/0, 5m30s). [实测]
+- 发版门禁补跑 (甲方指示直接执行): 收尾文档提交 `83d1512` 后运行 `node tools/dev/gate.mjs --full`, exit 0, `[gate] done failed=0`; quick-static 9/9, doc 6/6, package-smoke 48/0, iso-full 1289.4s selected=96 passed=95 failed=0 skipped=1 (唯一 skip 为 p1check 按设计缺 LS_PASS), 21m29s; 日志 `docs/work/T-20261222-02/gate-full-2026-12-22.log`. [实测]
 - 台账同步: docs/current/ARCHITECTURE.md 第 7 节补字幕样式契约; CONFLICTS.md 追加 T-20261222-02 记录 (D1 fixed, N1/N4 fixed, N2/N3/N5/N6 接受残余); BACKLOG.md 登记任务完成与残余. [实测]
 
 未解决事项:
 
 - 无阻断项. 残余 (触发条件见 report.md 第 8 节):
   - Via/其他内核/真机输入法未单独验证 (触发: 在 Via 或真机使用触摸/输入法时). [推断]
-  - gate.mjs --full 未运行 (触发: 发版流程). [推断]
+  - gate.mjs --full 已补跑通过 (唯一 skip 为 p1check 按设计缺 LS_PASS); p1check 完整链路如需要由具备设备与凭据的环境单独运行. [实测]
   - N2 清空最近使用仅全局函数 clearCueRecent() 无可见按钮 (触发: 需要用户可见入口时). [读码]
   - N3 预览背板/粗细动态, 字号固定 100% (触发: 甲方要求固定预览背板/粗细时). [读码]
   - N5 561px 中间档浮层超出行盒约 10px 但仍在视口内无横向滚动 (触发: 该宽度档出现可见溢出时). [实测]
@@ -29,6 +30,6 @@
 
 下一步:
 
-- 本任务停止. 如需发布, 由甲方决定是否推送 origin/main 或运行 gate.mjs --full.
+- 本任务停止. 收尾文档与门禁日志随 `83d1512` 之后的文档提交推送 `origin/main`; 无新增待办.
 
-最后更新时间: 2026-12-22 14:00 +08:00
+最后更新时间: 2026-12-22 14:36 +08:00

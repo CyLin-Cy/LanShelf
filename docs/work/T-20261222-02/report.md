@@ -174,9 +174,15 @@
 3. 收口前一轮已完成的独立探针结果保持有效: 验收者桌面探针 `test-manual/cue-verify/probe.mjs` 140/0, 验收者移动端探针 `test-manual/cue-verify/mobile-probe.mjs` 45/0 (真实模拟器 OnePlus_Ace5 + Chrome for Android 156 + 局域网 IP + 两道登录墙). 收口阶段未重复运行移动端探针. [实测]
 4. 未验证项与残余 (触发条件):
    - Via 与其他浏览器内核/真机输入法: 本次移动端实测仅覆盖模拟器内 Chrome for Android 156; 在 Via 或真机使用触摸拖动/输入法时需另行实测. [推断]
-   - `node tools/dev/gate.mjs --full`: 仅在发版流程触发时运行; 本任务非发版任务, 已运行 brief 要求的全部套件. [推断]
+   - `node tools/dev/gate.mjs --full`: 收口后按甲方指示补跑, 结果见第 9 节, 已通过. [实测]
    - 附注 N2: 产品界面无 `清空最近使用` 可见按钮, 仅提供全局函数 `clearCueRecent()`; 仅在需要用户可见的清空入口时触发后续评估 (计划明确不把样板调试区带入产品). [读码]
    - 附注 N3: 产品预览的背板与粗细随控件动态变化, 字号固定 100%; 若后续甲方要求预览与样板一样固定背板 0%/粗细 400 再评估 (当前符合计划 1.4/5.6). [读码]
    - 附注 N5: 561px 宽度打开浮层时超出字色行内容盒约 10px 但仍在视口内, 文档无横向滚动; 仅在 561..640 中间档出现, 无可见溢出. [实测]
    - 附注 N6: HEX 输入 Enter 时 change 与 blur 可能重复提交, 结果幂等; 若后续引入非幂等提交副作用需去重. [读码]
 5. 清理: 收口阶段删除 aborted verifier 留下的 `%TEMP%/ls-cue-3zUNv0`; 模拟器已关闭, `adb devices` 无设备, `adb forward --list` 为空; 无本任务遗留后台作业或子代理 (cue-impl 与 cue-verify 均已结束). 桌面 `12.22` 目录保留甲方已确认的计划与样板 5 个文件, 未含测试产物. [实测]
+
+## 9. 发版门禁补跑 (2026-12-22 14:00-14:35 +08:00, lead)
+
+- 甲方确认直接执行后, 先提交收尾文档 `83d1512` (`docs(T-20261222-02): 收口记录与台账同步`), 再运行 `node tools/dev/gate.mjs --full`. [实测]
+- 结果: `GATE_EXIT=0`, `[gate] done failed=0`; quick-static 9/9, doc 6/6, package-smoke 48/0, iso-full 1289.4s `COUNTS selected=96 passed=95 failed=0 skipped=1`, 总耗时 21m29s. 唯一 skipped 为 `p1check` (按设计缺 `LS_PASS` 时跳过, 不计失败). 日志 `docs/work/T-20261222-02/gate-full-2026-12-22.log`. [实测]
+- 门禁运行在提交 `83d1512` 的干净工作区上; 运行后仅新增该日志文件. 门禁日志随后随收尾记录提交, 并推送 `origin/main`. [实测]
