@@ -17,6 +17,7 @@
 - 收口复测: git status -sb 干净; git diff --check exit 0; doc 6/6; fwlint 740 零全角; bomlint 723 无 BOM; cuecheck 162/0; sputilcheck 104/0, syncaliascheck 11/0, syncgatecheck 9/0, syncwiringcheck 24/0, dpcheck 110/0; 隔离 UI 子集 7/7 (setcheck 666/0, cuecheck 162/0, selftest 284/0, e2e 33/0, q07behavior 128/0, q07syncfail 36/0, q07stores 70/0, 5m30s). [实测]
 - 发版门禁补跑 (甲方指示直接执行): 收尾文档提交 `83d1512` 后运行 `node tools/dev/gate.mjs --full`, exit 0, `[gate] done failed=0`; quick-static 9/9, doc 6/6, package-smoke 48/0, iso-full 1289.4s selected=96 passed=95 failed=0 skipped=1 (唯一 skip 为 p1check 按设计缺 LS_PASS), 21m29s; 日志 `docs/work/T-20261222-02/gate-full-2026-12-22.log`. [实测]
 - 台账同步: docs/current/ARCHITECTURE.md 第 7 节补字幕样式契约; CONFLICTS.md 追加 T-20261222-02 记录 (D1 fixed, N1/N4 fixed, N2/N3/N5/N6 接受残余); BACKLOG.md 登记任务完成与残余. [实测]
+- 设计原件归档: 桌面 `12.22` 的 5 个文件已原文打包入库 `docs/work/T-20261222-02/design/LanShelf-字幕设计-2026-12-22.zip`, 逐项 SHA-256 与原件一致; 入库推送后删除桌面副本. [实测]
 
 未解决事项:
 
