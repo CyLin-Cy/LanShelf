@@ -823,10 +823,11 @@
        (localStorage 键 fb-cue-style, 由 applyCueStyle() 写成 #viewer 上的 inline 变量).
        下面这四个默认值只是**兜底** -- 脚本没跑完,或 localStorage 被禁用时的样子,
        必须和 JS 里的 CUE_STYLE_DEF 保持一致, 否则会出现"刷新一下变了个样".
+     当前兜底与默认值一致: 背板透明 / 细描边 / #ffffff / 400.
      ⚠ ::cue 是白名单制:padding / border-radius / letter-spacing / -webkit-text-stroke
        都不在名单里, 写了静默忽略.所以背板永远是硬角贴字, 描边只能用多重 text-shadow 模拟. */
-  #viewer{--cue-font-size:100%;--cue-color:#fff;--cue-bg:rgba(0,0,0,.75);
-    --cue-weight:400;--cue-shadow:0 1px 2px rgba(0,0,0,.95),0 0 6px rgba(0,0,0,.85)}
+  #viewer{--cue-font-size:100%;--cue-color:#ffffff;--cue-bg:rgba(0,0,0,0);
+    --cue-weight:400;--cue-shadow:-0.5px -0.5px 0 rgba(0,0,0,.8),0.5px -0.5px 0 rgba(0,0,0,.8),-0.5px 0.5px 0 rgba(0,0,0,.8),0.5px 0.5px 0 rgba(0,0,0,.8),-0.5px 0 0 rgba(0,0,0,.8),0.5px 0 0 rgba(0,0,0,.8),0 -0.5px 0 rgba(0,0,0,.8),0 0.5px 0 rgba(0,0,0,.8)}
   /* ⚠ 预览窗那个 <video> 不在 #viewer 子树里, 必须**单独列一条选择器**.
      漏掉它的后果很隐蔽: 预览窗退回浏览器的**默认** cue 样式(白字 + 自带黑底),
      而设置页里调的任何参数对预览都不起作用 -- 因为默认样式刚好也是"白字黑底",
@@ -2076,6 +2077,80 @@
     border:1px solid var(--line-hover)}
   /* 选中圈用两层 box-shadow 而不是 outline: outline 会撑出元素盒子, 在 flex 行里让整行高 2px */
   .sp-swatches button[aria-pressed="true"]{box-shadow:0 0 0 2px var(--bg),0 0 0 3px var(--acc)}
+  /* ---- 字色: 10 个预设圆点 + 自定义调色浮层 (T-20261222-02) ----
+     浮层颜色全部走主题变量; 色域板渐变由脚本只写 backgroundImage,
+     background-origin/clip:border-box + no-repeat 防止 1px 边框下渐变平铺露出对侧色. */
+  #spEdge button{white-space:nowrap}
+  .sp-color-sep{width:1px;height:22px;background:var(--line);flex:0 0 auto;margin:0 2px}
+  .sp-color-anchor{position:relative;display:inline-flex;flex:0 0 auto}
+  .sp-color-custom{position:relative;width:26px;height:26px;border-radius:50%;padding:0;cursor:pointer;
+    border:1px solid var(--line-hover);background:#ffffff;flex:0 0 auto}
+  .sp-color-custom:hover{border-color:var(--fg2)}
+  .sp-color-custom:focus-visible{outline:2px solid var(--fg2);outline-offset:4px}
+  .sp-color-custom.active{box-shadow:0 0 0 2px var(--bg),0 0 0 3px var(--acc)}
+  .sp-color-plus{position:absolute;right:-4px;bottom:-4px;width:14px;height:14px;border-radius:50%;
+    background:var(--bg2);border:1px solid var(--line-hover);color:var(--fg2);
+    font:10px/12px Consolas,monospace;text-align:center;pointer-events:none}
+  /* 自绘圆角调色浮层: 主题变量跟随页面, 不用原生 input type=color 的方形弹层. */
+  .sp-color-pop{position:absolute;left:50%;top:calc(100% + 10px);transform:translateX(-50%);
+    width:272px;padding:11px 14px 13px;border-radius:12px;border:1px solid var(--line);
+    background:var(--bg2);box-shadow:var(--shadow);z-index:40;color:var(--fg);
+    text-align:left;cursor:default}
+  .sp-color-pop.up{top:auto;bottom:calc(100% + 10px)}
+  .sp-color-pop[hidden]{display:none}
+  .sp-color-pop:focus{outline:none}
+  .scp-title{display:flex;align-items:center;justify-content:space-between;gap:8px;
+    font-size:12px;font-weight:600;color:var(--fg2);margin-bottom:9px}
+  .scp-close{font:inherit;font-size:11px;padding:2px 6px;border-radius:6px;border:0;
+    background:none;color:var(--fg3);cursor:pointer}
+  .scp-close:hover,.scp-close:focus-visible{background:var(--bg3);color:var(--fg)}
+  .scp-head{display:flex;align-items:center;gap:9px;margin-bottom:10px}
+  .scp-cur{width:28px;height:28px;border-radius:50%;flex:0 0 auto;border:1px solid var(--line-hover)}
+  .scp-hex{font:12px/1 ui-monospace,Consolas,monospace;color:var(--fg);background:var(--bg);
+    border:1px solid var(--line-hover);border-radius:8px;padding:7px 8px;width:92px;min-width:0;
+    text-transform:uppercase;letter-spacing:.03em}
+  .scp-hex:focus{border-color:var(--acc)}
+  .scp-hex.bad{border-color:var(--warn)}
+  .scp-tip{font-size:11px;color:var(--fg3);line-height:1.4}
+  /* 2D 色域板: 横向饱和度 0..100%, 纵向明度 0..100% (上白中纯色下黑); 底色与渐变由脚本按当前色相写入.
+     background-origin:border-box + no-repeat 防止渐变在 1px 半透明边框下平铺露出对侧色边. */
+  .scp-field{position:relative;width:100%;height:118px;margin:2px 0 8px;border-radius:8px;
+    cursor:crosshair;touch-action:none;overflow:hidden;border:1px solid rgba(0,0,0,.18);
+    background:hsl(0,100%,50%);background-origin:border-box;background-clip:border-box;
+    background-repeat:no-repeat;user-select:none;-webkit-user-select:none}
+  .scp-field:focus-visible{outline:2px solid var(--fg2);outline-offset:3px}
+  .scp-field-dot{position:absolute;left:100%;top:0;width:15px;height:15px;border-radius:50%;
+    border:2px solid #fff;box-shadow:0 0 0 1px rgba(0,0,0,.35),0 1px 4px rgba(0,0,0,.45);
+    transform:translate(-50%,-50%);pointer-events:none}
+  .scp-slider{display:flex;align-items:center;gap:8px;padding:4px 0}
+  .scp-slider label{width:40px;flex:0 0 auto;font-size:11.5px;color:var(--fg2)}
+  .scp-slider input[type=range]{flex:1 1 auto;min-width:0;height:18px;margin:0;padding:0;
+    border-radius:999px;cursor:pointer;-webkit-appearance:none;appearance:none;background:var(--bg3)}
+  .scp-slider input[type=range]::-webkit-slider-runnable-track{height:8px;border-radius:999px;background:inherit}
+  .scp-slider input[type=range]::-webkit-slider-thumb{-webkit-appearance:none;appearance:none;
+    width:16px;height:16px;margin-top:-4px;border-radius:50%;background:#fff;
+    border:1px solid rgba(0,0,0,.35);box-shadow:0 1px 3px rgba(0,0,0,.35)}
+  .scp-slider input[type=range]:focus-visible{outline:2px solid var(--fg2);outline-offset:2px}
+  .scp-hue{background:linear-gradient(90deg,#ff0000,#ffff00,#00ff00,#00ffff,#0000ff,#ff00ff,#ff0000) !important}
+  .scp-slider output{width:34px;flex:0 0 auto;text-align:right;font-size:11px;color:var(--fg2);
+    font-variant-numeric:tabular-nums}
+  /* 最近使用的自定义色: 仅在有过自定义调色后出现, 最多 6 个; 空态 hidden 不占位. */
+  .scp-recent{display:flex;align-items:center;gap:8px;margin-top:8px;padding-top:8px;
+    border-top:1px solid var(--line)}
+  .scp-recent[hidden]{display:none}
+  .scp-recent-lab{font-size:11px;color:var(--fg3);flex:0 0 auto}
+  .scp-recent-list{display:flex;gap:7px;flex:0 0 auto}
+  .scp-recent-list button{width:24px;height:24px;border-radius:50%;padding:0;cursor:pointer;
+    border:1px solid var(--line-hover)}
+  .scp-recent-list button[aria-pressed="true"]{box-shadow:0 0 0 2px var(--bg2),0 0 0 3px var(--acc)}
+  .scp-recent-list button:focus-visible{outline:2px solid var(--fg2);outline-offset:3px}
+  .sp-color-hex{font:12px/1 ui-monospace,Consolas,monospace;color:var(--fg2);min-width:58px;
+    flex:0 0 auto;letter-spacing:.02em;font-variant-numeric:tabular-nums}
+  /* 561..640 单列窄档: 标签独占一行, 预设仍单行, 自定义入口与读数不溢出. */
+  @media (max-width:640px) and (min-width:561px){
+    #spCue .sp-row{flex-wrap:wrap;gap:9px 12px}
+    #spCue .sp-lab{width:100%}
+  }
   .sp-foot{display:flex;align-items:center;gap:12px;margin-top:20px;flex-wrap:wrap}
   .sp-foot button{font:inherit;font-size:12.5px;padding:7px 15px;border-radius:9px;cursor:pointer;
     background:var(--bg2);border:1px solid var(--line-hover);color:var(--fg2)}
@@ -4408,6 +4483,29 @@
     /* "设置可见用户"的 seg 手机档恢复等分铺满(桌面档收缩到内容宽, 见 .sp-u .sp-seg) */
     .sp-u .sp-seg{width:100%}
     .sp-swatches{flex:1 1 auto}
+    /* ---- 字幕样式: 预设圆点 5 列两行 (红橙黄绿青 / 蓝紫粉白灰), 自定义浮层改为底部固定面板 ---- */
+    #spCue .sp-swatches{display:grid;grid-template-columns:repeat(5,26px);gap:9px;flex:0 0 auto}
+    /* 视觉 26px; ::after 点击区盒 36px 居中, 绝对定位不改变布局高度.
+       外缘用 clip-path 收 0.5px (保留约 4.5px 透明外扩); 相邻侧各收 1.5px,
+       使 9px 间隙内相邻有效命中区留 2px 不重叠. */
+    #spCue .sp-swatches button{position:relative}
+    #spCue .sp-swatches button::after{content:"";position:absolute;left:50%;top:50%;
+      width:36px;height:36px;transform:translate(-50%,-50%);border-radius:50%;
+      clip-path:inset(1.5px)}
+    #spCue .sp-swatches button:nth-child(1)::after{clip-path:inset(0.5px 1.5px 1.5px 0.5px)}
+    #spCue .sp-swatches button:nth-child(2)::after,
+    #spCue .sp-swatches button:nth-child(3)::after,
+    #spCue .sp-swatches button:nth-child(4)::after{clip-path:inset(0.5px 1.5px 1.5px 1.5px)}
+    #spCue .sp-swatches button:nth-child(5)::after{clip-path:inset(0.5px 0.5px 1.5px 1.5px)}
+    #spCue .sp-swatches button:nth-child(6)::after{clip-path:inset(1.5px 1.5px 0.5px 0.5px)}
+    #spCue .sp-swatches button:nth-child(7)::after,
+    #spCue .sp-swatches button:nth-child(8)::after,
+    #spCue .sp-swatches button:nth-child(9)::after{clip-path:inset(1.5px 1.5px 0.5px 1.5px)}
+    #spCue .sp-swatches button:nth-child(10)::after{clip-path:inset(1.5px 0.5px 0.5px 1.5px)}
+    #spCue .sp-color-pop,#spCue .sp-color-pop.up{position:fixed;left:50%;right:auto;top:auto;
+      bottom:14px;width:min(336px,calc(100vw - 28px));transform:translateX(-50%);border-radius:16px;z-index:60}
+    #spCue .scp-field{height:140px}
+    #spCue .scp-slider input[type=range]{height:26px}
   }
   /* 管理分区在窄屏上的折行(单独一块, 不并进上面那段: 那段是"字幕样式"的排版,
      和这里的列表项无关, 混在一起以后改一边容易碰坏另一边). */

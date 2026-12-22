@@ -113,7 +113,7 @@ const GROUPS = {
          admui 的三条置灰规则 -> 归 settings 的权限语境
          tierlint 拼 HTML+CSS 做档位对拍 -> 归 legacy
          dpcheck 拼 HTML+CSS 查"定义恰好一套" -> 归 legacy */
-  ui: ['mobilecheck', 'widecheck', 'landscapecheck', 'p1check', 'tmodel', 'sbprobe2', 'sbdeskfull', 'sbrepaint', 'cssvar', 'themedark', 'e2e', 'sbrealtime', 'bomlint', 'setcheck', 'logpoll', 'gzipcheck', 'docacheck', 'commentlint', 'fwlint'],
+  ui: ['mobilecheck', 'widecheck', 'landscapecheck', 'p1check', 'tmodel', 'sbprobe2', 'sbdeskfull', 'sbrepaint', 'cssvar', 'themedark', 'e2e', 'sbrealtime', 'bomlint', 'setcheck', 'cuecheck', 'logpoll', 'gzipcheck', 'docacheck', 'commentlint', 'fwlint'],
   phone: ['mobilecheck', 'mobmenu', 'landscapecheck', 'commentlint'],
   folders: ['setcheck', 'commentlint'],
   overlay: ['setovroot', 'commentlint'],
@@ -141,6 +141,10 @@ const SUITES = [
   { id: 'capcheck', file: 'capcheck.mjs', base: false, note: '视频缓存上限: 默认与归一化 / 数值与单位 / 五分支公式 / statfs 缺失 / 环境变量锁定(四实例)' },
   /* T-20261218-01: 17 个高级设置数值框的统一校验 / 恢复 / toast 浏览器回归(自起临时实例). */
   { id: 'numcheck', file: 'numcheck.mjs', base: false, note: '数值框校验与toast统一: 五分区17框非法不提交/恢复/模板/边界保存(自起实例 + Chrome)' },
+  /* T-20261222-02: 字幕样式默认值与字色调色板浏览器回归(自起临时实例 + 真实 headless Chrome).
+     覆盖新默认与灯箱生效, 旧标识符迁移与旧默认不强制迁移, 10 个预设与浮层同步, 五档边缘,
+     自定义调色浮层/色域板/色相/HEX, 最近使用, 恢复默认, 窄视口布局与无新增网络请求. */
+  { id: 'cuecheck', file: 'cuecheck.mjs', base: false, note: '字幕样式: 默认值/旧存档迁移/10 预设/五档边缘/调色浮层/最近使用/恢复默认/窄视口布局' },
   /* MP4 音轨声道数 (2026-12-13 纳入). 背景: mp4Tracks 读 stsd.abs + 16 当 channelcount,
      那是 sample entry 负载 + 0 即 6 字节 reserved, 恒为 0. 后果不是少一个数字 --
      channels=0 -> convertPlayable 的 srcCh=0 -> 走 -ac 2 分支, 5.1/7.1 源被静默下混,

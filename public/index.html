@@ -484,34 +484,82 @@
 
           <div class="cue-ctl">
             <!-- 背板: 显示/隐藏和深浅是**同一根轴** -- 拖到 0% 就是无背板, 不另设开关.
-                 两个控件表达一个状态, "关掉开关后滑杆值留不留"就成了必须额外解释的第三个状态. -->
+                 两个控件表达一个状态, "关掉开关后滑杆值留不留"就成了必须额外解释的第三个状态.
+                 默认 0% (无背板). -->
             <div class="sp-row">
               <label class="sp-lab" for="spBg">背板</label>
-              <input type="range" id="spBg" min="0" max="100" step="5" value="75">
-              <output class="sp-val" id="spBgV" for="spBg">75%</output>
+              <input type="range" id="spBg" min="0" max="100" step="5" value="0">
+              <output class="sp-val" id="spBgV" for="spBg">0%</output>
             </div>
 
             <!-- 描边和阴影在 CSS 里是**同一个属性**(text-shadow), 所以只能合成一组.
                  分成两个滑杆的话, 代码得把它们拼成一个值列表, 用户能调出
-                 "3px 硬描边 + 8px 大阴影"这种必然难看的结果. 四档预设是唯一干净的解法. -->
+                 "3px 硬描边 + 8px 大阴影"这种必然难看的结果. 五档预设是唯一干净的解法;
+                 combo 档是 thin 与 soft 两个值列表的精确拼接, 默认 thin. -->
             <div class="sp-row">
               <span class="sp-lab" id="spEdgeLab">文字边缘</span>
               <div class="sp-seg" id="spEdge" role="group" aria-labelledby="spEdgeLab">
                 <button type="button" data-edge="none" aria-pressed="false">无</button>
-                <button type="button" data-edge="thin" aria-pressed="false">细描边</button>
-                <button type="button" data-edge="soft" aria-pressed="true">柔阴影</button>
+                <button type="button" data-edge="thin" aria-pressed="true">细描边</button>
+                <button type="button" data-edge="soft" aria-pressed="false">柔阴影</button>
+                <button type="button" data-edge="combo" aria-pressed="false">描边+阴影</button>
                 <button type="button" data-edge="strong" aria-pressed="false">强阴影</button>
               </div>
             </div>
 
+            <!-- 字色: 10 个预设圆点 (红/橙/黄/绿/青/蓝/紫/粉/白/灰, 无黑色) 是快捷项,
+                 统一存小写 #rrggbb; 右侧带 + 的圆形色块打开自绘调色浮层 (自定义色域板 /
+                 色相 / 十六进制 / 最近使用). 手机档预设区按 5 列折两行. -->
             <div class="sp-row">
               <span class="sp-lab" id="spColorLab">字色</span>
               <div class="sp-swatches" id="spColor" role="group" aria-labelledby="spColorLab">
-                <button type="button" data-color="white" aria-label="白" aria-pressed="true" style="background:#fff"></button>
-                <button type="button" data-color="yellow" aria-label="淡黄" aria-pressed="false" style="background:#ffe066"></button>
-                <button type="button" data-color="cyan" aria-label="淡青" aria-pressed="false" style="background:#d9f0ff"></button>
-                <button type="button" data-color="gray" aria-label="淡灰" aria-pressed="false" style="background:#e8e8e8"></button>
+                <button type="button" data-color="#ff0000" aria-label="红" aria-pressed="false" style="background:#ff0000"></button>
+                <button type="button" data-color="#ff8c00" aria-label="橙" aria-pressed="false" style="background:#ff8c00"></button>
+                <button type="button" data-color="#fdd835" aria-label="黄" aria-pressed="false" style="background:#fdd835"></button>
+                <button type="button" data-color="#adff2f" aria-label="绿" aria-pressed="false" style="background:#adff2f"></button>
+                <button type="button" data-color="#00ced1" aria-label="青" aria-pressed="false" style="background:#00ced1"></button>
+                <button type="button" data-color="#1e90ff" aria-label="蓝" aria-pressed="false" style="background:#1e90ff"></button>
+                <button type="button" data-color="#8a2be2" aria-label="紫" aria-pressed="false" style="background:#8a2be2"></button>
+                <button type="button" data-color="#ffc0cb" aria-label="粉" aria-pressed="false" style="background:#ffc0cb"></button>
+                <button type="button" data-color="#ffffff" aria-label="白" aria-pressed="true" style="background:#ffffff"></button>
+                <button type="button" data-color="#808080" aria-label="灰" aria-pressed="false" style="background:#808080"></button>
               </div>
+              <span class="sp-color-sep" aria-hidden="true"></span>
+              <span class="sp-color-anchor" id="spColorAnchor">
+                <button type="button" class="sp-color-custom" id="spColorCustomBtn" title="自定义字色"
+                  aria-label="自定义字色" aria-haspopup="dialog" aria-expanded="false" aria-controls="spColorPop"
+                  style="background:#ffffff">
+                  <span class="sp-color-plus" aria-hidden="true">+</span>
+                </button>
+                <div class="sp-color-pop" id="spColorPop" role="dialog" aria-label="自定义字色" tabindex="-1" hidden>
+                  <div class="scp-title">
+                    <span>自定义字色</span>
+                    <button type="button" class="scp-close" id="spColorClose">关闭</button>
+                  </div>
+                  <div class="scp-head">
+                    <span class="scp-cur" id="scpCur" aria-hidden="true"></span>
+                    <input class="scp-hex" id="spColorHexInput" type="text" value="#FFFFFF" maxlength="7"
+                      spellcheck="false" autocomplete="off" aria-label="十六进制字色"
+                      title="输入 6 位十六进制, 例如 #FFCC66">
+                    <span class="scp-tip">#RRGGBB</span>
+                  </div>
+                  <div class="scp-field" id="scpField" role="slider" tabindex="0"
+                    aria-label="饱和度与明度" aria-valuetext="饱和度 0%, 明度 100%"
+                    title="拖动调整饱和度与明度, 方向键微调">
+                    <span class="scp-field-dot" id="scpFieldDot"></span>
+                  </div>
+                  <div class="scp-slider">
+                    <label for="scpH">色相</label>
+                    <input class="scp-hue" id="scpH" type="range" min="0" max="360" step="1" value="0">
+                    <output id="scpHV" for="scpH">0°</output>
+                  </div>
+                  <div class="scp-recent" id="scpRecent" hidden>
+                    <span class="scp-recent-lab">最近使用</span>
+                    <div class="scp-recent-list" id="scpRecentList" role="group" aria-label="最近使用的自定义颜色"></div>
+                  </div>
+                </div>
+              </span>
+              <output class="sp-color-hex" id="spColorHex" for="spColorCustomBtn">#FFFFFF</output>
             </div>
 
             <!-- 只有两档: 手机和多数 Windows 环境里中文字体实际只有 400 / 700 两个字重,
@@ -8065,11 +8113,29 @@ let spBtn = null;           // 从哪颗按钮开的, 关闭时把焦点还回�
      (表现为关掉设置页后灯箱背后能滚列表). 存原值再还回去, 与谁在底下无关. */
 let spPrevOverflow = '';
 
-const CUE_STYLE_DEF = { bg: 75, edge: 'soft', color: 'white', weight: 400 };
+const CUE_STYLE_DEF = { bg: 0, edge: 'thin', color: '#ffffff', weight: 400 };
 /* 四项的键表: syncCueUI 的置灰判据与恢复默认逐项比对共用, 加字段时只改这一行+上面 */
 const CUE_STYLE_KEYS = ['bg', 'edge', 'color', 'weight'];
-const CUE_COLORS = { white: '#fff', yellow: '#ffe066', cyan: '#d9f0ff', gray: '#e8e8e8' };
-/* 四档"文字边缘"的真实 text-shadow 值.
+/* 10 个预设字色: 红/橙/黄/绿/青/蓝/紫/粉/白/灰 (无黑色). 顺序与色值固定;
+   预设只作快捷写入, 存储统一为小写 #rrggbb, 选中态按色值全等推导. */
+const CUE_COLORS = [
+  { name: '红', color: '#ff0000' },
+  { name: '橙', color: '#ff8c00' },
+  { name: '黄', color: '#fdd835' },
+  { name: '绿', color: '#adff2f' },
+  { name: '青', color: '#00ced1' },
+  { name: '蓝', color: '#1e90ff' },
+  { name: '紫', color: '#8a2be2' },
+  { name: '粉', color: '#ffc0cb' },
+  { name: '白', color: '#ffffff' },
+  { name: '灰', color: '#808080' }
+];
+const CUE_PRESETS = CUE_COLORS.map((c) => c.color);
+/* 旧存档的标识符迁移到历史色值, 不映射到新预设色, 保证旧存档的字色观感不变. */
+const CUE_LEGACY_COLORS = { white: '#ffffff', yellow: '#ffe066', cyan: '#d9f0ff', gray: '#e8e8e8' };
+const CUE_RECENT_KEY = 'fb-cue-recent';
+const CUE_RECENT_MAX = 6;
+/* 五档"文字边缘"的真实 text-shadow 值.
    ⚠ thin 这一档是**模拟描边**, 不是 -webkit-text-stroke: ::cue 白名单里没有那个属性,
      写了也是静默忽略(表现为"选了没反应", 最难排查的一类). 多重 text-shadow 是 CSS 里
      唯一能做出硬边描边的办法, 代价是中文笔画整体外扩 -- 所以"2px 粗描边"这一档**刻意不做**,
@@ -8078,21 +8144,61 @@ const CUE_COLORS = { white: '#fff', yellow: '#ffe066', cyan: '#d9f0ff', gray: '#
      1px 四向在密笔画繁体上会把字内部的空隙整个填满 -- 预览里"繁體字筆畫密"直接糊成一个
      黑块, 用户原话是"偏重, 看着像黑字白边". 0.5px 落在亚像素上, Chrome 会做抗锯齿灰阶过渡,
      视觉上退成"细边"; 加成 8 向是因为 0.5px 只走对角线时斜边会出现虚接.
-     透明度**只降到 .8 不再往下**: 再淡(试过 .55/.35)白字会被灰边裹住, 亮背景上字反而发灰. */
+     透明度**只降到 .8 不再往下**: 再淡(试过 .55/.35)白字会被灰边裹住, 亮背景上字反而发灰.
+   combo 是 thin 与 soft 两个值列表的精确拼接: 同一 text-shadow 里先 8 向细描边后柔阴影. */
+const CUE_EDGE_THIN = '-0.5px -0.5px 0 rgba(0,0,0,.8),0.5px -0.5px 0 rgba(0,0,0,.8),-0.5px 0.5px 0 rgba(0,0,0,.8),0.5px 0.5px 0 rgba(0,0,0,.8),-0.5px 0 0 rgba(0,0,0,.8),0.5px 0 0 rgba(0,0,0,.8),0 -0.5px 0 rgba(0,0,0,.8),0 0.5px 0 rgba(0,0,0,.8)';
+const CUE_EDGE_SOFT = '0 1px 2px rgba(0,0,0,.95),0 0 6px rgba(0,0,0,.85)';
 const CUE_EDGE = {
   none: 'none',
-  thin: '-0.5px -0.5px 0 rgba(0,0,0,.8),0.5px -0.5px 0 rgba(0,0,0,.8),-0.5px 0.5px 0 rgba(0,0,0,.8),0.5px 0.5px 0 rgba(0,0,0,.8),-0.5px 0 0 rgba(0,0,0,.8),0.5px 0 0 rgba(0,0,0,.8),0 -0.5px 0 rgba(0,0,0,.8),0 0.5px 0 rgba(0,0,0,.8)',
-  soft: '0 1px 2px rgba(0,0,0,.95),0 0 6px rgba(0,0,0,.85)',
+  thin: CUE_EDGE_THIN,
+  soft: CUE_EDGE_SOFT,
+  combo: CUE_EDGE_THIN + ',' + CUE_EDGE_SOFT,
   strong: '0 2px 3px rgba(0,0,0,.98),0 0 10px rgba(0,0,0,.95),0 0 2px rgba(0,0,0,.98)'
 };
+
+/** 把任意来源的字色归一为小写 #rrggbb; 旧标识符迁移到历史色值, 非法返回空串. */
+function normalizeCueColor(v) {
+  if (typeof v !== 'string') return '';
+  const s = v.trim().toLowerCase();
+  if (Object.prototype.hasOwnProperty.call(CUE_LEGACY_COLORS, s)) return CUE_LEGACY_COLORS[s];
+  if (/^#[0-9a-f]{6}$/.test(s)) return s;
+  return '';
+}
+
+/** 最近使用只接受非预设的 #rrggbb; 非法值与 10 个预设色返回空串. */
+function cueRecentColor(v) {
+  if (typeof v !== 'string') return '';
+  const s = v.trim().toLowerCase();
+  if (!/^#[0-9a-f]{6}$/.test(s)) return '';
+  if (CUE_PRESETS.indexOf(s) >= 0) return '';
+  return s;
+}
+
+function loadCueRecent() {
+  const out = [];
+  try {
+    const arr = JSON.parse(localStorage.getItem(CUE_RECENT_KEY) || '[]');
+    if (!Array.isArray(arr)) return out;
+    for (const v of arr) {
+      const c = cueRecentColor(v);
+      if (!c || out.indexOf(c) >= 0) continue;
+      out.push(c);
+      if (out.length >= CUE_RECENT_MAX) break;
+    }
+  } catch (_) { return []; }
+  return out;
+}
+
+let cueRecent = loadCueRecent();
 
 const cueStyle = (() => {
   const d = Object.assign({}, CUE_STYLE_DEF);
   try {
     const o = JSON.parse(localStorage.getItem('fb-cue-style') || '{}');
     if (Number.isFinite(o.bg)) d.bg = Math.max(0, Math.min(100, Math.round(o.bg)));
-    if (o.edge && CUE_EDGE[o.edge]) d.edge = o.edge;
-    if (o.color && CUE_COLORS[o.color]) d.color = o.color;
+    if (typeof o.edge === 'string' && Object.prototype.hasOwnProperty.call(CUE_EDGE, o.edge)) d.edge = o.edge;
+    const c = normalizeCueColor(o.color);
+    if (c) d.color = c;
     if (o.weight === 400 || o.weight === 700) d.weight = o.weight;
   } catch (_) { /* 存的值坏了(手改过 / 旧格式): 整包落回默认值, 不抛错也不静默降级成半个状态 */ }
   return d;
@@ -8102,11 +8208,13 @@ const cueStyle = (() => {
  *  预览那个 <video> 不在 #viewer 子树里, 继承不到, 所以得单独写一份;
  *  写在 <video> 自己身上照样有效 -- ::cue 属于它的子渲染树, 会继承它的自定义属性. */
 function applyCueStyle() {
+  const edgeShadow = (typeof cueStyle.edge === 'string' && Object.prototype.hasOwnProperty.call(CUE_EDGE, cueStyle.edge))
+    ? CUE_EDGE[cueStyle.edge] : CUE_EDGE.thin;
   const vars = {
     '--cue-bg': 'rgba(0,0,0,' + (cueStyle.bg / 100) + ')',
-    '--cue-color': CUE_COLORS[cueStyle.color] || CUE_COLORS.white,
+    '--cue-color': normalizeCueColor(cueStyle.color) || CUE_STYLE_DEF.color,
     '--cue-weight': String(cueStyle.weight),
-    '--cue-shadow': CUE_EDGE[cueStyle.edge] || CUE_EDGE.soft,
+    '--cue-shadow': edgeShadow,
   };
   [$('viewer'), $('spPrev')].forEach((el) => {
     if (!el) return;
@@ -8120,6 +8228,156 @@ function saveCueStyle() {
   }
 }
 
+/* ---- 颜色空间辅助: 浮层用 HSL 定位, 存储与显示统一为 #rrggbb ---- */
+function cueHexToHsl(hex) {
+  const s = String(hex || '#000000').replace('#', '');
+  const r = parseInt(s.slice(0, 2), 16) / 255;
+  const g = parseInt(s.slice(2, 4), 16) / 255;
+  const b = parseInt(s.slice(4, 6), 16) / 255;
+  const max = Math.max(r, g, b);
+  const min = Math.min(r, g, b);
+  const l = (max + min) / 2;
+  const d = max - min;
+  let h = 0;
+  let sat = 0;
+  if (d !== 0) {
+    sat = d / (1 - Math.abs(2 * l - 1));
+    if (max === r) h = ((g - b) / d) % 6;
+    else if (max === g) h = (b - r) / d + 2;
+    else h = (r - g) / d + 4;
+    h *= 60;
+    if (h < 0) h += 360;
+  }
+  return { h: h, s: sat * 100, l: l * 100 };
+}
+
+function cueHslToHex(h, sat, l) {
+  const hh = ((h % 360) + 360) % 360;
+  const ss = Math.max(0, Math.min(100, sat)) / 100;
+  const ll = Math.max(0, Math.min(100, l)) / 100;
+  const c = (1 - Math.abs(2 * ll - 1)) * ss;
+  const x = c * (1 - Math.abs((hh / 60) % 2 - 1));
+  const m = ll - c / 2;
+  let r = 0;
+  let g = 0;
+  let b = 0;
+  if (hh < 60) { r = c; g = x; }
+  else if (hh < 120) { r = x; g = c; }
+  else if (hh < 180) { g = c; b = x; }
+  else if (hh < 240) { g = x; b = c; }
+  else if (hh < 300) { r = x; b = c; }
+  else { r = c; b = x; }
+  const to = (v) => Math.round((v + m) * 255).toString(16).padStart(2, '0');
+  return '#' + to(r) + to(g) + to(b);
+}
+
+/** 十六进制输入框: 允许省略 #, 只接受 6 位十六进制; 合法返回小写 #rrggbb, 否则 null. */
+function cueParseHexInput(v) {
+  let s = String(v || '').trim().toLowerCase();
+  if (s.charAt(0) !== '#') s = '#' + s;
+  return /^#[0-9a-f]{6}$/.test(s) ? s : null;
+}
+
+const cueHsl = { h: 0, s: 0, l: 100 };
+
+/** 把 cueHsl 刷到色相滑杆读数与 2D 色域板 (渐变只写 backgroundImage, 不重置 origin/clip/repeat). */
+function cueHslUI() {
+  const hEl = $('scpH');
+  if (hEl) hEl.value = String(Math.round(cueHsl.h));
+  const hv = $('scpHV');
+  if (hv) hv.textContent = Math.round(cueHsl.h) + '°';
+  const field = $('scpField');
+  const dot = $('scpFieldDot');
+  if (!field || !dot) return;
+  const h = ((Math.round(cueHsl.h) % 360) + 360) % 360;
+  field.style.backgroundImage = 'linear-gradient(to top, #000000 0%, rgba(0,0,0,0) 50%, #ffffff 100%), '
+    + 'linear-gradient(to right, hsl(' + h + ', 0%, 50%), hsl(' + h + ', 100%, 50%))';
+  const sat = Math.max(0, Math.min(100, cueHsl.s));
+  const lig = Math.max(0, Math.min(100, cueHsl.l));
+  /* 手柄贴边时留出半个手柄宽度, 避免在 0%/100% 处被圆角容器裁成半个圆. */
+  dot.style.left = 'clamp(7.5px, ' + sat + '%, calc(100% - 7.5px))';
+  dot.style.top = 'clamp(7.5px, ' + (100 - lig) + '%, calc(100% - 7.5px))';
+  field.setAttribute('aria-valuetext', '饱和度 ' + Math.round(sat) + '%, 明度 ' + Math.round(lig) + '%');
+}
+
+function cueHslFromColor() {
+  const hsl = cueHexToHsl(cueStyle.color);
+  cueHsl.h = hsl.h;
+  cueHsl.s = hsl.s;
+  cueHsl.l = hsl.l;
+  cueHslUI();
+}
+
+/** 最近使用色点: 空列表整行 hidden 不占位; 最新在前; 选中态按当前色值推导. */
+function renderCueRecent() {
+  const box = $('scpRecent');
+  const list = $('scpRecentList');
+  if (!box || !list) return;
+  box.hidden = cueRecent.length === 0;
+  list.innerHTML = '';
+  cueRecent.forEach((c) => {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.dataset.recent = c;
+    b.style.background = c;
+    b.setAttribute('aria-label', '最近使用 ' + c.toUpperCase());
+    b.title = c.toUpperCase();
+    b.setAttribute('aria-pressed', c === cueStyle.color ? 'true' : 'false');
+    list.appendChild(b);
+  });
+}
+
+/** 记录自定义非预设色: 去重后最新在前, 最多 6 个, 写独立键 fb-cue-recent. */
+function rememberCueRecent(hex) {
+  const c = cueRecentColor(hex);
+  if (!c) return;
+  cueRecent = [c].concat(cueRecent.filter((x) => x !== c)).slice(0, CUE_RECENT_MAX);
+  try { localStorage.setItem(CUE_RECENT_KEY, JSON.stringify(cueRecent)); } catch (_) {}
+  renderCueRecent();
+}
+
+/** 清空最近使用 (测试 / 调试入口): 删除独立键并隐藏整行. */
+function clearCueRecent() {
+  cueRecent = [];
+  try { localStorage.removeItem(CUE_RECENT_KEY); } catch (_) {}
+  renderCueRecent();
+}
+
+/** 行内控件与[恢复默认]置灰: 预设选中态按色值全等推导; 自定义色块显示当前色. */
+function renderCueRow() {
+  const cx = $('spColor');
+  if (cx) cx.querySelectorAll('[data-color]').forEach((b) => {
+    b.setAttribute('aria-pressed', b.dataset.color === cueStyle.color ? 'true' : 'false');
+  });
+  const btn = $('spColorCustomBtn');
+  if (btn) {
+    btn.classList.toggle('active', CUE_PRESETS.indexOf(cueStyle.color) < 0);
+    btn.style.background = cueStyle.color;
+  }
+  const hex = $('spColorHex');
+  if (hex) hex.textContent = cueStyle.color.toUpperCase();
+  /* [恢复默认]置灰(2026-11-02 用户点单): 当前已是默认值时这颗无事可做, 不该能点 --
+     与 Sharp/FFmpeg(无手填值即 disabled),权限面板(常规+0 项即 disabled)同一把尺子.
+     四项逐值比, 不整对象比(引用必不等). 置灰时给一句 title 说明为什么点不动.
+     两侧都是规范化的小写 #rrggbb, 字符串全等可用. */
+  const rb = $('spReset');
+  if (rb) {
+    const atDef = CUE_STYLE_KEYS.every((k) => cueStyle[k] === CUE_STYLE_DEF[k]);
+    rb.disabled = atDef;
+    if (atDef) rb.title = '当前已是默认值'; else rb.removeAttribute('title');
+  }
+}
+
+function renderCuePopover(keepHexInput) {
+  const cur = $('scpCur');
+  if (cur) cur.style.background = cueStyle.color;
+  const inp = $('spColorHexInput');
+  if (inp && !keepHexInput) {
+    inp.value = cueStyle.color.toUpperCase();
+    inp.classList.remove('bad');
+  }
+}
+
 /** 把 state 刷回控件. 只在"打开页面"和"点完一组"时调, **不在 input 里调** --
  *  拖滑杆时回写 value 会和手指抢位置(拖到一半被弹回去). */
 function syncCueUI() {
@@ -8130,23 +8388,14 @@ function syncCueUI() {
   if (bx) bx.querySelectorAll('[data-edge]').forEach((b) => {
     b.setAttribute('aria-pressed', b.dataset.edge === cueStyle.edge ? 'true' : 'false');
   });
-  const cx = $('spColor');
-  if (cx) cx.querySelectorAll('[data-color]').forEach((b) => {
-    b.setAttribute('aria-pressed', b.dataset.color === cueStyle.color ? 'true' : 'false');
-  });
   const wx = $('spWeight');
   if (wx) wx.querySelectorAll('[data-weight]').forEach((b) => {
     b.setAttribute('aria-pressed', Number(b.dataset.weight) === cueStyle.weight ? 'true' : 'false');
   });
-  /* [恢复默认]置灰(2026-11-02 用户点单): 当前已是默认值时这颗无事可做, 不该能点 --
-     与 Sharp/FFmpeg(无手填值即 disabled),权限面板(常规+0 项即 disabled)同一把尺子.
-     四项逐值比, 不整对象比(引用必不等). 置灰时给一句 title 说明为什么点不动. */
-  const rb = $('spReset');
-  if (rb) {
-    const atDef = CUE_STYLE_KEYS.every((k) => cueStyle[k] === CUE_STYLE_DEF[k]);
-    rb.disabled = atDef;
-    if (atDef) rb.title = '当前已是默认值'; else rb.removeAttribute('title');
-  }
+  cueHslFromColor();
+  renderCueRow();
+  renderCuePopover(false);
+  renderCueRecent();
 }
 
 /* ---- 预览窗: 三段场景在同一个文件里, 靠 seek 切 ----
@@ -8227,7 +8476,7 @@ if (spBgInput) {
     const v = $('spBgV');
     if (v) v.textContent = cueStyle.bg + '%';
     applyCueStyle();
-    // 拖动也要刷[恢复默认]的置灰(2026-11-02): 拖离/拖回 75% 时按钮实时解灰/回灰
+    // 拖动也要刷[恢复默认]的置灰(2026-11-02): 拖离/拖回 0% 时按钮实时解灰/回灰
     syncCueUI();
   });
   spBgInput.addEventListener('change', saveCueStyle);
@@ -8239,14 +8488,218 @@ if (spBgInput) {
   box.addEventListener('click', (e) => {
     const b = e.target.closest('button');
     if (!b) return;
-    if (b.dataset.edge) cueStyle.edge = b.dataset.edge;
-    else if (b.dataset.color) cueStyle.color = b.dataset.color;
-    else if (b.dataset.weight) cueStyle.weight = Number(b.dataset.weight);
+    if (b.dataset.edge && Object.prototype.hasOwnProperty.call(CUE_EDGE, b.dataset.edge)) cueStyle.edge = b.dataset.edge;
+    else if (b.dataset.color) {
+      const c = normalizeCueColor(b.dataset.color);
+      if (!c) return;
+      cueStyle.color = c;
+    } else if (b.dataset.weight) cueStyle.weight = Number(b.dataset.weight);
     else return;
+    /* 浮层开着时点击行内预设只更新颜色并同步浮层控件, 不关闭浮层 (外点关闭在 document 委托里). */
     applyCueStyle();
     syncCueUI();
     saveCueStyle();
   });
+});
+
+/* ---- 自绘调色浮层: 打开/关闭, 当前色 + 十六进制, 2D 色域板, 色相滑杆, 最近使用 ---- */
+const cuePop = $('spColorPop');
+const cuePopBtn = $('spColorCustomBtn');
+function cuePopOpen() {
+  return !!(cuePop && !cuePop.hidden);
+}
+function openCuePop() {
+  if (!cuePop || !cuePopBtn) return;
+  cuePop.hidden = false;
+  cuePopBtn.setAttribute('aria-expanded', 'true');
+  syncCueUI();
+  /* 桌面默认向下展开; 下方空间不足且上方够用时翻到按钮上方, 避免被 .sp-main 视口裁掉.
+     手机档是底部固定面板, 不参与翻转. */
+  cuePop.classList.remove('up');
+  if (window.innerWidth > 560) {
+    const main = cuePop.closest('.sp-main');
+    const top = main ? main.getBoundingClientRect().top : 0;
+    const bottom = main ? main.getBoundingClientRect().bottom : window.innerHeight;
+    const br = cuePopBtn.getBoundingClientRect();
+    const pr = cuePop.getBoundingClientRect();
+    if (pr.height + 10 > bottom - br.bottom && br.top - top > pr.height + 10) cuePop.classList.add('up');
+  }
+  try { cuePop.focus({ preventScroll: true }); } catch (_) {}
+}
+function closeCuePop(focusBack) {
+  if (!cuePop || cuePop.hidden) return;
+  cuePop.hidden = true;
+  cuePop.classList.remove('up');
+  if (cuePopBtn) {
+    cuePopBtn.setAttribute('aria-expanded', 'false');
+    if (focusBack) { try { cuePopBtn.focus(); } catch (_) {} }
+  }
+}
+if (cuePopBtn) cuePopBtn.addEventListener('click', () => {
+  if (cuePopOpen()) closeCuePop(true); else openCuePop();
+});
+if (cuePop) cuePop.addEventListener('click', (e) => e.stopPropagation());
+document.addEventListener('click', (e) => {
+  if (!cuePopOpen()) return;
+  const t = e.target;
+  if (cuePop && cuePop.contains(t)) return;
+  if (cuePopBtn && cuePopBtn.contains(t)) return;
+  /* 浮层打开时点击行内预设只更新颜色, 不关闭浮层 (便于连续比较预设与自定义调节). */
+  const sw = $('spColor');
+  if (sw && sw.contains(t)) return;
+  closeCuePop(false);
+});
+/* 捕获阶段先于设置页全局 Esc 处理: 浮层打开时 Esc 只关浮层, 焦点还给触发按钮. */
+document.addEventListener('keydown', (e) => {
+  if (e.key !== 'Escape' || !cuePopOpen()) return;
+  e.preventDefault();
+  e.stopImmediatePropagation();
+  closeCuePop(true);
+}, true);
+const cuePopClose = $('spColorClose');
+if (cuePopClose) cuePopClose.addEventListener('click', () => closeCuePop(true));
+
+const cueHueEl = $('scpH');
+if (cueHueEl) {
+  cueHueEl.addEventListener('input', () => {
+    cueHsl.h = Number(cueHueEl.value) || 0;
+    cueStyle.color = cueHslToHex(cueHsl.h, cueHsl.s, cueHsl.l);
+    applyCueStyle();
+    cueHslUI();
+    renderCueRow();
+    const hexEl = $('spColorHexInput');
+    renderCuePopover(!!(hexEl && document.activeElement === hexEl));
+  });
+  cueHueEl.addEventListener('change', () => {
+    saveCueStyle();
+    rememberCueRecent(cueStyle.color);
+  });
+}
+
+/* 2D 色域板: 指针拖动实时更新, 松手/取消才提交; 方向键微调并逐次保存, 失焦时记录最近使用一次.
+   明度全范围 0..100% (底边即纯黑); 手柄位置用 clamp 贴边完整显示. */
+const cueField = $('scpField');
+let cueFieldDrag = false;
+let cueFieldKeyChanged = false;
+function cueFieldPointer(e) {
+  const field = $('scpField');
+  if (!field) return;
+  const rect = field.getBoundingClientRect();
+  const x = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width));
+  const y = Math.max(0, Math.min(1, (e.clientY - rect.top) / rect.height));
+  cueHsl.s = x * 100;
+  cueHsl.l = 100 - y * 100;
+  cueStyle.color = cueHslToHex(cueHsl.h, cueHsl.s, cueHsl.l);
+  applyCueStyle();
+  cueHslUI();
+  renderCueRow();
+  const hexEl = $('spColorHexInput');
+  renderCuePopover(!!(hexEl && document.activeElement === hexEl));
+}
+if (cueField) {
+  cueField.addEventListener('pointerdown', (e) => {
+    cueFieldDrag = true;
+    cueFieldKeyChanged = false;
+    try { cueField.setPointerCapture(e.pointerId); } catch (_) {}
+    cueFieldPointer(e);
+    e.preventDefault();
+  });
+  cueField.addEventListener('pointermove', (e) => {
+    if (cueFieldDrag) cueFieldPointer(e);
+  });
+  const endCueDrag = (e) => {
+    if (!cueFieldDrag) return;
+    cueFieldDrag = false;
+    try { cueField.releasePointerCapture(e.pointerId); } catch (_) {}
+    saveCueStyle();
+    rememberCueRecent(cueStyle.color);
+  };
+  cueField.addEventListener('pointerup', endCueDrag);
+  cueField.addEventListener('pointercancel', endCueDrag);
+  cueField.addEventListener('keydown', (e) => {
+    const step = e.shiftKey ? 10 : 2;
+    let ds = 0;
+    let dl = 0;
+    if (e.key === 'ArrowLeft') ds = -step;
+    else if (e.key === 'ArrowRight') ds = step;
+    else if (e.key === 'ArrowUp') dl = step;
+    else if (e.key === 'ArrowDown') dl = -step;
+    else return;
+    e.preventDefault();
+    cueHsl.s = Math.max(0, Math.min(100, cueHsl.s + ds));
+    cueHsl.l = Math.max(0, Math.min(100, cueHsl.l + dl));
+    cueStyle.color = cueHslToHex(cueHsl.h, cueHsl.s, cueHsl.l);
+    applyCueStyle();
+    cueHslUI();
+    renderCueRow();
+    const hexEl = $('spColorHexInput');
+    renderCuePopover(!!(hexEl && document.activeElement === hexEl));
+    saveCueStyle();
+    cueFieldKeyChanged = true;
+  });
+  cueField.addEventListener('blur', () => {
+    if (!cueFieldKeyChanged) return;
+    cueFieldKeyChanged = false;
+    rememberCueRecent(cueStyle.color);
+  });
+}
+
+/* 十六进制输入: 合法值实时改色, change / 失焦时归一为大写显示并写盘; 非法值标 .bad 且不改色. */
+function commitCueHexInput() {
+  const inp = $('spColorHexInput');
+  if (!inp) return;
+  const c = cueParseHexInput(inp.value);
+  if (c) {
+    cueStyle.color = c;
+    inp.value = c.toUpperCase();
+    inp.classList.remove('bad');
+  } else {
+    inp.value = cueStyle.color.toUpperCase();
+    inp.classList.remove('bad');
+  }
+  applyCueStyle();
+  syncCueUI();
+  saveCueStyle();
+  rememberCueRecent(cueStyle.color);
+}
+const cueHexInput = $('spColorHexInput');
+if (cueHexInput) {
+  cueHexInput.addEventListener('input', () => {
+    const c = cueParseHexInput(cueHexInput.value);
+    if (!c) { cueHexInput.classList.add('bad'); return; }
+    cueHexInput.classList.remove('bad');
+    if (c !== cueStyle.color) {
+      cueStyle.color = c;
+      applyCueStyle();
+      cueHslFromColor();
+      renderCueRow();
+      renderCuePopover(true);
+    }
+  });
+  cueHexInput.addEventListener('change', commitCueHexInput);
+  cueHexInput.addEventListener('blur', commitCueHexInput);
+  cueHexInput.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') { e.preventDefault(); cueHexInput.blur(); }
+  });
+}
+
+/* 最近使用色点击: 应用该自定义色, 浮层保持打开并把它移到最前. */
+const cueRecentList = $('scpRecentList');
+if (cueRecentList) cueRecentList.addEventListener('click', (e) => {
+  const b = e.target.closest('button[data-recent]');
+  if (!b) return;
+  const c = cueRecentColor(b.dataset.recent);
+  if (!c) return;
+  cueStyle.color = c;
+  applyCueStyle();
+  rememberCueRecent(c);
+  syncCueUI();
+  saveCueStyle();
+  /* 列表重建后原点击按钮已脱离文档, 焦点会落到 body; 浮层打开时把焦点还给同名新按钮. */
+  if (cuePopOpen()) {
+    const nb = cueRecentList.querySelector('button[data-recent="' + c + '"]');
+    if (nb) { try { nb.focus({ preventScroll: true }); } catch (_) {} }
+  }
 });
 
 const spResetBtn = $('spReset');
@@ -8257,8 +8710,9 @@ const spResetBtn = $('spReset');
    调错了再调回来即可, 够不上"高危". */
 if (spResetBtn) spResetBtn.onclick = async () => {
   if (!(await spPermAsk('恢复默认', '把字幕样式恢复成默认值?',
-    '背景 / 颜色 / 描边 / 字重 四项全部回到默认. 这四个值只存在这台电脑的浏览器里, 随时可以再调.',
+    '背板 / 字色 / 文字边缘 / 粗细 四项全部回到默认. 这四个值只存在这台电脑的浏览器里, 随时可以再调.',
     '恢复', 1))) return;
+  closeCuePop(false);
   Object.assign(cueStyle, CUE_STYLE_DEF);
   applyCueStyle();
   syncCueUI();

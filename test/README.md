@@ -51,7 +51,7 @@ npm test              # = node test/runall.mjs --tier=quick (9 支)
 npm run check:quick   # 同上
 npm run check         # 同上 (安全默认)
 
-# 档位: quick 静态体检 / default(未指定 tier) 非 groupOnly 非 device 非 shape 套件 (79 支) / full 全部登记套件 (94 支)
+# 档位: quick 静态体检 / default(未指定 tier) 非 groupOnly 非 device 非 shape 套件 (81 支) / full 全部登记套件 (96 支)
 #       device 仅设备扩展套件 (p1check, 无设备/凭据时按套件规则跳过)
 #       live 仅依赖现成实例的 base 套件 (默认 8787, 可 --base 覆盖; 必须显式运行)
 #       shape 源码形状钉子/切片求值套件 (setcheck; 658 函数/CRLF/字面量等); 默认档不包含, 结构重构后显式运行; trimplan/admit/sputilcheck/syncwiringcheck/syncgatecheck/syncaliascheck 已行为化回到默认档; p0fix 已改用真实 createCachePolicy 与 createAutoClean 模块, 仅因 groupOnly 不在默认档
@@ -183,6 +183,7 @@ grep SUMMARY /tmp/check.out
 | `cssvar.mjs` | CSS 变量必须有值(2026-12-12 起). 静态侧解析 `app.css`(剥注释)交叉核对定义与使用, 运行期在 light/dark 两端主题下逐个读 computed 值. 钉的是"被 `var()` 引用且无兜底值的变量必须解析出非空" -- 少一个, 对应控件就退化成透明底白字且**不报错**. 两处按直觉写会假阳性: 不剥注释会把注释里的 `--x:` 当定义(实测 `--sp-mh`); 不区分作用域会把 `#viewer` / `#spAdminBody` / `.sp-ovrow` 上的局部变量当全局(实测 6 个) | Chrome + 一个在跑的服务 |
 | `themedark.mjs` | 暗色主题体检(2026-12-12 起). 强制 `data-theme="dark"` 后验 12 个核心变量非空 / `body` 背景不透明 / 正文对比度 >= 4.5(WCAG AA) / 设置页容器不塌陷, 并对设置页与主页各截一张图存 `test-manual/`. 与 `cssvar` 分工: 前者只看变量有没有值, 这支看"暗色下看不看得见". ⚠ 两页必须分开断言: 设置页把 `app.css` 内联成 `<style>`, 主页用 `<link>`, 而 BOM 在两种载入方式下表现完全不同(实测内联失效 / link 正常) | Chrome + 一个在跑的服务 |
 | `capcheck.mjs` | 视频缓存上限整改的浏览器与接口回归(2026-12-13 起, 2026-12-17 扩展): 新建默认 `unlimited / 0 / 10 / 20` 与旧存盘不迁移 / 服务端夹取与 `capFixed=0 -> 1` / 三个可编辑框的空串, 字母, 小数, 范围拒绝与恢复 / 最大值与手动值的独立 `[GB|TB]` 视图, 换算取整, localStorage 两键独立与异常回退, 切换不写盘 / 自动只读框 GB 取整与 TB 两位小数 / 五分支公式, TB 结论句与精确字节告警 / `capFreeMissing` 时 `不限` 文本态, `acc-warn` 与超限告警互斥 / `PLAY_CACHE_MAX` 锁定与单位预览 / 1280, 560, 420 宽度无溢出. 起**四个**临时实例: 普通, 环境变量锁定, statfs 缺失, 旧配置种子 | Chrome |
+| `cuecheck.mjs` | 字幕样式默认值与字色调色板 (T-20261222-02). 新配置默认背板 0% / 细描边 / #ffffff / 400 与恢复默认置灰, 未进设置页灯箱生效; 旧标识符 white/yellow/cyan/gray 迁移到历史色值, 旧默认 75/soft 不强制迁移; 10 个预设顺序/值/点击/持久化与浮层打开时保持打开并同步控件; 五档文字边缘顺序/默认/combo 精确阴影/切换/持久化; 自定义浮层打开关闭/Esc 焦点归还/外部点击, 色域板拖动与 pointercancel, 方向键步进与失焦记录一次, 色相 input/change, HEX 合法非法/Enter/失焦, 纯黑可选与无预设选中; 最近使用空态隐藏/仅记自定义非预设色/去重/最新在前/上限 6/刷新持久/点击置顶且浮层保持/恢复默认不清空/损坏存储过滤/清空; 恢复默认文案与四项回默认; 窄视口 5+5 网格, 五档文案不裁切不换行, 浮层与最近使用不溢出, 透明点击区约 36px; 全流程无 JS 异常与无新增网络请求. 自起临时实例 + 临时数据目录 | Chrome |
 | `numcheck.mjs` | 高级设置数值框校验与 toast 统一 (T-20261218-01): 封面 2 框, 缓存上限 3 框, 保留期 4 框, 搜索 6 框, 管理员 2 框. 每框覆盖空串, 字母, 负数 (适用时), 小数 (整数档), 上界外均不提交/不写盘, 回填原值并弹统一模板; 合法边界可保存; browse 镜像同步; 保留期月/日单位; 搜索失焦与[全部保存]整批拒绝; 管理员小时档小数与上下界, 非法不进确认窗; 先 trim 判空再 Number; 全过程临时数据目录与临时端口 | Chrome |
 | `channels.mjs` | MP4 音轨声道数(2026-12-13 起). 背景: `mp4Tracks` 读 `stsd.abs + 16` 当 `channelcount`, 那是 sample entry 负载 + 0 即 6 字节 reserved, **恒为 0**. 后果不是少一个数字: `channels = 0` -> `convertPlayable` 的 `srcCh = 0` -> 走 `-b:a 192k -ac 2` 分支, 5.1/7.1 源被静默下混成立体声, 而紧邻注释明写不许这样做. 修法**必须分两条路**, 单一来源都会错: AAC 读 `esds` -> `AudioSpecificConfig` 的 `channelConfiguration`(实测 7 部单声道 AAC 的 `channelcount` 全是 2, ffprobe 说 1), 其余编码(TrueHD / AC-3 / DTS)读 `AudioSampleEntry.channelcount`(没有 esds). 现场用 ffmpeg 生成 4 个夹具(AAC 1/2/6 声道 + AC-3 6 声道), 每个都比对服务端 `/api/play/plan` 的 `audios[0].channels` 与 ffprobe, 另加"不许是 0"的守门断言. 已用变异验过(改回 `+16` 后 8 条红, 表现正是 `channels = 0`). 5.1 夹具用 6 条不同频率 `amerge`, 不用 `pan`(部分构建解析不了增益写法) | ffmpeg + ffprobe |
 | `trimplan.mjs` | 转封装缓存清理的"算/删"拆分(2026-12-13 起). 准入拒绝(作用 B)要在**提交任务之前**回答"这部片装得下吗", 那时绝不能删任何东西 -- 先删了才发现还是不够, 用户既没看成片又丢了缓存. 原来 `trimPlayCache` 把"算"与"删"写在一个函数里, 只有"先删后判"一种用法; 现在拆成 `planTrim`(纯算) / `applyTrim`(只删) / `trimPlayCache`(组合, 留给转封装起跑前腾地方那一处调用点). 拆分本身不改任何数字, 但重写一遍容易把边界条件改掉, 所以本套件把**旧实现原样抄一份当参考实现**, 在同一批构造的桶上逐个比输出: 9 个用例 × (删掉个数 + 剩余文件集合), 覆盖不够上限 / 刚好够 / 全部受保护 / 部分受保护 / 单片超上限 / `needBytes` 推高 / 空桶 / 不限模式 / 刚好不够一个. 另钉三条拆分后才有的性质: `planTrim` 调完文件一个不少 / `over` 与 `need > freeable` 等价 / `applyTrim` 够了就停不多删. 已用两个变异验过断言有效(去掉"够了就停"红 6 条, 去掉 5 分钟保护红 2 条). ⚠ 不 `import` `server.js`(一执行就起服务), 用正则切出三个函数体在沙箱里 `eval`; 切不到就报错, 不让测试静默变成空跑 | 无 |
@@ -268,6 +269,7 @@ BASE=http://127.0.0.1:8799/ node test/setcheck.mjs
 | `PLAYCANCEL_PORT` | `playcancel.mjs` | 临时端口 |
 | `MP4ASYNC_PORT` | `mp4async.mjs` | 临时端口 |
 | `ROOTREALPATH_PORT` | `rootrealpath.mjs` (subst 集成) | 临时端口 |
+| `CUE_PORT` / `CUE_CDP` | `cuecheck.mjs` | 可选临时服务端口与 Chrome 调试端口, 默认各取空闲端口 |
 
 ## 约定
 
