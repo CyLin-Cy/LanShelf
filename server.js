@@ -603,8 +603,22 @@ const SKIP_FILE_NAMES = new Set(['desktop.ini', 'Thumbs.db', '.DS_Store']);
  *  以前这里用精确比, 换个大小写就漏过去了.
  *  受"隐藏系统文件"开关控制(默认隐藏, 见 getBrowseOpts): 关掉开关它们就正常显示.
  *  2026-10-22 晚: 以前是一份统一的跳过名单硬编码写死, 主界面看不到而共享文件夹的目录树却看得到
- *  (那条列目录的链路根本没应用过它). 现在两份名单分开: 文件永远跳, 目录看开关. */
-const SYS_DIR_NAMES = new Set(['$recycle.bin', 'system volume information']);
+ *  (那条列目录的链路根本没应用过它). 现在两份名单分开: 文件永远跳, 目录看开关.
+ *  2026-12-22: 补全 Windows 卷根/系统保护目录: Recovery / Boot / Documents and Settings
+ *  以及 Windows 更新与安装可能生成的 $WinREAgent / $Windows.~BT / $Windows.~WS /
+ *  $SysReset / Config.Msi. 仍按名字判定, 不读取文件属性. */
+const SYS_DIR_NAMES = new Set([
+  '$recycle.bin',
+  'system volume information',
+  'recovery',
+  'boot',
+  'documents and settings',
+  '$winreagent',
+  '$windows.~bt',
+  '$windows.~ws',
+  '$sysreset',
+  'config.msi',
+]);
 
 /** 这个目录名算不算"系统目录"(受开关控制). 调用方自己决定开关是开是关. */
 function isSysDirName(name) {
@@ -5479,7 +5493,6 @@ async function listSingle(absDir, mark, user, baseRel) {
   const kept = [];
   for (const it of items) {
     if (it.name.startsWith('.') || SKIP_FILE_NAMES.has(it.name)) continue;
-    if (it.isDirectory() && getBrowseOpts().hideSystem && isSysDirName(it.name)) continue;
     const abs = path.join(absDir, it.name);
     // 用户自己收起来的子目录: 和系统目录一样只是"列表里不列", 缓存键里有 rootsStamp,
     // 所以改完隐藏名单下一次请求就会重算.
@@ -5490,7 +5503,10 @@ async function listSingle(absDir, mark, user, baseRel) {
     // 这里只过滤,不写越权日志:列目录时被挡掉是常态,写日志会刷屏.
     if (needFilter && !canAccess(childRel, user)) continue;
     const k = await entryKindOf(it, abs, owner);
-    if (k) kept.push({ it, abs, dir: k === 'dir' });
+    if (!k) continue;
+    // junction 的 Dirent.isDirectory() 为 false, 必须先经 entryKindOf 判出目录再过滤.
+    if (k === 'dir' && getBrowseOpts().hideSystem && isSysDirName(it.name)) continue;
+    kept.push({ it, abs, dir: k === 'dir' });
   }
   // stat 走并发上限:盘符根可能有几千个条目,Promise.all 一次性全发出去会 EMFILE
   const entries = await mapLimit(kept, ENTRY_CONCURRENCY, (x) => makeEntry(x.abs, x.it.name, x.dir));
@@ -5548,7 +5564,6 @@ async function listRecursive(absDir, kind, mark, user, baseRel) {
     for (const it of items) {
       if (out.length + batch.length >= RECURSIVE_LIMIT) break;
       if (it.name.startsWith('.') || SKIP_FILE_NAMES.has(it.name)) continue;
-      if (it.isDirectory() && getBrowseOpts().hideSystem && isSysDirName(it.name)) continue;
       const abs = path.join(dir, it.name);
       if (owner && isHiddenUnder(owner, abs)) continue;
       const childRel = top.rel ? top.rel + '/' + it.name : it.name;
@@ -5556,6 +5571,8 @@ async function listRecursive(absDir, kind, mark, user, baseRel) {
       if (needFilter && !canAccess(childRel, user)) continue;
       const k = await entryKindOf(it, abs, owner);
       if (!k) continue;
+      // junction 的 Dirent.isDirectory() 为 false, 必须先经 entryKindOf 判出目录再过滤.
+      if (k === 'dir' && getBrowseOpts().hideSystem && isSysDirName(it.name)) continue;
       if (k === 'dir') {
         if (it.isSymbolicLink()) {
           let real;

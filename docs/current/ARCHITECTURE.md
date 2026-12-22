@@ -53,7 +53,7 @@ LanShelf 是 Windows 单机局域网文件浏览与播放服务. 默认由 `tray
 - 登录与用户: 内容登录 Cookie, Basic, PBKDF2/SCRAM 派生值.
 - 远程管理员通道: SCRAM 风格挑战-响应, 自定义头会话, 权限矩阵, 审计, 失效广播.
 - 权限与路径: 共享文件夹, 逐层覆盖规则, 路径解析, 符号链接边界.
-- 目录与搜索: 目录列表缓存, 搜索索引, Everything 可选桥接.
+- 目录与搜索: 目录列表缓存, 搜索索引, Everything 可选桥接. 系统目录按 `SYS_DIR_NAMES` 目录名集合识别 (大小写不敏感), 受全局 `hideSystem` 开关控制; 名单含 `$RECYCLE.BIN`, `System Volume Information`, `Recovery`, `Boot`, `Documents and Settings`, `$WinREAgent`, `$Windows.~BT`, `$Windows.~WS`, `$SysReset`, `Config.Msi`; `/api/browse` 与 `/api/list` 的普通目录和 junction 均适用.
 - 媒体: 图片/视频缩略图, ffmpeg 转封装/转码, 字幕抽取, 缓存清理与准入.
 - HTTP: 静态页面, 内容接口, 管理接口, SSE 失效事件, 关闭入口.
 

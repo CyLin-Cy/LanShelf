@@ -389,9 +389,20 @@ try {
      两态各请求一次 /api/browse, 只查接口字段; 跑完还原 roots 与 browseopts. */
   {
     const sysRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'ls-sysroot-'));
-    const sysName = '$RECYCLE.BIN';
-    fs.mkdirSync(path.join(sysRoot, sysName));
     fs.mkdirSync(path.join(sysRoot, 'normal'));
+    fs.mkdirSync(path.join(sysRoot, '.sys-target'));
+    fs.writeFileSync(path.join(sysRoot, '.sys-target', 'sysjunction.txt'), 'x');
+    fs.mkdirSync(path.join(sysRoot, '.link-target'));
+    fs.writeFileSync(path.join(sysRoot, '.link-target', 'link.txt'), 'x');
+    const sysDirs = ['$RECYCLE.BIN', 'System Volume Information', 'rEcOvErY', 'Boot', '$WinREAgent', '$Windows.~BT', '$Windows.~WS', '$SysReset', 'Config.Msi'];
+    for (const n of sysDirs) {
+      fs.mkdirSync(path.join(sysRoot, n));
+      fs.writeFileSync(path.join(sysRoot, n, 'marker.txt'), 'x');
+    }
+    const sysNames = sysDirs.concat(['Documents and Settings']);
+    // 系统盘根目录的 Documents and Settings 是 Hidden+System junction, Dirent.isDirectory() 为 false.
+    fs.symlinkSync(path.join(sysRoot, '.sys-target'), path.join(sysRoot, 'Documents and Settings'), 'junction');
+    fs.symlinkSync(path.join(sysRoot, '.link-target'), path.join(sysRoot, 'normalLink'), 'junction');
     const cfgBefore = await req({ path: '/api/config', headers: H });
     const optsBefore = await req({ path: '/api/browseopts', headers: H });
     const foldersBefore = cfgBefore.json && cfgBefore.json.folders;
@@ -403,25 +414,58 @@ try {
       const q = '/api/browse?path=' + encodeURIComponent(sysRoot) + (hidden ? '&hidden=1' : '');
       return req({ path: q, headers: H });
     };
-    const sysOf = (res) => ((res.json && res.json.dirs) || []).filter((x) => String(x.name) === sysName);
+    const sysOf = (res) => ((res.json && res.json.dirs) || []).filter((x) => sysNames.includes(String(x.name)));
     const normalOf = (res) => ((res.json && res.json.dirs) || []).filter((x) => String(x.name) === 'normal');
+    const normalLinkOf = (res) => ((res.json && res.json.dirs) || []).filter((x) => String(x.name) === 'normalLink');
     const onHidden = await browse(true, true);
     const offHidden = await browse(false, true);
     const offDefault = await browse(false, false);
     const onDefault = await browse(true, false);
     ok(onHidden.status === 200 && offHidden.status === 200
-      && sysOf(onHidden).length === 1 && sysOf(onHidden)[0].sys === true
-      && sysOf(offHidden).length === 1 && sysOf(offHidden)[0].sys === true,
-      '批C 身份与偏好分离: 隐藏系统开关开与关, /api/browse 都给系统目录发 sys:true',
+      && sysOf(onHidden).length === sysNames.length && sysOf(onHidden).every((x) => x.sys === true)
+      && sysOf(offHidden).length === sysNames.length && sysOf(offHidden).every((x) => x.sys === true),
+      '批C 身份与偏好分离: 隐藏系统开关开与关, /api/browse 都给全部系统目录发 sys:true',
       JSON.stringify({ on: sysOf(onHidden), off: sysOf(offHidden) }));
-    ok(offDefault.status === 200 && sysOf(offDefault).length === 1
+    ok(offDefault.status === 200 && sysOf(offDefault).length === sysNames.length
+      && sysOf(offDefault).every((x) => x.sys === true)
       && onDefault.status === 200 && sysOf(onDefault).length === 0,
-      '批C 过滤集合不变: 关开关默认可见, 开开关默认仍被过滤',
+      '批C 过滤集合: 关开关默认可见, 开开关默认全部过滤',
       JSON.stringify({ off: sysOf(offDefault).length, on: sysOf(onDefault).length }));
     ok(normalOf(onHidden).length === 1 && normalOf(offHidden).length === 1
       && normalOf(onHidden)[0].sys === undefined && normalOf(offHidden)[0].sys === undefined,
       '批C 字段不扩散: 普通目录在两态下都不带 sys',
       JSON.stringify({ on: normalOf(onHidden), off: normalOf(offHidden) }));
+    ok(normalLinkOf(onHidden).length === 1 && normalLinkOf(offHidden).length === 1
+      && normalLinkOf(onHidden)[0].sys === undefined && normalLinkOf(offHidden)[0].sys === undefined,
+      '批C 非系统 junction 对照: normalLink 在两态下都保留且不标 sys',
+      JSON.stringify({ on: normalLinkOf(onHidden), off: normalLinkOf(offHidden) }));
+    const listDefault = await req({ path: '/api/list?dir=SYSROOT', headers: H });
+    const listDefaultNames = ((listDefault.json && listDefault.json.entries) || []).map((x) => String(x.name));
+    ok(listDefault.status === 200 && listDefaultNames.includes('normal') && listDefaultNames.includes('normalLink')
+      && !sysNames.some((n) => listDefaultNames.includes(n)),
+      '主界面 /api/list: hideSystem=true 时过滤全部 10 个系统目录 (含 junction 形式 Documents and Settings), 普通 junction 保留',
+      JSON.stringify(listDefaultNames));
+    await req({ method: 'POST', path: '/api/browseopts', headers: H, body: { hideSystem: false } });
+    const listOff = await req({ path: '/api/list?dir=SYSROOT', headers: H });
+    const listOffNames = ((listOff.json && listOff.json.entries) || []).map((x) => String(x.name));
+    ok(listOff.status === 200 && listOffNames.includes('normal') && listOffNames.includes('normalLink')
+      && sysNames.every((n) => listOffNames.includes(n)),
+      '主界面 /api/list: hideSystem=false 时 10 个系统目录 (含 junction) 全部列出, 普通 junction 保留',
+      JSON.stringify(listOffNames));
+    await req({ method: 'POST', path: '/api/browseopts', headers: H, body: { hideSystem: true } });
+    const listRecOn = await req({ path: '/api/list?dir=SYSROOT&recursive=1&kind=', headers: H });
+    const listRecOnNames = ((listRecOn.json && listRecOn.json.entries) || []).map((x) => String(x.name));
+    ok(listRecOn.status === 200 && listRecOnNames.includes('link.txt')
+      && !listRecOnNames.includes('marker.txt') && !listRecOnNames.includes('sysjunction.txt'),
+      '主界面 /api/list 递归: hideSystem=true 时不进入系统目录与系统 junction, 非系统 junction 正常遍历',
+      JSON.stringify(listRecOnNames));
+    await req({ method: 'POST', path: '/api/browseopts', headers: H, body: { hideSystem: false } });
+    const listRecOff = await req({ path: '/api/list?dir=SYSROOT&recursive=1&kind=', headers: H });
+    const listRecOffNames = ((listRecOff.json && listRecOff.json.entries) || []).map((x) => String(x.name));
+    ok(listRecOff.status === 200 && listRecOffNames.includes('link.txt')
+      && listRecOffNames.includes('marker.txt') && listRecOffNames.includes('sysjunction.txt'),
+      '主界面 /api/list 递归: hideSystem=false 时进入系统目录与系统 junction, 非系统 junction 仍正常遍历',
+      JSON.stringify(listRecOffNames));
     if (foldersBefore) await req({ method: 'POST', path: '/api/roots', headers: H, body: { folders: foldersBefore } });
     if (optsBefore.json) await req({ method: 'POST', path: '/api/browseopts', headers: H, body: optsBefore.json });
     fs.rmSync(sysRoot, { recursive: true, force: true });

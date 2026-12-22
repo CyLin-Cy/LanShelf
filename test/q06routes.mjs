@@ -2258,6 +2258,16 @@ const ok = (cond, label, extra) => {
   j = (await g.run(), g.out());
   ok(j.dirs.length === 1 && j.dirs[0].hidden === true && j.dirs[0].sys === true, 'browse: 同时命中系统名与隐藏名单 -> cell 同时带 hidden:true 与 sys:true');
 
+  const extSysNames = ['Recovery', 'Boot', 'Documents and Settings', '$WinREAgent', '$Windows.~BT', '$Windows.~WS', '$SysReset', 'Config.Msi'];
+  const extSysEnts = extSysNames.map((n) => mkBEnt(n, 'dir')).concat([mkBEnt('docs', 'dir')]);
+  g = mkBrowse({ query: '?path=' + encodeURIComponent('C:\\'), ents: extSysEnts, sysNames: extSysNames });
+  j = (await g.run(), g.out());
+  ok(j.dirs.map((x) => x.name).join(',') === 'docs', 'browse: 扩展系统目录名单 (Recovery/Boot/Documents and Settings 等) 在 hideSystem=true 时全部过滤');
+  g = mkBrowse({ query: '?path=' + encodeURIComponent('C:\\'), ents: extSysEnts, sysNames: extSysNames, hideSystem: false });
+  j = (await g.run(), g.out());
+  const extByName = Object.fromEntries(j.dirs.map((x) => [x.name, x]));
+  ok(j.dirs.length === extSysNames.length + 1 && extSysNames.every((n) => extByName[n] && extByName[n].sys === true) && extByName.docs && !('sys' in extByName.docs), 'browse: hideSystem=false 时扩展系统目录保留并带 sys:true, 普通目录不标');
+
   const statsFiles = {};
   statsFiles[pJoin('photo.PNG')] = { isDirectory: () => false, size: 300 };
   statsFiles[pJoin('broken.jpg')] = new Error('stat fail');
