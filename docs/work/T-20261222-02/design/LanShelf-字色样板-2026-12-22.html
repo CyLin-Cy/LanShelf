@@ -1,0 +1,903 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>LanShelf 字色样板</title>
+<style>
+  /* 本文件是桌面样板, 不写回 E:/LanShelf. 样式变量与控件规则取自 public/app.css 当前实现. */
+  :root{
+    --bg:#0e1116; --bg2:#151a21; --bg3:#1c232c; --line:#2a333f;
+    --fg:#e6ebf2; --fg2:#9aa7b8; --fg3:#6b7889;
+    --acc:#4c9aff; --acc2:#2f7ae5; --warn:#ffb020;
+    --acc-soft:rgba(76,154,255,.14);
+    --line-hover:#3a4757;
+    --shadow:0 8px 28px rgba(0,0,0,.45);
+    color-scheme:dark;
+  }
+  html[data-theme="light"]{
+    --bg:#f4f6fa; --bg2:#fff; --bg3:#eaeef5; --line:#d7dee8;
+    --fg:#1b2430; --fg2:#5a6675; --fg3:#8b97a6;
+    --acc:#2f7ae5; --acc2:#2568cc; --warn:#b26a00;
+    --acc-soft:rgba(47,122,229,.105);
+    --line-hover:#b9c3d1;
+    --shadow:0 8px 28px rgba(20,30,45,.18);
+    color-scheme:light;
+  }
+  *{box-sizing:border-box}
+  html,body{margin:0;padding:0}
+  body{
+    background:var(--bg); color:var(--fg); min-height:100vh;
+    font:14px/1.5 "Segoe UI","Microsoft YaHei UI","Microsoft YaHei",system-ui,-apple-system,sans-serif;
+    -webkit-font-smoothing:antialiased;
+  }
+  :focus-visible{outline:2px solid var(--acc);outline-offset:2px}
+  .mock-bar{
+    display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;
+    padding:10px 18px;border-bottom:1px solid var(--line);background:var(--bg2);
+    font-size:12px;color:var(--fg2);
+  }
+  .mock-bar b{color:var(--fg);font-size:13px;font-weight:600}
+  .mock-bar .tag{
+    display:inline-block;margin-left:8px;padding:1px 7px;border-radius:999px;
+    background:var(--acc-soft);color:var(--acc);font-size:11px;vertical-align:1px;
+  }
+  .mock-tools{display:flex;gap:10px;align-items:center;flex-wrap:wrap}
+  .mock-seg{display:inline-flex;border:1px solid var(--line);border-radius:8px;overflow:hidden}
+  .mock-seg button{
+    font:inherit;font-size:11.5px;padding:4px 10px;border:0;border-left:1px solid var(--line);
+    background:none;color:var(--fg2);cursor:pointer;
+  }
+  .mock-seg button:first-child{border-left:0}
+  .mock-seg button[aria-pressed="true"]{background:var(--bg3);color:var(--fg);font-weight:600}
+  .mock-wrap{max-width:664px;margin:0 auto;padding:26px 22px 36px;transition:max-width .15s ease}
+  .mock-wrap.narrow{max-width:388px;padding:18px 14px 28px}
+  .mock-wrap.phone{max-width:360px;padding:16px 14px 28px;border-left:1px dashed var(--line);border-right:1px dashed var(--line)}
+  /* ---- 设置页分区 ---- */
+  .sp-sec{max-width:620px;margin-inline:auto}
+  .sp-sechd{display:flex;align-items:center;gap:10px;height:44px;
+    padding-bottom:9px;margin-bottom:14px;border-bottom:1px solid var(--line)}
+  .sp-sechd h2{display:block;margin:0;font-size:17px;font-weight:650;
+    letter-spacing:.01em;line-height:1.3;color:var(--fg)}
+  .sp-sechd-ic{display:grid;width:26px;height:26px;border-radius:8px;place-items:center;
+    flex:0 0 auto;background:var(--acc-soft);color:var(--acc)}
+  .sp-sechd-ic svg{width:15px;height:15px;stroke:currentColor;fill:none;stroke-width:1.7;
+    stroke-linecap:round;stroke-linejoin:round}
+  /* ---- 预览 ---- */
+  .sp-prev{position:relative;margin:0 0 6px}
+  .sp-prev video{display:block;width:100%;aspect-ratio:4/3;object-fit:cover;background:#000;
+    border:1px solid var(--fg3);--cue-font-size:100%;--cue-color:#ffffff;
+    --cue-bg:rgba(0,0,0,0);--cue-weight:400;
+    --cue-shadow:-0.5px -0.5px 0 rgba(0,0,0,.8),0.5px -0.5px 0 rgba(0,0,0,.8),-0.5px 0.5px 0 rgba(0,0,0,.8),0.5px 0.5px 0 rgba(0,0,0,.8),-0.5px 0 0 rgba(0,0,0,.8),0.5px 0 0 rgba(0,0,0,.8),0 -0.5px 0 rgba(0,0,0,.8),0 0.5px 0 rgba(0,0,0,.8);
+    clip-path:inset(0 round 10px)}
+  /* 与 public/app.css 一致的 ::cue 白名单路径: color 走变量, 描边只能靠 text-shadow */
+  #spPrev::cue{font-size:var(--cue-font-size);color:var(--cue-color);
+    background:var(--cue-bg);font-weight:var(--cue-weight);text-shadow:var(--cue-shadow)}
+  .sp-scenes{position:absolute;right:8px;top:8px;display:flex;gap:3px;padding:3px;border-radius:9px;
+    border:1px solid rgba(255,255,255,.2);background:rgba(10,13,18,.78)}
+  .sp-scenes button{font:inherit;font-size:11px;padding:5px 9px;border:0;border-radius:6px;
+    background:none;color:#c3cedb;cursor:pointer;white-space:nowrap}
+  .sp-scenes button:hover,.sp-scenes button:focus-visible{color:#fff}
+  .sp-scenes button[aria-pressed="true"]{background:rgba(255,255,255,.92);color:#16202c;font-weight:600}
+  /* ---- 控件行 (文字边缘 + 字色项样板) ---- */
+  .cue-ctl{margin-top:6px}
+  .sp-row{display:flex;align-items:center;gap:12px;padding:12px 0;border-top:1px solid var(--line)}
+  .cue-ctl .sp-row{border-top:1px solid var(--line);padding:10px 0}
+  .cue-ctl .sp-row:first-of-type{border-top:0;padding-top:4px}
+  .sp-lab{width:62px;flex:0 0 auto;font-size:12.5px;color:var(--fg2)}
+  /* 文字边缘分段控件: 与 public/app.css 的 .sp-seg 规则一致 (严格等宽). */
+  .sp-seg{display:inline-grid;grid-auto-flow:column;grid-auto-columns:minmax(0,1fr);
+    border:1px solid var(--line);border-radius:9px;overflow:hidden;flex:0 0 auto}
+  .sp-seg button{font:inherit;font-size:12px;padding:6px 13px;border:0;border-left:1px solid var(--line);
+    background:none;color:var(--fg2);cursor:pointer;text-align:center;white-space:nowrap}
+  .sp-seg button:first-child{border-left:0;border-radius:8px 0 0 8px}
+  .sp-seg button:last-child{border-radius:0 8px 8px 0}
+  .sp-seg button:hover,.sp-seg button:focus-visible{background:var(--bg3)}
+  .sp-seg button[aria-pressed="true"]{background:var(--bg3);color:var(--fg);font-weight:600}
+  .sp-swatches{display:flex;gap:9px;flex:0 0 auto;align-items:center}
+  .sp-swatches button{width:26px;height:26px;border-radius:50%;padding:0;cursor:pointer;
+    border:1px solid var(--line-hover)}
+  .sp-swatches button[aria-pressed="true"]{box-shadow:0 0 0 2px var(--bg),0 0 0 3px var(--acc)}
+  .sp-swatches button:focus-visible{outline:2px solid var(--fg2);outline-offset:4px}
+  .sp-color-sep{width:1px;height:22px;background:var(--line);flex:0 0 auto;margin:0 2px}
+  .sp-color-anchor{position:relative;display:inline-flex;flex:0 0 auto}
+  .sp-color-custom{position:relative;width:26px;height:26px;border-radius:50%;padding:0;cursor:pointer;
+    border:1px solid var(--line-hover);background:#ffffff;flex:0 0 auto}
+  .sp-color-custom:hover{border-color:var(--fg2)}
+  .sp-color-custom:focus-visible{outline:2px solid var(--fg2);outline-offset:4px}
+  .sp-color-custom.active{box-shadow:0 0 0 2px var(--bg),0 0 0 3px var(--acc)}
+  .sp-color-plus{position:absolute;right:-4px;bottom:-4px;width:14px;height:14px;border-radius:50%;
+    background:var(--bg2);border:1px solid var(--line-hover);color:var(--fg2);
+    font:10px/12px Consolas,monospace;text-align:center;pointer-events:none}
+  /* 自绘圆角调色浮层: 主题变量跟随页面, 不用原生 input type=color 的方形弹层. */
+  .sp-color-pop{position:absolute;left:50%;top:calc(100% + 10px);transform:translateX(-50%);
+    width:272px;padding:11px 14px 13px;border-radius:12px;border:1px solid var(--line);
+    background:var(--bg2);box-shadow:var(--shadow);z-index:40;color:var(--fg);
+    text-align:left;cursor:default}
+  .sp-color-pop[hidden]{display:none}
+  .sp-color-pop:focus{outline:none}
+  .scp-title{display:flex;align-items:center;justify-content:space-between;gap:8px;
+    font-size:12px;font-weight:600;color:var(--fg2);margin-bottom:9px}
+  .scp-close{font:inherit;font-size:11px;padding:2px 6px;border-radius:6px;border:0;
+    background:none;color:var(--fg3);cursor:pointer}
+  .scp-close:hover,.scp-close:focus-visible{background:var(--bg3);color:var(--fg)}
+  .scp-head{display:flex;align-items:center;gap:9px;margin-bottom:10px}
+  .scp-cur{width:28px;height:28px;border-radius:50%;flex:0 0 auto;border:1px solid var(--line-hover)}
+  .scp-hex{font:12px/1 ui-monospace,Consolas,monospace;color:var(--fg);background:var(--bg);
+    border:1px solid var(--line-hover);border-radius:8px;padding:7px 8px;width:92px;min-width:0;
+    text-transform:uppercase;letter-spacing:.03em}
+  .scp-hex:focus{outline:none;border-color:var(--acc)}
+  .scp-hex.bad{border-color:var(--warn)}
+  .scp-tip{font-size:11px;color:var(--fg3);line-height:1.4}
+  /* 2D 色域板: 横向饱和度 0..100%, 纵向明度 0..100% (上白下黑); 底色与渐变由脚本按当前色相写入.
+     background-origin:border-box + no-repeat 防止渐变在 1px 半透明边框下平铺露出对侧色边. */
+  .scp-field{position:relative;width:100%;height:118px;margin:2px 0 8px;border-radius:8px;
+    cursor:crosshair;touch-action:none;overflow:hidden;border:1px solid rgba(0,0,0,.18);
+    background:hsl(0,100%,50%);background-origin:border-box;background-clip:border-box;
+    background-repeat:no-repeat;user-select:none;-webkit-user-select:none}
+  .scp-field:focus-visible{outline:2px solid var(--fg2);outline-offset:3px}
+  .scp-field-dot{position:absolute;left:100%;top:0;width:15px;height:15px;border-radius:50%;
+    border:2px solid #fff;box-shadow:0 0 0 1px rgba(0,0,0,.35),0 1px 4px rgba(0,0,0,.45);
+    transform:translate(-50%,-50%);pointer-events:none}
+  .scp-slider{display:flex;align-items:center;gap:8px;padding:4px 0}
+  .scp-slider label{width:40px;flex:0 0 auto;font-size:11.5px;color:var(--fg2)}
+  .scp-slider input[type=range]{flex:1 1 auto;min-width:0;height:18px;margin:0;padding:0;
+    border-radius:999px;cursor:pointer;-webkit-appearance:none;appearance:none;background:var(--bg3)}
+  .scp-slider input[type=range]::-webkit-slider-runnable-track{height:8px;border-radius:999px;background:inherit}
+  .scp-slider input[type=range]::-webkit-slider-thumb{-webkit-appearance:none;appearance:none;
+    width:16px;height:16px;margin-top:-4px;border-radius:50%;background:#fff;
+    border:1px solid rgba(0,0,0,.35);box-shadow:0 1px 3px rgba(0,0,0,.35)}
+  .scp-slider input[type=range]:focus-visible{outline:2px solid var(--fg2);outline-offset:2px}
+  .scp-hue{background:linear-gradient(90deg,#ff0000,#ffff00,#00ff00,#00ffff,#0000ff,#ff00ff,#ff0000) !important}
+  .scp-slider output{width:34px;flex:0 0 auto;text-align:right;font-size:11px;color:var(--fg2);
+    font-variant-numeric:tabular-nums}
+  /* 最近使用的自定义色: 仅在有过自定义调色后出现, 最多 6 个. */
+  .scp-recent{display:flex;align-items:center;gap:8px;margin-top:8px;padding-top:8px;
+    border-top:1px solid var(--line)}
+  .scp-recent[hidden]{display:none}
+  .scp-recent-lab{font-size:11px;color:var(--fg3);flex:0 0 auto}
+  .scp-recent-list{display:flex;gap:7px;flex:0 0 auto}
+  .scp-recent-list button{width:24px;height:24px;border-radius:50%;padding:0;cursor:pointer;
+    border:1px solid var(--line-hover)}
+  .scp-recent-list button[aria-pressed="true"]{box-shadow:0 0 0 2px var(--bg2),0 0 0 3px var(--acc)}
+  .scp-recent-list button:focus-visible{outline:2px solid var(--fg2);outline-offset:3px}
+  .sp-color-hex{font:12px/1 ui-monospace,Consolas,monospace;color:var(--fg2);min-width:58px;
+    flex:0 0 auto;letter-spacing:.02em;font-variant-numeric:tabular-nums}
+  .sp-foot{display:flex;align-items:center;gap:12px;margin-top:14px;flex-wrap:wrap}
+  .sp-foot button{font:inherit;font-size:12.5px;padding:7px 15px;border-radius:9px;cursor:pointer;
+    background:var(--bg2);border:1px solid var(--line-hover);color:var(--fg2)}
+  .sp-foot button:hover,.sp-foot button:focus-visible{background:var(--bg3);color:var(--fg)}
+  .sp-foot button:disabled{color:var(--fg3);opacity:.45;cursor:default}
+  .sp-foot button:disabled:hover{background:var(--bg2);color:var(--fg3)}
+  /* 窄档 (对应 app.css 560px 媒体规则): 标签独占一行, 其余控件整行排开 */
+  .mock-wrap.narrow .sp-row,.mock-wrap.phone .sp-row{flex-wrap:wrap;gap:9px 12px}
+  .mock-wrap.narrow .sp-lab,.mock-wrap.phone .sp-lab{width:100%}
+  .mock-wrap.narrow .sp-sechd,.mock-wrap.phone .sp-sechd{height:40px;padding-bottom:7px;margin-bottom:12px;gap:8px}
+  .mock-wrap.narrow .sp-sechd h2,.mock-wrap.phone .sp-sechd h2{font-size:13px;font-weight:600;color:var(--fg2)}
+  .mock-wrap.narrow .sp-sechd-ic,.mock-wrap.phone .sp-sechd-ic{width:22px;height:22px;border-radius:7px}
+  .mock-wrap.narrow .sp-sechd-ic svg,.mock-wrap.phone .sp-sechd-ic svg{width:13px;height:13px}
+  /* 手机端: 调色浮层改为底部圆角面板, 触摸目标放大 (对应真实窄屏媒体规则). */
+  .mock-wrap.phone .sp-color-pop{position:fixed;left:50%;right:auto;top:auto;bottom:14px;
+    width:min(336px,calc(100vw - 28px));transform:translateX(-50%);border-radius:16px;z-index:60}
+  .mock-wrap.phone .sp-swatches{display:grid;grid-template-columns:repeat(5,26px);gap:9px}
+  .mock-wrap.phone .sp-seg{flex:1 1 auto;width:100%}
+  .mock-wrap.phone .sp-seg button{padding:7px 0}
+  .mock-wrap.phone .scp-field{height:140px}
+  .mock-wrap.phone .scp-slider input[type=range]{height:26px}
+  @media (max-width:560px){
+    .sp-color-pop{position:fixed;left:50%;right:auto;top:auto;bottom:14px;
+      width:min(336px,calc(100vw - 28px));transform:translateX(-50%);border-radius:16px;z-index:60}
+    .sp-swatches{display:grid;grid-template-columns:repeat(5,26px);gap:9px}
+    .sp-seg{flex:1 1 auto;width:100%}
+    .sp-seg button{padding:7px 0}
+    .scp-field{height:140px}
+    .scp-slider input[type=range]{height:26px}
+  }
+  /* ---- 样板调试区 (非最终界面) ---- */
+  .mock-debug{margin-top:28px;padding:12px 14px;border:1px dashed var(--line-hover);border-radius:10px;
+    font-size:12px;color:var(--fg2);line-height:1.65}
+  .mock-debug h3{margin:0 0 8px;font-size:12px;font-weight:600;color:var(--fg2)}
+  .mock-debug-row{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin:6px 0}
+  .mock-debug code{font:11.5px/1.5 ui-monospace,Consolas,monospace;color:var(--fg);
+    background:var(--bg2);border:1px solid var(--line);border-radius:6px;padding:2px 6px;
+    word-break:break-all}
+  .mock-debug button{font:inherit;font-size:11.5px;padding:4px 9px;border-radius:7px;cursor:pointer;
+    background:var(--bg2);border:1px solid var(--line-hover);color:var(--fg2)}
+  .mock-debug button:hover,.mock-debug button:focus-visible{background:var(--bg3);color:var(--fg)}
+  .mock-note{margin-top:10px;font-size:11.5px;color:var(--fg3);line-height:1.65}
+</style>
+</head>
+<body>
+<div class="mock-bar">
+  <div><b>LanShelf 字色样板</b><span class="tag">仅桌面样板, 不改项目</span></div>
+  <div class="mock-tools">
+    <div class="mock-seg" id="themeSeg" role="group" aria-label="主题">
+      <button type="button" data-theme-btn="dark" aria-pressed="true">暗色主题</button>
+      <button type="button" data-theme-btn="light" aria-pressed="false">亮色主题</button>
+    </div>
+    <div class="mock-seg" id="widthSeg" role="group" aria-label="宽度">
+      <button type="button" data-w="desktop" aria-pressed="true">桌面 620</button>
+      <button type="button" data-w="phone" aria-pressed="false">手机 360</button>
+    </div>
+  </div>
+</div>
+
+<main class="mock-wrap" id="mockWrap">
+  <section class="sp-sec" id="spCue" aria-labelledby="spCueH">
+    <div class="sp-sechd">
+      <span class="sp-sechd-ic" aria-hidden="true">
+        <svg viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="M7 14h4M13 14h4"/></svg>
+      </span>
+      <h2 id="spCueH">字幕样式</h2>
+    </div>
+    <div class="cue-grid">
+      <div class="sp-prev">
+        <video id="spPrev" muted playsinline preload="auto"></video>
+        <div class="sp-scenes" id="spScenes" role="group" aria-label="预览画面">
+          <button type="button" data-scene="dark" aria-pressed="false">暗场景</button>
+          <button type="button" data-scene="light" aria-pressed="false">亮场景</button>
+          <button type="button" data-scene="mixed" aria-pressed="true">明暗交界</button>
+        </div>
+      </div>
+      <div class="cue-ctl">
+        <div class="sp-row">
+          <span class="sp-lab" id="spEdgeLab">文字边缘</span>
+          <div class="sp-seg" id="spEdge" role="group" aria-labelledby="spEdgeLab">
+            <button type="button" data-edge="none" aria-pressed="false">无</button>
+            <button type="button" data-edge="thin" aria-pressed="true">细描边</button>
+            <button type="button" data-edge="soft" aria-pressed="false">柔阴影</button>
+            <button type="button" data-edge="combo" aria-pressed="false">描边+阴影</button>
+            <button type="button" data-edge="strong" aria-pressed="false">强阴影</button>
+          </div>
+        </div>
+        <div class="sp-row">
+          <span class="sp-lab" id="spColorLab">字色</span>
+          <div class="sp-swatches" id="spColor" role="group" aria-labelledby="spColorLab">
+            <button type="button" data-color="#ff0000" aria-label="红" aria-pressed="false" style="background:#ff0000"></button>
+            <button type="button" data-color="#ff8c00" aria-label="橙" aria-pressed="false" style="background:#ff8c00"></button>
+            <button type="button" data-color="#fdd835" aria-label="黄" aria-pressed="false" style="background:#fdd835"></button>
+            <button type="button" data-color="#adff2f" aria-label="绿" aria-pressed="false" style="background:#adff2f"></button>
+            <button type="button" data-color="#00ced1" aria-label="青" aria-pressed="false" style="background:#00ced1"></button>
+            <button type="button" data-color="#1e90ff" aria-label="蓝" aria-pressed="false" style="background:#1e90ff"></button>
+            <button type="button" data-color="#8a2be2" aria-label="紫" aria-pressed="false" style="background:#8a2be2"></button>
+            <button type="button" data-color="#ffc0cb" aria-label="粉" aria-pressed="false" style="background:#ffc0cb"></button>
+            <button type="button" data-color="#ffffff" aria-label="白" aria-pressed="true" style="background:#ffffff"></button>
+            <button type="button" data-color="#808080" aria-label="灰" aria-pressed="false" style="background:#808080"></button>
+          </div>
+          <span class="sp-color-sep" aria-hidden="true"></span>
+          <span class="sp-color-anchor" id="spColorAnchor">
+            <button type="button" class="sp-color-custom" id="spColorCustomBtn" title="自定义字色"
+              aria-label="自定义字色" aria-haspopup="dialog" aria-expanded="false" aria-controls="spColorPop">
+              <span class="sp-color-plus" aria-hidden="true">+</span>
+            </button>
+            <div class="sp-color-pop" id="spColorPop" role="dialog" aria-label="自定义字色" tabindex="-1" hidden>
+              <div class="scp-title">
+                <span>自定义字色</span>
+                <button type="button" class="scp-close" id="spColorClose">关闭</button>
+              </div>
+              <div class="scp-head">
+                <span class="scp-cur" id="scpCur" aria-hidden="true"></span>
+                <input class="scp-hex" id="spColorHexInput" type="text" value="#FFFFFF" maxlength="7"
+                  spellcheck="false" autocomplete="off" aria-label="十六进制字色"
+                  title="输入 6 位十六进制, 例如 #FFCC66">
+                <span class="scp-tip">#RRGGBB</span>
+              </div>
+              <div class="scp-field" id="scpField" role="slider" tabindex="0"
+                aria-label="饱和度与明度" aria-valuetext="饱和度 0%, 明度 100%"
+                title="拖动调整饱和度与明度, 方向键微调">
+                <span class="scp-field-dot" id="scpFieldDot"></span>
+              </div>
+              <div class="scp-slider">
+                <label for="scpH">色相</label>
+                <input class="scp-hue" id="scpH" type="range" min="0" max="360" step="1" value="0">
+                <output id="scpHV" for="scpH">0°</output>
+              </div>
+              <div class="scp-recent" id="scpRecent" hidden>
+                <span class="scp-recent-lab">最近使用</span>
+                <div class="scp-recent-list" id="scpRecentList" role="group" aria-label="最近使用的自定义颜色"></div>
+              </div>
+            </div>
+          </span>
+          <output class="sp-color-hex" id="spColorHex" for="spColorCustomBtn">#FFFFFF</output>
+        </div>
+      </div>
+    </div>
+    <div class="sp-foot">
+      <button type="button" id="spReset">恢复默认</button>
+    </div>
+  </section>
+
+  <section class="mock-debug" aria-label="样板调试区">
+    <h3>样板调试区 (非最终界面)</h3>
+    <div class="mock-debug-row">
+      <span>有效样式:</span>
+      <code id="stateView">{}</code>
+    </div>
+    <div class="mock-debug-row">
+      <span>本地存储 fb-cue-style:</span>
+      <code id="storeView">(无存档)</code>
+    </div>
+    <div class="mock-debug-row">
+      <span>迁移与边界:</span>
+      <button type="button" data-old="white">旧存档 white</button>
+      <button type="button" data-old="yellow">旧存档 yellow</button>
+      <button type="button" data-old="cyan">旧存档 cyan</button>
+      <button type="button" data-old="gray">旧存档 gray</button>
+      <button type="button" data-old="bad">旧存档非法值</button>
+      <button type="button" id="btnClearStore">清空存档</button>
+      <button type="button" id="btnClearRecent">清空最近使用</button>
+    </div>
+    <div class="mock-note">
+      预览固定背板 0%, 粗细 常规, 字号 100%; 文字边缘分为 无 / 细描边 / 柔阴影 / 描边+阴影 / 强阴影 五档 (默认 细描边).
+      点击 10 个圆点选择预设 (红 / 橙 / 黄 / 绿 / 青 / 蓝 / 紫 / 粉 / 白 / 灰; 手机档按 5 列折两行: 红橙黄绿青 / 蓝紫粉白灰);
+      点击右侧带 + 的自定义色块打开圆角调色浮层: 可编辑十六进制, 2D 色域板 (横向饱和度, 纵向明度 0..100, 上白下黑),
+      色相滑杆; 调过自定义色后底部出现 最近使用 (最多 6 个, 仅记录自定义调出的非预设色, 空时不显示); 色域板支持拖动与方向键微调. 点外部或按 Esc 关闭.
+      行内读数显示大写, 存储统一为小写 #rrggbb.
+      选中预设时对应圆点出现强调圈; 选中非预设色时自定义色块出现强调圈.
+      点 [恢复默认] 回到白色且按钮置灰.
+    </div>
+  </section>
+</main>
+
+<script>
+'use strict';
+/* 与项目当前实现一致的键与预设; 这里是样板的独立校验/迁移演示. */
+const CUE_STYLE_DEF = { bg: 0, edge: 'thin', color: '#ffffff', weight: 400 };
+const CUE_PRESETS = ['#ff0000', '#ff8c00', '#fdd835', '#adff2f', '#00ced1', '#1e90ff', '#8a2be2', '#ffc0cb', '#ffffff', '#808080'];
+const LEGACY_COLORS = { white: '#ffffff', yellow: '#ffe066', cyan: '#d9f0ff', gray: '#e8e8e8' };
+const CUE_EDGE_THIN = '-0.5px -0.5px 0 rgba(0,0,0,.8),0.5px -0.5px 0 rgba(0,0,0,.8),-0.5px 0.5px 0 rgba(0,0,0,.8),0.5px 0.5px 0 rgba(0,0,0,.8),-0.5px 0 0 rgba(0,0,0,.8),0.5px 0 0 rgba(0,0,0,.8),0 -0.5px 0 rgba(0,0,0,.8),0 0.5px 0 rgba(0,0,0,.8)';
+const CUE_EDGE_SOFT = '0 1px 2px rgba(0,0,0,.95),0 0 6px rgba(0,0,0,.85)';
+const CUE_EDGE_STRONG = '0 2px 3px rgba(0,0,0,.98),0 0 10px rgba(0,0,0,.95),0 0 2px rgba(0,0,0,.98)';
+const CUE_EDGE = {
+  none: 'none',
+  thin: CUE_EDGE_THIN,
+  soft: CUE_EDGE_SOFT,
+  combo: CUE_EDGE_THIN + ',' + CUE_EDGE_SOFT,
+  strong: CUE_EDGE_STRONG
+};
+const STORE_KEY = 'fb-cue-style';
+const RECENT_KEY = 'fb-cue-recent';
+const RECENT_MAX = 6;
+const $ = (id) => document.getElementById(id);
+
+function normalizeColor(v) {
+  if (typeof v !== 'string') return null;
+  const s = v.trim().toLowerCase();
+  if (LEGACY_COLORS[s]) return LEGACY_COLORS[s];
+  if (/^#[0-9a-f]{6}$/.test(s)) return s;
+  return null;
+}
+
+function loadCueStyle() {
+  const d = Object.assign({}, CUE_STYLE_DEF);
+  try {
+    const o = JSON.parse(localStorage.getItem(STORE_KEY) || '{}');
+    if (Number.isFinite(o.bg)) d.bg = Math.max(0, Math.min(100, Math.round(o.bg)));
+    if (o.edge && ['none', 'thin', 'soft', 'combo', 'strong'].indexOf(o.edge) >= 0) d.edge = o.edge;
+    const c = normalizeColor(o.color);
+    if (c) d.color = c;
+    if (o.weight === 400 || o.weight === 700) d.weight = o.weight;
+  } catch (_) { /* 损坏存档整体回默认 */ }
+  return d;
+}
+
+let cueStyle = loadCueStyle();
+
+/* 预览固定背板 0%, 粗细 400, 字号 100%; 字色与文字边缘随控件变化. */
+function applyCueStyle() {
+  const el = $('spPrev');
+  if (!el) return;
+  el.style.setProperty('--cue-bg', 'rgba(0,0,0,0)');
+  el.style.setProperty('--cue-color', cueStyle.color);
+  el.style.setProperty('--cue-weight', '400');
+  el.style.setProperty('--cue-shadow', CUE_EDGE[cueStyle.edge] || CUE_EDGE.thin);
+}
+
+function isPreset(hex) { return CUE_PRESETS.indexOf(hex) >= 0; }
+
+/* ---- 最近使用的自定义色: 独立存储键 fb-cue-recent, 最多 6 个, 不含固定预设色 ---- */
+function normalizeRecent(v) {
+  if (typeof v !== 'string') return null;
+  const s = v.trim().toLowerCase();
+  return /^#[0-9a-f]{6}$/.test(s) ? s : null;
+}
+
+function loadRecent() {
+  const out = [];
+  try {
+    const arr = JSON.parse(localStorage.getItem(RECENT_KEY) || '[]');
+    if (!Array.isArray(arr)) return out;
+    for (const v of arr) {
+      const c = normalizeRecent(v);
+      if (!c || CUE_PRESETS.indexOf(c) >= 0 || out.indexOf(c) >= 0) continue;
+      out.push(c);
+      if (out.length >= RECENT_MAX) break;
+    }
+  } catch (_) { return []; }
+  return out;
+}
+
+let recentColors = loadRecent();
+
+function renderRecent() {
+  const box = $('scpRecent');
+  const list = $('scpRecentList');
+  if (!box || !list) return;
+  box.hidden = recentColors.length === 0;
+  list.innerHTML = '';
+  recentColors.forEach((c) => {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.dataset.recent = c;
+    b.style.background = c;
+    b.setAttribute('aria-label', '最近使用 ' + c.toUpperCase());
+    b.title = c.toUpperCase();
+    b.setAttribute('aria-pressed', c === cueStyle.color ? 'true' : 'false');
+    list.appendChild(b);
+  });
+}
+
+function rememberRecent(hex) {
+  const c = normalizeRecent(hex);
+  if (!c || CUE_PRESETS.indexOf(c) >= 0) return;
+  recentColors = [c].concat(recentColors.filter((x) => x !== c)).slice(0, RECENT_MAX);
+  try { localStorage.setItem(RECENT_KEY, JSON.stringify(recentColors)); } catch (_) {}
+  renderRecent();
+}
+
+/* ---- 颜色空间辅助: 浮层滑杆使用 HSL, 存储与显示统一为 #rrggbb ---- */
+function hexToHsl(hex) {
+  const s = String(hex || '#000000').replace('#', '');
+  const r = parseInt(s.slice(0, 2), 16) / 255;
+  const g = parseInt(s.slice(2, 4), 16) / 255;
+  const b = parseInt(s.slice(4, 6), 16) / 255;
+  const max = Math.max(r, g, b);
+  const min = Math.min(r, g, b);
+  const l = (max + min) / 2;
+  const d = max - min;
+  let h = 0;
+  let sat = 0;
+  if (d !== 0) {
+    sat = d / (1 - Math.abs(2 * l - 1));
+    if (max === r) h = ((g - b) / d) % 6;
+    else if (max === g) h = (b - r) / d + 2;
+    else h = (r - g) / d + 4;
+    h *= 60;
+    if (h < 0) h += 360;
+  }
+  return { h: h, s: sat * 100, l: l * 100 };
+}
+
+function hslToHex(h, sat, l) {
+  const hh = ((h % 360) + 360) % 360;
+  const ss = Math.max(0, Math.min(100, sat)) / 100;
+  const ll = Math.max(0, Math.min(100, l)) / 100;
+  const c = (1 - Math.abs(2 * ll - 1)) * ss;
+  const x = c * (1 - Math.abs((hh / 60) % 2 - 1));
+  const m = ll - c / 2;
+  let r = 0;
+  let g = 0;
+  let b = 0;
+  if (hh < 60) { r = c; g = x; }
+  else if (hh < 120) { r = x; g = c; }
+  else if (hh < 180) { g = c; b = x; }
+  else if (hh < 240) { g = x; b = c; }
+  else if (hh < 300) { r = x; b = c; }
+  else { r = c; b = x; }
+  const to = (v) => Math.round((v + m) * 255).toString(16).padStart(2, '0');
+  return '#' + to(r) + to(g) + to(b);
+}
+
+function parseHexInput(v) {
+  let s = String(v || '').trim().toLowerCase();
+  if (s.charAt(0) !== '#') s = '#' + s;
+  return /^#[0-9a-f]{6}$/.test(s) ? s : null;
+}
+
+let cueHsl = { h: 0, s: 0, l: 100 };
+
+function updateSliderUI() {
+  const hEl = $('scpH');
+  if (hEl) hEl.value = String(Math.round(cueHsl.h));
+  const hv = $('scpHV');
+  if (hv) hv.textContent = Math.round(cueHsl.h) + '°';
+  updateFieldUI();
+}
+
+/* 2D 色域板: 横向饱和度 0..100%, 纵向明度 0..100% (顶部白, 中部纯色, 底部黑). */
+function updateFieldUI() {
+  const field = $('scpField');
+  const dot = $('scpFieldDot');
+  if (!field || !dot) return;
+  const h = ((Math.round(cueHsl.h) % 360) + 360) % 360;
+  field.style.backgroundImage = 'linear-gradient(to top, #000000 0%, rgba(0,0,0,0) 50%, #ffffff 100%), '
+    + 'linear-gradient(to right, hsl(' + h + ', 0%, 50%), hsl(' + h + ', 100%, 50%))';
+  const sat = Math.max(0, Math.min(100, cueHsl.s));
+  const lig = Math.max(0, Math.min(100, cueHsl.l));
+  /* 手柄贴边时留出半个手柄宽度, 避免在 0%/100% 处被圆角容器裁成半个圆. */
+  dot.style.left = 'clamp(7.5px, ' + sat + '%, calc(100% - 7.5px))';
+  dot.style.top = 'clamp(7.5px, ' + (100 - lig) + '%, calc(100% - 7.5px))';
+  field.setAttribute('aria-valuetext', '饱和度 ' + Math.round(sat) + '%, 明度 ' + Math.round(lig) + '%');
+}
+
+function syncHslFromColor() {
+  const hsl = hexToHsl(cueStyle.color);
+  cueHsl.h = hsl.h;
+  cueHsl.s = hsl.s;
+  cueHsl.l = hsl.l;
+  updateSliderUI();
+}
+
+function syncEdgeUI() {
+  const box = $('spEdge');
+  if (box) box.querySelectorAll('[data-edge]').forEach((b) => {
+    b.setAttribute('aria-pressed', b.dataset.edge === cueStyle.edge ? 'true' : 'false');
+  });
+}
+
+function renderRow() {
+  const box = $('spColor');
+  if (box) box.querySelectorAll('[data-color]').forEach((b) => {
+    b.setAttribute('aria-pressed', b.dataset.color === cueStyle.color ? 'true' : 'false');
+  });
+  const btn = $('spColorCustomBtn');
+  if (btn) {
+    btn.classList.toggle('active', !isPreset(cueStyle.color));
+    btn.style.background = cueStyle.color;
+  }
+  const hex = $('spColorHex');
+  if (hex) hex.textContent = cueStyle.color.toUpperCase();
+  const rb = $('spReset');
+  if (rb) {
+    const atDef = Object.keys(CUE_STYLE_DEF).every((k) => cueStyle[k] === CUE_STYLE_DEF[k]);
+    rb.disabled = atDef;
+    if (atDef) rb.title = '当前已是默认值'; else rb.removeAttribute('title');
+  }
+}
+
+function renderPopover(opts) {
+  opts = opts || {};
+  const cur = $('scpCur');
+  if (cur) cur.style.background = cueStyle.color;
+  const inp = $('spColorHexInput');
+  if (inp && !opts.keepHexInput) {
+    inp.value = cueStyle.color.toUpperCase();
+    inp.classList.remove('bad');
+  }
+}
+
+function syncCueUI() {
+  syncHslFromColor();
+  syncEdgeUI();
+  renderRow();
+  renderPopover();
+  renderRecent();
+  renderDebug();
+}
+
+function saveCueStyle() {
+  try { localStorage.setItem(STORE_KEY, JSON.stringify(cueStyle)); } catch (_) {}
+  renderDebug();
+}
+
+function renderDebug() {
+  const sv = $('stateView');
+  if (sv) sv.textContent = JSON.stringify(cueStyle);
+  const tv = $('storeView');
+  if (tv) {
+    let raw = null;
+    try { raw = localStorage.getItem(STORE_KEY); } catch (_) {}
+    tv.textContent = raw || '(无存档, 使用默认)';
+  }
+}
+
+/* ---- 事件 ---- */
+const spEdge = $('spEdge');
+if (spEdge) spEdge.addEventListener('click', (e) => {
+  const b = e.target.closest('button[data-edge]');
+  if (!b || !CUE_EDGE[b.dataset.edge]) return;
+  cueStyle.edge = b.dataset.edge;
+  applyCueStyle();
+  syncCueUI();
+  saveCueStyle();
+});
+
+const spColor = $('spColor');
+if (spColor) spColor.addEventListener('click', (e) => {
+  const b = e.target.closest('button[data-color]');
+  if (!b) return;
+  const c = normalizeColor(b.dataset.color);
+  if (!c) return;
+  cueStyle.color = c;
+  applyCueStyle();
+  syncCueUI();
+  saveCueStyle();
+});
+
+/* ---- 自绘调色浮层: 打开/关闭, 当前色 + 十六进制输入, 2D 色域板, 色相滑杆 ---- */
+const pop = $('spColorPop');
+const popBtn = $('spColorCustomBtn');
+function popOpen() { return !!(pop && !pop.hidden); }
+function openPop() {
+  if (!pop || !popBtn) return;
+  pop.hidden = false;
+  popBtn.setAttribute('aria-expanded', 'true');
+  syncCueUI();
+  try { pop.focus({ preventScroll: true }); } catch (_) {}
+}
+function closePop(focusBack) {
+  if (!pop || pop.hidden) return;
+  pop.hidden = true;
+  if (popBtn) {
+    popBtn.setAttribute('aria-expanded', 'false');
+    if (focusBack) { try { popBtn.focus(); } catch (_) {} }
+  }
+}
+
+if (popBtn) popBtn.addEventListener('click', () => {
+  if (popOpen()) closePop(true); else openPop();
+});
+if (pop) pop.addEventListener('click', (e) => e.stopPropagation());
+document.addEventListener('click', (e) => {
+  if (!popOpen()) return;
+  if (pop.contains(e.target) || (popBtn && popBtn.contains(e.target))) return;
+  /* 浮层打开时点击行内预设只更新颜色, 不关闭浮层 (便于连续比较预设与自定义调节). */
+  if (spColor && spColor.contains(e.target)) return;
+  closePop(false);
+});
+document.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape' && popOpen()) {
+    e.preventDefault();
+    closePop(true);
+  }
+});
+const popClose = $('spColorClose');
+if (popClose) popClose.addEventListener('click', () => closePop(true));
+
+function onHueInput() {
+  const hEl = $('scpH');
+  if (!hEl) return;
+  cueHsl.h = Number(hEl.value) || 0;
+  cueStyle.color = hslToHex(cueHsl.h, cueHsl.s, cueHsl.l);
+  applyCueStyle();
+  updateSliderUI();
+  renderRow();
+  const hexEl = $('spColorHexInput');
+  renderPopover({ keepHexInput: !!(hexEl && document.activeElement === hexEl) });
+  renderDebug();
+}
+const hueSlider = $('scpH');
+if (hueSlider) {
+  hueSlider.addEventListener('input', onHueInput);
+  hueSlider.addEventListener('change', () => {
+    saveCueStyle();
+    rememberRecent(cueStyle.color);
+  });
+}
+
+/* 2D 色域板: 指针拖动实时更新, 松手提交; 方向键微调并提交. 明度全范围 0..100%. */
+const colorField = $('scpField');
+let fieldDrag = false;
+let fieldKeyChanged = false;
+function fieldApplySaturationLightness(sat, lig) {
+  cueHsl.s = Math.max(0, Math.min(100, sat));
+  cueHsl.l = Math.max(0, Math.min(100, lig));
+  cueStyle.color = hslToHex(cueHsl.h, cueHsl.s, cueHsl.l);
+  applyCueStyle();
+  updateSliderUI();
+  renderRow();
+  const hexEl = $('spColorHexInput');
+  renderPopover({ keepHexInput: !!(hexEl && document.activeElement === hexEl) });
+  renderDebug();
+}
+function fieldEventToColor(e) {
+  const rect = colorField.getBoundingClientRect();
+  const x = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width));
+  const y = Math.max(0, Math.min(1, (e.clientY - rect.top) / rect.height));
+  fieldApplySaturationLightness(x * 100, 100 - y * 100);
+}
+if (colorField) {
+  colorField.addEventListener('pointerdown', (e) => {
+    fieldDrag = true;
+    fieldKeyChanged = false;
+    try { colorField.setPointerCapture(e.pointerId); } catch (_) {}
+    fieldEventToColor(e);
+    e.preventDefault();
+  });
+  colorField.addEventListener('pointermove', (e) => {
+    if (fieldDrag) fieldEventToColor(e);
+  });
+  const endDrag = (e) => {
+    if (!fieldDrag) return;
+    fieldDrag = false;
+    try { colorField.releasePointerCapture(e.pointerId); } catch (_) {}
+    saveCueStyle();
+    rememberRecent(cueStyle.color);
+  };
+  colorField.addEventListener('pointerup', endDrag);
+  colorField.addEventListener('pointercancel', endDrag);
+  colorField.addEventListener('keydown', (e) => {
+    const step = e.shiftKey ? 10 : 2;
+    let ds = 0;
+    let dl = 0;
+    if (e.key === 'ArrowLeft') ds = -step;
+    else if (e.key === 'ArrowRight') ds = step;
+    else if (e.key === 'ArrowUp') dl = step;
+    else if (e.key === 'ArrowDown') dl = -step;
+    else return;
+    e.preventDefault();
+    fieldApplySaturationLightness(cueHsl.s + ds, cueHsl.l + dl);
+    saveCueStyle();
+    fieldKeyChanged = true;
+  });
+  colorField.addEventListener('blur', () => {
+    if (!fieldKeyChanged) return;
+    fieldKeyChanged = false;
+    rememberRecent(cueStyle.color);
+  });
+}
+
+const hexInput = $('spColorHexInput');
+if (hexInput) {
+  hexInput.addEventListener('input', () => {
+    const c = parseHexInput(hexInput.value);
+    if (!c) { hexInput.classList.add('bad'); return; }
+    hexInput.classList.remove('bad');
+    if (c !== cueStyle.color) {
+      cueStyle.color = c;
+      applyCueStyle();
+      syncHslFromColor();
+      renderRow();
+      renderPopover({ keepHexInput: true });
+      renderDebug();
+    }
+  });
+  hexInput.addEventListener('change', () => {
+    const c = parseHexInput(hexInput.value);
+    if (c) {
+      cueStyle.color = c;
+      hexInput.value = c.toUpperCase();
+      hexInput.classList.remove('bad');
+    } else {
+      hexInput.value = cueStyle.color.toUpperCase();
+      hexInput.classList.remove('bad');
+    }
+    applyCueStyle();
+    syncCueUI();
+    saveCueStyle();
+    rememberRecent(cueStyle.color);
+  });
+  hexInput.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') { e.preventDefault(); hexInput.blur(); }
+  });
+}
+
+/* 最近使用色点击: 应用该自定义色, 浮层保持打开并把它移到最前. */
+const recentList = $('scpRecentList');
+if (recentList) recentList.addEventListener('click', (e) => {
+  const b = e.target.closest('button[data-recent]');
+  if (!b) return;
+  const c = normalizeRecent(b.dataset.recent);
+  if (!c) return;
+  cueStyle.color = c;
+  applyCueStyle();
+  rememberRecent(c);
+  syncCueUI();
+  saveCueStyle();
+});
+
+const resetBtn = $('spReset');
+if (resetBtn) resetBtn.addEventListener('click', () => {
+  closePop(false);
+  Object.assign(cueStyle, CUE_STYLE_DEF);
+  applyCueStyle();
+  syncCueUI();
+  saveCueStyle();
+});
+
+function reloadFromStore() {
+  closePop(false);
+  cueStyle = loadCueStyle();
+  applyCueStyle();
+  syncCueUI();
+}
+
+document.querySelectorAll('[data-old]').forEach((b) => {
+  b.addEventListener('click', () => {
+    let v = b.dataset.old;
+    if (v === 'bad') v = 'not-a-color';
+    try {
+      localStorage.setItem(STORE_KEY, JSON.stringify({ bg: 0, edge: 'thin', color: v, weight: 400 }));
+    } catch (_) {}
+    reloadFromStore();
+  });
+});
+const clearBtn = $('btnClearStore');
+if (clearBtn) clearBtn.addEventListener('click', () => {
+  try { localStorage.removeItem(STORE_KEY); } catch (_) {}
+  reloadFromStore();
+});
+const clearRecentBtn = $('btnClearRecent');
+if (clearRecentBtn) clearRecentBtn.addEventListener('click', () => {
+  recentColors = [];
+  try { localStorage.removeItem(RECENT_KEY); } catch (_) {}
+  renderRecent();
+});
+
+/* ---- 主题与宽度切换 (样板容器辅助) ---- */
+const themeSeg = $('themeSeg');
+if (themeSeg) themeSeg.addEventListener('click', (e) => {
+  const b = e.target.closest('button[data-theme-btn]');
+  if (!b) return;
+  document.documentElement.setAttribute('data-theme', b.dataset.themeBtn);
+  themeSeg.querySelectorAll('button').forEach((x) => x.setAttribute('aria-pressed', x === b ? 'true' : 'false'));
+});
+const widthSeg = $('widthSeg');
+if (widthSeg) widthSeg.addEventListener('click', (e) => {
+  const b = e.target.closest('button[data-w]');
+  if (!b) return;
+  const wrap = $('mockWrap');
+  wrap.classList.toggle('phone', b.dataset.w === 'phone');
+  widthSeg.querySelectorAll('button').forEach((x) => x.setAttribute('aria-pressed', x === b ? 'true' : 'false'));
+});
+
+/* ---- 预览媒体: 使用项目当前 cue-preview.mp4 与 cue-preview.vtt 的内嵌副本 ---- */
+const MP4_B64 = 'AAAAIGZ0eXBpc29tAAACAGlzb21pc28yYXZjMW1wNDEAAAdSbW9vdgAAAGxtdmhkAAAAAAAAAAAAAAAAAAAD6AAAIygAAQAAAQAAAAAAAAAAAAAAAAEAAAAAAAAAAAAAAAAAAAABAAAAAAAAAAAAAAAAAABAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAgAABn10cmFrAAAAXHRraGQAAAADAAAAAAAAAAAAAAABAAAAAAAAIygAAAAAAAAAAAAAAAAAAAAAAAEAAAAAAAAAAAAAAAAAAAABAAAAAAAAAAAAAAAAAABAAAAAAeAAAAFoAAAAAAAkZWR0cwAAABxlbHN0AAAAAAAAAAEAACMoAAAIAAABAAAAAAX1bWRpYQAAACBtZGhkAAAAAAAAAAAAAAAAAAAoAAABaABVxAAAAAAALWhkbHIAAAAAAAAAAHZpZGUAAAAAAAAAAAAAAABWaWRlb0hhbmRsZXIAAAAFoG1pbmYAAAAUdm1oZAAAAAEAAAAAAAAAAAAAACRkaW5mAAAAHGRyZWYAAAAAAAAAAQAAAAx1cmwgAAAAAQAABWBzdGJsAAAAwHN0c2QAAAAAAAAAAQAAALBhdmMxAAAAAAAAAAEAAAAAAAAAAAAAAAAAAAAAAeABaABIAAAASAAAAAAAAAABFExhdmM2My4xLjEwMiBsaWJ4MjY0AAAAAAAAAAAAAAAAGP//AAAANmF2Y0MBZAAV/+EAGmdkABWs2UHgv+XARAAAAwAEAAADAFA8WLZYAQAFaO+CHLD9+PgAAAAAEHBhc3AAAAABAAAAAQAAABRidHJ0AAAAAAAAChcAAAAAAAAAGHN0dHMAAAAAAAAAAQAAAFoAAAQAAAAANHN0c3MAAAAAAAAACQAAAAEAAAALAAAAFQAAAB8AAAApAAAAMwAAAD0AAABHAAAAUQAAAqBjdHRzAAAAAAAAAFIAAAABAAAIAAAAAAEAABQAAAAAAQAACAAAAAABAAAAAAAAAAEAAAQAAAAAAQAAFAAAAAABAAAIAAAAAAEAAAAAAAAAAQAABAAAAAACAAAIAAAAAAEAABQAAAAAAQAACAAAAAABAAAAAAAAAAEAAAQAAAAAAQAAFAAAAAABAAAIAAAAAAEAAAAAAAAAAQAABAAAAAACAAAIAAAAAAEAABQAAAAAAQAACAAAAAABAAAAAAAAAAEAAAQAAAAAAQAAFAAAAAABAAAIAAAAAAEAAAAAAAAAAQAABAAAAAACAAAIAAAAAAEAABQAAAAAAQAACAAAAAABAAAAAAAAAAEAAAQAAAAAAQAAFAAAAAABAAAIAAAAAAEAAAAAAAAAAQAABAAAAAACAAAIAAAAAAEAABQAAAAAAQAACAAAAAABAAAAAAAAAAEAAAQAAAAAAQAAFAAAAAABAAAIAAAAAAEAAAAAAAAAAQAABAAAAAACAAAIAAAAAAEAABQAAAAAAQAACAAAAAABAAAAAAAAAAEAAAQAAAAAAQAAFAAAAAABAAAIAAAAAAEAAAAAAAAAAQAABAAAAAACAAAIAAAAAAEAABQAAAAAAQAACAAAAAABAAAAAAAAAAEAAAQAAAAAAQAAFAAAAAABAAAIAAAAAAEAAAAAAAAAAQAABAAAAAACAAAIAAAAAAEAABQAAAAAAQAACAAAAAABAAAAAAAAAAEAAAQAAAAAAQAAFAAAAAABAAAIAAAAAAEAAAAAAAAAAQAABAAAAAACAAAIAAAAAAEAABQAAAAAAQAACAAAAAABAAAAAAAAAAEAAAQAAAAAAQAAFAAAAAABAAAIAAAAAAEAAAAAAAAAAQAABAAAAAABAAAIAAAAABxzdHNjAAAAAAAAAAEAAAABAAAAWgAAAAEAAAF8c3RzegAAAAAAAAAAAAAAWgAAAwUAAAASAAAAEAAAABAAAAAQAAAAEwAAABIAAAAQAAAAEAAAABMAAABXAAAAEgAAABAAAAAQAAAAEAAAABMAAAASAAAAEAAAABAAAAATAAAAVwAAABIAAAAQAAAAEAAAABAAAAATAAAAEgAAABAAAAAQAAAAEwAAAFcAAAASAAAAEAAAABAAAAAQAAAAEwAAABIAAAAQAAAAEAAAABMAAABXAAAAEgAAABAAAAAQAAAAEAAAABMAAAASAAAAEAAAABAAAAATAAAAVwAAABIAAAAQAAAAEAAAABAAAAATAAAAEgAAABAAAAAQAAAAEwAAAGgAAAASAAAAEAAAABAAAAAQAAAAEwAAABIAAAAQAAAAEAAAABMAAABoAAAAEgAAABAAAAAQAAAAEAAAABMAAAASAAAAEAAAABAAAAATAAAAaAAAABIAAAAQAAAAEAAAABAAAAATAAAAEgAAABAAAAAQAAAAEwAAABRzdGNvAAAAAAAAAAEAAAeCAAAAYXVkdGEAAABZbWV0YQAAAAAAAAAhaGRscgAAAAAAAAAAbWRpcmFwcGwAAAAAAAAAAAAAAAAsaWxzdAAAACSpdG9vAAAAHGRhdGEAAAABAAAAAExhdmY2My4xLjEwMgAAAAhmcmVlAAALYm1kYXQAAAKrBgX//6fcRem95tlIt5Ys2CDZI+7veDI2NCAtIGNvcmUgMTY1IHIzMjIzIDA0ODBjYjAgLSBILjI2NC9NUEVHLTQgQVZDIGNvZGVjIC0gQ29weWxlZnQgMjAwMy0yMDI1IC0gaHR0cDovL3d3dy52aWRlb2xhbi5vcmcveDI2NC5odG1sIC0gb3B0aW9uczogY2FiYWM9MSByZWY9MSBkZWJsb2NrPTE6MDowIGFuYWx5c2U9MHgzOjB4MTEzIG1lPWhleCBzdWJtZT0yIHBzeT0xIHBzeV9yZD0xLjAwOjAuMDAgbWl4ZWRfcmVmPTAgbWVfcmFuZ2U9MTYgY2hyb21hX21lPTEgdHJlbGxpcz0wIDh4OGRjdD0xIGNxbT0wIGRlYWR6b25lPTIxLDExIGZhc3RfcHNraXA9MSBjaHJvbWFfcXBfb2Zmc2V0PTAgdGhyZWFkcz05IGxvb2thaGVhZF90aHJlYWRzPTIgc2xpY2VkX3RocmVhZHM9MCBucj0wIGRlY2ltYXRlPTEgaW50ZXJsYWNlZD0wIGJsdXJheV9jb21wYXQ9MCBjb25zdHJhaW5lZF9pbnRyYT0wIGJmcmFtZXM9MyBiX3B5cmFtaWQ9MiBiX2FkYXB0PTEgYl9iaWFzPTAgZGlyZWN0PTEgd2VpZ2h0Yj0xIG9wZW5fZ29wPTAgd2VpZ2h0cD0xIGtleWludD0xMCBrZXlpbnRfbWluPTEgc2NlbmVjdXQ9NDAgaW50cmFfcmVmcmVzaD0wIHJjX2xvb2thaGVhZD0xMCByYz1jcmYgbWJ0cmVlPTEgY3JmPTM0LjAgcWNvbXA9MC42MCBxcG1pbj0wIHFwbWF4PTY5IHFwc3RlcD00IGlwX3JhdGlvPTEuNDAgYXE9MToxLjAwAIAAAABSZYiEABH/scBrO5vgNbcHyi596pWebMZEhhbwRVJPf9k1AAADAAADAAWrHEwnFkpm0/eAAAuQAQch6NJey09hcxils4QAAAMAAAMAAAMAAAMBHwAAAA5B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';
+function b64ToBlob(b64, mime) {
+  const bin = atob(b64);
+  const buf = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) buf[i] = bin.charCodeAt(i);
+  return new Blob([buf], { type: mime });
+}
+const spPrev = $('spPrev');
+const SP_SCENES = {
+  dark: { from: 0.15, to: 2.85 },
+  light: { from: 3.15, to: 5.85 },
+  mixed: { from: 6.15, to: 8.85 }
+};
+let spScene = 'mixed';
+function spSeekScene() {
+  if (!spPrev) return;
+  const s = SP_SCENES[spScene];
+  if (!s) return;
+  const t = (s.from + s.to) / 2;
+  const go = () => { try { spPrev.currentTime = t; } catch (_) {} };
+  if (spPrev.readyState >= 1) go();
+  else spPrev.addEventListener('loadedmetadata', go, { once: true });
+}
+if (spPrev) {
+  const vttText = 'WEBVTT\n\n00:00:00.000 --> 00:00:09.000\n繁體字筆畫密\n描邊一粗就糊\n';
+  const vttUrl = URL.createObjectURL(new Blob([vttText], { type: 'text/vtt' }));
+  const track = document.createElement('track');
+  track.id = 'spPrevTrack';
+  track.kind = 'subtitles';
+  track.srclang = 'zh';
+  track.label = '预览';
+  track.default = true;
+  track.src = vttUrl;
+  spPrev.appendChild(track);
+  try { if (track.track) track.track.mode = 'showing'; } catch (_) {}
+  spPrev.addEventListener('loadedmetadata', () => {
+    try { if (track.track) track.track.mode = 'showing'; } catch (_) {}
+    spSeekScene();
+  }, { once: true });
+  spPrev.src = URL.createObjectURL(b64ToBlob(MP4_B64, 'video/mp4'));
+  try { spPrev.pause(); } catch (_) {}
+}
+const sc = $('spScenes');
+if (sc) sc.addEventListener('click', (e) => {
+  const b = e.target.closest('[data-scene]');
+  if (!b) return;
+  spScene = b.dataset.scene;
+  sc.querySelectorAll('[data-scene]').forEach((x) => {
+    x.setAttribute('aria-pressed', x === b ? 'true' : 'false');
+  });
+  spSeekScene();
+});
+
+/* 开局 */
+applyCueStyle();
+syncCueUI();
+</script>
+</body>
+</html>
