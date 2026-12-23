@@ -1,5 +1,6 @@
 /* T 模型改动的验证脚本 (2026-12-11 建, 2026-12-23 补双目标缓增曲线).
-   量三处网格在各窗口宽度下的列数/卡宽/留白, 并检查零阶跃.
+   量主页网格三档在各窗口宽度下的列数/卡宽/留白, 并检查零阶跃.
+   共享文件夹分区网格的三档曲线另见 test/spgrid.mjs (T-20261223-08).
 
    用法: node test/tmodel.mjs
 */
@@ -215,8 +216,8 @@ try {
     '>=2560 封顶: 3000/3200/3840 卡宽恒定约 196.92 且无溢出',
     capRows.map((r) => r.win + ':' + r.cardW + 'x' + r.cardH).join(', '));
 
-  /* 直接叫 gridCardWidth 的兜底分支: 清空 vgMetrics 后小号应返回 197, 中/大号仍 280/360.
-     测完恢复, 不污染后面手机段与共享文件夹段. */
+  /* 直接叫 gridCardWidth 的兜底分支: 清空 vgMetrics 后应返回 197 / 299 / 402.
+     测完恢复, 不污染后面的手机段. */
   const fallback = JSON.parse(await EV(`(function(){
     var savedM = vgMetrics, savedS = state.gridSize, out = {};
     try {
@@ -327,51 +328,8 @@ try {
   ok(mobRows.length === 6 && mobRows.every((r) => r.offsetX === 0),
     '手机段 6 个宽度 offsetX 均为 0 (保持 1fr 铺满)', mobRows.map((r) => r.win + ':' + r.offsetX).join(' '));
 
-  console.log('\n== 3. 共享文件夹网格(.sp-fgrid) ==');
-  await view(2200, 1100);
-  await sleep(300);
-  await EV('openSetPage(document.body)');
-  await sleep(1400);
-  await EV(`(function(){var b=document.querySelector('#spNav [data-sec="folders"]'); if(b) b.click();})()`);
-  await sleep(1200);
-
-  const probeSp = async () => JSON.parse(await EV(`(function(){
-    var g=document.querySelector('#spFoldersBody .sp-fgrid')||document.querySelector('.sp-fgrid');
-    if(!g) return JSON.stringify({none:1});
-    var cells=[].slice.call(g.querySelectorAll('.sp-fcell'));
-    var cs=getComputedStyle(g);
-    var tpl=cs.gridTemplateColumns.split(' ').map(parseFloat);
-    var gr=g.getBoundingClientRect();
-    var first=cells.length?cells[0].getBoundingClientRect():null;
-    return JSON.stringify({
-      cols:tpl.length, cardW: tpl.length?Math.round(tpl[0]*10)/10:0,
-      gap: parseFloat(cs.columnGap)||0,
-      offsetX: first?Math.round((first.left-gr.left-(parseFloat(cs.paddingLeft)||0))*10)/10:null,
-      containerW: Math.round(gr.width*10)/10
-    });})()`));
-
-  console.log('  容器宽 | 列数 | 卡宽  | gap | offsetX');
-  console.log('  -------+------+-------+-----+--------');
-  const spRows = [];
-  for (const w of [2200, 1920, 1600, 1440, 1280, 1100, 900, 700]) {
-    await view(w, 1000);
-    await sleep(330);
-    const m = await probeSp();
-    if (m.none) { console.log('  win ' + w + ': 没找到 .sp-fgrid'); continue; }
-    spRows.push({ w, ...m });
-    console.log('  ' + String(w).padEnd(6) + ' | ' + String(m.cols).padEnd(4) + ' | ' +
-      String(m.cardW).padEnd(5) + ' | ' + String(m.gap).padEnd(3) + ' | ' + m.offsetX);
-  }
-  const spCardW = [...new Set(spRows.map((r) => r.cardW))];
-  /* ⚠ 防假绿 (2026-12-12 查): 上面循环里 `if (m.none) continue` 会把找不到容器的宽度
-     整个跳过. 如果**八个宽度全都找不到** .sp-fgrid, spRows 就是空数组,
-     而空数组的 length 是 0, `length <= 1` 恒真 -> 断言报绿, got 显示 'n/a',
-     完全看不出什么都没测到. 实测确认过: 空数组时 spCardW.length === 0 判为 true.
-     先钉住"至少量到了几条", 再判卡宽恒定. */
-  ok(spRows.length >= 6,
-    '共享文件夹: 至少 6 个宽度量到了容器 (防全被 continue 跳过导致恒绿)',
-    `${spRows.length} / 8`);
-  ok(spCardW.length <= 1, '共享文件夹卡宽恒定', spCardW.join('/') || 'n/a');
+  /* 2026-12-23 (T-20261223-08): 共享文件夹分区网格三档 --sp-c 改为独立视口缓增曲线,
+     不再由本套件断言"卡宽恒定". 其双目标/过渡/封顶/窄档/手机回退由 test/spgrid.mjs 覆盖. */
 
   ok(errors.length === 0, '全程没有 JS 异常', errors.slice(0, 2).join(' | '));
 

@@ -2743,11 +2743,21 @@
        (2026-11-09 补充: 网格那边也统一成 1:1 了 -- 但那是**整卡**方, 见 .sp-fcard;
         封面 .sp-fthumb 是"方卡减去文字区"的剩余高度, 不是 1:1. 两条各管一种排版.)
        m 38→40 / l 44→48: 正方形下正好 40x40 / 48x48, 封面撑到接近两行文字的高度. */
-  #spFolders[data-sz="s"]{--sp-c:130px;--sp-g:10px;--sp-nfs:12px;--sp-sfs:10.5px;--sp-ifs:30px;
+  /* 2026-12-23 (T-20261223-08): 共享文件夹分区网格三档改为与主页同思路的视口缓增曲线.
+     仅 #spFolders 改 --sp-c; #spAddOvl / #spPick 仍用 130/154/190 固定值.
+     实测桌面双栏内容宽 W=innerWidth-307 (252 侧栏 + 44 内边距 + 11 滚动条预留).
+     1278: W=971; 2560: W=2253. 三档各自 max(旧固定值,min(过渡线,缓增线,上限)):
+       s g=10: 1278 7 列 w=911/7=130.142857; 2560 16 列 w=2103/16=131.4375; 缓增线约 1137 起抬.
+       m g=12: 1278 5 列 w=923/5=184.6; 2560 11 列 w=2133/11=193.909091;
+               1125 起从 154 过渡 (旧值在 1125 恰好排满 5 列), 缓增线接到 2560.
+       l g=14: 1278 4 列 w=929/4=232.25; 2560 9 列 w=2141/9=237.888889;
+               1109 起从 190 过渡 (旧值在 1109 恰好排满 4 列), 缓增线接到 2560.
+     过渡线与缓增线在 1278 相接, 2560 封顶; 卡宽连续, 不随列数或项目数分摊余量. */
+  #spFolders[data-sz="s"]{--sp-c:max(130px,min(calc(128.852254px + 0.100986182vw),131.4375px));--sp-g:10px;--sp-nfs:12px;--sp-sfs:10.5px;--sp-ifs:30px;
     --sp-mw:32px;--sp-mfs:14px;--sp-rh:42px}
-  #spFolders[data-sz="m"]{--sp-c:154px;--sp-g:12px;--sp-nfs:13px;--sp-sfs:11px;--sp-ifs:38px;
+  #spFolders[data-sz="m"]{--sp-c:max(154px,min(calc(20vw - 71px),calc(175.319955px + 0.726138136vw),193.909091px));--sp-g:12px;--sp-nfs:13px;--sp-sfs:11px;--sp-ifs:38px;
     --sp-mw:40px;--sp-mfs:17px;--sp-rh:50px}
-  #spFolders[data-sz="l"]{--sp-c:190px;--sp-g:14px;--sp-nfs:14px;--sp-sfs:11.5px;--sp-ifs:48px;
+  #spFolders[data-sz="l"]{--sp-c:max(190px,min(calc(25vw - 87.25px),calc(226.628705px + 0.439850927vw),237.888889px));--sp-g:14px;--sp-nfs:14px;--sp-sfs:11.5px;--sp-ifs:48px;
     --sp-mw:48px;--sp-mfs:19px;--sp-rh:58px}
   /* 小号把"进入 >"藏掉: 130px 列宽里路径已经截断, 再挂提示就是两行都残; 完整路径有 title */
   #spFolders[data-sz="s"] .sp-fmeta .p .go{display:none}
@@ -2760,7 +2770,9 @@
      余量留白居中. 这里比主页**更该改**: --sp-c 是纯 px 常量(没有 clamp 缓冲),
      1fr 模式下容器一窄列数掉到 1 列, 一张卡就吃满整个容器 --
      实测容器 620 时 s 档最大跳变 139px, m 档 165px, l 档 203px, 比主页更狠.
-     现在列宽恒定, 只变列数. */
+     2026-12-23(T-20261223-08): #spFolders 的 --sp-c 已从常量改为视口缓增曲线(见上),
+     这里的 auto-fill 结构仍适用: 列宽 1278/2560 分别贴满, 余量留白居中, 卡高随列宽 1:1.
+     添加浮层与目录选择器仍用各自固定值, 结构不变. */
   .sp-fgrid{display:grid;gap:var(--sp-g,14px);
     grid-template-columns:repeat(auto-fill,var(--sp-c,190px));
     justify-content:center;align-content:start}
