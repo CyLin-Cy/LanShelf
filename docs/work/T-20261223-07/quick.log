@@ -1,0 +1,213 @@
+回归开始  2026/12/23 14:20:34
+档位      quick
+实例      http://127.0.0.1:8787/
+套件      bomlint > commentlint > fwlint > versionlint > themelint > partlint > changeloglint > runallscore > q09modules
+日志      C:\Users\CyLin\AppData\Local\Temp\lanshelf-check\check-2026-12-23T06-20-34.log
+端口预检  全部空闲 (0 个)
+
+--- bomlint (BOM 体检: 文本文件不得以 UTF-8 BOM 开头 (tray.ps1 与 tray-supervisor.ps1 例外)) ----
+[ok] bomlint  758 文件, 无 BOM
+[ok] bomlint     完成                    0.1s
+
+--- commentlint (注释体检 (2026-12-16 T-30 起 0 违规, 基线改为 0)) ----
+
+扫描 167 个文件, 注释 889,771 字符; 违规 0 处
+[ok] commentlint 违规 0 处 (基线 0)         3.3s
+
+--- fwlint (全角符号(零容忍)) -------------------------------
+[ok] fwlint   775 文件, 零全角
+[ok] fwlint      775 文件, 零全角           0.4s
+
+--- versionlint (版本号两处定义一致性(静态)) ---------------------
+  OK  两处版本号一致: 1.12.0
+  OK  README 里的版本串与 package.json 一致: 1.12.0
+
+[ok] versionlint  1.12.0 (两处定义一致)
+[ok] versionlint 完成                    0.0s
+
+--- themelint (主题判定规则对拍(server vs index.html)) -------
+  OK  src/theme-resolve.js: 直接 require themeResolve 与 THEME_MODES
+  OK  index.html: 跑出 window.__fbTheme.resolve
+
+对拍 16 组:
+  OK  16 组输入两边结论完全一致
+
+首屏偏好的来源优先级:
+  OK  localStorage 有值 -> 用它 (from=local)
+  OK  localStorage 空 -> 用服务端注入 (from=default)
+  OK  两处都没有 -> auto
+  OK  服务端注入的值认不出来 -> 退回 auto
+  OK  localStorage 优先于服务端注入
+
+写回 <html> 的 data-*:
+  OK  auto + 系统亮 -> data-theme=light, data-theme-pref=auto
+  OK  dark 偏好 + 系统亮 -> data-theme=dark (偏好压过系统)
+
+[ok] themelint  10 项一致 (server.js 与 index.html 的规则对齐)
+[ok] themelint   完成                    0.0s
+
+--- partlint (函数归属清单对账: 漏标 / 幽灵条目 / 非法值(静态)) ---------
+
+规则 1: 顶层函数在 parts.json 里必须有合法标记 (漏标或非法值 = 红)
+  OK  全部 702 个顶层函数都有标记
+  OK  全部标记取值都是 home / set / both
+
+规则 2: parts.json 里的名字在代码里必须存在 (幽灵条目 = 红)
+  OK  parts.json 的 702 个条目在 index.html 主脚本里都有顶层函数
+  [INFO] counts 一致: home 84 / set 351 / both 267
+
+规则 3 (方案 C 之后启用, 本阶段只报告)
+  [INFO] 顶层 let 125 个; 方案 C 收敛之前不算违规
+
+[ok] partlint  3 项通过, 0 处违规
+[ok] partlint    完成                    0.2s
+
+--- changeloglint (CHANGELOG 对账: 漏链 / 未提及 / 版面对不上(静态)) ----
+
+规则 1: CHANGELOG 里提到的每份 test/定案-*.md 必须存在 (漏链 = 红)
+  OK  提到 45 份定案, 全部存在
+
+规则 2: 每份 test/定案-*.md 必须在 CHANGELOG 里被提到 (未提及 = 红; 覆盖率 >= 80%)
+  [INFO] 定案 45 份, 提到且存在 45 份, 覆盖率 100.0%
+  OK  全部定案都已在 CHANGELOG 中出现 (白名单 0 项)
+  OK  覆盖率 100.0% >= 80%
+
+规则 3: CHANGELOG 的版本小节必须对应 server.js 带版本号的注释
+  OK  版本 1.9.0, 1.10.0, 1.10.1, 1.11.0, 1.12.0 都在 server.js 注释段 (1.9.0, 1.10.0, 1.10.1, 1.11.0, 1.12.0)
+
+格式提示
+  [INFO] 含 "基线之前" 小节
+
+[ok] changeloglint  4 项通过, 0 处违规
+[ok] changeloglint完成                    0.0s
+
+--- runallscore (runall 结果分类: exit code/显式 SKIP/执行摘要/断言行, skipped 不计 passed 也不判失败) ----
+  OK  score: 通过 N / 失败 M
+  OK  score: 通过 N 条, 失败 M 条
+  OK  score: N 通过 / M 失败
+  OK  score: N PASS / M FAIL
+  OK  score: 违规 N 处
+  OK  score: fwlint 文件数
+  OK  score: 无摘要且退出 0 -> 完成
+  OK  score: 无摘要且退出 1 -> 异常退出
+  OK  score: 超时标签
+  OK  parseCounts 返回通过/失败数
+  OK  parseCounts 无摘要返回 null
+  OK  skipLineOf: SKIP: 行
+  OK  skipLineOf: [skip] 行
+  OK  skipLineOf: [SKIP] 行
+  OK  skipLineOf: SKIP_DIRS 不误判
+  OK  skipLineOf: skipped 不误判
+  OK  skipLineOf: 普通输出返回 null
+  OK  NODE_TEST_CONTEXT -> skipped
+  OK  NODE_TEST_CONTEXT 记录 skipLine
+  OK  NODE_TEST_CONTEXT isWholeSuiteSkip true
+  OK  NODE_TEST_CONTEXT 退出非 0 -> failed
+  OK  admui no-lan -> skipped
+  OK  admui no-lan 记录 skipLine
+  OK  admui no-lan isWholeSuiteSkip true
+  OK  admui no-lan 退出非 0 -> failed
+  OK  synclive no-lan -> skipped
+  OK  synclive no-lan 记录 skipLine
+  OK  synclive no-lan isWholeSuiteSkip true
+  OK  synclive no-lan 退出非 0 -> failed
+  OK  channels no-ffmpeg -> skipped
+  OK  channels no-ffmpeg 记录 skipLine
+  OK  channels no-ffmpeg isWholeSuiteSkip true
+  OK  channels no-ffmpeg 退出非 0 -> failed
+  OK  p1check no-password -> skipped
+  OK  p1check no-password 记录 skipLine
+  OK  p1check no-password isWholeSuiteSkip true
+  OK  p1check no-password 退出非 0 -> failed
+  OK  p1check no-cdp -> skipped
+  OK  p1check no-cdp 记录 skipLine
+  OK  p1check no-cdp isWholeSuiteSkip true
+  OK  p1check no-cdp 退出非 0 -> failed
+  OK  refusecard 部分跳过 + 通过断言 -> passed
+  OK  refusecard 保留 skipLine 供排查
+  OK  gracetailcheck 部分跳过 -> passed
+  OK  mobmenu 单项 [skip] -> passed
+  OK  sbprobe2 夹具项 [SKIP] -> passed
+  OK  有断言结果行但无摘要 -> 不判整支 skipped
+  OK  timeout -> failed
+  OK  非 0 退出 -> failed
+  OK  baseline 0 且违规 0 -> passed
+  OK  baseline 超限 -> failed
+  OK  baseline 内违规 -> passed
+  OK  baseline 缺违规计数 -> failed
+  OK  无跳过且退出 0 -> passed
+  OK  hasExecutionSummary: 违规 N 处
+  OK  hasExecutionSummary: fwlint
+  OK  hasExecutionSummary: themelint
+  OK  hasExecutionSummary: partlint
+  OK  hasExecutionSummary: passed/failed
+  OK  hasExecutionSummary: skip 行不算摘要
+  OK  parseLsResult: passed
+  OK  parseLsResult: 数值字段
+  OK  parseLsResult: skipped
+  OK  parseLsResult: failed
+  OK  parseLsResult: 无标记返回 null
+  OK  parseLsResult: 坏 JSON 返回 null
+  OK  parseLsResult: 未知 status 返回 null
+  OK  ##LS_RESULT## passed 覆盖启发式
+  OK  ##LS_RESULT## skipped 覆盖启发式
+  OK  ##LS_RESULT## failed 覆盖退出码语义
+  OK  ##LS_RESULT## 优先于非零退出码
+
+71 通过 / 0 失败
+[ok] runallscore 71 通过 / 0 失败          0.0s
+
+--- q09modules (Q-09 模块契约: 直接 require 真实 src 模块 + 真实 HTTP 加载, 不依赖桩) ----
+  OK  require src/config-store.js
+  OK  require src/session-store.js
+  OK  require src/cache-policy.js
+  OK  require src/rate-limit.js
+  OK  require src/config-update.js
+  OK  require src/play-service.js
+  OK  require src/subtitle-service.js
+  OK  require src/thumb-service.js
+  OK  require src/search-service.js
+  OK  require src/theme-resolve.js
+  OK  require src/mkv-parse.js
+  OK  require src/auto-clean.js
+  OK  require src/mp4-parse.js
+  OK  require src/encoder-probe.js
+  OK  require src/container-duration.js
+  OK  require src/root-realpath.js
+  OK  config-store: 原子写内容正确
+  OK  config-store: 原子写不留 .tmp
+  OK  config-store: onWritten 恰好一次
+  OK  config-store: onWritten 抛错不影响写盘
+  OK  config-store: 写盘失败原样抛出
+  OK  config-store: persistCfgOrThrow 包装 500
+  OK  session-store: 内容会话建立并可读
+  OK  session-store: 内容 cookie 带 HttpOnly
+  OK  session-store: 管理会话建立并可读
+  OK  session-store: 挑战表上限 1000
+  OK  session-store: 挑战登记可读
+  OK  cache-policy: manual 模式
+  OK  cache-policy: manual 上限按 capFixed
+  OK  cache-policy: unlimited 无上限
+  OK  cache-policy: 空桶 planTrim 返回合法结构
+  OK  cache-policy: unlimited 直接放行
+  OK  cache-policy: cap 拒绝错误 507
+  OK  rate-limit: 首次 note 后按退避等待
+  OK  rate-limit: 同键再次 note 退避稳定
+  OK  rate-limit: 同键复用记录不增长
+  OK  rate-limit: 第二个键登记
+  OK  rate-limit: 满表新增返回 false
+  OK  rate-limit: 满表时已有键仍可更新
+  OK  rate-limit: 清空后新增恢复
+  OK  config-update: 串行队列按序提交
+  OK  config-update: 持久化收到最终值
+  OK  config-update: 每次成功提交一次
+  OK  config-update: 持久化失败抛出
+  OK  config-update: 持久化失败不提交内存也不提交
+  OK  config-update: 失败后队列计数归零
+  OK  真实 server.js 启动并响应 (证明 src 模块真实加载成功)
+  OK  真实 HTTP: /api/stats 路由可达 (已按来源判定)
+  OK  真实 HTTP: 首页文档路由可达 (已按来源判定)
+
+49 通过 / 0 失败
+##LS_RESULT## {"status":"passed","assertions":49,"bad":0}
+[ok] q09modules  49 项, 失败 0 项          0.5s
