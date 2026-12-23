@@ -636,6 +636,8 @@
   /* .ico 只出现在"没有缩略图"的卡片上(文件夹/音频/其他文件).它脚下的底色不再是卡片白底,
      .55 会显得发虚;列表视图的 .li .mini 是 .9,这里对齐. */
   .thumb .ico{font-size:var(--ico-fs,46px);opacity:.9;user-select:none}
+  /* 图片占位的彩色内联 SVG: 宽高跟随所在容器的 .ico 字号, 颜色由内部固定填充决定. */
+  .ico-img{display:block;width:1em;height:1em;flex:0 0 auto}
   .thumb .badge{position:absolute;right:7px;bottom:7px;background:rgba(0,0,0,.72);color:#fff;
     font-size:var(--badge-fs,11px);padding:2px 7px;border-radius:6px;font-variant-numeric:tabular-nums;letter-spacing:.3px;
     box-shadow:0 0 0 1px var(--chip-bd)}

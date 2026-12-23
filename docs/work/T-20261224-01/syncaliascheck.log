@@ -1,0 +1,17 @@
+
+1 createSyncBus 初值基线
+  OK  sp-stores.js 导出 createSyncBus
+  OK  createSyncBus 返回对象
+  OK  SyncBus 14 键同名同序
+  OK  SyncBus 初值 JSON 与 T-19 基线逐字一致
+  OK  SyncBus 是普通可扩展对象
+  OK  specs 初值为空对象
+  OK  dedup/renderQ/dirtyAt 初值为独立空对象
+  OK  SSE 连接初值正确
+
+2 实例隔离
+  OK  两次调用返回不同对象
+  OK  嵌套对象不共享引用
+  OK  修改一个实例不影响另一个实例
+
+syncaliascheck: 通过 11 条, 失败 0 条

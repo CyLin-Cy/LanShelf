@@ -48,12 +48,12 @@ const DBG = Number(process.env.SELFTEST_CDP_PORT || 9361);
 const MOBILE_UA = 'Mozilla/5.0 (Linux; Android 14; PJD110) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Mobile Safari/537.36';
 const DESKTOP_UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36';
 // 桩服务拿它当任何缩略图/封面.**必须是一张真能被 <img> 解码的图**:一张坏图会触发卡片上的
-// onerror,把 <img> 换成 🖼 图标 -- 那时"桌面档还有没有 <img>"这条断言量到的就不是真实版式了.
+// onerror,把 <img> 换成图片占位 SVG 图标 -- 那时"桌面档还有没有 <img>"这条断言量到的就不是真实版式了.
 // 优先用这台机器上全局装的 sharp 现生成一张(和真服务同一个引擎),失败就退回内嵌这张.
 //
 // ⚠ 内嵌这张是 2026-12-10 换的. 旧的那张 base64 只有 187 字节, 结尾是 `9b 00 3f f6` 而不是
 //   JPEG 的标准 `FF D9` -- 也就是**这张兜底图本身就解码不了**. 后果是一条链:
-//     本机没装 sharp -> 走兜底 -> 兜底图坏 -> <img> 触发 onerror -> replaceWith(iconSpan('🖼'))
+//     本机没装 sharp -> 走兜底 -> 兜底图坏 -> <img> 触发 onerror -> replaceWith(iconSpan('image'))
 //     -> 桌面档网格里变成 SPAN.ico, thMedia=0
 //   于是"桌面档:网格缩略图仍然是真媒体节点(>0)"与"网格里没有 .ico 占位"两条同时红,
 //   连第 8 趟的"文件夹封面不消失"也跟着红 (它要 coverAfter 是 img 或 bg, 拿到了 ico).

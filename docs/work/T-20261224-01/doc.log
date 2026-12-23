@@ -1,0 +1,57 @@
+回归开始  2026/12/24 03:18:51
+档位      default (显式 --only 优先)
+实例      http://127.0.0.1:8787/
+套件      commentlint > fwlint > versionlint > themelint > partlint > changeloglint
+日志      C:\Users\CyLin\AppData\Local\Temp\lanshelf-check\check-2026-12-23T19-18-51.log
+端口预检  全部空闲 (0 个)
+
+--- commentlint (注释体检 (2026-12-16 T-30 起 0 违规, 基线改为 0)) ----
+扫描 170 个文件, 注释 892,923 字符; 违规 0 处
+[ok] commentlint 违规 0 处 (基线 0)         3.3s
+
+--- fwlint (全角符号(零容忍)) -------------------------------
+[ok] fwlint   790 文件, 零全角
+[ok] fwlint      790 文件, 零全角           0.4s
+
+--- versionlint (版本号两处定义一致性(静态)) ---------------------
+[ok] versionlint  1.12.0 (两处定义一致)
+[ok] versionlint 完成                    0.0s
+
+--- themelint (主题判定规则对拍(server vs index.html)) -------
+对拍 16 组:
+首屏偏好的来源优先级:
+写回 <html> 的 data-*:
+[ok] themelint  10 项一致 (server.js 与 index.html 的规则对齐)
+[ok] themelint   完成                    0.0s
+
+--- partlint (函数归属清单对账: 漏标 / 幽灵条目 / 非法值(静态)) ---------
+规则 1: 顶层函数在 parts.json 里必须有合法标记 (漏标或非法值 = 红)
+规则 2: parts.json 里的名字在代码里必须存在 (幽灵条目 = 红)
+  [INFO] counts 一致: home 84 / set 351 / both 267
+规则 3 (方案 C 之后启用, 本阶段只报告)
+  [INFO] 顶层 let 125 个; 方案 C 收敛之前不算违规
+[ok] partlint  3 项通过, 0 处违规
+[ok] partlint    完成                    0.1s
+
+--- changeloglint (CHANGELOG 对账: 漏链 / 未提及 / 版面对不上(静态)) ----
+规则 1: CHANGELOG 里提到的每份 test/定案-*.md 必须存在 (漏链 = 红)
+规则 2: 每份 test/定案-*.md 必须在 CHANGELOG 里被提到 (未提及 = 红; 覆盖率 >= 80%)
+  [INFO] 定案 45 份, 提到且存在 45 份, 覆盖率 100.0%
+规则 3: CHANGELOG 的版本小节必须对应 server.js 带版本号的注释
+格式提示
+  [INFO] 含 "基线之前" 小节
+[ok] changeloglint  4 项通过, 0 处违规
+[ok] changeloglint完成                    0.0s
+
+================================================================
+[ok] commentlint 违规 0 处 (基线 0)
+[ok] fwlint      790 文件, 零全角
+[ok] versionlint 完成
+[ok] themelint   完成
+[ok] partlint    完成
+[ok] changeloglint完成
+================================================================
+COUNTS selected=6 passed=6 failed=0 skipped=0
+SUMMARY 6/6 通过, 总耗时 4.0s
+日志 C:\Users\CyLin\AppData\Local\Temp\lanshelf-check\check-2026-12-23T19-18-51.log
+JSON C:\Users\CyLin\AppData\Local\Temp\lanshelf-check\check-2026-12-23T19-18-51.json

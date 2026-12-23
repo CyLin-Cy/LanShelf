@@ -1164,7 +1164,7 @@ function useThumbFor(e, cssW) {
 function listImageThumb(rel, cssW) {
   if (THUMB_NO_IMG) return '';
   return `<img loading="lazy" decoding="async" src="${thumbUrl(rel, cssW)}"${srcsetAttrs(rel, cssW)}`
-    + ` alt="" onerror="this.replaceWith(document.createTextNode('🖼'))">`;
+    + ` alt="" onerror="this.replaceWith(iconSpan('image'))">`;
 }
 /* ------------------- 缩略图禁令(手机端):via 之类的国产浏览器会自己拦截长按 <img> ---------
    实测:手机端的 via,长按缩略图会**同时**弹出它自己的"保存图片"菜单和我们的 ⋮ 菜单.
@@ -1233,7 +1233,7 @@ function thumbBox(e, cssW) {
   const vmark = (!e.dir && e.kind === 'video') ? ' data-vthumb="1"' : '';
   const attrs = url ? ` data-thumbbg="1"${vmark} style="${thumbBgStyle(e, cssW)}"` : '';
   if (url) return { attrs, html: '' };
-  const icon = e.dir ? '📁' : (e.kind === 'video' ? '🎬' : (e.kind === 'image' ? '🖼' : '📄'));
+  const icon = e.dir ? '📁' : (e.kind === 'video' ? '🎬' : (e.kind === 'image' ? iconHtml('image') : '📄'));
   return { attrs: '', html: `<span class="ico"${e.dir ? ' data-lazycover="1"' : ''}>${icon}</span>` };
 }
 /** 卡片里的图片那一张:走缩略图时给 srcset;走原图时就是老行为(fileUrl) */
@@ -1246,12 +1246,12 @@ function cardImageThumb(e, cssW) {
   // fileUrl 的 <img>,漏掉它就会在手机端留一个 <img> -- 长按照样弹 via 自己的菜单(用户反馈过).
   if (THUMB_NO_IMG) return '';
   if (!useThumbFor(e, cssW)) {
-    return `<img loading="lazy" decoding="async" data-card="1" data-rel="${esc(e.rel)}" src="${fileUrl(e.rel)}" alt="" onerror="this.replaceWith(iconSpan('🖼'))">`;
+    return `<img loading="lazy" decoding="async" data-card="1" data-rel="${esc(e.rel)}" src="${fileUrl(e.rel)}" alt="" onerror="this.replaceWith(iconSpan('image'))">`;
   }
   // 手机端交给卡片的 .thumb 自己画(见 bgThumbAttrs 那段):固定给 2x 宽度的档位,因为背景图
   // 没有 srcset 让浏览器自己挑;卡片的实测宽度只在窗口化量出来之后才有,那时再改样式得重排,不值.
   return `<img loading="lazy" decoding="async" data-card="1" data-rel="${esc(e.rel)}" src="${thumbUrl(e.rel, cssW)}"${srcsetAttrs(e.rel, cssW)}`
-    + ` alt="" data-thumb="1" onerror="this.replaceWith(iconSpan('🖼'))">`;
+    + ` alt="" data-thumb="1" onerror="this.replaceWith(iconSpan('image'))">`;
 }
 /** 卡片实际铺多宽(网格窗口化时量出来的;量不到就给当前档位的保守值)
  *  ⚠ 兜底值必须覆盖 CSS 的 --card-w 上限(2026-12-11 T 模型):
@@ -2376,8 +2376,8 @@ function coverFallback(img) {
   // 从 src 里把 rel 抠出来(/api/thumb?rel=...&w=...),这样不用给每个 <img> 多加属性
   let rel = '';
   try { rel = new URL(img.getAttribute('src') || '', location.href).searchParams.get('rel') || ''; } catch (_) { rel = ''; }
-  const ch = '🖼';   // 走这条路的都是**图片**封面(文件夹名字命中图 / 自动找的图)
-  const icon = () => iconSpan(ch);
+  // 走这条路的都是**图片**封面(文件夹名字命中图 / 自动找的图)
+  const icon = () => iconSpan('image');
   const box = icon();
   if (img.parentNode) img.replaceWith(box);
   if (!rel) return;
@@ -2499,9 +2499,14 @@ function cardHtml(e, i) {
   </div>`;
 }
 
+/* 图片占位统一出口: 'image' 返回彩色内联 SVG 照片相框, 其他字符保持原文本.
+   IMG_PLACEHOLDER_SVG 是唯一一份图形定义, iconHtml 与 iconSpan 共用. */
+const IMG_PLACEHOLDER_SVG = '<svg class="ico-img" viewBox="0 0 48 48" aria-hidden="true" focusable="false"><rect x="2" y="5" width="44" height="38" rx="5.5" fill="#fff7e6" stroke="#d8c59d" stroke-width="1.4"/><rect x="5.5" y="8.5" width="37" height="25.5" rx="3" fill="#69c9ff"/><circle cx="34" cy="15.5" r="4.2" fill="#ffd34f"/><circle cx="33.2" cy="14.7" r="2.6" fill="#ffe58c" opacity=".85"/><path d="M7 31 L16 18 L24.5 25.5 L30.5 21 L41 31 L41 33.5 L7 33.5 Z" fill="#5b7fe3"/><path d="M7 33.5 C11 28.5 16 29 21.5 33.5 L7 33.5 Z" fill="#49bd72"/><path d="M21 33.5 C27 28 34 27.5 41 31 L41 33.5 L21 33.5 Z" fill="#3eaa6a"/><rect x="18.5" y="38" width="11" height="1.8" rx=".9" fill="#d8c59d" opacity=".75"/></svg>';
+const iconHtml = (ch) => (ch === 'image' ? IMG_PLACEHOLDER_SVG : esc(ch));
 function iconSpan(ch) {
   const s = document.createElement('span');
-  s.className = 'ico'; s.textContent = ch;
+  s.className = 'ico';
+  if (ch === 'image') s.innerHTML = iconHtml(ch); else s.textContent = ch;
   return s;
 }
 

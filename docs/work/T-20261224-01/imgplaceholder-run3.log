@@ -1,0 +1,226 @@
+== 1. 静态源码与定轨 SVG ==
+  OK  public/index.html 不含图片占位 Emoji U+1F5BC
+  OK  IMG_PLACEHOLDER_SVG 常量只定义一次
+  OK  public/index.html 只有一份内联 SVG 图形定义
+  OK  IMG_PLACEHOLDER_SVG 与定轨最终 SVG 逐字一致
+  OK  外框/内画面/太阳/高光/远山/近景/底部短线 8 个图元全部存在
+  OK  SVG 固定彩色填充, 无 currentColor/--fg2/外部引用
+  OK  四处 DOM 出口均使用 iconSpan(image): 列表 onerror, 原图 onerror, 缩略图 onerror, coverFallback
+  OK  thumbBox 模板路径使用 iconHtml(image)
+  OK  列表图片 onerror 不再替换为文本节点
+  OK  app.css 新增 .ico-img: display block, 1em x 1em, flex 0 0 auto
+  OK  .ico-img 规则只有一条
+  OK  .ico-img 不叠加 currentColor/--fg2/背景/边框
+  OK  iconSpan: image 走 SVG, 其他字符保持 textContent 原行为
+  OK  iconHtml: image 返回统一 SVG, 其他字符原样转义返回
+  OK  首页根卡片渲染完成
+
+== 2. 运行时统一出口 iconHtml / iconSpan / thumbBox ==
+  OK  iconSpan(image) 生成 span.ico 且内部为统一 SVG
+  OK  iconSpan: 图片无文本, 其他字符仍为原文本节点
+  OK  iconSpan(image) 每次返回独立 DOM 与独立 SVG 节点
+  OK  iconHtml: image 返回统一 SVG, 其他字符保持原样并转义
+  OK  thumbBox 无背景图图片分支输出内联 SVG 占位
+  OK  thumbBox 输出可解析为 span.ico > svg.ico-img, 无文本占位
+  OK  thumbBox 视频无背景图仍为 🎬
+  OK  thumbBox 文件夹仍为 📁 + data-lazycover
+  OK  thumbBox 其他类型仍为 📄
+  OK  thumbBox 有背景图时仍只给属性不给子元素
+  OK  cardImageThumb 缩略图分支 onerror 走 iconSpan(image)
+  OK  cardImageThumb 原图分支 onerror 走 iconSpan(image)
+  OK  listImageThumb onerror 走 iconSpan(image)
+  OK  coverFallback 源码使用 iconSpan(image), 仍先问 /api/dims
+
+== 3. 桌面网格: 缩略图分支 onerror / 封面回退链 / 正常图片 / 非图片图标 ==
+  OK  坏图.jpg 缩略图失败后替换为 .ico > .ico-img
+  OK  片子.mp4 视频缩略失败后仍为 🎬
+  OK  好图.png 正常缩略图加载成功
+  OK  sub_badcover 封面失败链路最终落到 .ico-img
+  OK  coverFallback 顺序: 缩略图失败 -> dims 占位 SVG -> 试原图 -> 原图失败最终 SVG
+  OK  坏图.jpg 确实请求了 /api/thumb
+  OK  坏图.jpg /api/thumb 返回失败状态, onerror 由真实失败触发
+  OK  封面回退先请求 /api/dims
+  OK  dims 占位后尝试原图 /file
+  OK  原图请求返回 200 但浏览器解码失败触发最终回退
+  OK  网格坏图: span.ico 内为 svg.ico-img 且无文本占位
+  OK  网格坏图: svg.ico-img viewBox 0 0 48 48, aria-hidden=true, focusable=false
+  OK  网格坏图: SVG 含 8 个图元
+  OK  网格坏图: .ico-img computed display block
+  OK  网格坏图: 运行时 SVG 无 currentColor/--fg2/外部引用
+  OK  网格坏图: 外框 2/5/44/38 r5.5 奶油底 #fff7e6 描边 #d8c59d 1.4
+  OK  网格坏图: 内画面 5.5/8.5/37/25.5 r3 蓝天 #69c9ff
+  OK  网格坏图: 太阳 cx34 cy15.5 r4.2 #ffd34f
+  OK  网格坏图: 高光 cx33.2 cy14.7 r2.6 #ffe58c opacity .85
+  OK  网格坏图: 远山路径与 #5b7fe3
+  OK  网格坏图: 近景绿山左半 #49bd72
+  OK  网格坏图: 近景绿山右半 #3eaa6a
+  OK  网格坏图: 相框底部短线 18.5/38/11/1.8 r.9 #d8c59d opacity .75
+  OK  网格坏图卡片 DOM 无 U+1F5BC
+  OK  网格小号: SVG 宽高 = .ico 字号 = 46px
+  OK  网格坏图: .ico 在 .thumb 内水平垂直居中
+  OK  网格坏图卡片/缩略图尺寸与同格其他卡片一致
+  OK  正常图片 好图.png: 真 <img> 加载成功, 不出现占位
+  OK  文件夹占位仍为 📁, 无 SVG 占位
+  OK  视频占位仍为 🎬, 无 SVG 占位
+  OK  音频占位仍为 🎵, 无 SVG 占位
+  OK  其他文件占位仍为 📄, 无 SVG 占位
+  OK  文件夹坏封面最终为 span.ico > svg.ico-img, 无残留 img
+  OK  文件夹坏封面: svg.ico-img viewBox 0 0 48 48, aria-hidden=true, focusable=false
+  OK  文件夹坏封面: SVG 含 8 个图元
+  OK  文件夹坏封面: .ico-img computed display block
+  OK  文件夹坏封面: 运行时 SVG 无 currentColor/--fg2/外部引用
+  OK  文件夹坏封面: 外框 2/5/44/38 r5.5 奶油底 #fff7e6 描边 #d8c59d 1.4
+  OK  文件夹坏封面: 内画面 5.5/8.5/37/25.5 r3 蓝天 #69c9ff
+  OK  文件夹坏封面: 太阳 cx34 cy15.5 r4.2 #ffd34f
+  OK  文件夹坏封面: 高光 cx33.2 cy14.7 r2.6 #ffe58c opacity .85
+  OK  文件夹坏封面: 远山路径与 #5b7fe3
+  OK  文件夹坏封面: 近景绿山左半 #49bd72
+  OK  文件夹坏封面: 近景绿山右半 #3eaa6a
+  OK  文件夹坏封面: 相框底部短线 18.5/38/11/1.8 r.9 #d8c59d opacity .75
+
+== 4. 桌面网格: 原图分支 onerror / 正常原图 ==
+  OK  浏览图源切换为 original 成功
+  OK  原图分支: 坏图.jpg 解码失败后替换为 .ico > .ico-img
+  OK  原图分支: 好图.png 通过 /file 直接加载成功
+  OK  原图分支确实请求 /file?rel=坏图.jpg
+  OK  原图分支 /file 返回 200, 由浏览器解码失败触发 onerror
+  OK  原图分支占位为 svg.ico-img 且无 Emoji
+  OK  原图分支坏图: svg.ico-img viewBox 0 0 48 48, aria-hidden=true, focusable=false
+  OK  原图分支坏图: SVG 含 8 个图元
+  OK  原图分支坏图: .ico-img computed display block
+  OK  原图分支坏图: 运行时 SVG 无 currentColor/--fg2/外部引用
+  OK  原图分支坏图: 外框 2/5/44/38 r5.5 奶油底 #fff7e6 描边 #d8c59d 1.4
+  OK  原图分支坏图: 内画面 5.5/8.5/37/25.5 r3 蓝天 #69c9ff
+  OK  原图分支坏图: 太阳 cx34 cy15.5 r4.2 #ffd34f
+  OK  原图分支坏图: 高光 cx33.2 cy14.7 r2.6 #ffe58c opacity .85
+  OK  原图分支坏图: 远山路径与 #5b7fe3
+  OK  原图分支坏图: 近景绿山左半 #49bd72
+  OK  原图分支坏图: 近景绿山右半 #3eaa6a
+  OK  原图分支坏图: 相框底部短线 18.5/38/11/1.8 r.9 #d8c59d opacity .75
+  OK  原图分支正常图片不出现占位
+
+== 5. 桌面 1278 / 2560 网格与列表三档布局 ==
+  OK  桌面 1278 网格 s: 坏图保持 svg.ico-img 占位
+  OK  桌面 1278 网格 s: 列数 6 不变
+  OK  桌面 1278 网格 s: 卡片 1:1 且与同格参考卡片等尺寸
+  OK  桌面 1278 网格 s: SVG 宽高 = .ico 字号 46px
+  OK  桌面 1278 网格 s: .ico-img 在缩略图区居中
+  OK  桌面 1278 网格 s: 无横向溢出
+  OK  桌面 1278 网格 m: 坏图保持 svg.ico-img 占位
+  OK  桌面 1278 网格 m: 列数 4 不变
+  OK  桌面 1278 网格 m: 卡片 1:1 且与同格参考卡片等尺寸
+  OK  桌面 1278 网格 m: SVG 宽高 = .ico 字号 54px
+  OK  桌面 1278 网格 m: .ico-img 在缩略图区居中
+  OK  桌面 1278 网格 m: 无横向溢出
+  OK  桌面 1278 网格 l: 坏图保持 svg.ico-img 占位
+  OK  桌面 1278 网格 l: 列数 3 不变
+  OK  桌面 1278 网格 l: 卡片 1:1 且与同格参考卡片等尺寸
+  OK  桌面 1278 网格 l: SVG 宽高 = .ico 字号 68px
+  OK  桌面 1278 网格 l: .ico-img 在缩略图区居中
+  OK  桌面 1278 网格 l: 无横向溢出
+  OK  桌面 1278 列表 s: 坏图行 .mini 内为 svg.ico-img 占位
+  OK  桌面 1278 列表 s: SVG 宽高 = .mini 字号 18px
+  OK  桌面 1278 列表 s: .ico-img 在 .mini 内居中
+  OK  桌面 1278 列表 s: 行高与参考行一致 (60px)
+  OK  桌面 1278 列表 s: SVG display block
+  OK  桌面 1278 列表 m: 坏图行 .mini 内为 svg.ico-img 占位
+  OK  桌面 1278 列表 m: SVG 宽高 = .mini 字号 20px
+  OK  桌面 1278 列表 m: .ico-img 在 .mini 内居中
+  OK  桌面 1278 列表 m: 行高与参考行一致 (70px)
+  OK  桌面 1278 列表 m: SVG display block
+  OK  桌面 1278 列表 l: 坏图行 .mini 内为 svg.ico-img 占位
+  OK  桌面 1278 列表 l: SVG 宽高 = .mini 字号 30px
+  OK  桌面 1278 列表 l: .ico-img 在 .mini 内居中
+  OK  桌面 1278 列表 l: 行高与参考行一致 (112px)
+  OK  桌面 1278 列表 l: SVG display block
+  OK  桌面 2560 网格 s: 坏图保持 svg.ico-img 占位
+  OK  桌面 2560 网格 s: 列数 12 不变
+  OK  桌面 2560 网格 s: 卡片 1:1 且与同格参考卡片等尺寸
+  OK  桌面 2560 网格 s: SVG 宽高 = .ico 字号 46px
+  OK  桌面 2560 网格 s: .ico-img 在缩略图区居中
+  OK  桌面 2560 网格 s: 无横向溢出
+  OK  桌面 2560 网格 m: 坏图保持 svg.ico-img 占位
+  OK  桌面 2560 网格 m: 列数 8 不变
+  OK  桌面 2560 网格 m: 卡片 1:1 且与同格参考卡片等尺寸
+  OK  桌面 2560 网格 m: SVG 宽高 = .ico 字号 54px
+  OK  桌面 2560 网格 m: .ico-img 在缩略图区居中
+  OK  桌面 2560 网格 m: 无横向溢出
+  OK  桌面 2560 网格 l: 坏图保持 svg.ico-img 占位
+  OK  桌面 2560 网格 l: 列数 6 不变
+  OK  桌面 2560 网格 l: 卡片 1:1 且与同格参考卡片等尺寸
+  OK  桌面 2560 网格 l: SVG 宽高 = .ico 字号 68px
+  OK  桌面 2560 网格 l: .ico-img 在缩略图区居中
+  OK  桌面 2560 网格 l: 无横向溢出
+  OK  桌面 2560 列表 s: 坏图行 .mini 内为 svg.ico-img 占位
+  OK  桌面 2560 列表 s: SVG 宽高 = .mini 字号 18px
+  OK  桌面 2560 列表 s: .ico-img 在 .mini 内居中
+  OK  桌面 2560 列表 s: 行高与参考行一致 (60px)
+  OK  桌面 2560 列表 s: SVG display block
+  OK  桌面 2560 列表 m: 坏图行 .mini 内为 svg.ico-img 占位
+  OK  桌面 2560 列表 m: SVG 宽高 = .mini 字号 20px
+  OK  桌面 2560 列表 m: .ico-img 在 .mini 内居中
+  OK  桌面 2560 列表 m: 行高与参考行一致 (70px)
+  OK  桌面 2560 列表 m: SVG display block
+  OK  桌面 2560 列表 l: 坏图行 .mini 内为 svg.ico-img 占位
+  OK  桌面 2560 列表 l: SVG 宽高 = .mini 字号 30px
+  OK  桌面 2560 列表 l: .ico-img 在 .mini 内居中
+  OK  桌面 2560 列表 l: 行高与参考行一致 (112px)
+  OK  桌面 2560 列表 l: SVG display block
+
+== 6. 截图: 1278 / 2560 浅色与深色 ==
+  OK  主题切换到 light
+  OK  截图 desktop-1278-grid-s-light.png (1278x900, 41314 bytes)
+  OK  截图 desktop-1278-list-m-light.png (1278x900, 46364 bytes)
+  OK  截图 desktop-2560-grid-m-light.png (2560x1100, 47961 bytes)
+  OK  截图 desktop-2560-list-l-light.png (2560x1100, 64353 bytes)
+  OK  主题切换到 dark
+  OK  截图 desktop-1278-grid-s-dark.png (1278x900, 41745 bytes)
+  OK  截图 desktop-1278-list-m-dark.png (1278x900, 45851 bytes)
+  OK  截图 desktop-2560-grid-m-dark.png (2560x1100, 48289 bytes)
+  OK  截图 desktop-2560-list-l-dark.png (2560x1100, 63399 bytes)
+
+== 7. 手机 390px: 无媒体节点 / thumbBox 无背景图回退 / 三档布局 ==
+  OK  手机 UA 下 THUMB_NO_IMG 打开
+  OK  手机 thumbBox 无背景图图片分支返回彩色 SVG 占位
+  OK  手机 thumbBox 视频无背景图仍为 🎬
+  OK  手机 390 网格 s: 列数 5 不变
+  OK  手机 390 网格 s: 坏图卡片仅背景图, 无 img/video/audio 与 SVG 占位
+  OK  手机 390 网格 s: 卡片 1:1 且无横向溢出
+  OK  手机 390 网格 s: 文件夹仍为 📁 且字号 24
+  OK  手机 390 网格 s: 音频仍为 🎵
+  OK  手机 390 网格 s: 其他文件仍为 📄
+  OK  手机 390 网格 m: 列数 3 不变
+  OK  手机 390 网格 m: 坏图卡片仅背景图, 无 img/video/audio 与 SVG 占位
+  OK  手机 390 网格 m: 卡片 1:1 且无横向溢出
+  OK  手机 390 网格 m: 文件夹仍为 📁 且字号 28
+  OK  手机 390 网格 m: 音频仍为 🎵
+  OK  手机 390 网格 m: 其他文件仍为 📄
+  OK  手机 390 网格 l: 列数 2 不变
+  OK  手机 390 网格 l: 坏图卡片仅背景图, 无 img/video/audio 与 SVG 占位
+  OK  手机 390 网格 l: 卡片 1:1 且无横向溢出
+  OK  手机 390 网格 l: 文件夹仍为 📁 且字号 34
+  OK  手机 390 网格 l: 音频仍为 🎵
+  OK  手机 390 网格 l: 其他文件仍为 📄
+  OK  手机 390 列表 s: 坏图行仅背景图, 无媒体节点与 SVG
+  OK  手机 390 列表 s: 行高与参考行一致 (55px)
+  OK  手机 390 列表 s: 无横向溢出
+  OK  手机 390 列表 m: 坏图行仅背景图, 无媒体节点与 SVG
+  OK  手机 390 列表 m: 行高与参考行一致 (64px)
+  OK  手机 390 列表 m: 无横向溢出
+  OK  手机 390 列表 l: 坏图行仅背景图, 无媒体节点与 SVG
+  OK  手机 390 列表 l: 行高与参考行一致 (68px)
+  OK  手机 390 列表 l: 无横向溢出
+  OK  手机主题切换到 light
+  OK  截图 mobile-390-grid-m-light.png (780x1688, 91764 bytes)
+  OK  截图 mobile-390-list-m-light.png (780x1688, 90633 bytes)
+  OK  手机主题切换到 dark
+  OK  截图 mobile-390-grid-m-dark.png (780x1688, 90989 bytes)
+  OK  截图 mobile-390-list-m-dark.png (780x1688, 88151 bytes)
+
+== 8. 全程异常与外部请求 ==
+  OK  全程没有 JS 异常
+  OK  所有网络请求均指向本机隔离实例, 无外部图标请求
+
+结果: 207 通过 / 0 失败
+
+最终: 207 通过 / 0 失败

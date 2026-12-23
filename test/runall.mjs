@@ -113,7 +113,7 @@ const GROUPS = {
          admui 的三条置灰规则 -> 归 settings 的权限语境
          tierlint 拼 HTML+CSS 做档位对拍 -> 归 legacy
          dpcheck 拼 HTML+CSS 查"定义恰好一套" -> 归 legacy */
-  ui: ['mobilecheck', 'widecheck', 'landscapecheck', 'p1check', 'tmodel', 'spgrid', 'ovgrid', 'cardmenustyle', 'sbprobe2', 'sbdeskfull', 'sbrepaint', 'cssvar', 'themedark', 'e2e', 'sbrealtime', 'bomlint', 'setcheck', 'cuecheck', 'logpoll', 'gzipcheck', 'docacheck', 'commentlint', 'fwlint'],
+  ui: ['mobilecheck', 'widecheck', 'landscapecheck', 'p1check', 'tmodel', 'spgrid', 'ovgrid', 'cardmenustyle', 'imgplaceholder', 'sbprobe2', 'sbdeskfull', 'sbrepaint', 'cssvar', 'themedark', 'e2e', 'sbrealtime', 'bomlint', 'setcheck', 'cuecheck', 'logpoll', 'gzipcheck', 'docacheck', 'commentlint', 'fwlint'],
   phone: ['mobilecheck', 'mobmenu', 'landscapecheck', 'commentlint'],
   folders: ['setcheck', 'commentlint'],
   overlay: ['setovroot', 'commentlint'],
@@ -277,6 +277,10 @@ const SUITES = [
      玻璃深胶囊 ⋮ (22x20, r6, 深蓝56% + blur8px + 浅色三点), .meta static, 标题/日期右侧让位
      归零; 30x30 热区不变; 桌面与列表保持原样. 自起实例 + 临时数据 + headless Chrome. */
   { id: 'cardmenustyle', file: 'cardmenustyle.mjs', base: false, note: '手机网格三档缩略图右上玻璃深胶囊 ⋮: 样式/位置/30px热区/标题日期整行 + 桌面与列表不变(自起实例)' },
+  /* 图片占位彩色内联 SVG (2026-12-24 T-20261224-01): 钉住唯一 SVG 常量与统一出口,
+     列表/网格原图与缩略图 onerror, 手机 thumbBox 无背景图, 封面失败链最终回退, 正常图片与
+     非图片图标不变, 1278/2560/390 三档布局与浅色/深色截图. 自起实例 + 临时数据 + Chrome. */
+  { id: 'imgplaceholder', file: 'imgplaceholder.mjs', base: false, note: '图片占位彩色内联 SVG: 统一出口/五处回退路径/正常图片与非图片不变/三档布局与浅深截图(自起实例)' },
   /* 滚动条残留 (2026-12-11 纳入). 背景: 用户报"移动端滚动条并非全面隐藏干净".
      修完六容器后做**二次枚举**发现还漏三处(.vmenu.dp-panel / .ov-link /
      #vChoose .vc-card 各占 11px), 一并补掉.
