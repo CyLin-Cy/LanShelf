@@ -1,0 +1,7 @@
+GET http://127.0.0.1:8787/app.css status=200 bytes=414780
+
+/* 2026-12-23 (T-20261223-08): 共享文件夹分区网格三档改为与主页同思路的视口缓增曲线.
+#spFolders[data-sz="s"]{--sp-c:max(130px,min(calc(128.852254px + 0.100986182vw),131.4375px));--sp-g:10px;--sp-nfs:12px;--sp-sfs:10.5px;--sp-ifs:30px;
+#spFolders[data-sz="m"]{--sp-c:max(154px,min(calc(20vw - 71px),calc(175.319955px + 0.726138136vw),193.909091px));--sp-g:12px;--sp-nfs:13px;--sp-sfs:11px;--sp-ifs:38px;
+#spFolders[data-sz="l"]{--sp-c:max(190px,min(calc(25vw - 87.25px),calc(226.628705px + 0.439850927vw),237.888889px));--sp-g:14px;--sp-nfs:14px;--sp-sfs:11.5px;--sp-ifs:48px;
+2026-12-23(T-20261223-08): #spFolders 的 --sp-c 已从常量改为视口缓增曲线(见上),
