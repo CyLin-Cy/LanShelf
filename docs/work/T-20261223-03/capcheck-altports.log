@@ -1,0 +1,144 @@
+﻿
+== 0. 默认值, 归一化, 接口字段 ==
+  OK  新建配置默认 unlimited / 最大值 0 / 比例 10 / 手动 20, 可读空间时 capFreeMissing=false
+  OK  手动值 0 经服务端归一化为 1 GB, 不回落 20 GB; POST 回传 capFreeMissing / capFreeGB
+  OK  归一化后的 capFixed=1 已落盘
+  OK  服务端夹取: 最大值 -5 -> 0, 比例 200 -> 99, 手动值 1048577 -> 1048576, 最大值 0 不截断
+  OK  最大值上界夹取为 1048576 GB
+  OK  已显式保存的 auto / 20 / 10 / 20 保持原值, 回包带上限与读数
+  OK  显式保存的旧口径数值未被默认值迁移
+  OK  启动前已存盘的 auto / 100 / 20 / 20 原样生效
+  OK  读取旧存盘配置不写回迁移
+  OK  新建实例默认不限; 读不到可用空间且非自动模式时 capFreeMissing=false
+  OK  新建配置首屏: 模式选中不限, 不画数值框, 不误挂告警
+
+== 2. 实际上限说明行: 三个分支的算术 ==
+  服务端实测: 可用空间 252.5 GB, 上限 20 GB
+  OK  说明行报的可用空间是服务端实测值 (252.5 GB, 容差 0.3)
+  OK  默认档走"最大值生效"分支且算术自洽
+  OK  默认档实际上限框显示 20
+  OK  比例改成 3 的提交被接受
+  比例 3 时服务端算出的上限: 8.00 GB
+  OK  比例 3 时说明行仍报实测可用空间
+  OK  比例 3 服务端走 受下限 分支, 说明行必须跟着走
+  OK  比例 3 时实际上限框显示 8
+  OK  比例框能改并派发 change
+  OK  改比例 10 -> 4 后实际上限框当场更新为 10
+  OK  改比例后说明行里的比例也跟着变
+  OK  说明行报的"实际上限"与实际上限框一致
+
+== 3. capCeil 与 capFixed 互相独立 ==
+  OK  起点: 最大值 20 / 手动 20
+  OK  切手动并填 5 GB 后, 最大值仍是 20(没被手动值顶掉)
+  OK  切回自动后, 上限仍是 20 GB(不是 5 GB)
+  OK  两个值在服务端各存一份: 最大值 20, 手动 5
+  OK  回到自动模式后, 页面上的最大值框显示 20
+  OK  再切手动, 手动值框显示 5(记住上次填的)
+  OK  手动模式下手动值框可编辑
+
+== 4. 数值框: 原生约束, 拒绝规则, GB/TB 切换与换算 ==
+  OK  自动模式初始: 比例 1~99, 最大值 0~1048576 GB, 只读极限 GB, 最大值有独立 GB/TB, 手动单位不出现
+  OK  自动模式三个数值框均为 79x32, 单位分段 79 宽
+  OK  spCapRatio 拒绝 "", 恢复 10
+  OK  spCapRatio 拒绝 "A", 恢复 10
+  OK  spCapRatio 拒绝 "12.7", 恢复 10
+  OK  spCapRatio 拒绝 "0", 恢复 10
+  OK  spCapRatio 拒绝 "100", 恢复 10
+  OK  spCapRatio 接受 "99", capRatio = 99, 显示 99
+  OK  spCapRatio 接受 "1", capRatio = 1, 显示 1
+  OK  spCapRatio 接受 "10", capRatio = 10, 显示 10
+  OK  spCapCeil 拒绝 "", 恢复 20
+  OK  spCapCeil 拒绝 "A", 恢复 20
+  OK  spCapCeil 拒绝 "-1", 恢复 20
+  OK  spCapCeil 拒绝 "12.5", 恢复 20
+  OK  spCapCeil 拒绝 "1048577", 恢复 20
+  OK  spCapCeil 接受 "0", capCeil = 0, 显示 0
+  OK  最大值保存 0 后显示 0, 公式进入未设最大值限制分支
+  OK  spCapCeil 接受 "1048576", capCeil = 1048576, 显示 1048576
+  OK  spCapCeil 接受 "20", capCeil = 20, 显示 20
+  OK  spCapCeil 接受 "64", capCeil = 64, 显示 64
+  OK  最大值切 TB: 64 GB 显示 0.063, 属性 0~1024 step any, 只记偏好不写配置
+  OK  切最大值单位不写手动值单位键
+  OK  最大值切回 GB: 64 GB 仍显示 64 且未写回 0.063 的舍入值
+  OK  往返切换后服务端 capCeil 仍为 64 GB
+  OK  spCapCeil 接受 "0.123456", capCeil = 126, 显示 0.123
+  OK  spCapCeil 拒绝 "", 恢复 0.123
+  OK  spCapCeil 拒绝 "A", 恢复 0.123
+  OK  spCapCeil 拒绝 "-0.001", 恢复 0.123
+  OK  spCapCeil 拒绝 "1024.1", 恢复 0.123
+  OK  spCapCeil 接受 "0", capCeil = 0, 显示 0
+  OK  TB 档保存 0 后切回 GB 显示 0
+  OK  spCapCeil 接受 "64", capCeil = 64, 显示 64
+  OK  手动模式只画可编辑实际上限与自己的单位分段: 未设置时默认 GB, 不受最大值 TB 偏好影响
+  OK  手动值 GB 属性为 1~1048576 step 1 且可编辑
+  OK  spCapFixed 拒绝 "", 恢复 20
+  OK  spCapFixed 拒绝 "A", 恢复 20
+  OK  spCapFixed 拒绝 "0", 恢复 20
+  OK  spCapFixed 拒绝 "-1", 恢复 20
+  OK  spCapFixed 拒绝 "12.5", 恢复 20
+  OK  spCapFixed 拒绝 "1048577", 恢复 20
+  OK  spCapFixed 接受 "1", capFixed = 1, 显示 1
+  OK  spCapFixed 接受 "1048576", capFixed = 1048576, 显示 1048576
+  OK  spCapFixed 接受 "20", capFixed = 20, 显示 20
+  OK  手动值切 TB: 20 GB 显示 0.02, 两行偏好键独立保存, 不写配置
+  OK  spCapFixed 接受 "0.123456", capFixed = 126, 显示 0.123
+  OK  手动值 126 GB 经 TB 显示 0.123 后切回仍为 126, 不改最大值偏好与配置
+  OK  spCapFixed 拒绝 "", 恢复 0.123
+  OK  spCapFixed 拒绝 "A", 恢复 0.123
+  OK  spCapFixed 拒绝 "0", 恢复 0.123
+  OK  spCapFixed 拒绝 "0.0001", 恢复 0.123
+  OK  spCapFixed 拒绝 "-0.001", 恢复 0.123
+  OK  spCapFixed 拒绝 "1024.1", 恢复 0.123
+  OK  spCapFixed 接受 "0.001", capFixed = 1, 显示 0.001
+  OK  TB 档 0.001 保存为 1 GB, 切回 GB 显示 1
+  OK  spCapFixed 接受 "20", capFixed = 20, 显示 20
+  OK  单位偏好为未知值时回退 GB
+  OK  localStorage 抛异常时渲染回退 GB, 点击切换仍就地生效且不抛异常
+  OK  存储异常解除后按原偏好显示 TB
+
+== 5. 说明行五分支, TB 舍入结论, 精确字节告警 ==
+  OK  分支 1: 最大值 0, 比例生效且 GB 取整
+  OK  分支 2: 最大值 0, 8 GB 下限生效, 不写取整说明
+  OK  分支 3: 最大值存在但比例生效, 原始值恰为整数不写取整说明
+  OK  分支 4: 受最大值限制, 不写取整说明
+  OK  分支 5: 有最大值但下限生效, 不写最大值限制
+  OK  比例生效且 >=1024 GB: 只读框显 31.68 TB, 结论句并入保留两位小数
+  OK  30.12 GB 按 GB 档取整显 30, 说明行保留原始算式并注明取整
+  OK  最大值生效且结果 >=1024 GB: 只读框与结论用 TB, 限制分支不写取整说明
+  OK  显示 52 GB 但 51.8 GB 仍按精确 51.64 GB 字节判超限 (告警 0.2 GB)
+  OK  自动模式读不到可用空间: 标题 acc-warn, 只读框文本态不限且无单位, 公式与正文各一条陈述, 不混超限告警
+  OK  手动模式不依赖 statfs, capFreeMissing 不触发告警
+  OK  不限模式不因 capFreeMissing 告警
+  OK  公式与告警的合成渲染不改写服务端配置
+
+== 6. statfs 读不到: 自动模式不限, 字段, 只读框与告警互斥 ==
+  OK  auto + statfs 失败: POST 返回 capLimit=null, capFreeMissing=true, capFreeGB=null
+  OK  GET 同样返回 auto / null / capFreeMissing=true / freeBytes=null
+  OK  真实失败实例: 自动模式标题告警, 只读框文本态不限无单位, 说明与正文告警一致, 可编辑框仍在
+  OK  缺读数实例切手动: 上限 20 GB 生效, capFreeMissing=false, capFreeGB 仍为 null
+  OK  手动模式不依赖 statfs, 缺读数不挂告警
+  OK  缺读数实例切不限: capFreeMissing=false, 不留下自动模式告警
+  OK  缺读数实例的不限模式首屏无告警无输入框
+
+== 1. PLAY_CACHE_MAX 接管时的锁定 ==
+  OK  接口报 capEnvLocked=true
+  OK  接口报生效模式 manual / 上限 10 GB
+  OK  存下来的手动值仍是 20(环境变量不覆盖配置)
+  OK  面板给出环境变量说明行, 且报的是环境变量的值
+  OK  三档全部 aria-disabled(环境变量接管时点不动)
+  OK  所有数值框真 disabled(环境变量接管时改不了)
+  OK  实际上限框显示环境变量的 10 GB(不是存下来的 20 GB)
+  OK  环境变量锁定时可切换单位查看: 10 GB 预览为 0.01 TB, 输入仍 disabled, 不写配置
+  OK  环境变量锁定切回 GB 仍显示生效值 10, 不触发保存
+  OK  锁定态点"不限"不改写存下来的模式
+
+== 7. 数值框与单位分段在桌面和窄屏不溢出 ==
+  OK  自动模式 1280 宽: 四个可见控件均在面板内且无横向溢出
+  OK  自动模式 560 宽: 四个可见控件均在面板内且无横向溢出
+  OK  自动模式 420 宽: 四个可见控件均在面板内且无横向溢出
+  OK  手动模式 1280 宽: 实际上限与单位分段均在面板内且无横向溢出
+  OK  手动模式 560 宽: 实际上限与单位分段均在面板内且无横向溢出
+  OK  手动模式 420 宽: 实际上限与单位分段均在面板内且无横向溢出
+
+通过 123 / 失败 0
+产物 C:\Users\CyLin\AppData\Local\Temp\lanshelf-cap

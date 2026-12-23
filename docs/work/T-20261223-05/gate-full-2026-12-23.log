@@ -1,0 +1,1659 @@
+[gate] node 26.15.0
+回归开始  2026/12/23 10:38:15
+档位      quick
+实例      http://127.0.0.1:8787/
+套件      bomlint > commentlint > fwlint > versionlint > themelint > partlint > changeloglint > runallscore > q09modules
+日志      C:\Users\CyLin\AppData\Local\Temp\lanshelf-check\check-2026-12-23T02-38-15.log
+端口预检  全部空闲 (0 个)
+
+--- bomlint (BOM 体检: 文本文件不得以 UTF-8 BOM 开头 (tray.ps1 与 tray-supervisor.ps1 例外)) ----
+[ok] bomlint  749 文件, 无 BOM
+[ok] bomlint     完成                    0.1s
+
+--- commentlint (注释体检 (2026-12-16 T-30 起 0 违规, 基线改为 0)) ----
+扫描 166 个文件, 注释 889,192 字符; 违规 0 处
+[ok] commentlint 违规 0 处 (基线 0)         3.3s
+
+--- fwlint (全角符号(零容忍)) -------------------------------
+[ok] fwlint   766 文件, 零全角
+[ok] fwlint      766 文件, 零全角           0.4s
+
+--- versionlint (版本号两处定义一致性(静态)) ---------------------
+[ok] versionlint  1.12.0 (两处定义一致)
+[ok] versionlint 完成                    0.0s
+
+--- themelint (主题判定规则对拍(server vs index.html)) -------
+对拍 16 组:
+首屏偏好的来源优先级:
+写回 <html> 的 data-*:
+[ok] themelint  10 项一致 (server.js 与 index.html 的规则对齐)
+[ok] themelint   完成                    0.1s
+
+--- partlint (函数归属清单对账: 漏标 / 幽灵条目 / 非法值(静态)) ---------
+规则 1: 顶层函数在 parts.json 里必须有合法标记 (漏标或非法值 = 红)
+规则 2: parts.json 里的名字在代码里必须存在 (幽灵条目 = 红)
+  [INFO] counts 一致: home 84 / set 351 / both 267
+规则 3 (方案 C 之后启用, 本阶段只报告)
+  [INFO] 顶层 let 125 个; 方案 C 收敛之前不算违规
+[ok] partlint  3 项通过, 0 处违规
+[ok] partlint    完成                    0.1s
+
+--- changeloglint (CHANGELOG 对账: 漏链 / 未提及 / 版面对不上(静态)) ----
+规则 1: CHANGELOG 里提到的每份 test/定案-*.md 必须存在 (漏链 = 红)
+规则 2: 每份 test/定案-*.md 必须在 CHANGELOG 里被提到 (未提及 = 红; 覆盖率 >= 80%)
+  [INFO] 定案 45 份, 提到且存在 45 份, 覆盖率 100.0%
+规则 3: CHANGELOG 的版本小节必须对应 server.js 带版本号的注释
+格式提示
+  [INFO] 含 "基线之前" 小节
+[ok] changeloglint  4 项通过, 0 处违规
+[ok] changeloglint完成                    0.0s
+
+--- runallscore (runall 结果分类: exit code/显式 SKIP/执行摘要/断言行, skipped 不计 passed 也不判失败) ----
+71 通过 / 0 失败
+[ok] runallscore 71 通过 / 0 失败          0.0s
+
+--- q09modules (Q-09 模块契约: 直接 require 真实 src 模块 + 真实 HTTP 加载, 不依赖桩) ----
+49 通过 / 0 失败
+##LS_RESULT## {"status":"passed","assertions":49,"bad":0}
+[ok] q09modules  49 项, 失败 0 项          0.5s
+
+================================================================
+[ok] bomlint     完成
+[ok] commentlint 违规 0 处 (基线 0)
+[ok] fwlint      766 文件, 零全角
+[ok] versionlint 完成
+[ok] themelint   完成
+[ok] partlint    完成
+[ok] changeloglint完成
+[ok] runallscore 71 通过 / 0 失败
+[ok] q09modules  49 项, 失败 0 项
+================================================================
+COUNTS selected=9 passed=9 failed=0 skipped=0
+SUMMARY 9/9 通过, 总耗时 4.6s
+日志 C:\Users\CyLin\AppData\Local\Temp\lanshelf-check\check-2026-12-23T02-38-15.log
+JSON C:\Users\CyLin\AppData\Local\Temp\lanshelf-check\check-2026-12-23T02-38-15.json
+[gate] quick-static ok 4.7s
+回归开始  2026/12/23 10:38:20
+档位      default (显式 --only 优先)
+实例      http://127.0.0.1:8787/
+套件      commentlint > fwlint > versionlint > themelint > partlint > changeloglint
+日志      C:\Users\CyLin\AppData\Local\Temp\lanshelf-check\check-2026-12-23T02-38-20.log
+端口预检  全部空闲 (0 个)
+
+--- commentlint (注释体检 (2026-12-16 T-30 起 0 违规, 基线改为 0)) ----
+扫描 166 个文件, 注释 889,192 字符; 违规 0 处
+[ok] commentlint 违规 0 处 (基线 0)         3.3s
+
+--- fwlint (全角符号(零容忍)) -------------------------------
+[ok] fwlint   766 文件, 零全角
+[ok] fwlint      766 文件, 零全角           0.4s
+
+--- versionlint (版本号两处定义一致性(静态)) ---------------------
+[ok] versionlint  1.12.0 (两处定义一致)
+[ok] versionlint 完成                    0.0s
+
+--- themelint (主题判定规则对拍(server vs index.html)) -------
+对拍 16 组:
+首屏偏好的来源优先级:
+写回 <html> 的 data-*:
+[ok] themelint  10 项一致 (server.js 与 index.html 的规则对齐)
+[ok] themelint   完成                    0.0s
+
+--- partlint (函数归属清单对账: 漏标 / 幽灵条目 / 非法值(静态)) ---------
+规则 1: 顶层函数在 parts.json 里必须有合法标记 (漏标或非法值 = 红)
+规则 2: parts.json 里的名字在代码里必须存在 (幽灵条目 = 红)
+  [INFO] counts 一致: home 84 / set 351 / both 267
+规则 3 (方案 C 之后启用, 本阶段只报告)
+  [INFO] 顶层 let 125 个; 方案 C 收敛之前不算违规
+[ok] partlint  3 项通过, 0 处违规
+[ok] partlint    完成                    0.2s
+
+--- changeloglint (CHANGELOG 对账: 漏链 / 未提及 / 版面对不上(静态)) ----
+规则 1: CHANGELOG 里提到的每份 test/定案-*.md 必须存在 (漏链 = 红)
+规则 2: 每份 test/定案-*.md 必须在 CHANGELOG 里被提到 (未提及 = 红; 覆盖率 >= 80%)
+  [INFO] 定案 45 份, 提到且存在 45 份, 覆盖率 100.0%
+规则 3: CHANGELOG 的版本小节必须对应 server.js 带版本号的注释
+格式提示
+  [INFO] 含 "基线之前" 小节
+[ok] changeloglint  4 项通过, 0 处违规
+[ok] changeloglint完成                    0.1s
+
+================================================================
+[ok] commentlint 违规 0 处 (基线 0)
+[ok] fwlint      766 文件, 零全角
+[ok] versionlint 完成
+[ok] themelint   完成
+[ok] partlint    完成
+[ok] changeloglint完成
+================================================================
+COUNTS selected=6 passed=6 failed=0 skipped=0
+SUMMARY 6/6 通过, 总耗时 4.0s
+日志 C:\Users\CyLin\AppData\Local\Temp\lanshelf-check\check-2026-12-23T02-38-20.log
+JSON C:\Users\CyLin\AppData\Local\Temp\lanshelf-check\check-2026-12-23T02-38-20.json
+[gate] doc ok 4.1s
+临时目录 C:\Users\CyLin\AppData\Local\Temp\lanshelf-pkg-smoke-HHwtFO
+
+[1] 白名单打包
+  [OK] package.mjs --zip 退出码 0  [exit=0 PACKAGE_OK name=LanShelf-1.12.0 files=87 dir C:\Users\CyLin\AppData\Local\Temp\lanshelf-pkg-smoke-HHwtFO\LanShelf-pkg manifest C:\Users\CyLin\AppData\Local\Temp\lanshelf-pkg-smoke-HHwtFO\LanShelf-pkg.manifest.json zip C:\Users\CyLin\AppData]
+  [OK] manifest 文件数与白名单一致  [87/87]
+  [OK] manifest 与 RELEASE_FILES 完全一致
+  [OK] 打包目录无多余文件  [87 files]
+  [OK] 打包目录不含 config/logs/test/docs/backup/.git/tools/dev/parts.json
+  [OK] zip 已生成  [C:\Users\CyLin\AppData\Local\Temp\lanshelf-pkg-smoke-HHwtFO\LanShelf-pkg.zip]
+
+[2] 解压与文件核对
+  [OK] ZipFile.ExtractToDirectory 解压 zip 成功
+  解压 app 目录 C:\Users\CyLin\AppData\Local\Temp\lanshelf-pkg-smoke-HHwtFO\unpacked\LanShelf-pkg
+  [OK] 解压目录文件集合与白名单一致  [87 files]
+  [OK] 解压后中文文件名 启动托盘.vbs 存在
+  [OK] 解压目录关键依赖文件齐全 (22 项)
+  [OK] PowerShell 5.1 解析 4 个 .ps1 零语法错误
+
+[3] 解压目录直接启动 server.js
+  [OK] 直接启动服务监听 127.0.0.1:9437
+  [OK] GET / -> 200  [status=200 bytes=1364201]
+  [OK] GET / 含首页/设置页模板标记
+  [OK] GET /settings -> 200  [status=200 bytes=1740136]
+  [OK] GET /settings 含设置页标记
+  [OK] GET /app.css -> 200 且内容非空  [status=200 bytes=413083 type=text/css; charset=utf-8]
+  [OK] GET /app.css Content-Type 合理  [text/css; charset=utf-8]
+  [OK] GET /sp-util.js -> 200 且内容非空  [status=200 bytes=46668 type=text/javascript; charset=utf-8]
+  [OK] GET /sp-util.js Content-Type 合理  [text/javascript; charset=utf-8]
+  [OK] GET /fbc.js -> 200 且内容非空  [status=200 bytes=7632 type=text/javascript; charset=utf-8]
+  [OK] GET /fbc.js Content-Type 合理  [text/javascript; charset=utf-8]
+  [OK] GET /favicon.svg -> 200 且内容非空  [status=200 bytes=176 type=image/svg+xml]
+  [OK] GET /favicon.svg Content-Type 合理  [image/svg+xml]
+  [OK] GET /cue-preview.vtt -> 200 且内容非空  [status=200 bytes=76 type=text/vtt; charset=utf-8]
+  [OK] GET /cue-preview.vtt Content-Type 合理  [text/vtt; charset=utf-8]
+  [OK] GET /cue-preview.mp4 -> 200 且内容非空  [status=200 bytes=4828 type=video/mp4]
+  [OK] GET /cue-preview.mp4 Content-Type 合理  [video/mp4]
+  [OK] GET /favicon.ico -> 200  [status=200 bytes=176]
+  [OK] GET /api/config -> 200 且 version 与 package.json 一致  [status=200 version=1.12.0 expected=1.12.0]
+  [OK] 隔离 LOCALAPPDATA 生成 local.token  [C:\Users\CyLin\AppData\Local\Temp\lanshelf-pkg-smoke-HHwtFO\run\direct\localappdata\LanShelf\local.token]
+  [OK] POST /api/shutdown 带 local.token -> 200  [status=200]
+  [OK] 直接启动的 server 干净退出 (exit code 0)  [code=0 signal=null]
+  [OK] server.out.log 记录优雅关闭开始与 drained 结束  [[2026-12-23 10:38:27] 开始优雅关闭 (api/shutdown), 退出码 0, 最长等待 3000ms | [2026-12-23 10:38:27] 优雅关闭结束 (api/shutdown/drained), 退出码 0]
+  [OK] 直接启动停止后端口释放
+  [OK] 直接启动未在解压目录生成 config/ 或 logs/
+
+[4] 解压目录真实托盘启动与退出
+  [OK] 托盘拉起解压目录的 node 服务 (端口 9443)  [[2026-12-23 10:38:28] node (LANSHELF_NODE): C:\Program Files\nodejs\node.exe [v26.15.0] | ]
+  [OK] 托盘实例 GET / 与 /settings -> 200  [home=200 settings=200]
+  [OK] 托盘到点自行退出 (exit code 0)  [code=0 signal=null]
+  [OK] tray.log 记录使用 LANSHELF_NODE 的 node  [[2026-12-23 10:38:28] node (LANSHELF_NODE): C:\Program Files\nodejs\node.exe [v26.15.0]]
+  [OK] tray.log 记录已启动 node PID  [[2026-12-23 10:38:28] 已启动 node (PID 2860),端口 9443]
+  [OK] tray.log 记录托盘已退出且无 FATAL  [[2026-12-23 10:38:41] 托盘已退出 | ]
+  [OK] 托盘退出后端口释放
+  [OK] 托盘退出后子 node 进程已收走  [pid=2860]
+
+[5] 负向: 缺文件时打包必须非零退出
+  [OK] 删除 src/config-store.js 后打包非零退出并报缺失  [exit=1 PACKAGE_FAIL 白名单文件不存在: src/config-store.js]
+  [OK] 缺文件失败后不产生输出目录 (src/config-store.js)
+  [OK] 删除 tray-supervisor.ps1 后打包非零退出并报缺失  [exit=1 PACKAGE_FAIL 白名单文件不存在: tray-supervisor.ps1]
+  [OK] 缺文件失败后不产生输出目录 (tray-supervisor.ps1)
+
+检查项: 通过 48 / 失败 0 / 跳过 0 / 共 48
+临时目录已删除 C:\Users\CyLin\AppData\Local\Temp\lanshelf-pkg-smoke-HHwtFO
+##LS_RESULT## {"suite":"packagesmoke","status":"passed","reason":"","passed":48,"failed":0,"skipped":0,"total":48}
+[gate] package-smoke ok 17.6s
+回归开始  2026/12/23 10:38:42
+档位      full
+实例      http://127.0.0.1:8790/
+套件      setcheck > capcheck > numcheck > cuecheck > channels > trimplan > admit > refusecard > setovroot > dlgback > guardback > mobilecheck > mobmenu > widecheck > landscapecheck > logpoll > logboundcheck > logselectcheck > admui > admcheck > synclive > p1check > selftest > admcrypto > cachecheck > playcancel > mp4async > rootrealpath > perfcheck > mkvseek > mkvread > mkvtime > mkvfuzz > gzipcheck > docacheck > statscheck > exccheck > trayhealthcheck > shutdowncheck > gracetailcheck > tmodel > sbprobe2 > sbdeskfull > sbrepaint > cssvar > themedark > e2e > sbrealtime > bomlint > admsec > commentlint > fwlint > tierlint > versionlint > themelint > partlint > changeloglint > dpcheck > sethash > setwrite > p0fix > p0gate > p1lock > configstore > sessionstore > cachepolicy > taskregistry > serverlifecycle > sputilcheck > syncwiringcheck > syncgatecheck > syncaliascheck > q07behavior > q07syncfail > q07stores > runallscore > q01trust > q02pathguard > q03atomiccfg > q04privacy > q05taskstate > subtitlegrace > autocleanunit > q06routes > q08reliability > q08methods > q08auditui > q09modules > packagesmoke > q10ui > logqueue > searchidxasync > playservice > subtitleservice > thumbservice > searchservice
+日志      C:\Users\CyLin\AppData\Local\Temp\lanshelf-check\check-2026-12-23T02-38-42.log
+端口预检  全部空闲 (57 个)
+隔离实例  http://127.0.0.1:8790/ (临时目录 C:\Users\CyLin\AppData\Local\Temp\lanshelf-iso-jpUU7I)
+隔离 e2e 实例  http://127.0.0.1:8791/ (带共享根夹具)
+
+--- setcheck (设置页十分区, 列表与网格几何) -----------------------
+  !! 实例 folders 为空, 已客户端补种一个合成根: C:\Users\CyLin\AppData\Local\Temp\lanshelf-iso-jpUU7I
+  截图: C:\Users\CyLin\AppData\Local\Temp\lanshelf-set\desktop-thumb.png
+  截图: C:\Users\CyLin\AppData\Local\Temp\lanshelf-set\desktop-cache.png
+  截图: C:\Users\CyLin\AppData\Local\Temp\lanshelf-set\mobile-thumb.png
+  截图: C:\Users\CyLin\AppData\Local\Temp\lanshelf-set\mobile-cache.png
+通过 666 / 失败 0
+[ok] setcheck    666 通过 / 0 失败         2m36s
+
+--- capcheck (视频缓存上限: 默认与归一化 / 数值与单位 / 五分支公式 / statfs 缺失 / 环境变量锁定(四实例)) ----
+== 0. 默认值, 归一化, 接口字段 ==
+== 2. 实际上限说明行: 三个分支的算术 ==
+  服务端实测: 可用空间 252.3 GB, 上限 20 GB
+  比例 3 时服务端算出的上限: 8.00 GB
+== 3. capCeil 与 capFixed 互相独立 ==
+== 4. 数值框: 原生约束, 拒绝规则, GB/TB 切换与换算 ==
+== 5. 说明行五分支, TB 舍入结论, 精确字节告警 ==
+== 6. statfs 读不到: 自动模式不限, 字段, 只读框与告警互斥 ==
+== 1. PLAY_CACHE_MAX 接管时的锁定 ==
+== 7. 数值框与单位分段在桌面和窄屏不溢出 ==
+通过 123 / 失败 0
+产物 C:\Users\CyLin\AppData\Local\Temp\lanshelf-cap
+[ok] capcheck    123 通过 / 0 失败         55.7s
+
+--- numcheck (数值框校验与toast统一: 五分区17框非法不提交/恢复/模板/边界保存(自起实例 + Chrome)) ----
+ERR Error: 测试服务没起来: http://127.0.0.1:8921/
+    at file:///E:/LanShelf/test/numcheck.mjs:98:18
+    at process.processTicksAndRejections (node:internal/process/task_queues:104:5)
+[XX] numcheck    异常退出 code 1           20.6s
+
+--- cuecheck (字幕样式: 默认值/旧存档迁移/10 预设/五档边缘/调色浮层/最近使用/恢复默认/窄视口布局) ----
+== 0. 环境准备 ==
+== 1. 默认值与未进设置页的灯箱生效 ==
+== 2. 10 个预设点击 / 浮层保持打开并同步 / 持久化 ==
+== 3. 五档文字边缘 / 背板 / 粗细 ==
+== 4. 自定义浮层打开关闭 / Esc 焦点 / 外部点击 / 主题与样式 ==
+== 5. 色域板拖动 / pointercancel / 方向键 / 色相 / HEX / 纯黑 ==
+== 6. 旧标识符迁移 / 旧默认 75+soft 不强制迁移 ==
+== 6b. 损坏存档原型链键回落 (constructor / __proto__ / toString) ==
+== 7. 恢复默认确认文案 / 四项回默认 / 最近使用保留 ==
+== 8. 布局: 桌面单行 / 窄视口 5+5 / 五档不裁切 / 浮层与最近使用不溢出 ==
+== 9. 无新增网络请求 / 无 JS 异常 ==
+通过 162 / 失败 0
+产物 E:\LanShelf\test-manual\cuecheck
+结果: 通过 162 / 失败 0
+[ok] cuecheck    162 通过 / 0 失败         22.3s
+
+--- channels (MP4 声道数: esds 与 channelcount 两条路径与 ffprobe 对拍(自起实例, 生成夹具)) ----
+== 生成夹具 ==
+  aac-mono.mp4  ffprobe=1ch  25649 B
+  aac-stereo.mp4  ffprobe=2ch  33516 B
+  aac-51.mp4  ffprobe=6ch  97714 B
+  ac3-51.mp4  ffprobe=6ch  97931 B
+== 1. 服务端解析的声道数与 ffprobe 一致 ==
+== 2. channels 不许是 0 (原 bug 的表现) ==
+== 3. 两条解析路径都被覆盖 ==
+10 通过 / 0 失败
+[ok] channels    10 通过 / 0 失败          1.7s
+
+--- trimplan (缓存清理拆分: 新旧实现逐桶对拍 / planTrim 只算不删 / applyTrim 够了就停) ----
+== 1. 新 trimPlayCache 与旧实现删掉同样多的文件 ==
+== 2. planTrim 只算不删 ==
+== 3. planTrim 的字段自洽 ==
+== 4. applyTrim 够了就停, 不多删 ==
+== 5. 空计划是安全的 ==
+71 通过 / 0 失败
+[ok] trimplan    71 通过 / 0 失败          0.7s
+
+--- admit (作用 B 准入拒绝: 四种结论 / 拒绝时盘上文件一个不少(自起实例)) ------
+== 层 1: admitPlay 的四种结论 ==
+== 层 2: 装不下时提交被拒, 且盘上文件数不变 ==
+  桶内 4 个文件 / 4MB (全部是可删候选, 保护期外)
+  回包: {"rel":"夹具/need-remux.mkv","audioIdx":0,"audios":[],"kind":"remux","containerBad":true,"audio":null,"video":null,"audioBad":false,"videoBad":false,"videoProfileBad":false,"audioLabel":"","videoLabel":"","subCount":0,"subs":[],"ready":false,"converting":false,"refused":true,"refuseReason":"cap","needBytes":2097152,"capLimit":1048576,"freeBytes":270943469568,"margin":536870912,"playBytes":4194304}
+21 通过 / 0 失败
+[ok] admit       21 通过 / 0 失败          1.2s
+
+--- refusecard (拒绝卡: 回包字段 / 四种组合渲染 / 拒绝不写任务表(自起实例 + Chrome)) ----
+== 层 1: 拒绝回包的字段 ==
+== 层 3: 拒绝不写 playJobs, 不动盘 ==
+== 层 2: 前端渲染 ==
+  [cap + remux]
+  [cap + transcode]
+  [disk + remux]
+  [disk + transcode]
+  == 四种组合高度一致(切卡片不跳) ==
+  == 判据行能区分接近的数(两位小数) ==
+  == rows 建一次反复用, 行数变化不留脏 ==
+  == 与失败卡互不串味 ==
+88 通过 / 0 失败
+[ok] refusecard  88 通过 / 0 失败          3.9s
+
+--- setovroot (添加浮层, 目录独立名单) -------------------------
+通过 123 / 失败 0
+[ok] setovroot   123 通过 / 0 失败         55.4s
+
+--- dlgback (提示弹窗的返回键消费(真 Chrome 历史 traverse)) -------
+[A] /settings 独立文档
+[B] /settings 点[取消]后按返回(不能变成"按了没反应")
+[C] /settings 弹窗开着刷新(不卡死,不残留)
+[D] 主页内嵌设置页
+[E] 设置页目录层内的提示弹窗(不混淆"返回上一层目录")
+[F] 真实按钮 [恢复默认]
+[G] 工具栏前进回放不误退界面
+SUMMARY 34 passed / 0 failed
+[ok] dlgback     完成                    36.4s
+
+--- guardback (三处双击返回守卫(真 Chrome 历史 traverse)) -------
+[A] 高级设置页(独立文档): 两次返回才回主页
+[B] 高级设置页(主页内嵌): 两次返回才回书架
+[C] 添加浮层: 两次返回才回高级设置页
+[D] 目录选择器: 先逐级退到 🏠 此电脑, 再两次返回退出
+[E] 页面内 [<- 返回] / [取消] 仍是一击生效
+[F] 提示弹窗仍先消费返回键, 之后才轮到守卫
+[G] 工具栏前进回放不误退界面, 守卫计数自愈
+[H] 刷新后复用已有守卫条目, 仍是两次返回退出
+[I] 第一击后刷新 / 弹窗开着刷新
+[J] 全屏态按返回: 先退全屏, 再轮到设置页守卫
+SUMMARY 59 passed / 0 failed
+[ok] guardback   完成                    1m18s
+
+--- mobilecheck (手机状态卡排版) ----------------------------
+视口: 361x614   卡片: {"x":32,"y":214,"w":296,"h":187,"b":400,"r":329}
+各行: [{"cls":"sp-state","x":49,"y":229,"b":248,"t":"转封装中"},{"cls":"sp-stage","x":49,"y":253,"b":272,"t":"音轨转 AAC · 转码倍速 18.7x"},{"cls":"sp-row","x":49,"y":280,"b":330,"t":"45%"},{"cls":"sp-eta","x":49,"y":337,"b":354,"t":"不到 1 分钟"}]
+转圈: {"name":"spSpin","dur":"0.9s","iter":"infinite","top":"rgb(47, 122, 229)","cls":"sp-spin"}
+截图: C:\Users\CyLin\AppData\Local\Temp\fb-mobile-progress.png
+  .. 翻页-左 被卡片压住(几何重叠, 非遮罩问题): {"label":"翻页-左","at":{"x":17,"y":307},"hitId":"viewer","blockedByOverlay":false,"reaches":false}
+  .. 翻页-右 被卡片压住(几何重叠, 非遮罩问题): {"label":"翻页-右","at":{"x":344,"y":307},"hitId":"viewer","blockedByOverlay":false,"reaches":false}
+mobilecheck(progress): 通过 48 条, 失败 0 条
+[ok] mobilecheck 48 通过 / 0 失败          9.9s
+
+--- mobmenu (手机手势与菜单) --------------------------------
+== A 基线 ==
+== B 长按 420ms 进多选 ==
+== B2 触屏的 contextmenu 不许开 ⋮ 菜单 ==
+== C [完成] 退出 ==
+== D 轻点 = 进入(老语义一个字不改) ==
+== E 滑动仍是滚动 ==
+      滚动位置 0 -> 15(合成滑动本身不产生滚动, 只验语义)
+== F 滑动连选 ==
+== G 从已选格起手 = 整段取消 ==
+== H 抬手后滑动 = 滚动 ==
+== I 底栏的 [全选 ⇄ 清空] ==
+== J 点空白 ==
+== K 返回键 ==
+== L ⋮ 里的 [多选](第二入口) ==
+== M 多选态的寿终正寝 ==
+== K2 返回键与 [查看] 菜单 ==
+== K3 还焦点 ==
+== K4 主页 [⋮] 菜单 ==
+== N 添加浮层 ==
+通过 134 / 失败 0
+[ok] mobmenu     134 通过 / 0 失败         57.5s
+
+--- widecheck (宽屏布局) ---------------------------------
+[2560] 三页回 620 单列
+[2560] 管理页两栏
+[1440] 单列 620 居中 / 管理页两栏开
+[1160] 断点以下
+[361] 手机档
+[2560 暗色]
+[网格 铺满 / 720 断点]
+结果: 52 通过 / 0 失败
+[ok] widecheck   52 通过 / 0 失败          21.7s
+
+--- landscapecheck (横屏中间档(胶囊/侧栏/930 边界, 自起实例)) -------
+[准备] 切到 admin -> spAdmin, DOM: {"body":true,"secHidden":false,"segrows":1,"rowbtns":1,"resets":[{"cls":"sp-btn sp-rowbtn","pcls":"grow","w":82}]}
+[环境自检] 指针媒体特性
+[361 竖屏 / coarse] {"iw":361,"coarse":true,"m560":true,"navbar":"flex","nav":"none","navCls":"sp-nav","navW":0,"bodyCols":"361px","mainPad":"14px","secW":333,"secMax":"620px","overflowX":0,"rowOverflow":0,"resetW":78,"resetClipped":0,"sechdH":40}
+[747 横屏 / coarse] {"iw":747,"coarse":true,"m560":false,"navbar":"flex","nav":"none","navCls":"sp-nav","navW":0,"bodyCols":"747px","mainPad":"22px","secW":620,"secMax":"620px","overflowX":0,"rowOverflow":0,"resetW":82,"resetClipped":0,"sechdH":44}
+[929 / coarse] {"iw":929,"coarse":true,"m560":false,"navbar":"flex","nav":"none","navCls":"sp-nav","navW":0,"bodyCols":"929px","mainPad":"22px","secW":620,"secMax":"620px","overflowX":0,"rowOverflow":0,"resetW":82,"resetClipped":0,"sechdH":44}
+[930 / coarse] {"iw":930,"coarse":true,"m560":false,"navbar":"none","nav":"block","navCls":"sp-nav","navW":252,"bodyCols":"252px 678px","mainPad":"22px","secW":620,"secMax":"620px","overflowX":0,"rowOverflow":0,"resetW":82,"resetClipped":0,"sechdH":44}
+[800 / fine] {"iw":800,"coarse":false,"m560":false,"navbar":"flex","nav":"none","navCls":"sp-nav","navW":0,"bodyCols":"800px","mainPad":"22px","secW":620,"secMax":"620px","overflowX":0,"rowOverflow":0,"resetW":82,"resetClipped":0,"sechdH":44}
+[801 / fine] {"iw":801,"coarse":false,"m560":false,"navbar":"none","nav":"block","navCls":"sp-nav","navW":252,"bodyCols":"252px 549px","mainPad":"22px","secW":494,"secMax":"620px","overflowX":0,"rowOverflow":0,"resetW":82,"resetClipped":0,"sechdH":44}
+[跨档] {"open":false,"show":false,"aria":"false"}
+结果: 33 通过 / 0 失败
+[ok] landscapecheck33 通过 / 0 失败          9.5s
+
+--- logpoll (运行日志/审计轮询自激与只读态(自起实例)) ------------------
+[1] 自引用: 统计口径自检 (A/B 有效性)
+[2] 运行日志分区: 拉取真的发生, out.log 里零自引用, diag.log 里有
+[3] 非 2xx 仍写日志: 过滤不是一刀切静默
+[4] 只读态: 运行日志与管理审计都不启轮询
+[5] 恢复管理员态: 两支都能重新启表
+[6] 审计请求行也不写日志 (服务端过滤覆盖第二支)
+[7] 成功路径 rotated 不回归
+[8] 失败路径: 403 归零 + 停轮询 + 可恢复
+[结果] pass=24 fail=0
+[ok] logpoll     完成                    25.7s
+
+--- logboundcheck (900000 裁剪/rotated 回退/5MB 档(自起实例)) ----
+  PASS 进了主应用  [{"SP":"object","admin":false}]
+  PASS 本机页面是管理员态 (前提, 不是结论)  [true]
+  PASS 日志面板已渲染 (#spLogText 存在)  [true]
+[1] 900000 字符裁剪 (真实多轮增量, 不注入缓冲)
+  PASS 合成日志已超过 1.3MB (足够跨过 900000 字符阈值)  [1479026]
+  pulls=6 长度序列=[230466,461282,692276,600000,831297,600000] final=600000 off=1479026/1479026
+  PASS 增量已追上文件末尾 (裁剪不是因为没读完)  [1479026/1479026]
+  PASS 长度出现过一次大幅下降 = 裁剪真的触发 (不是没读满)  [[230466,461282,692276,600000,831297,600000]]
+  PASS 裁剪后仍保有可观内容 (没被裁成空)  [600000]
+  PASS 最终缓冲在 900000 以下  [600000]
+  PASS 面板文本与缓冲完全一致 (裁剪在渲染之前)  [600000/600000]
+[2] off > size: rotated 回退 + 前端清空缓冲
+  服务端直读: {"rotated":true,"off":1470866,"next":1479026,"size":1479026,"len":7200}
+  PASS 服务端对 off>size 回 rotated:true  [true]
+  PASS 服务端把 off 拉回文件内  [1470866/1479026]
+  PASS 回退后仍给一段文本 (不会空白)  [7200]
+  前端: textLen=231300 off=1479026
+  PASS 前端 off 落回文件内 (不再粘滞在 99999999)  [1479026]
+  PASS 缓冲被清空后只留最后一段 (没重复堆叠)  [600000 -> 231300]
+[3] 5MB 级大文件: maxKB 上限与单次 256KB
+  PASS 文件已到 5MB 档 (托盘轮转阈值附近)  [5447888]
+  maxKB=2048: {"size":5447888,"off":3350768,"next":5447888,"len":1850400,"more":false}
+  PASS maxKB 上限 2048KB 生效 (没有整份 5MB 返回)  [1850400]
+  PASS 要 2MB 就给到 2MB 量级 (不是被砍成 256KB)  [1850400]
+  前端单次: {"textLen":230466,"off":262144}
+  PASS 前端单次只拿 256KB (页面不会被 5MB 文本卡死)  [230466]
+  PASS off 在文件范围内  [262144/5447888]
+[证据] C:\Users\CyLin\AppData\Local\Temp\lanshelf-check\logboundcheck-result-2026-12-23T02-48-06-859Z.json
+[结果] 19 通过 / 0 失败
+[ok] logboundcheck19 通过 / 0 失败          7.5s
+
+--- logselectcheck (方案 B 流式文本区: 增量追加/选区保护/裁剪/轮转/审计局部更新(自起实例 + Chrome)) ----
+== 0. environment ==
+== 1. 运行日志增量追加与选区保持 ==
+== 2. 900000 裁剪, 前缀选区保护, 硬上限暂停, 清除后恢复 ==
+== 3. 轮转 (rotated) 选区存在时延迟重建, 清除后应用 ==
+== 4. 管理审计增量追加与 spRenderAdmin 选区保持 ==
+39 通过 / 0 失败
+[ok] logselectcheck39 通过 / 0 失败          5.7s
+
+--- admui (远程管理员 UI / 403 矩阵镜像(自起实例, 无 LAN 时跳过)) -----
+== 1. 从局域网 IP 打开(服务端看到的是 LAN 地址) ==
+== 2. 远程非管理员: 只读 + 登录条 ==
+== 2b. 只读空态重设计(A-1 / A-2) ==
+== 3. 在页面上登录 ==
+== 4. 管理员的样子 ==
+== 5. 管理员与远程访问分区(远程视角) ==
+== 5c. 远程管理员权限面板(样板 mockup-remote-perms 落码) ==
+== 5b. 缩略图/播放分区的选目录按钮(远程视角) ==
+== 5e. 首屏清单(2026-11-17): SP.adm 未加载时按 cfg.admin.myPerms 判 ==
+== 5d. 踢自己(真点; 2026-10-31 冒烟抓到的退登 bug 就在这条路上) ==
+== 6. 退出 ==
+== 7. 错误口令 ==
+== 8. 四档矩阵: 本机视角截图(桌面 1440 / 361 / 暗色) ==
+== 8b. 管理页折叠与读数行(2026-10-31 点单) ==
+== 9. 提示口径: 权限不足 / 状态锁静默 ==
+== 10. 权限锁覆盖率: 三区无遗漏 ==
+== 结果: 188 通过 / 0 失败 ==
+[ok] admui       188 通过 / 0 失败         49.1s
+
+--- admcheck (远程管理员协议/授权 + Host 白名单(自起实例)) -----------
+== 1. 本机仍是超级管理员 ==
+== 2. 账号与角色 ==
+== 3. 远程画面默认关闭 ==
+== 4. 打开远程管理(仅本机可改) ==
+== 4b. Host 白名单收录全部接口地址 ==
+  接口地址: 100.93.34.126, 192.168.0.150
+== 5. 挑战: 诱饵不可区分 ==
+== 6. 登录 ==
+== 7. 会话 ==
+== 8. 跨越来源 IP 的 sid 无效 ==
+== 9. 跨站 / 错误 Host ==
+== 10. 会话表 / 踢人 ==
+== 11. 管理员身份被撤销后, 已发出的 sid 立刻失效 ==
+== 12. 退出登录 ==
+== 13. 审计 ==
+== 14. 关闭远程后旧会话一起作废 ==
+== 15. 老 admin.json 迁移 ==
+== 结果: 67 通过 / 0 失败 ==
+[ok] admcheck    67 通过 / 0 失败          2.0s
+
+--- synclive (跨管理员失效信号推送 / 双浏览器即时刷新(自起实例)) -----------
+== 0a. 架构自检 (R6 静态, 读源码) ==
+== 0. 环境准备 ==
+== 1. SSE 原始 payload 只含 keys ==
+== 2. 两个远程管理员页 ==
+== 3. A 改自动清理, B 即时重画 ==
+== 4. A 自动清理, B 统计与占用同时更新 ==
+== 5. A 手动清空缓存, B 占用归零 ==
+== 5b. A 切图片封面引擎, B 分段按钮同步 (缺口 2) ==
+== 5c. 隐藏分区未提交输入保护 (R6 dirty 门) ==
+== 6. 权限边界: 只读 B 收到高权限域信号仍按自己权限取数 ==
+== 7. 收尾新域跨管理员同步 ==
+== 8. 播放页转码器与专用签名槽 ==
+== 9. 搜索六项数值框 ==
+== 10. 管理员单位持久化 ==
+== 11. 共享文件夹与隐藏系统文件夹 ==
+== 12. 用户列表同步 ==
+== 13. Everything gate 真值表 ==
+== 14. focus-only 焦点门释放 ==
+== 15. 目录层失效统一出口 (分支逻辑, mock 副作用) ==
+== 结果 ==
+通过 120 / 失败 0
+[ok] synclive    120 通过 / 0 失败         11.9s
+
+--- p1check (设备 Chrome 完整登录(无密码/CDP 时跳过)) ------------
+[skip] 没有 LS_PASS: 走完整链路必须用真实账号密码, 跳过 (exit 0)
+[skip] p1check     跳过                    0.0s
+
+--- selftest (缩略图版式 (自起服务)) --------------------------
+缩略图版式自检:284 PASS / 0 FAIL
+[ok] selftest    284 通过 / 0 失败         1m21s
+
+--- admcrypto (纯 JS 密码学对拍 SHA-256/HMAC/PBKDF2) -------
+== 1. SHA-256 ==
+== 2. HMAC-SHA256 ==
+== 3. PBKDF2-HMAC-SHA256 ==
+== 4. 200 组随机对拍 ==
+== 5. 150000 轮的实际耗时 ==
+== 6. base64 / hex / xor ==
+== 7. UTF-8 编码 ==
+== 结果: 40 通过 / 0 失败 ==
+[ok] admcrypto   40 通过 / 0 失败          0.5s
+
+--- cachecheck (静态文件 304 协商 + 缓存数字口径) ----------------
+第 1 次请求 /index.html
+  ✓ HTTP 200
+  ✓ Cache-Control: no-cache
+  ✓ 带 ETag
+  ✓ 正文完整(>100KB)
+第 2 次请求: 带上 If-None-Match = "14d0cc-1a2a0bdc6cc-auto-x"
+  ✓ HTTP 304(没有重传正文)
+  ✓ 304 正文 0 字节
+  ✓ 304 也是 no-cache
+  ✓ 304 的 ETag 与 200 相同
+第 3 次请求: 带一个过期的 If-None-Match
+  ✓ ETag 不匹配时回 200(会拿到新内容)
+顺带看一眼非 HTML 静态文件
+  ✓ index.html?x=1 同样 no-cache
+/settings 的 ETag 必须跟随 app.css
+  ✓ /settings HTTP 200
+  ✓ /settings 带 ETag
+  ✓ /settings 协商命中回 304
+  ✓ 只改 app.css 时 /settings 的 ETag 跟着变(否则浏览器永远吃旧内联 CSS)
+  ✓ 拿旧 ETag 来必须回 200(强制重新下发), 不许 304
+缓存数字口径(/api/thumbcache)
+  ✓ files = 5
+  ✓ bytes = 15000
+  ✓ imgFiles = 3
+  ✓ imgBytes = 6000
+  ✓ vidFiles = 2
+  ✓ vidBytes = 9000
+  ✓ playFiles = 1
+  ✓ playBytes = 7000000
+  ✓ subFiles = 1
+  ✓ subBytes = 500
+  ✓ 连着两次调用数字完全一致(旧实现会乱变)
+  ✓ 默认 prevDir = ""
+  ✓ 默认 nextCleanAt = 0
+  ✓ 默认 auto 是对象(四类各一份)
+  ✓ 默认 auto.thumb.on = false (四类全关)
+  ✓ 默认 auto.thumb.unit = "month"
+  ✓ 默认 auto.thumb.value = 1
+  ✓ 默认 auto.cover.on = false (四类全关)
+  ✓ 默认 auto.cover.unit = "month"
+  ✓ 默认 auto.cover.value = 1
+  ✓ 默认 auto.sub.on = false (四类全关)
+  ✓ 默认 auto.sub.unit = "month"
+  ✓ 默认 auto.sub.value = 1
+  ✓ 默认 auto.play.on = false (四类全关)
+  ✓ 默认 auto.play.unit = "month"
+  ✓ 默认 auto.play.value = 1
+  ✓ 旧形状三字段已从接口消失(keepUnit / keepValue / scope)
+  ✓ 新装生效目录就是默认目录
+旧位置记账(setDir / prevClear)
+  ✓ setDir 到新目录: 200
+  ✓ 生效目录已切过去
+  ✓ 旧位置记下了改之前的目录
+  ✓ 旧位置个数 = 7
+  ✓ 旧位置字节 = 7015500
+  ✓ prevBuckets 四桶逐桶对上(与合计同一本账)
+  ✓ 新目录是空的(files 不会串到旧目录)
+  ✓ prevForget 已删: 未知 action 被拒(400)
+  ✓ 盘上的文件当然还在(动作都不存在了)
+  ✓ 登记不受影响
+  ✓ 再离开一次又记上旧位置
+  ✓ 启动阶段遗留的半成品 .tmp 已被 P0-4 启动清理删除
+  ✓ 判别: 删去大 play 文件并失效记忆后 prevFiles/prevBytes 现算变小 (非记忆值)
+  ✓ prevClear 前的半成品 .tmp 不计入 prevFiles/prevBytes (记忆失效后现算)
+  ✓ prevClear 删掉 7 个
+  ✓ prevClear 报出腾出的字节(含 .meta 与 .tmp)
+  ✓ prevClear 把 prevClear 前写入的半成品 .tmp 一并删掉
+  ✓ prevClear 之后登记也清了
+  ✓ 旧位置的文件真的没了
+  ✓ 清完不再提示旧位置
+  ✓ 没有登记时 prevClear 空转
+  ✓ 快照带 freeBytes(statfs 取不到时是 null)
+  ✓ 没有登记时 prevMove 拒绝(400)
+scope 拆分(cover / play / sub / image 互不越界)
+  ✓ clear cover 只删视频封面桶(1 个)
+  ✓ clear cover 没动图片封面
+  ✓ clear cover 没动视频缓存
+  ✓ clear cover 没动字幕缓存
+  ✓ 视频封面确实没了
+  ✓ clear play 只删视频缓存(1 个)
+  ✓ clear play 没动图片封面
+  ✓ clear play 没动字幕缓存
+  ✓ 视频缓存确实没了
+  ✓ clear sub 只把 .vtt 计数(配对 .json 不算)
+  ✓ 字幕的 .vtt 与配对 .json 都删掉了
+  ✓ clear sub 没动图片封面
+  ✓ 清完字幕, 报表里的字幕口径归零
+  ✓ clear image 删掉两张图片封面
+  ✓ 图片封面确实没了
+  ✓ 返回体里带回实际执行的 scope(便于排查"清错了桶")
+  ✓ clear 传任意 dir -> 400
+  ✓ 被拒之后那个文件一个字节都没动
+  ✓ day 3650 被夹到 3600(与 120 月严格等价)
+prevMove(上一个缓存位置搬运)
+  ✓ 没有登记时 prevMove 拒绝(400)
+  ✓ 旧位置个数/字节按白名单现算(.meta 与 .tmp 不进)
+  ✓ prevMove 接受: 路由先回 {job}
+  ✓ 搬运干净结束(done)
+  ✓ 计数: 搬 5 / 跳过 1(同名同大) / 删 tmp 1 / 共 7
+  ✓ 同名同大: 目标保留, 源删掉(不重复占空间)
+  ✓ 桶结构原样落到新位置(play/video/subs 分片与 .meta 都跟过来)
+  ✓ 搬成功的源文件删掉了
+  ✓ 半成品 tmp 直接删(不搬)
+  ✓ done 之后登记清空(旧位置彻底空了)
+空登记: GET 纯读报告, POST prevClear 显式清理
+  ✓ 登记先立起来(磁盘上的 prevDir)
+  ✓ GET 纯读: 报告旧位置为空(prevEmpty), 不清登记
+  ✓ GET 后磁盘上的 prevDir 原样保留
+  ✓ POST prevClear 显式清理空登记
+  ✓ 显式清理后 prevDir 落盘为空
+cachecheck: 通过 100 条, 失败 0 条
+[ok] cachecheck  100 通过 / 0 失败         1.2s
+
+--- playcancel (取消转封装只做减法(需 ffmpeg)) -----------------
+  ✓ 前提: native.mp4 被判成"浏览器能直出"(native=true)
+  ✓ 前提: 列目录本身不起任何转封装
+① native(浏览器能播)的视频发一次 cancel -- 这是用户报的那条路
+  ✓ cancel 返回 200
+  ✓ cancel 的返回不许说"正在转"(converting)
+  ✓ play 桶里不许出现这部 native 视频的副本
+  ✓ 服务端日志里不许出现"开始后台转封装:native.mp4"
+② 从没打开过的非原生视频发一次 cancel -- 同一类 bug 的另一半
+  ✓ cancel 的返回同样不许说"正在转"
+  ✓ play 桶里不许出现这份副本
+  ✓ 服务端日志里不许出现"开始后台转封装:remux.mkv"
+③ 正常路径不许被修死: POST /api/play/start 时 .mkv 必须照旧转出来
+  ✓ /api/play/status 必须照旧把它转出来(ready)
+  ✓ 产物必须落在 play 桶里
+  ✓ 日志里必须有"开始后台转封装:remux.mkv"(证明②不是把功能修没了)
+④ 设置页 [取消] 的参数形态(query 认 / body 不认) + 取消原因文案
+  ✓ 参数塞 JSON body 必须 404(证明"只认 query", 以前设置页就是这么发的)
+  ✓ 前提: long.mkv 的强制任务真的在跑(否则下面按不到取消)
+  ✓ 参数放 query 才认(设置页改后的形态)
+  ✓ 要从"在跑"变成"真停住"(stopped)
+  ✓ 取消记录要留得住(别被下一次查询放行)
+  ✓ cancelledFrom 记成 sp(排查"任务怎么突然没了"全靠它)
+  ✓ 取消原因: 说清是谁取消的 + 说准转码(不是"转封装")
+playcancel: 通过 19 条, 失败 0 条
+[ok] playcancel  19 通过 / 0 失败          5.4s
+
+--- mp4async (P1 listSingle 异步 MP4 native 判定 parity(需 ffmpeg)) ----
+mp4async: 19 通过 / 0 失败
+[ok] mp4async    19 通过 / 0 失败          1.0s
+
+--- rootrealpath (P2 native realpath 根映射回归 (映射盘/UNC/junction/subst)) ----
+rootrealpath: 30 通过 / 0 失败
+[ok] rootrealpath30 通过 / 0 失败          0.5s
+
+--- perfcheck (静态文件 200 vs 304 两条路径耗时) ---------------
+ETag = "14d0cc-1a2a0bdc6cc-auto-x"
+A 全量 200(浏览器没有可用副本时)
+  状态 200   正文 1364201 字节   耗时 min/p50/max = 1.847 / 2.299 / 7.166 ms
+B 304(浏览器有副本, 带 ETag 问一句)
+  状态 304   正文 0 字节   耗时 min/p50/max = 0.213 / 0.258 / 1.233 ms
+C 完全不带 If-None-Match(旧 no-store 下浏览器每次就是这样)
+  状态 200   正文 1364201 字节   耗时 min/p50/max = 1.785 / 2.032 / 15.718 ms
+[ok] perfcheck   完成                    0.8s
+
+--- mkvseek (MKV SeekHead 纯解析: 定位/缺失/越界/未知长度/跨窗口) ----
+mkvseek: 通过 35 条, 失败 0 条
+[ok] mkvseek     35 通过 / 0 失败          0.0s
+
+--- mkvread (MKV mkvTracks: 快路径读取量/输出一致/各 fallback/损坏文件) ----
+mkvread: 通过 26 条, 失败 0 条
+[ok] mkvread     26 通过 / 0 失败          0.1s
+
+--- mkvtime (MKV 时长: probeMkv 快路径/补读/退回, mkvHeaderDuration 窗口语义) ----
+mkvtime: 通过 31 条, 失败 0 条
+[ok] mkvtime     31 通过 / 0 失败          0.1s
+
+--- mkvfuzz (MKV 异常面: 逐字节截断/头部破坏/超大元素/零字节文件) ---------
+mkvfuzz: 通过 12 条, 失败 0 条
+[ok] mkvfuzz     12 通过 / 0 失败          0.2s
+
+--- gzipcheck (静态资源 gzip: 两种表示/ETag/Vary/Range/小文件) ----
+/
+/settings
+/app.css
+304 协商
+小于 GZIP_MIN_BYTES 的文件
+Accept-Encoding 的 q=0 明确拒绝
+serveRaw 的 Range 响应
+改动后 ETag 必须变
+gzipcheck: 通过 34 条, 失败 0 条
+[ok] gzipcheck   34 通过 / 0 失败          1.7s
+
+--- docacheck (派生文档正文缓存: 命中内容/主题变体/耗时 < 0.2ms/失效/有界(自起实例)) ----
+1 命中内容: gzip 解出来与不压逐字节一致, 两种表示同 ETag + Vary, 304
+2 主题变体: auto / light / dark 各自成条, ETag 不同, 打的是对应属性
+3 命中路径耗时 (服务端函数内, 不含 HTTP 栈): 中位应 < 0.2ms
+4 caches.derivedDoc 与条目上限
+5 失效: 改 index.html mtime -> 两文档 ETag 都变; 改 app.css mtime -> 只有 /settings 变
+6 上界与淘汰: 连造 10 个新 ETag 后条数仍 <= 12, 最新请求正文正确
+docacheck: 通过 36 条, 失败 0 条
+[ok] docacheck   36 通过 / 0 失败          8.4s
+
+--- statscheck (/api/stats 与请求计数: 字段/授权/归并/有界/caches/SSE) ----
+形状
+授权
+计数
+有界
+caches
+syncClients
+方法
+statscheck: 通过 30 条, 失败 0 条
+[ok] statscheck  30 通过 / 0 失败          0.8s
+
+--- exccheck (异常计数与主动退出: 阈值/退出码/衰减/窗口/日志) ------------
+A 阈值与退出码 (EXC_LIMIT=3, DECAY=100000 使衰减不干扰)
+B unhandledRejection (EXC_LIMIT=2)
+C 衰减 (EXC_LIMIT=2, EXC_DECAY_EVERY=5)
+D 窗口过期 (EXC_LIMIT=2, EXC_WINDOW_MS=1500, DECAY=100000)
+exccheck: 通过 24 条, 失败 0 条
+[ok] exccheck    24 通过 / 0 失败          7.8s
+
+--- trayhealthcheck (托盘健康探活: 默认值/状态机/挂死->3次失败->真重启) ----
+单元 (tray.ps1 原文 dot-source + 桩)
+边界 (静态文本)
+真托盘 (端口 8808, 临时目录)
+trayhealthcheck: 通过 156 条, 失败 0 条
+[ok] trayhealthcheck156 通过 / 0 失败         35.3s
+
+--- shutdowncheck (优雅关闭: 授权/drain 503/硬上限/退出码/SSE 断开) ----
+A 授权与正常关闭
+B draining 期间 503
+C 异常过多走优雅退出
+D SSE 在关闭时被断开
+  [INFO] SSE 关闭前收到的全部内容: ":connected\n\ndata: {\"keys\":[\"log\"]}\n\ndata: {\"reason\":\"shutdown\"}\n\n"
+shutdowncheck: 通过 46 条, 失败 0 条
+[ok] shutdowncheck46 通过 / 0 失败          3.2s
+
+--- gracetailcheck (优雅关闭收尾: SSE 最后一帧/前端 服务已停止/精确删 .tmp) ----
+A SSE 最后一帧
+B 前端收到 shutdown 帧 (headless Chrome)
+C 精确删 .tmp
+gracetailcheck: 通过 33 条, 失败 0 条
+[ok] gracetailcheck33 通过 / 0 失败          11.5s
+
+--- tmodel (卡片尺寸模型 T: 三档1278/2560双目标缓增/零阶跃/居中留白/手机段铺满(自起实例)) ----
+== 1. 主页网格: 桌面双目标缓增曲线(零阶跃) ==
+win   | 内容宽 | 列数 | 卡宽  | 卡高  | offsetX | 横向溢出
+------+--------+------+-------+-------+---------+---------
+2600  | 2557   | 12   | 196.9 | 196.9 | 20.1    | 0
+2560  | 2517   | 12   | 196.9 | 196.9 | 0.1     | 0
+2500  | 2457   | 11   | 196.8 | 196.8 | 76.2    | 0
+2400  | 2357   | 11   | 196.6 | 196.5 | 27.4    | 0
+2300  | 2257   | 10   | 196.3 | 196.3 | 83.8    | 0
+2200  | 2157   | 10   | 196.1 | 196.1 | 34.8    | 0
+2100  | 2057   | 9    | 195.9 | 195.9 | 90.8    | 0
+2000  | 1957   | 9    | 195.7 | 195.7 | 41.8    | 0
+1900  | 1857   | 8    | 195.5 | 195.5 | 97.5    | 0
+1800  | 1757   | 8    | 195.3 | 195.3 | 48.4    | 0
+1700  | 1657   | 7    | 195.1 | 195   | 103.8   | 0
+1600  | 1557   | 7    | 194.8 | 194.8 | 54.5    | 0
+1500  | 1457   | 7    | 194.6 | 194.6 | 5.3     | 0
+1400  | 1357   | 6    | 194.4 | 194.4 | 60.2    | 0
+1300  | 1257   | 6    | 194.2 | 194.2 | 10.9    | 0
+1200  | 1157   | 5    | 194   | 194   | 65.5    | 0
+1100  | 1057   | 5    | 193.8 | 193.8 | 16      | 0
+1000  | 957    | 4    | 193.6 | 193.5 | 70.4    | 0
+900   | 857    | 4    | 169.9 | 169.9 | 67.7    | 0
+800   | 757    | 5    | 139.9 | 139.8 | 0.8     | 0
+700   | 680    | 5    | 109.8 | 109.8 | 53.5    | 0
+600   | 580    | 6    | 79.7  | 79.7  | 35.8    | 0
+1278  | 1235   | 6    | 194.2 | 194.1 | 0       | 0
+  cap 3000: 14 列, 卡宽 196.9, offsetX 9.2, 横向溢出 0
+  cap 3200: 15 列, 卡宽 196.9, offsetX 3.7, 横向溢出 0
+  cap 3840: 18 列, 卡宽 196.9, offsetX 7.3, 横向溢出 0
+  中号 @1278: 4 列, 卡宽 295.3 x 295.3, offsetX 0
+  中号 @2560: 8 列, 卡宽 298.9 x 298.9, offsetX 0
+  大号 @1278: 3 列, 卡宽 397 x 397, offsetX 0
+  大号 @2560: 6 列, 卡宽 401.2 x 401.1, offsetX 0
+== 2. 手机段(<=560): 是否保持 1fr 铺满 ==
+  win 560 : 7 列, 卡宽 72, offsetX 0 (手机段应 = 0, 表示铺满)
+  win 480 : 6 列, 卡宽 71.7, offsetX 0 (手机段应 = 0, 表示铺满)
+  win 412 : 5 列, 卡宽 73.6, offsetX 0 (手机段应 = 0, 表示铺满)
+  win 390 : 5 列, 卡宽 69.2, offsetX 0 (手机段应 = 0, 表示铺满)
+  win 361 : 4 列, 卡宽 80.8, offsetX 0 (手机段应 = 0, 表示铺满)
+  win 320 : 4 列, 卡宽 70.5, offsetX 0 (手机段应 = 0, 表示铺满)
+== 3. 共享文件夹网格(.sp-fgrid) ==
+  容器宽 | 列数 | 卡宽  | gap | offsetX
+  -------+------+-------+-----+--------
+  2200   | 11   | 154   | 12  | 39.5
+  1920   | 9    | 154   | 12  | 65.5
+  1600   | 7    | 154   | 12  | 71.5
+  1440   | 6    | 154   | 12  | 74.5
+  1280   | 5    | 154   | 12  | 77.5
+  1100   | 4    | 154   | 12  | 70.5
+  900    | 3    | 154   | 12  | 53.5
+  700    | 4    | 154   | 12  | 2
+结果: 28 通过 / 0 失败
+最终: 28 通过 / 0 失败
+[ok] tmodel      28 通过 / 0 失败          46.0s
+
+--- sbprobe2 (手机段滚动条隐藏: 九容器零占宽 + 四保留项不变) -------------
+=== 手机 361x614 @3.5 (361x614) ===
+  [--] .sp-menu[data-ov]        sbW=0 sbH=0 canY=true ow=168 cw=166 border=2 sw=none
+  [--] .sp-adlg .bd             sbW=0 sbH=0 canY=false ow=340 cw=340 border=0 sw=none
+  [--] .cov-scroll              sbW=0 sbH=0 canY=true ow=338 cw=338 border=0 sw=none
+  [--] .sp-dlg .bd              sbW=0 sbH=0 canY=false ow=338 cw=338 border=0 sw=none
+  [--] .sp-ubox                 sbW=0 sbH=0 canY=true ow=340 cw=340 border=0 sw=none
+  [--] .sp-nav                  sbW=0 sbH=0 canY=false ow=316 cw=314 border=2 sw=none
+  [SB] #moreMenu                sbW=8 sbH=0 canY=true ow=340 cw=332 border=0 sw=auto
+  [SB] .ov-submenu              sbW=8 sbH=0 canY=true ow=240 cw=232 border=0 sw=auto
+  [--] #vChoose .vc-audio       sbW=0 sbH=0 canY=true ow=270 cw=270 border=0 sw=none
+  [--] .sp-log                  sbW=0 sbH=0 canY=true ow=340 cw=338 border=2 sw=none
+=== 桌面 1313x900 (1313x900) ===
+  [SB] .sp-menu[data-ov]        sbW=11 sbH=0 canY=true ow=168 cw=155 border=2 sw=auto
+  [--] .sp-adlg .bd             sbW=0 sbH=0 canY=false ow=996 cw=996 border=0 sw=auto
+  [SB] .cov-scroll              sbW=11 sbH=0 canY=true ow=338 cw=327 border=0 sw=auto
+  [--] .sp-dlg .bd              sbW=0 sbH=0 canY=false ow=338 cw=338 border=0 sw=auto
+  [SB] .sp-ubox                 sbW=11 sbH=0 canY=true ow=340 cw=329 border=0 sw=auto
+  [SB] .sp-nav                  sbW=11 sbH=0 canY=false ow=340 cw=328 border=1 sw=auto
+  [--] #moreMenu                sbW=0 sbH=0 canY=false ow=340 cw=340 border=0 sw=auto
+  [SB] .ov-submenu              sbW=8 sbH=0 canY=true ow=240 cw=232 border=0 sw=auto
+  [SB] #vChoose .vc-audio       sbW=3 sbH=0 canY=true ow=270 cw=267 border=0 sw=auto
+  [SB] .sp-log                  sbW=11 sbH=0 canY=true ow=340 cw=327 border=2 sw=auto
+--- 判定 (手机段) ---
+  [OK]   应隐藏 .sp-menu[data-ov]        sbW=0 sw=none
+  [OK]   应隐藏 .sp-adlg .bd             sbW=0 sw=none
+  [OK]   应隐藏 .cov-scroll              sbW=0 sw=none
+  [OK]   应隐藏 .sp-dlg .bd              sbW=0 sw=none
+  [OK]   应隐藏 .sp-ubox                 sbW=0 sw=none
+  [OK]   应隐藏 .sp-nav                  sbW=0 sw=none
+  [OK]   应保留 #moreMenu                sbW=8 sw=auto
+  [OK]   应保留 .ov-submenu              sbW=8 sw=auto
+  [OK]   应隐藏 #vChoose .vc-audio       sbW=0 sw=none
+  [OK]   应隐藏 .sp-log                  sbW=0 sw=none
+--- 对照 (桌面段, 仅参考, 不计失败) ---
+  [OK]   .sp-menu[data-ov]        sbW=11
+  [N/A]  .sp-adlg .bd             sbW=0
+  [OK]   .cov-scroll              sbW=11
+  [N/A]  .sp-dlg .bd              sbW=0
+  [OK]   .sp-ubox                 sbW=11
+  [OK]   .sp-nav                  sbW=11
+  [N/A]  #moreMenu                sbW=0
+  [OK]   .ov-submenu              sbW=8
+  [OK]   #vChoose .vc-audio       sbW=3
+  [OK]   .sp-log                  sbW=11
+--- 第 10 条: 两个文本区应已关掉原生条 (手机段, 自绘接管) ---
+  [OK]   #spLogText sbW=0 scrollbar-width=none (应 ~0 / none)
+  [OK]   #spAuditText sbW=0 scrollbar-width=none (应 ~0 / none)
+12 通过 / 0 失败
+[ok] sbprobe2    12 通过 / 0 失败          4.6s
+
+--- sbdeskfull (桌面全屏态高度链: 两个文本区 pre 占比 > 50% 且能滚; 进出全屏无残留选区, 正文仍可拖选) ----
+  视口: {"vw":1313,"mq":false}
+  === 运行日志 ===
+    常规态: pre 420px(clientH=418) 外壳 420px [外壳 display=block flex=0 1 auto]
+            pre flex=0 1 auto overflowY=auto scrollbarWidth=auto 能滚=true
+    进入全屏: 进入前选区 {"rangeCount":1,"len":32357} -> 进入后 {"rangeCount":0,"len":0} 判定: [OK]
+    全屏态: pre 856px(clientH=855) 外壳 856px [外壳 display=flex flex=1 1 auto]
+            容器 900px, pre 占比 95% scrollbarWidth=auto 能滚=true
+            判定: [OK]
+            顶栏禁选: bar=none h2=none 正文=auto 判定: [OK]
+            标题内鼠标拖动: {"rangeCount":0,"text":""} 判定: [OK]
+            退出全屏: 退出前选区 {"rangeCount":1,"len":32357} -> 退出后 {"rangeCount":0,"len":0} 判定: [OK]
+            正文鼠标拖动: {"rangeCount":1,"len":73,"text":"] GET 304 /settings 0ms\r"} 判定: [OK]
+            通用重画不清理选区: log=false audit=false 判定: [OK]
+  === 管理审计 ===
+    常规态: pre 420px(clientH=418) 外壳 420px [外壳 display=block flex=0 1 auto]
+            pre flex=0 1 auto overflowY=auto scrollbarWidth=auto 能滚=false
+    进入全屏: 进入前选区 {"rangeCount":1,"len":35} -> 进入后 {"rangeCount":0,"len":0} 判定: [OK]
+    全屏态: pre 856px(clientH=855) 外壳 856px [外壳 display=flex flex=1 1 auto]
+            容器 900px, pre 占比 95% scrollbarWidth=auto 能滚=true (内容已补足)
+            判定: [OK]
+            顶栏禁选: bar=none h2=none 正文=auto 判定: [OK]
+            标题内鼠标拖动: {"rangeCount":0,"text":""} 判定: [OK]
+            退出全屏: 退出前选区 {"rangeCount":1,"len":1376} -> 退出后 {"rangeCount":0,"len":0} 判定: [OK]
+            正文鼠标拖动: {"rangeCount":1,"len":19,"text":"2026-12-23 10:39:00"} 判定: [OK]
+            通用重画不清理选区: log=false audit=false 判定: [OK]
+  合计失败: 0
+[ok] sbdeskfull  完成                    36.2s
+
+--- sbrepaint (管理页刷新保滚动/选区: 审计 pre 节点不换 + 会话面板确实更新(方案 B) + 日志显式重建对照) ----
+  准备: ok|admin=true|sh=2090|ch=418|len=7329
+  A 跟随关 + 翻到中间 + 有选区
+    摆好: top=836 max=1672 sh=2090 ch=418 follow=false sel="[2026-12-21 12:00:"
+    刷新后: top=836 max=1672 follow=false pre已换=false 中间pre已换=false 面板已更新=true sel="[2026-12-21 12:00:"
+    判定: [OK] 位置变化 0px (允许 <= 4), 选区保持=true
+  B 跟随关 + 停在顶部 + 有选区
+    摆好: top=0 max=1672 sh=2090 ch=418 follow=false sel="[2026-12-21 12:00:"
+    刷新后: top=0 max=1672 follow=false pre已换=false 中间pre已换=false 面板已更新=true sel="[2026-12-21 12:00:"
+    判定: [OK] 位置变化 0px (允许 <= 4), 选区保持=true
+  C 跟随开 + 翻到中间 + 有选区
+    摆好: top=836 max=1672 sh=2090 ch=418 follow=true sel="[2026-12-21 12:00:"
+    刷新后: top=836 max=1672 follow=true pre已换=false 中间pre已换=false 面板已更新=true sel="[2026-12-21 12:00:"
+    判定: [OK] 位置变化 0px (允许 <= 4), 选区保持=true
+  D 跟随开 + 停在底部 + 有选区
+    摆好: top=1672 max=1672 sh=2090 ch=418 follow=true sel="[2026-12-21 12:00:"
+    刷新后: top=1672 max=1672 follow=true pre已换=false 中间pre已换=false 面板已更新=true sel="[2026-12-21 12:00:"
+    判定: [OK] 位置变化 0px (允许 <= 4), 选区保持=true
+  E 跟随关 + 翻到中间 + 无选区
+    摆好: top=836 max=1672 sh=2090 ch=418 follow=false sel=""
+    刷新后: top=836 max=1672 follow=false pre已换=false 中间pre已换=false 面板已更新=true sel=""
+    判定: [OK] 位置变化 0px (允许 <= 4), 选区保持=true
+  F 运行日志 显式重画 (位置应保留, 节点应重建)
+    摆好: top=5347 max=10694
+    重画后: top=5347 节点已换=true
+    判定: [OK] 位置变化 0px (允许 <= 4), 显式重建节点=true
+  合计: 6 通过 / 0 失败
+[ok] sbrepaint   6 通过 / 0 失败           31.5s
+
+--- cssvar (CSS 变量必须有值: 静态交叉核对 + 两端主题读 computed) -----
+=== 1. 静态解析 app.css (已剥注释) ===
+  定义 63 个 / 使用 65 个 / 无兜底 40 个
+  [OK] 使用了但 CSS 没定义, 且不在 JS 注入白名单里 = 0  [0]
+    (白名单内的 JS 注入变量: --pctH, --chipH)
+  [OK] 没有"定义了但从未使用"的变量
+  无兜底清单(40): --acc --acc-bd --acc-bg --acc-line --acc-soft --acc2 --bg --bg2 --bg3 --card-hover-line --card-square --chip-bd --cue-bg --cue-color --cue-font-size --cue-shadow --cue-weight --danger-solid --danger-solid-line --fg --fg2 --fg3 --gbg --head-bg --letterbox --line --line-hover --menu-shadow --muted --onoff-cell --r --scroll --scroll-hover --shadow --sp-selveil --undo --warn --warn-bd --warn-bg --warn-fg
+=== 2. 运行期: 两端主题下逐个读值 ===
+  无兜底 40 个 = 全局定义 33 + 局部定义 7 + JS 注入 0
+  局部作用域定义 (不在 <html> 上解析, 不参与判红):
+    --cue-bg  <- #viewer
+    --cue-color  <- #viewer
+    --cue-font-size  <- #viewer / .sp-prev video
+    --cue-shadow  <- #viewer
+    --cue-weight  <- #viewer
+    --onoff-cell  <- #spAdminBody
+    --undo  <- .sp-ovrow / html[data-theme="dark"] .sp-ovrow / .sp-ovrow, html[data-theme="dark"] .sp-ovrow
+  在 <html> 上检查 33 个变量 (全局无兜底 33 + 核心 12, 去重后)
+  [OK] 待检查的变量清单不是空的 (防解析器坏掉导致恒绿)  [33]
+  --- light (data-theme=light) ---
+  [OK] light: 33 个变量全部非空  [0 个空]
+  [OK] light: body 背景不透明  [rgb(244, 246, 250)]
+  [OK] light: 12 个核心变量全部非空  [0 个空]
+  --- dark (data-theme=dark) ---
+  [OK] dark: 33 个变量全部非空  [0 个空]
+  [OK] dark: body 背景不透明  [rgb(14, 17, 22)]
+  [OK] dark: 12 个核心变量全部非空  [0 个空]
+  合计: 8 通过 / 0 失败 / 0 警告
+=== 3. 2026-12-12 清理的两个废弃变量 ===
+  --err       已改成写死 #e05252. 它原本写 var(--err, #e05252) 但从未被写入,
+              兜底值一直在生效 -- 变量这层是纯误导.
+  --row-width 已改写成文字描述. 它只出现在一句注释里, 而且是 Nextcloud 的
+              变量名, 不是本项目的 -- 照抄写法容易让人以为有个同名变量.
+  两者都已从 JS_INJECTED 白名单移除: 白名单里躺着不需要豁免的名字,
+  会让下一个人以为它们还在用.
+[ok] cssvar      8 通过 / 0 失败           23.7s
+
+--- themedark (暗色主题体检: 核心变量 / body 背景 / 对比度 + 截图) ----
+=== 1. 设置页 / 暗色 ===
+  data-theme=dark  bodyH=900  文档高=900
+  [OK] 暗色: 12 个核心变量全部非空  [0 个空]
+  [OK] 暗色: body 背景不是透明  [rgb(14, 17, 22)]
+  [OK] 暗色: 正文对比度 >= 4.5 (WCAG AA)  [15.79]
+  [OK] 暗色: 设置页容器与侧栏都在  [setPage=true nav=true]
+  [OK] 暗色: 设置页容器内文字对比度算得出来  [15.79]
+  [OK] 暗色: 设置页容器内文字对比度 >= 4.5  [15.79]
+  [OK] 暗色: 设置页容器没有塌陷 (高 > 200)  [900]
+  截图: test-manual\暗色-设置页-2026-12-12.png
+=== 2. 主页 / 暗色 ===
+  样式表 1 个, link: http://127.0.0.1:8790/app.css
+  [OK] 主页用 <link> 引入 app.css (与设置页的内联不同, 两条路都要验)  [1]
+  [OK] 主页暗色: 12 个核心变量全部非空  [0 个空]
+  [OK] 主页暗色: body 背景不是透明  [rgb(14, 17, 22)]
+  [OK] 主页暗色: 正文对比度 >= 4.5  [15.79]
+  [OK] 主页暗色: 文档没有塌陷  [900]
+  截图: test-manual\暗色-主页-2026-12-12.png
+=== 3. 主题来回切 ===
+  [OK] 切到 dark 后背景不透明且对比度 >= 4.5  [rgb(14, 17, 22) / 15.79]
+  [OK] 切到 light 后背景不透明且对比度 >= 4.5  [rgb(244, 246, 250) / 14.47]
+  [OK] 切到 dark 后背景不透明且对比度 >= 4.5  [rgb(14, 17, 22) / 15.79]
+  [OK] 暗色与白天的 body 背景确实不同  [rgb(14, 17, 22) vs rgb(244, 246, 250)]
+  合计: 16 通过 / 0 失败
+[ok] themedark   16 通过 / 0 失败          26.9s
+
+--- e2e (端到端走流程: 9 分区 / 折叠 / 全屏 / 主题 / 视口, 零 JS 异常) ----
+=== 1. 打开设置页 ===
+  [OK] 设置页首屏  (body 900 / 文档 900)
+=== 2. 依次点侧栏 10 个分区 ===
+  [OK] 分区 cue  (active, 793px, 3 个 section 子节点)
+  [OK] 分区 folders  (active, 740px, 2 个 body 子节点)
+  [OK] 分区 users  (active, 200px, 1 个 body 子节点)
+  [OK] 分区 thumb  (active, 805px, 5 个 body 子节点)
+  [OK] 分区 cache  (active, 999px, 4 个 body 子节点)
+  [OK] 分区 play  (active, 645px, 3 个 body 子节点)
+  [OK] 分区 search  (active, 1140px, 4 个 body 子节点)
+  [OK] 分区 status  (active, 587px, 4 个 body 子节点)
+  [OK] 分区 log  (active, 523px, 3 个 body 子节点)
+  [OK] 分区 admin  (active, 2434px, 4 个 body 子节点)
+=== 3. 折叠面板全收全展 ===
+  [OK] 折叠 thumb  (5 个面板: 收 -> 0 开, 展 -> 5 开)
+  [OK] 折叠 cache  (4 个面板: 收 -> 0 开, 展 -> 4 开)
+  [OK] 折叠 play  (3 个面板: 收 -> 0 开, 展 -> 3 开)
+  [OK] 折叠 search  (4 个面板: 收 -> 0 开, 展 -> 4 开)
+  [OK] 折叠 status  (4 个面板: 收 -> 0 开, 展 -> 4 开)
+  [OK] 折叠 admin  (4 个面板: 收 -> 0 开, 展 -> 4 开)
+=== 4. 运行日志全屏进出 ===
+  [OK] 全屏后文本区变高  [418 -> 855]
+  [OK] 全屏后仍能滚  [true]
+  [OK] 全屏后滚动生效  [48]
+  [OK] 退出全屏后高度复原  [418 vs 418]
+  [OK] 运行日志全屏进出后  (body 900 / 文档 900)
+=== 5. 切主题 ===
+  [OK] 切到 dark 生效且背景不透明  [dark / rgb(14, 17, 22)]
+  [OK] 切到 light 生效且背景不透明  [light / rgb(244, 246, 250)]
+=== 6. 切视口 ===
+  [OK] 桌面 1313  (iw=1313, body 900)
+  [OK] 中间 900  (iw=900, body 800)
+  [OK] 手机段 560  (iw=560, body 800)
+  [OK] 真机 361  (iw=361, body 645)
+=== 7. 回主页 ===
+  [OK] 主页有 <main id="main">  [true]
+  [OK] 主页有卡片  [1]
+  [OK] 主页文档高度正常  [900]
+=== 8. 全程 JS 异常与 console.error ===
+  Runtime.exceptionThrown: 0 条
+  Log.entryAdded(error):   0 条
+  Network.loadingFailed:   0 条
+  [OK] 全程无未捕获 JS 异常  [0]
+  [OK] 全程无 console.error  [0]
+  合计: 33 通过 / 0 失败
+[ok] e2e         33 通过 / 0 失败          50.0s
+
+--- sbrealtime (两条流实时性: 每轮增量都必须到达页面(不丢) + 延迟上界) ------
+=== 1. 运行日志 (interval 1500ms) ===
+  准备就绪 (interval=15000, 现有文本 34956 字符)
+  第 1 轮: 94 ms
+  第 2 轮: 110 ms
+  第 3 轮: 95 ms
+  第 4 轮: 94 ms
+  第 5 轮: 95 ms
+  [OK] 运行日志: 5 轮全部到达页面 (不丢)  [5/5]
+    区间 94 - 110 ms, 中位 95, 均值 98 (调度 15000 ms)
+  [OK] 运行日志 延迟: 全部 <= 24500 ms (interval x 1.6 + 500)  [110 ms]
+=== 2. 管理审计 (interval 5000ms) ===
+  准备就绪 (interval=15000, 现有文本 36 字符)
+  第 1 轮: 110 ms
+  第 2 轮: 95 ms
+  第 3 轮: 95 ms
+  第 4 轮: 94 ms
+  第 5 轮: 110 ms
+  [OK] 管理审计: 5 轮全部到达页面 (不丢)  [5/5]
+    区间 94 - 110 ms, 中位 95, 均值 101 (调度 15000 ms)
+  [OK] 管理审计 延迟: 全部 <= 24500 ms (interval x 1.6 + 500)  [110 ms]
+=== 3. 边界: off 落在行首且只剩一条记录 ===
+  [OK] 运行日志 边界: 前进 57 字节, 带回 57 字符 (1 行)
+         "[2026-12-23 10:55:50] GET 404 /__edge_1797994550706 0ms\r\n"
+  [OK] 管理审计 边界: 前进 130 字节, 带回 40 字符 (1 行)
+         "[2026-12-23 10:55:51] 本机 · 管理员登录挑战 · OK\n"
+=== 4. 广播触发增量而非全量重拉 ===
+  [OK] 增量验证: 已回到日志分区 (log 域已激活)  [textLen=36633]
+  共 3 次 /api/log 请求: 增量 3 次, 全量 0 次
+    off=37359  textLen=58
+    off=37417  textLen=58
+    off=37475  textLen=58
+  [OK] 广播触发的都是增量拉取 (没有 off=null 的全量重拉)  [0 次]
+  [OK] off 参数单调递增 (没被重置回 0)  [37359 -> 37417 -> 37475]
+=== 5. RT-12: 非日志分区不得拉日志 ===
+  停在分区 play, log.active=false, audit.active=false
+  [OK] RT-12 前提: 停在 [视频播放], 且 log/audit 两域确实未激活  [{"sec":"play","logActive":false,"auditActive":false,"admin":true}]
+  20s 内浏览器实际发出: /api/log=0  /api/admin/audit=0  /api/play/jobs=13  (共 27 个请求)
+  [OK] RT-12 阳性对照: [视频播放] 期间确实在轮询 (jobs > 0, 说明广播在产生)  [13]
+  [OK] RT-12: 停在非日志分区时, 不得发出任何 /api/log 请求  [0]
+  [OK] RT-12: 停在非日志分区时, 不得发出任何 /api/admin/audit 请求  [0]
+  [OK] RT-12: 非日志分区下 SP.log.text 缓冲不增长 (隐藏节点不该被喂数据)  [36807 -> 36807]
+=== 6. 汇总 ===
+  运行日志: 中位 95 ms / 最坏 110 ms
+  管理审计: 中位 95 ms / 最坏 110 ms
+  延迟比 1.0x
+  [OK] 运行日志走推送 (中位 <= 300 ms, 远低于 interval)  [95 ms]
+  [OK] 管理审计走推送 (中位 <= 300 ms, 远低于 interval)  [95 ms]
+  [OK] 两流延迟同量级 (比值 0.3x - 3x): 没有哪一条还挂在轮询上  [1.0x]
+  合计: 17 通过 / 0 失败
+[ok] sbrealtime  17 通过 / 0 失败          1m13s
+
+--- bomlint (BOM 体检: 文本文件不得以 UTF-8 BOM 开头 (tray.ps1 与 tray-supervisor.ps1 例外)) ----
+[ok] bomlint  749 文件, 无 BOM
+[ok] bomlint     完成                    0.1s
+
+--- admsec (远程管理员安全面 / CSRF / 枚举 / 限速) ---------------
+== 1. 出厂状态: 默认关闭 + 不发明文 ==
+== 2. CSRF: 凭据不能被浏览器自动附带 ==
+== 3. DNS rebinding: Host 白名单 ==
+== 4. 账号枚举: 存在与不存在不可区分 ==
+== 5. 挑战一次性 + 绑定来源 ==
+== 6. 畸形 / 篡改的 proof 不会打崩服务 ==
+== 7. 权限提升: 远程管理员不能自己发管理员 ==
+== 7b. 管理接口的边界: 配置能远程改, 共享内容整个不能 ==
+== 8. sid 本身 ==
+== 9. 远程读日志要脱敏 ==
+== 10. 爆破: IP 退避 ==
+== 11. 爆破: 用户名跨 IP 锁定 ==
+== 12. 关掉远程 = 立刻关门 ==
+== 13. 远程管理员权限项 ==
+== 结果: 249 通过 / 0 失败 ==
+[ok] admsec      249 通过 / 0 失败         8.6s
+
+--- commentlint (注释体检 (2026-12-16 T-30 起 0 违规, 基线改为 0)) ----
+扫描 166 个文件, 注释 889,192 字符; 违规 0 处
+[ok] commentlint 违规 0 处 (基线 0)         3.3s
+
+--- fwlint (全角符号(零容忍)) -------------------------------
+[ok] fwlint   766 文件, 零全角
+[ok] fwlint      766 文件, 零全角           0.4s
+
+--- tierlint (按钮档位 == 弹窗档位(静态)) ----------------------
+[ok] tierlint   108 通过 / 0 失败
+[ok] tierlint    108 通过 / 0 失败         0.3s
+
+--- versionlint (版本号两处定义一致性(静态)) ---------------------
+[ok] versionlint  1.12.0 (两处定义一致)
+[ok] versionlint 完成                    0.0s
+
+--- themelint (主题判定规则对拍(server vs index.html)) -------
+对拍 16 组:
+首屏偏好的来源优先级:
+写回 <html> 的 data-*:
+[ok] themelint  10 项一致 (server.js 与 index.html 的规则对齐)
+[ok] themelint   完成                    0.1s
+
+--- partlint (函数归属清单对账: 漏标 / 幽灵条目 / 非法值(静态)) ---------
+规则 1: 顶层函数在 parts.json 里必须有合法标记 (漏标或非法值 = 红)
+规则 2: parts.json 里的名字在代码里必须存在 (幽灵条目 = 红)
+  [INFO] counts 一致: home 84 / set 351 / both 267
+规则 3 (方案 C 之后启用, 本阶段只报告)
+  [INFO] 顶层 let 125 个; 方案 C 收敛之前不算违规
+[ok] partlint  3 项通过, 0 处违规
+[ok] partlint    完成                    0.1s
+
+--- changeloglint (CHANGELOG 对账: 漏链 / 未提及 / 版面对不上(静态)) ----
+规则 1: CHANGELOG 里提到的每份 test/定案-*.md 必须存在 (漏链 = 红)
+规则 2: 每份 test/定案-*.md 必须在 CHANGELOG 里被提到 (未提及 = 红; 覆盖率 >= 80%)
+  [INFO] 定案 45 份, 提到且存在 45 份, 覆盖率 100.0%
+规则 3: CHANGELOG 的版本小节必须对应 server.js 带版本号的注释
+格式提示
+  [INFO] 含 "基线之前" 小节
+[ok] changeloglint  4 项通过, 0 处违规
+[ok] changeloglint完成                    0.1s
+
+--- dpcheck (容器解析纯函数 + 详情面板沙箱(静态)) -------------------
+dpcheck:通过 110 条,失败 0 条
+[ok] dpcheck     完成                    0.1s
+
+--- sethash (托盘 #set 入口 -> 设置页(需现成实例)) ---------------
+  截图: C:\Users\CyLin\AppData\Local\Temp\lanshelf-sethash\sethash.png
+通过 9 / 失败 0
+[ok] sethash     9 通过 / 0 失败           6.8s
+
+--- setwrite (设置页写操作(自起实例 + 临时数据目录)) -----------------
+通过 50 / 失败 0
+[ok] setwrite    50 通过 / 0 失败          27.9s
+
+--- p0fix (P0: 网页上限清理/写失败回滚/内容会话撤销/启动清理互斥) -----------
+== P0-1 planTrim 使用传入上限 / P0-5 清理互斥合并 ==
+== P0-1 网页上限进入准入和清理 ==
+== P0-2 写盘失败: 500, 内存与磁盘保持旧值 ==
+== P0-3 内容会话和管理会话随账号变更撤销 ==
+== P0-4 启动全量清理先于接收请求, 不误删启动后半成品 ==
+77 通过 / 0 失败
+[ok] p0fix       77 通过 / 0 失败          31.6s
+
+--- p0gate (P0 复核: 直接播放准入/清理失败重验/全部显式踢出入口) -----------
+== D2 直接 /api/play 与状态入口共用准入 ==
+== D1 显式踢出各入口同时撤销对应账号内容会话 ==
+54 通过 / 0 失败
+[ok] p0gate      54 通过 / 0 失败          10.2s
+
+--- p1lock (P1-1: 同一解析数据目录单实例独占锁 (异端口拒绝/路径归一/退出与强杀释放/并发/锁异常)) ----
+== T1 同目录异端口: 第二实例被拒, 首实例与数据不受影响 ==
+== T2 不同数据目录: 两实例共存 ==
+== T3 路径拼写与大小写变体不能绕过锁 ==
+== T4 正常退出后锁立即可重新取得 ==
+== T5 强杀后锁自动释放 ==
+== T6 并发争抢最多一个成功 ==
+== T7 锁机制异常与占用但不可询问 ==
+== T8 首实例端口被占用失败后不遗留锁 ==
+52 通过 / 0 失败
+[ok] p1lock      52 通过 / 0 失败          28.7s
+
+--- configstore (config-store: 原子写/广播失败不影响写盘/持久化错误包装/保存错误响应) ----
+== 原子写: 写临时文件 -> 改名 -> 广播 ==
+== 写失败: 清理 .tmp, 抛出原始错误, 不广播 ==
+== rename 失败: 清理 .tmp, 旧文件不变, 不广播 ==
+== 清理失败: 原始写错误不被清理错误覆盖 ==
+== 广播失败: 写盘仍成功, 日志记录 sync commit error ==
+== 未注入广播回调: 正常写盘 ==
+== persistCfgOrThrow: 成功直接返回, 不写日志 ==
+== persistCfgOrThrow: 包装为 httpStatus=500, httpMessage 与日志一致 ==
+== persistCfgOrThrow: 非 Error 抛出值仍包装 ==
+== sendCfgSaveError: 有 httpStatus 转响应 ==
+== sendCfgSaveError: 缺 httpMessage 用默认文案 ==
+== sendCfgSaveError: 无 httpStatus 原样抛出 ==
+== 真实临时目录: 原子写成功, 失败清理, 旧值保留 ==
+== 模块独立性 ==
+48 通过 / 0 失败
+[ok] configstore 48 通过 / 0 失败          0.1s
+
+--- sessionstore (session-store: 管理会话/内容会话/挑战记录 TTL 上限淘汰 IP 角色 keyEpoch 审计日志) ----
+== contentCookie 属性 ==
+== 内容会话创建与读取 ==
+== 内容会话失效 ==
+== 内容会话删除与按账号清理 ==
+== 内容会话上限 500 与最旧淘汰 ==
+== 管理会话创建与读取 ==
+== 管理会话时限关闭 (sessTtl=false) ==
+== 管理会话上限与淘汰 ==
+== sessPub / findSessionByPub / SID_PUB_RE / listAdminSessions ==
+== 管理会话批量清理 ==
+== SCRAM 挑战记录 ==
+== 清扫定时器 ==
+== 模块独立性 ==
+112 通过 / 0 失败
+[ok] sessionstore112 通过 / 0 失败         0.1s
+
+--- cachepolicy (cache-policy: 生效上限/清理计划/执行/准入四结论/组合清理日志/拒绝错误) ----
+== 常量导出 ==
+== effectiveCapMode ==
+== effectiveCapLimit ==
+== 自动模式读数失败日志节流 ==
+== planTrim 计划 ==
+== applyTrim 执行计划 ==
+== admitPlay 准入判据 ==
+== trimPlayCache ==
+== playAdmissionError ==
+== 真实临时目录 ==
+== 模块独立性 ==
+119 通过 / 0 失败
+[ok] cachepolicy 119 通过 / 0 失败         2.5s
+
+--- taskregistry (task-registry: 两类队列并发上限与拒绝文案/inFlight 共享/playJobs 取消快照/完成事件上限) ----
+== 常量 ==
+== withGenSlot 队列 ==
+== withGenSlot 排队取消 ==
+== withGenSlot 队列满拒绝 ==
+== withGenSlot 同步异常与同步返回值 ==
+== withPlaySlot 队列 ==
+== 两套队列相互独立 ==
+== inFlight 共享与删除 ==
+== playJobs / playProg / playLoss / playAbort ==
+== notePlayDone ==
+== playJobsSnapshot ==
+== playQueueInfo / runningBlocking ==
+== findPlayJob ==
+== cancelPlayJob ==
+== cancelPlayJob 移除排队项 ==
+== prevMove 所有权 (Q-05 B3) ==
+== 提交窗口命令 (Q-05 B4) ==
+119 通过 / 0 失败
+[ok] taskregistry119 通过 / 0 失败         0.3s
+
+--- serverlifecycle (server-lifecycle: 优雅关闭顺序/幂等/退出码归一/硬上限 timeout/清理与日志异常不拦退出) ----
+== 初始状态与 DRAIN_MAX_MS ==
+== 正常关闭: 顺序, 日志, 退出码 ==
+== 幂等 ==
+== 退出码归一 ==
+== 硬上限 timeout ==
+== 正常 drained 先到 ==
+== 清理与日志异常不拦退出 ==
+== 单个客户端关闭抛错被吞 ==
+== server.close 同步抛错 ==
+== exit 调用 ==
+== 空集合 ==
+== 模块独立性 ==
+70 通过 / 0 失败
+[ok] serverlifecycle70 通过 / 0 失败          1.2s
+
+--- sputilcheck (sp-util: 无 DOM 沙箱执行真实 public/sp-util.js, 60 个顶层名字输出基线 SHA-256 对拍 + 数值规格 + 运行期 API/纯度行为 (Q-09 A2 已移除源码形状/调用点/analyze/parts 断言)) ----
+2 沙箱执行 + 基线对拍
+2b 第 2 片 30 个纯变换的基线对拍
+2c 第 3 片 6 个单元的基线对拍
+2d 第 4 片 14 个单元的基线对拍
+2e 数值框规格与纯校验 (T-20261218-01)
+3 运行时 API 存在与纯度行为
+sputilcheck: 通过 104 条, 失败 0 条
+[ok] sputilcheck 104 通过 / 0 失败         0.1s
+
+--- syncwiringcheck (SyncWiring: createSyncWiring 真实模块行为/8+7 键与渲染委托序列/依赖校验/实例隔离 (Q-09 A2 行为化)) ----
+1 createSyncWiring 行为
+syncwiringcheck: 通过 24 条, 失败 0 条
+[ok] syncwiringcheck24 通过 / 0 失败          0.0s
+
+--- syncgatecheck (SyncGate: createSyncGate 真实模块行为/动态角色读取/布尔化/依赖校验/实例隔离 (Q-09 A2 行为化)) ----
+1 createSyncGate 行为
+syncgatecheck: 通过 9 条, 失败 0 条
+[ok] syncgatecheck9 通过 / 0 失败           0.0s
+
+--- syncaliascheck (SyncBus: createSyncBus 真实模块初值基线 (14 键键序/JSON/普通可扩展对象) 与实例隔离; 真实页面 SP 无 sync 别名由 q07behavior 覆盖 (Q-09 A2 行为化)) ----
+1 createSyncBus 初值基线
+2 实例隔离
+syncaliascheck: 通过 11 条, 失败 0 条
+[ok] syncaliascheck11 通过 / 0 失败          0.0s
+
+--- q07behavior (Q-07: /settings 原生刷新与快捷键隔离/dirty 跨分区与切回保留/域保存/登出401自踢清身份与重登 SSE/#srAnnounce) ----
+== 0. 环境准备 ==
+== 1. /settings 独立文档: F5 原生刷新, 主页快捷键不串入 ==
+== 2. 主页 F5 软刷新与快捷键回归 ==
+== 3. 设置页 #srAnnounce 位于 SP:SETDOM 内并可播报 ==
+== 4. 未提交 dirty 输入: 切换分区与远端广播重画后保留, 无 30 秒自动清标 ==
+== 5. 保存单个分区只清除该域 dirty, 其他分区草稿保留 ==
+== 6. 远程管理员: spLogout / 401 / 被踢清理身份与权限状态 ==
+== 6a. spLogout ==
+== 6b. 401 ==
+== 6c. 被踢 (远程管理员点击自己会话行的[下线]) ==
+== 6d. SSE auth 帧 / 连接失效处理 (spSyncAuthLeave) ==
+== 6e. 远程[全部下线]自踢: 断开旧 SSE 且重登可重新连上 ==
+== 结果 ==
+通过 128 / 失败 0
+[ok] q07behavior 128 通过 / 0 失败         18.6s
+
+--- q07syncfail (Q-07: 域拉取失败状态/retryAt 退避/可见告警条/点击重试恢复与清错) ----
+== 0. environment ==
+== 1. load /settings ==
+== 2. inject searchcfg failure and trigger restart ==
+== 3. retry from banner clears failure ==
+== 4. roots baseline and per-section refresh failure notice ==
+== 5. identity cleanup resets hadData and hides notices; first failure uses error label ==
+== 6. no page errors ==
+36 通过 / 0 失败
+[ok] q07syncfail 36 通过 / 0 失败          2.2s
+
+--- q07stores (Q-07: 域 store apply/identity reset/signature + 分区状态条外壳 + 接线静态核对) ----
+== 1. config / cache / search / admin / folders / users / audit stores ==
+== 2. identity store reset matches spAuthClear semantics ==
+== 3. shell helpers (public/sp-shell.js) ==
+7. resetSpecHadData (identity cleanup clears hadData)
+8. per-key store signatures and runtime spec wiring
+q07stores: 70 通过 / 0 失败
+[ok] q07stores   70 通过 / 0 失败          0.1s
+
+--- runallscore (runall 结果分类: exit code/显式 SKIP/执行摘要/断言行, skipped 不计 passed 也不判失败) ----
+71 通过 / 0 失败
+[ok] runallscore 71 通过 / 0 失败          0.0s
+
+--- q01trust (Q-01 本机信任边界: 来源判定/防跨站/文档导航豁免/直链) -------
+== 1. 正常本机同源与地址栏文档导航 ==
+== 2. 错误 Host / DNS rebinding ==
+== 3. 跨站来源 ==
+== 4. 无 Origin/Referer ==
+== 5. 局域网 IP 走正常认证 ==
+== 6. 托盘令牌 ==
+== 7. 直链能力对照 ==
+== 8. 管理入口统一来源校验 ==
+== 结果: 34 通过 / 0 失败 ==
+[ok] q01trust    34 通过 / 0 失败          1.2s
+
+--- q02pathguard (Q-02 工具路径权限: sharpPath/ffmpegPath 默认关闭/可信路径/验证后加载) ----
+== 1. 权限默认关闭 ==
+== 2. FFmpeg 路径负向 (必须未执行/未写配置) ==
+== 3. FFmpeg 合法本地路径与恢复默认 ==
+== 4. Sharp 路径负向 (任意 JS/伪装包未加载) ==
+== 5. Sharp 合法包与恢复默认 ==
+== 6. 细粒度审计 ==
+== 结果: 29 通过 / 0 失败 ==
+[ok] q02pathguard29 通过 / 0 失败          2.0s
+
+--- q03atomiccfg (Q-03 配置原子更新: 每配置串行/失败不提交/字段级并发) ----
+== 1. 更新器模块: 串行合并与失败不提交 ==
+== 2. 真实 HTTP 并发: setDir 与 cap ==
+== 3. 真实 HTTP 并发: prevClear 与 video ==
+== 4. 写盘故障注入: 500 且内存/磁盘保持旧值 ==
+== 结果: 19 通过 / 0 失败 ==
+[ok] q03atomiccfg19 通过 / 0 失败          3.4s
+
+--- q04privacy (Q-04 日志脱敏与活动内容: URL 白名单/审计清洗/强制附件与安全头) ----
+== 1. 直链令牌与日志脱敏 ==
+== 2. 管理审计读时脱敏 ==
+== 3. 活动内容强制附件与安全头 ==
+== 4. 正常媒体/字幕/下载/Range/304/416 ==
+== 结果: 51 通过 / 0 失败 ==
+[ok] q04privacy  51 通过 / 0 失败          1.5s
+
+--- q05taskstate (Q-05 任务状态机: 并发 prevMove 409/内嵌与外挂字幕单飞/原子落盘) ----
+== 1. 并发 prevMove: 预检占位, 只允许一个 ==
+== 2. 并发外挂 ASS 字幕: 单飞只抽一次 ==
+== 3. 并发内嵌字幕提取: 单飞只抽一次 ==
+q05taskstate: 16 通过 / 0 失败
+[ok] q05taskstate16 通过 / 0 失败          2.8s
+
+--- subtitlegrace (Q-05 字幕清扫 3 分钟计时: 注入时钟纯函数 + 生产默认值接线) ----
+== 1. pure sweeper with injected clock ==
+== 2. per-record freshness (rec.at updated by waiters) protects long jobs ==
+== 3. production defaults are unchanged and wired in server.js ==
+== 4. waiters + sweeper integration: last waiter leaving allows abort ==
+subtitlegrace: 25 通过 / 0 失败
+[ok] subtitlegrace25 通过 / 0 失败          0.0s
+
+--- autocleanunit (Q-09 A4: src/auto-clean.js 过期删除与新鲜保留真实模块行为) ----
+autocleanunit: 12 通过 / 0 失败
+[ok] autocleanunit12 通过 / 0 失败          0.1s
+
+--- q06routes (Q-06 路由表: 校验/元数据/匹配, /api/admin/sessions 迁移后行为与接线) ----
+962 通过 / 0 失败
+[ok] q06routes   962 通过 / 0 失败         0.2s
+
+--- q08reliability (Q-08 异常退出/审计健康/重试/幂等清理/严格审计) -----
+== 1. 默认单次 uncaughtException 受控退出 ==
+== 2. 默认单次 unhandledRejection 受控退出 ==
+== 3. 审计截断失败/写入失败/健康与重试 ==
+== 结果: 29 通过 / 0 失败 ==
+[ok] q08reliability29 通过 / 0 失败          7.2s
+
+--- q08methods (Q-08 方法限制/纯读端点/限速表/管理员配置并发合并/listCache 预算) ----
+== 1. 有界退避表 ==
+== 2. 挑战表硬上限 ==
+== 3. HTTP 方法矩阵 / 纯读 / 能力声明 ==
+q08methods: 83 通过 / 0 失败
+[ok] q08methods  83 通过 / 0 失败          2.3s
+
+--- q08auditui (Q-08 设置页审计健康告警条: 真实 API 驱动/失败显示/恢复隐藏) ----
+[A] 无审计文件 + 写入失败: missing 响应携带 audit 健康也显示告警条
+[B] 恢复: 移除故障后写入成功, 告警条隐藏 (lastError 保留但已恢复)
+[C] 有内容后再次失败: 增量拉取更新告警条, 保持 pre 节点/选区/滚动/offset
+[D] 全屏态: 重画回填告警条, 增量更新不破坏全屏/pre/滚动/选区
+[E] 告警条判据边界 (状态单测)
+[F] 最终恢复: 告警条隐藏且审计文本继续可用
+q08auditui: 通过 29 条, 失败 0 条
+[ok] q08auditui  29 通过 / 0 失败          10.6s
+
+--- q09modules (Q-09 模块契约: 直接 require 真实 src 模块 + 真实 HTTP 加载, 不依赖桩) ----
+49 通过 / 0 失败
+##LS_RESULT## {"status":"passed","assertions":49,"bad":0}
+[ok] q09modules  49 项, 失败 0 项          0.5s
+
+--- packagesmoke (Q-09 发布门禁: 白名单打包/缺文件拒绝/解压后启动与托盘 smoke) ----
+临时目录 C:\Users\CyLin\AppData\Local\Temp\lanshelf-pkg-smoke-HrIEBW
+[1] 白名单打包
+  [OK] package.mjs --zip 退出码 0  [exit=0 PACKAGE_OK name=LanShelf-1.12.0 files=87 dir C:\Users\CyLin\AppData\Local\Temp\lanshelf-pkg-smoke-HrIEBW\LanShelf-pkg manifest C:\Users\CyLin\AppData\Local\Temp\lanshelf-pkg-smoke-HrIEBW\LanShelf-pkg.manifest.json zip C:\Users\CyLin\AppData]
+  [OK] manifest 文件数与白名单一致  [87/87]
+  [OK] manifest 与 RELEASE_FILES 完全一致
+  [OK] 打包目录无多余文件  [87 files]
+  [OK] 打包目录不含 config/logs/test/docs/backup/.git/tools/dev/parts.json
+  [OK] zip 已生成  [C:\Users\CyLin\AppData\Local\Temp\lanshelf-pkg-smoke-HrIEBW\LanShelf-pkg.zip]
+[2] 解压与文件核对
+  [OK] ZipFile.ExtractToDirectory 解压 zip 成功
+  解压 app 目录 C:\Users\CyLin\AppData\Local\Temp\lanshelf-pkg-smoke-HrIEBW\unpacked\LanShelf-pkg
+  [OK] 解压目录文件集合与白名单一致  [87 files]
+  [OK] 解压后中文文件名 启动托盘.vbs 存在
+  [OK] 解压目录关键依赖文件齐全 (22 项)
+  [OK] PowerShell 5.1 解析 4 个 .ps1 零语法错误
+[3] 解压目录直接启动 server.js
+  [OK] 直接启动服务监听 127.0.0.1:6556
+  [OK] GET / -> 200  [status=200 bytes=1364201]
+  [OK] GET / 含首页/设置页模板标记
+  [OK] GET /settings -> 200  [status=200 bytes=1740136]
+  [OK] GET /settings 含设置页标记
+  [OK] GET /app.css -> 200 且内容非空  [status=200 bytes=413083 type=text/css; charset=utf-8]
+  [OK] GET /app.css Content-Type 合理  [text/css; charset=utf-8]
+  [OK] GET /sp-util.js -> 200 且内容非空  [status=200 bytes=46668 type=text/javascript; charset=utf-8]
+  [OK] GET /sp-util.js Content-Type 合理  [text/javascript; charset=utf-8]
+  [OK] GET /fbc.js -> 200 且内容非空  [status=200 bytes=7632 type=text/javascript; charset=utf-8]
+  [OK] GET /fbc.js Content-Type 合理  [text/javascript; charset=utf-8]
+  [OK] GET /favicon.svg -> 200 且内容非空  [status=200 bytes=176 type=image/svg+xml]
+  [OK] GET /favicon.svg Content-Type 合理  [image/svg+xml]
+  [OK] GET /cue-preview.vtt -> 200 且内容非空  [status=200 bytes=76 type=text/vtt; charset=utf-8]
+  [OK] GET /cue-preview.vtt Content-Type 合理  [text/vtt; charset=utf-8]
+  [OK] GET /cue-preview.mp4 -> 200 且内容非空  [status=200 bytes=4828 type=video/mp4]
+  [OK] GET /cue-preview.mp4 Content-Type 合理  [video/mp4]
+  [OK] GET /favicon.ico -> 200  [status=200 bytes=176]
+  [OK] GET /api/config -> 200 且 version 与 package.json 一致  [status=200 version=1.12.0 expected=1.12.0]
+  [OK] 隔离 LOCALAPPDATA 生成 local.token  [C:\Users\CyLin\AppData\Local\Temp\lanshelf-pkg-smoke-HrIEBW\run\direct\localappdata\LanShelf\local.token]
+  [OK] POST /api/shutdown 带 local.token -> 200  [status=200]
+  [OK] 直接启动的 server 干净退出 (exit code 0)  [code=0 signal=null]
+  [OK] server.out.log 记录优雅关闭开始与 drained 结束  [[2026-12-23 10:59:45] 开始优雅关闭 (api/shutdown), 退出码 0, 最长等待 3000ms | [2026-12-23 10:59:45] 优雅关闭结束 (api/shutdown/drained), 退出码 0]
+  [OK] 直接启动停止后端口释放
+  [OK] 直接启动未在解压目录生成 config/ 或 logs/
+[4] 解压目录真实托盘启动与退出
+  [OK] 托盘拉起解压目录的 node 服务 (端口 6565)  [[2026-12-23 10:59:46] node (LANSHELF_NODE): C:\Program Files\nodejs\node.exe [v26.15.0] | ]
+  [OK] 托盘实例 GET / 与 /settings -> 200  [home=200 settings=200]
+  [OK] 托盘到点自行退出 (exit code 0)  [code=0 signal=null]
+  [OK] tray.log 记录使用 LANSHELF_NODE 的 node  [[2026-12-23 10:59:46] node (LANSHELF_NODE): C:\Program Files\nodejs\node.exe [v26.15.0]]
+  [OK] tray.log 记录已启动 node PID  [[2026-12-23 10:59:46] 已启动 node (PID 6596),端口 6565]
+  [OK] tray.log 记录托盘已退出且无 FATAL  [[2026-12-23 10:59:59] 托盘已退出 | ]
+  [OK] 托盘退出后端口释放
+  [OK] 托盘退出后子 node 进程已收走  [pid=6596]
+[5] 负向: 缺文件时打包必须非零退出
+  [OK] 删除 src/config-store.js 后打包非零退出并报缺失  [exit=1 PACKAGE_FAIL 白名单文件不存在: src/config-store.js]
+  [OK] 缺文件失败后不产生输出目录 (src/config-store.js)
+  [OK] 删除 tray-supervisor.ps1 后打包非零退出并报缺失  [exit=1 PACKAGE_FAIL 白名单文件不存在: tray-supervisor.ps1]
+  [OK] 缺文件失败后不产生输出目录 (tray-supervisor.ps1)
+检查项: 通过 48 / 失败 0 / 跳过 0 / 共 48
+临时目录已删除 C:\Users\CyLin\AppData\Local\Temp\lanshelf-pkg-smoke-HrIEBW
+##LS_RESULT## {"suite":"packagesmoke","status":"passed","reason":"","passed":48,"failed":0,"skipped":0,"total":48}
+[ok] packagesmoke标记结果                  17.5s
+
+--- q10ui (Q-10 运行状态: 四面板真实数据/刷新/折叠/问号说明/失败保留与重试) ----
+== 0. environment ==
+== 1. navigation and real snapshot ==
+== 2. list-cache ? click and keyboard ==
+== 3. panel toggle, fresh data and updated time ==
+== 4. all collapse/expand and section revisit ==
+== 5. refresh failure keeps last snapshot and retry recovers ==
+== 6. diagnostics ==
+61 通过 / 0 失败
+[ok] q10ui       61 通过 / 0 失败          5.5s
+
+--- logqueue (Q-10 日志: 有界异步队列 (drop/writeErrors/flushSync/drainThen) + 运行期 out/diag 轮转 + /api/stats.logs) ----
+== 1. queue: async push, order, batches, single in-flight ==
+== 2. queue: bounded by maxLines / maxBytes, drop counted ==
+== 3. queue: write error counted, later lines still written ==
+== 4. queue: flushSync drains and cancels scheduled flush ==
+== 4b. queue: syncMode drains on the caller stack (pipe capture compatibility) ==
+== 5. queue: drainThen waits for in-flight write then sync-flushes ==
+== 6. out sink: runtime rotation on tray-like redirected fd ==
+== 7. diag sink: rotation to .1 and reopen append ==
+== 8. server: async flush, /api/stats logs, runtime rotation, shutdown flush ==
+== 9. server: stdout pipe capture still receives log lines ==
+== 10. server: stderr capture + runtime err.log rotation ==
+logqueue: 101 通过 / 0 失败
+[ok] logqueue    101 通过 / 0 失败         6.8s
+
+--- searchidxasync (Q-10 索引异步: parse/save/load/searchIndexMap 单元 + 真实 server 扫描/搜索/idxNoteDir/reindex/deleteidx) ----
+== 1. parseIndexText: format, counts, tolerance ==
+== 2. saveIndexFile / loadIndexFile: round-trip, atomic tmp, abort, error ==
+== 2b. concurrent saveIndexFile to the same tmp path (N1) ==
+== 3. searchIndexMap: parity with original loop, limit, abort ==
+== 4. cooperative yielding: heartbeat keeps firing during big operations ==
+== 5. server: async scan, search, idxNoteDir on list, reindex, deleteidx, shutdown ==
+== 6. race D1: deleteidx during startup old-index load must win ==
+== 7. race D2: engine everything -> index during lazy load must still load ==
+searchidxasync: 88 通过 / 0 失败
+[ok] searchidxasync88 通过 / 0 失败          6.2s
+
+--- playservice (Q-06 C1: play-service 直接 require 边界 (playTarget/playFingerprint/playReason/playPlan/playStatus 只读/缓存命中)) ----
+playservice: 41 通过 / 0 失败
+[ok] playservice 41 通过 / 0 失败          0.1s
+
+--- subtitleservice (Q-06 C2: subtitle-service 直接 require 边界 (srt/vtt/ass 转换, 外挂/内嵌单飞, per-waiter 取消, 缓存校验)) ----
+subtitleservice: 74 通过 / 0 失败
+[ok] subtitleservice74 通过 / 0 失败          0.2s
+
+--- thumbservice (Q-06 C3: thumb-service 直接 require 边界 (cacheStat 分桶/记忆失效/ensureThumb 生成-命中-回退-失败/inFlight 去重)) ----
+thumbservice: 47 通过 / 0 失败
+[ok] thumbservice47 通过 / 0 失败          0.2s
+
+--- searchservice (Q-06 C3: search-service 直接 require 边界 (状态归属/恢复态/单飞世代/扫描取消/搜索过滤/reindex/delete)) ----
+searchservice: 77 通过 / 0 失败
+[ok] searchservice77 通过 / 0 失败          0.2s
+
+================================================================
+[ok] setcheck    666 通过 / 0 失败
+[ok] capcheck    123 通过 / 0 失败
+[XX] numcheck    异常退出 code 1
+       ERR Error: 测试服务没起来: http://127.0.0.1:8921/
+[ok] cuecheck    162 通过 / 0 失败
+[ok] channels    10 通过 / 0 失败
+[ok] trimplan    71 通过 / 0 失败
+[ok] admit       21 通过 / 0 失败
+[ok] refusecard  88 通过 / 0 失败
+[ok] setovroot   123 通过 / 0 失败
+[ok] dlgback     完成
+[ok] guardback   完成
+[ok] mobilecheck 48 通过 / 0 失败
+[ok] mobmenu     134 通过 / 0 失败
+[ok] widecheck   52 通过 / 0 失败
+[ok] landscapecheck33 通过 / 0 失败
+[ok] logpoll     完成
+[ok] logboundcheck19 通过 / 0 失败
+[ok] logselectcheck39 通过 / 0 失败
+[ok] admui       188 通过 / 0 失败
+[ok] admcheck    67 通过 / 0 失败
+[ok] synclive    120 通过 / 0 失败
+[skip] p1check     跳过
+       [skip] 没有 LS_PASS: 走完整链路必须用真实账号密码, 跳过 (exit 0)
+[ok] selftest    284 通过 / 0 失败
+[ok] admcrypto   40 通过 / 0 失败
+[ok] cachecheck  100 通过 / 0 失败
+[ok] playcancel  19 通过 / 0 失败
+[ok] mp4async    19 通过 / 0 失败
+[ok] rootrealpath30 通过 / 0 失败
+[ok] perfcheck   完成
+[ok] mkvseek     35 通过 / 0 失败
+[ok] mkvread     26 通过 / 0 失败
+[ok] mkvtime     31 通过 / 0 失败
+[ok] mkvfuzz     12 通过 / 0 失败
+[ok] gzipcheck   34 通过 / 0 失败
+[ok] docacheck   36 通过 / 0 失败
+[ok] statscheck  30 通过 / 0 失败
+[ok] exccheck    24 通过 / 0 失败
+[ok] trayhealthcheck156 通过 / 0 失败
+[ok] shutdowncheck46 通过 / 0 失败
+[ok] gracetailcheck33 通过 / 0 失败
+[ok] tmodel      28 通过 / 0 失败
+[ok] sbprobe2    12 通过 / 0 失败
+[ok] sbdeskfull  完成
+[ok] sbrepaint   6 通过 / 0 失败
+[ok] cssvar      8 通过 / 0 失败
+[ok] themedark   16 通过 / 0 失败
+[ok] e2e         33 通过 / 0 失败
+[ok] sbrealtime  17 通过 / 0 失败
+[ok] bomlint     完成
+[ok] admsec      249 通过 / 0 失败
+[ok] commentlint 违规 0 处 (基线 0)
+[ok] fwlint      766 文件, 零全角
+[ok] tierlint    108 通过 / 0 失败
+[ok] versionlint 完成
+[ok] themelint   完成
+[ok] partlint    完成
+[ok] changeloglint完成
+[ok] dpcheck     完成
+[ok] sethash     9 通过 / 0 失败
+[ok] setwrite    50 通过 / 0 失败
+[ok] p0fix       77 通过 / 0 失败
+[ok] p0gate      54 通过 / 0 失败
+[ok] p1lock      52 通过 / 0 失败
+[ok] configstore 48 通过 / 0 失败
+[ok] sessionstore112 通过 / 0 失败
+[ok] cachepolicy 119 通过 / 0 失败
+[ok] taskregistry119 通过 / 0 失败
+[ok] serverlifecycle70 通过 / 0 失败
+[ok] sputilcheck 104 通过 / 0 失败
+[ok] syncwiringcheck24 通过 / 0 失败
+[ok] syncgatecheck9 通过 / 0 失败
+[ok] syncaliascheck11 通过 / 0 失败
+[ok] q07behavior 128 通过 / 0 失败
+[ok] q07syncfail 36 通过 / 0 失败
+[ok] q07stores   70 通过 / 0 失败
+[ok] runallscore 71 通过 / 0 失败
+[ok] q01trust    34 通过 / 0 失败
+[ok] q02pathguard29 通过 / 0 失败
+[ok] q03atomiccfg19 通过 / 0 失败
+[ok] q04privacy  51 通过 / 0 失败
+[ok] q05taskstate16 通过 / 0 失败
+[ok] subtitlegrace25 通过 / 0 失败
+[ok] autocleanunit12 通过 / 0 失败
+[ok] q06routes   962 通过 / 0 失败
+[ok] q08reliability29 通过 / 0 失败
+[ok] q08methods  83 通过 / 0 失败
+[ok] q08auditui  29 通过 / 0 失败
+[ok] q09modules  49 项, 失败 0 项
+[ok] packagesmoke标记结果
+[ok] q10ui       61 通过 / 0 失败
+[ok] logqueue    101 通过 / 0 失败
+[ok] searchidxasync88 通过 / 0 失败
+[ok] playservice 41 通过 / 0 失败
+[ok] subtitleservice74 通过 / 0 失败
+[ok] thumbservice47 通过 / 0 失败
+[ok] searchservice77 通过 / 0 失败
+================================================================
+COUNTS selected=96 passed=94 failed=1 skipped=1
+SUMMARY 94/96 通过, 失败: numcheck, 跳过: 1, 总耗时 21m36s
+日志 C:\Users\CyLin\AppData\Local\Temp\lanshelf-check\check-2026-12-23T02-38-42.log
+JSON C:\Users\CyLin\AppData\Local\Temp\lanshelf-check\check-2026-12-23T02-38-42.json
+临时目录保留  C:\Users\CyLin\AppData\Local\Temp\lanshelf-iso-jpUU7I (失败保留, 便于排查)
+[gate] iso-full FAILED 1297.1s
+[gate] done failed=1
