@@ -2735,8 +2735,9 @@
      2026-10-23: 三档与"网格/列表"一起收进 [🔳 查看] 的下拉里(原来两组分段控件把工具条
      切得太碎). 数值一个没动 -- 这里只是换了入口.
      添加浮层自己也有三档(2026-10-22 深夜, 用户要求): 它在 #spFolders 外面,
-     所以那 7 个变量另有一份挂 #spAddOvl[data-sz] 的副本 -- 变量名与数值一字不改,
-     只换作用域, 偏好另存 fb-sp-add-size(那边调小不该带着分区一起小).
+     所以那组变量另有一份挂 #spAddOvl[data-sz] 的副本 -- 变量名相同, 只换作用域,
+     偏好另存 fb-sp-add-size(那边调小不该带着分区一起小). 2026-12-23 起 --sp-c
+     使用浮层自己的曲线, 其余变量数值不变 (见下方浮层段).
      ⚠ 2026-11-01 晚删掉 --sp-mh: 列表封面原来宽高各写一个数, 于是三档的比例是
        1.333 / 1.267 / 1.294 -- 三档之间都不是一个形状. 现在只留宽度 --sp-mw,
        高度交给 .sp-frow .mini 的 aspect-ratio 推. 当晚用户再定: 列表封面一律 1:1.
@@ -2744,7 +2745,7 @@
         封面 .sp-fthumb 是"方卡减去文字区"的剩余高度, 不是 1:1. 两条各管一种排版.)
        m 38→40 / l 44→48: 正方形下正好 40x40 / 48x48, 封面撑到接近两行文字的高度. */
   /* 2026-12-23 (T-20261223-08): 共享文件夹分区网格三档改为与主页同思路的视口缓增曲线.
-     仅 #spFolders 改 --sp-c; #spAddOvl / #spPick 仍用 130/154/190 固定值.
+     此处仅 #spFolders 的 --sp-c; #spAddOvl / #spPick 的浮层曲线见下方浮层段 (T-20261223-09).
      实测桌面双栏内容宽 W=innerWidth-307 (252 侧栏 + 44 内边距 + 11 滚动条预留).
      1278: W=971; 2560: W=2253. 三档各自 max(旧固定值,min(过渡线,缓增线,上限)):
        s g=10: 1278 7 列 w=911/7=130.142857; 2560 16 列 w=2103/16=131.4375; 缓增线约 1137 起抬.
@@ -2772,7 +2773,7 @@
      实测容器 620 时 s 档最大跳变 139px, m 档 165px, l 档 203px, 比主页更狠.
      2026-12-23(T-20261223-08): #spFolders 的 --sp-c 已从常量改为视口缓增曲线(见上),
      这里的 auto-fill 结构仍适用: 列宽 1278/2560 分别贴满, 余量留白居中, 卡高随列宽 1:1.
-     添加浮层与目录选择器仍用各自固定值, 结构不变. */
+     添加浮层与目录选择器也复用同一 auto-fill 结构, 其 --sp-c 曲线见下方浮层段. */
   .sp-fgrid{display:grid;gap:var(--sp-g,14px);
     grid-template-columns:repeat(auto-fill,var(--sp-c,190px));
     justify-content:center;align-content:start}
@@ -3184,27 +3185,39 @@
   .sp-coach[hidden]{display:none}
   .sp-coach .t{flex:1 1 auto;min-width:0}
   .sp-coach .sp-btn{flex:0 0 auto;min-height:36px;padding:0 14px}
-  /* 浮层里的三档尺寸: 与共享文件夹同一组变量, 作用域挂在自己身上 --
-     它在 #spFolders 外面, 吃不到那边的 data-sz. 变量名/数值刻意一字不改:
-     浮层就是"共享文件夹被搬进对话框", 两边尺寸不该有两种算法. */
-  #spAddOvl[data-sz="s"]{--sp-c:130px;--sp-g:10px;--sp-nfs:12px;--sp-sfs:10.5px;--sp-ifs:30px;
+  /* 浮层里的三档尺寸: 与共享文件夹同一组变量名, 作用域挂在自己身上 --
+     它在 #spFolders 外面, 吃不到那边的 data-sz. gap, 字号与列表尺寸保持原值;
+     --sp-c 自 T-20261223-09 起由下面两宿主共用的浮层曲线给出. */
+  #spAddOvl[data-sz="s"]{--sp-g:10px;--sp-nfs:12px;--sp-sfs:10.5px;--sp-ifs:30px;
     --sp-mw:32px;--sp-mfs:14px;--sp-rh:42px}
-  #spAddOvl[data-sz="m"]{--sp-c:154px;--sp-g:12px;--sp-nfs:13px;--sp-sfs:11px;--sp-ifs:38px;
+  #spAddOvl[data-sz="m"]{--sp-g:12px;--sp-nfs:13px;--sp-sfs:11px;--sp-ifs:38px;
     --sp-mw:40px;--sp-mfs:17px;--sp-rh:50px}
-  #spAddOvl[data-sz="l"]{--sp-c:190px;--sp-g:14px;--sp-nfs:14px;--sp-sfs:11.5px;--sp-ifs:48px;
+  #spAddOvl[data-sz="l"]{--sp-g:14px;--sp-nfs:14px;--sp-sfs:11.5px;--sp-ifs:48px;
     --sp-mw:48px;--sp-mfs:19px;--sp-rh:58px}
   /* 小号: 路径那行收掉(130px 列宽里只剩半截, 完整路径仍有 title 与右键"复制路径") */
   #spAddOvl[data-sz="s"] .sp-fmeta .p{display:none}
   /* 目录选择器(#spPick)换壳(2026-10-28, 样板 mockup-pick.html 定稿): 与添加浮层同一副
-     骨架与三档变量, 作用域挂自己身上 -- 三行数值与 #spAddOvl 刻意一字不改(同一张脸).
+     骨架与三档变量, 作用域挂自己身上 -- gap, 字号与列表尺寸与 #spAddOvl 同值(同一张脸).
      默认档是 网格+小号(用户定案), spPickDir 里把 dataset.sz 写在壳根上. */
-  #spPick[data-sz="s"]{--sp-c:130px;--sp-g:10px;--sp-nfs:12px;--sp-sfs:10.5px;--sp-ifs:30px;
+  #spPick[data-sz="s"]{--sp-g:10px;--sp-nfs:12px;--sp-sfs:10.5px;--sp-ifs:30px;
     --sp-mw:32px;--sp-mfs:14px;--sp-rh:42px}
-  #spPick[data-sz="m"]{--sp-c:154px;--sp-g:12px;--sp-nfs:13px;--sp-sfs:11px;--sp-ifs:38px;
+  #spPick[data-sz="m"]{--sp-g:12px;--sp-nfs:13px;--sp-sfs:11px;--sp-ifs:38px;
     --sp-mw:40px;--sp-mfs:17px;--sp-rh:50px}
-  #spPick[data-sz="l"]{--sp-c:190px;--sp-g:14px;--sp-nfs:14px;--sp-sfs:11.5px;--sp-ifs:48px;
+  #spPick[data-sz="l"]{--sp-g:14px;--sp-nfs:14px;--sp-sfs:11.5px;--sp-ifs:48px;
     --sp-mw:48px;--sp-mfs:19px;--sp-rh:58px}
   #spPick[data-sz="s"] .sp-fmeta .p{display:none}
+  /* 2026-12-23 (T-20261223-09): 添加浮层与目录选择器的网格三档卡宽改为视口缓增曲线.
+     两宿主都挂 .sp-adlg, 宽 min(1180px,76vw); 2px 边框 + .bd 左右内边距 36px +
+     桌面经典滚动条 11px, 可用网格宽 G=min(1180px,76vw)-49px: 1278 为 922.27px,
+     约 1553px 起浮层宽度封顶, G=1131px. 曲线按可见滚动条的 G 取值, 1278 保留原列数
+     并贴满, 1278 后卡宽继续缓增, 2560 取卡宽不小于 1278 的最大列数.
+       s g=10: 1156.74 起自 130px, 6列恰好填满; 1278 为 145.36px; 封顶 152.98px (7列).
+       m g=12: 1140.92 起自 154px, 5列恰好填满; 1278 为 174.836px; 封顶 178.48px (6列).
+       l g=14: 1119.74 起自 190px, 4列恰好填满; 1278 为 220.05px; 封顶 272.23px (4列).
+     <=720 滚动条隐藏与 <=560 手机列规则不变, 仍不读 --sp-c. */
+  #spAddOvl[data-sz="s"],#spPick[data-sz="s"]{--sp-c:max(130px,min(calc(12.6666667vw - 16.52px),calc(2.7746263vw + 109.900276px),152.98px))}
+  #spAddOvl[data-sz="m"],#spPick[data-sz="m"]{--sp-c:max(154px,min(calc(15.2vw - 19.42px),calc(1.3268685vw + 157.87862px),178.48px))}
+  #spAddOvl[data-sz="l"],#spPick[data-sz="l"]{--sp-c:max(190px,min(calc(19vw - 22.77px),272.23px))}
   /* 路径行(2026-10-28 用户定案): [↑]/[转到]与下方 [🔳 查看] 同一组参数(6px 11px / 12px),
      [转到]再钉一个 min-width 与查看按钮等宽(两颗内容不同, 只调 padding 到不了同一宽度;
      86 = 查看按钮实测宽, 实测方法见 test/setcheck 的 pick 段注释). */

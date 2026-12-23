@@ -2,7 +2,7 @@
 
    覆盖: #spFolders[data-sz=s|m|l] 的 --sp-c 在 1278 半屏与 2560 全屏的列数/卡宽/
    居中余量, 1000~3840 沿分段曲线与封顶, 低视口保持旧固定值, 手机两列铺满,
-   卡片 1:1 与无横向溢出; #spAddOvl/#spPick 仍用 130/154/190 固定值.
+   卡片 1:1 与无横向溢出. #spAddOvl/#spPick 的浮层曲线由 test/ovgrid.mjs 覆盖.
 
    用法: node test/spgrid.mjs
    env: SP_PORT (默认 8914), SP_CDP_PORT (默认 9374), CHROME_PATH (可选)
@@ -299,19 +299,6 @@ try {
       Math.abs(r.cardH - r.cardW) <= 0.6 &&
       r.mainOverflow <= 0 && r.gridOverflow <= 0 && r.docOverflow <= 0),
       t.name + ': <=560 五个宽度均 2 列 1fr, gap10, offsetX 0, 1:1 且无溢出', details);
-  }
-
-  console.log('\n== 4. 未改范围: 添加浮层与目录选择器仍固定值 ==');
-  {
-    const css = fs.readFileSync(path.join(ROOT, 'public/app.css'), 'utf8');
-    const pinned = [];
-    for (const host of ['spAddOvl', 'spPick']) {
-      for (const [sz, w] of [['s', 130], ['m', 154], ['l', 190]]) {
-        pinned.push(css.includes('#' + host + '[data-sz="' + sz + '"]{--sp-c:' + w + 'px;'));
-      }
-    }
-    ok(pinned.every(Boolean), '#spAddOvl/#spPick 的 s/m/l --sp-c 仍为 130/154/190px 固定值',
-      pinned.join(','));
   }
 
   ok(errors.length === 0, '全程没有 JS 异常', errors.slice(0, 2).join(' | '));

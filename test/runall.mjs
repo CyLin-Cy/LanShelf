@@ -113,7 +113,7 @@ const GROUPS = {
          admui 的三条置灰规则 -> 归 settings 的权限语境
          tierlint 拼 HTML+CSS 做档位对拍 -> 归 legacy
          dpcheck 拼 HTML+CSS 查"定义恰好一套" -> 归 legacy */
-  ui: ['mobilecheck', 'widecheck', 'landscapecheck', 'p1check', 'tmodel', 'spgrid', 'cardmenustyle', 'sbprobe2', 'sbdeskfull', 'sbrepaint', 'cssvar', 'themedark', 'e2e', 'sbrealtime', 'bomlint', 'setcheck', 'cuecheck', 'logpoll', 'gzipcheck', 'docacheck', 'commentlint', 'fwlint'],
+  ui: ['mobilecheck', 'widecheck', 'landscapecheck', 'p1check', 'tmodel', 'spgrid', 'ovgrid', 'cardmenustyle', 'sbprobe2', 'sbdeskfull', 'sbrepaint', 'cssvar', 'themedark', 'e2e', 'sbrealtime', 'bomlint', 'setcheck', 'cuecheck', 'logpoll', 'gzipcheck', 'docacheck', 'commentlint', 'fwlint'],
   phone: ['mobilecheck', 'mobmenu', 'landscapecheck', 'commentlint'],
   folders: ['setcheck', 'commentlint'],
   overlay: ['setovroot', 'commentlint'],
@@ -264,9 +264,15 @@ const SUITES = [
   /* 共享文件夹分区网格三档曲线 (2026-12-23 T-20261223-08). 钉住:
      #spFolders[data-sz=s|m|l] 的 --sp-c 视口函数 / 1278 与 2560 各自列数/卡宽/余量约0 /
      1125(m)与1109(l)过渡起点到1278接点零台阶 / 缓增到2560封顶 / 1000~3840无横向溢出且1:1 /
-     <=800 保持旧固定值 / <=560 三档都两列铺满 / #spAddOvl与#spPick 仍固定值.
-     自起实例 + 24 个临时共享根 + headless Chrome. 实测 45/0. */
+     <=800 保持旧固定值 / <=560 三档都两列铺满.
+     自起实例 + 24 个临时共享根 + headless Chrome. #spAddOvl/#spPick 由 ovgrid 覆盖. */
   { id: 'spgrid', file: 'spgrid.mjs', base: false, note: '共享文件夹网格三档: 1278/2560双目标缓增/过渡/封顶/窄档与手机回退(自起实例)' },
+  /* 添加浮层与选择器网格三档曲线 (2026-12-23 T-20261223-09). 钉住:
+     #spAddOvl/#spPick 的 --sp-c 视口函数 / 1278 与 2560 各自列数/卡宽/余量约0 /
+     1100~1300 过渡无台阶 / 封顶后卡宽不再增大 / 801~3840无横向溢出且1:1 /
+     真实 11px 滚动条与 3 条目录无滚动条两种条件 / <=1100 与 721~561 旧固定值 /
+     <=560 添加浮层两列1fr, 选择器92px固定列宽. 自起实例 + 36 个临时目录 + headless Chrome. */
+  { id: 'ovgrid', file: 'ovgrid.mjs', base: false, note: '浮层网格三档: 添加/选择两宿主1278与2560双目标缓增/滚动条/窄档与手机回退(自起实例)' },
   /* 手机卡片菜单按钮样式 (2026-12-23 T-20261223-07): 仅 <=720px 网格三档改为缩略图右上角
      玻璃深胶囊 ⋮ (22x20, r6, 深蓝56% + blur8px + 浅色三点), .meta static, 标题/日期右侧让位
      归零; 30x30 热区不变; 桌面与列表保持原样. 自起实例 + 临时数据 + headless Chrome. */
