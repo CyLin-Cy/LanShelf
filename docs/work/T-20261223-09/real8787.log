@@ -1,0 +1,8 @@
+GET http://127.0.0.1:8787/app.css status=200 bytes=416092
+
+     此处仅 #spFolders 的 --sp-c; #spAddOvl / #spPick 的浮层曲线见下方浮层段 (T-20261223-09).
+     --sp-c 自 T-20261223-09 起由下面两宿主共用的浮层曲线给出. */
+  /* 2026-12-23 (T-20261223-09): 添加浮层与目录选择器的网格三档卡宽改为视口缓增曲线.
+  #spAddOvl[data-sz="s"],#spPick[data-sz="s"]{--sp-c:max(130px,min(calc(12.6666667vw - 16.52px),calc(2.7746263vw + 109.900276px),152.98px))}
+  #spAddOvl[data-sz="m"],#spPick[data-sz="m"]{--sp-c:max(154px,min(calc(15.2vw - 19.42px),calc(1.3268685vw + 157.87862px),178.48px))}
+  #spAddOvl[data-sz="l"],#spPick[data-sz="l"]{--sp-c:max(190px,min(calc(19vw - 22.77px),272.23px))}

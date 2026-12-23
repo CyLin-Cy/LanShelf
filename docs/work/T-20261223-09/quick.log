@@ -1,0 +1,73 @@
+回归开始  2026/12/23 20:11:44
+档位      quick
+实例      http://127.0.0.1:8787/
+套件      bomlint > commentlint > fwlint > versionlint > themelint > partlint > changeloglint > runallscore > q09modules
+日志      C:\Users\CyLin\AppData\Local\Temp\lanshelf-check\check-2026-12-23T12-11-44.log
+端口预检  全部空闲 (0 个)
+
+--- bomlint (BOM 体检: 文本文件不得以 UTF-8 BOM 开头 (tray.ps1 与 tray-supervisor.ps1 例外)) ----
+[ok] bomlint  768 文件, 无 BOM
+[ok] bomlint     完成                    0.1s
+
+--- commentlint (注释体检 (2026-12-16 T-30 起 0 违规, 基线改为 0)) ----
+扫描 169 个文件, 注释 891,841 字符; 违规 0 处
+[ok] commentlint 违规 0 处 (基线 0)         3.3s
+
+--- fwlint (全角符号(零容忍)) -------------------------------
+[ok] fwlint   785 文件, 零全角
+[ok] fwlint      785 文件, 零全角           0.4s
+
+--- versionlint (版本号两处定义一致性(静态)) ---------------------
+[ok] versionlint  1.12.0 (两处定义一致)
+[ok] versionlint 完成                    0.0s
+
+--- themelint (主题判定规则对拍(server vs index.html)) -------
+对拍 16 组:
+首屏偏好的来源优先级:
+写回 <html> 的 data-*:
+[ok] themelint  10 项一致 (server.js 与 index.html 的规则对齐)
+[ok] themelint   完成                    0.0s
+
+--- partlint (函数归属清单对账: 漏标 / 幽灵条目 / 非法值(静态)) ---------
+规则 1: 顶层函数在 parts.json 里必须有合法标记 (漏标或非法值 = 红)
+规则 2: parts.json 里的名字在代码里必须存在 (幽灵条目 = 红)
+  [INFO] counts 一致: home 84 / set 351 / both 267
+规则 3 (方案 C 之后启用, 本阶段只报告)
+  [INFO] 顶层 let 125 个; 方案 C 收敛之前不算违规
+[ok] partlint  3 项通过, 0 处违规
+[ok] partlint    完成                    0.1s
+
+--- changeloglint (CHANGELOG 对账: 漏链 / 未提及 / 版面对不上(静态)) ----
+规则 1: CHANGELOG 里提到的每份 test/定案-*.md 必须存在 (漏链 = 红)
+规则 2: 每份 test/定案-*.md 必须在 CHANGELOG 里被提到 (未提及 = 红; 覆盖率 >= 80%)
+  [INFO] 定案 45 份, 提到且存在 45 份, 覆盖率 100.0%
+规则 3: CHANGELOG 的版本小节必须对应 server.js 带版本号的注释
+格式提示
+  [INFO] 含 "基线之前" 小节
+[ok] changeloglint  4 项通过, 0 处违规
+[ok] changeloglint完成                    0.0s
+
+--- runallscore (runall 结果分类: exit code/显式 SKIP/执行摘要/断言行, skipped 不计 passed 也不判失败) ----
+71 通过 / 0 失败
+[ok] runallscore 71 通过 / 0 失败          0.0s
+
+--- q09modules (Q-09 模块契约: 直接 require 真实 src 模块 + 真实 HTTP 加载, 不依赖桩) ----
+49 通过 / 0 失败
+##LS_RESULT## {"status":"passed","assertions":49,"bad":0}
+[ok] q09modules  49 项, 失败 0 项          0.5s
+
+================================================================
+[ok] bomlint     完成
+[ok] commentlint 违规 0 处 (基线 0)
+[ok] fwlint      785 文件, 零全角
+[ok] versionlint 完成
+[ok] themelint   完成
+[ok] partlint    完成
+[ok] changeloglint完成
+[ok] runallscore 71 通过 / 0 失败
+[ok] q09modules  49 项, 失败 0 项
+================================================================
+COUNTS selected=9 passed=9 failed=0 skipped=0
+SUMMARY 9/9 通过, 总耗时 4.6s
+日志 C:\Users\CyLin\AppData\Local\Temp\lanshelf-check\check-2026-12-23T12-11-44.log
+JSON C:\Users\CyLin\AppData\Local\Temp\lanshelf-check\check-2026-12-23T12-11-44.json

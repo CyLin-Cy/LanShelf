@@ -1,0 +1,109 @@
+回归开始  2026/12/23 18:00:26
+档位      default (显式 --only 优先)
+实例      http://127.0.0.1:8790/
+套件      setcheck > mobmenu > widecheck > cardmenustyle > cssvar
+日志      C:\Users\CyLin\AppData\Local\Temp\lanshelf-check\check-2026-12-23T10-00-26.log
+端口预检  全部空闲 (11 个)
+隔离实例  http://127.0.0.1:8790/ (临时目录 C:\Users\CyLin\AppData\Local\Temp\lanshelf-iso-PHfSE0)
+隔离 e2e 实例  http://127.0.0.1:8791/ (带共享根夹具)
+
+--- setcheck (设置页十分区, 列表与网格几何) -----------------------
+  !! 实例 folders 为空, 已客户端补种一个合成根: C:\Users\CyLin\AppData\Local\Temp\lanshelf-iso-PHfSE0
+  截图: C:\Users\CyLin\AppData\Local\Temp\lanshelf-set\desktop-thumb.png
+  截图: C:\Users\CyLin\AppData\Local\Temp\lanshelf-set\desktop-cache.png
+  截图: C:\Users\CyLin\AppData\Local\Temp\lanshelf-set\mobile-thumb.png
+  截图: C:\Users\CyLin\AppData\Local\Temp\lanshelf-set\mobile-cache.png
+通过 666 / 失败 0
+[ok] setcheck    666 通过 / 0 失败         2m36s
+
+--- mobmenu (手机手势与菜单) --------------------------------
+== A 基线 ==
+== B 长按 420ms 进多选 ==
+== B2 触屏的 contextmenu 不许开 ⋮ 菜单 ==
+== C [完成] 退出 ==
+== D 轻点 = 进入(老语义一个字不改) ==
+== E 滑动仍是滚动 ==
+      滚动位置 0 -> 15(合成滑动本身不产生滚动, 只验语义)
+== F 滑动连选 ==
+== G 从已选格起手 = 整段取消 ==
+== H 抬手后滑动 = 滚动 ==
+== I 底栏的 [全选 ⇄ 清空] ==
+== J 点空白 ==
+== K 返回键 ==
+== L ⋮ 里的 [多选](第二入口) ==
+== M 多选态的寿终正寝 ==
+== K2 返回键与 [查看] 菜单 ==
+== K3 还焦点 ==
+== K4 主页 [⋮] 菜单 ==
+== N 添加浮层 ==
+通过 134 / 失败 0
+[ok] mobmenu     134 通过 / 0 失败         57.5s
+
+--- widecheck (宽屏布局) ---------------------------------
+[2560] 三页回 620 单列
+[2560] 管理页两栏
+[1440] 单列 620 居中 / 管理页两栏开
+[1160] 断点以下
+[361] 手机档
+[2560 暗色]
+[网格 铺满 / 720 断点]
+结果: 52 通过 / 0 失败
+[ok] widecheck   52 通过 / 0 失败          21.8s
+
+--- cardmenustyle (手机网格三档缩略图右上玻璃深胶囊 ⋮: 样式/位置/30px热区/标题日期整行 + 桌面与列表不变(自起实例)) ----
+== 1. 361px 手机网格三档 ==
+== 2. 桌面 1280px 保持原样 ==
+== 3. 手机列表视图不受影响 ==
+结果: 39 通过 / 0 失败
+最终: 39 通过 / 0 失败
+[ok] cardmenustyle39 通过 / 0 失败          7.4s
+
+--- cssvar (CSS 变量必须有值: 静态交叉核对 + 两端主题读 computed) -----
+=== 1. 静态解析 app.css (已剥注释) ===
+  定义 63 个 / 使用 65 个 / 无兜底 40 个
+  [OK] 使用了但 CSS 没定义, 且不在 JS 注入白名单里 = 0  [0]
+    (白名单内的 JS 注入变量: --pctH, --chipH)
+  [OK] 没有"定义了但从未使用"的变量
+  无兜底清单(40): --acc --acc-bd --acc-bg --acc-line --acc-soft --acc2 --bg --bg2 --bg3 --card-hover-line --card-square --chip-bd --cue-bg --cue-color --cue-font-size --cue-shadow --cue-weight --danger-solid --danger-solid-line --fg --fg2 --fg3 --gbg --head-bg --letterbox --line --line-hover --menu-shadow --muted --onoff-cell --r --scroll --scroll-hover --shadow --sp-selveil --undo --warn --warn-bd --warn-bg --warn-fg
+=== 2. 运行期: 两端主题下逐个读值 ===
+  无兜底 40 个 = 全局定义 33 + 局部定义 7 + JS 注入 0
+  局部作用域定义 (不在 <html> 上解析, 不参与判红):
+    --cue-bg  <- #viewer
+    --cue-color  <- #viewer
+    --cue-font-size  <- #viewer / .sp-prev video
+    --cue-shadow  <- #viewer
+    --cue-weight  <- #viewer
+    --onoff-cell  <- #spAdminBody
+    --undo  <- .sp-ovrow / html[data-theme="dark"] .sp-ovrow / .sp-ovrow, html[data-theme="dark"] .sp-ovrow
+  在 <html> 上检查 33 个变量 (全局无兜底 33 + 核心 12, 去重后)
+  [OK] 待检查的变量清单不是空的 (防解析器坏掉导致恒绿)  [33]
+  --- light (data-theme=light) ---
+  [OK] light: 33 个变量全部非空  [0 个空]
+  [OK] light: body 背景不透明  [rgb(244, 246, 250)]
+  [OK] light: 12 个核心变量全部非空  [0 个空]
+  --- dark (data-theme=dark) ---
+  [OK] dark: 33 个变量全部非空  [0 个空]
+  [OK] dark: body 背景不透明  [rgb(14, 17, 22)]
+  [OK] dark: 12 个核心变量全部非空  [0 个空]
+  合计: 8 通过 / 0 失败 / 0 警告
+=== 3. 2026-12-12 清理的两个废弃变量 ===
+  --err       已改成写死 #e05252. 它原本写 var(--err, #e05252) 但从未被写入,
+              兜底值一直在生效 -- 变量这层是纯误导.
+  --row-width 已改写成文字描述. 它只出现在一句注释里, 而且是 Nextcloud 的
+              变量名, 不是本项目的 -- 照抄写法容易让人以为有个同名变量.
+  两者都已从 JS_INJECTED 白名单移除: 白名单里躺着不需要豁免的名字,
+  会让下一个人以为它们还在用.
+[ok] cssvar      8 通过 / 0 失败           23.8s
+
+================================================================
+[ok] setcheck    666 通过 / 0 失败
+[ok] mobmenu     134 通过 / 0 失败
+[ok] widecheck   52 通过 / 0 失败
+[ok] cardmenustyle39 通过 / 0 失败
+[ok] cssvar      8 通过 / 0 失败
+================================================================
+COUNTS selected=5 passed=5 failed=0 skipped=0
+SUMMARY 5/5 通过, 总耗时 4m26s
+日志 C:\Users\CyLin\AppData\Local\Temp\lanshelf-check\check-2026-12-23T10-00-26.log
+JSON C:\Users\CyLin\AppData\Local\Temp\lanshelf-check\check-2026-12-23T10-00-26.json
+临时目录已删除  C:\Users\CyLin\AppData\Local\Temp\lanshelf-iso-PHfSE0
