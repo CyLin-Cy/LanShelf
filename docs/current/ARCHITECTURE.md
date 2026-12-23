@@ -54,6 +54,7 @@ LanShelf 是 Windows 单机局域网文件浏览与播放服务. 默认由 `tray
 - 远程管理员通道: SCRAM 风格挑战-响应, 自定义头会话, 权限矩阵, 审计, 失效广播.
 - 权限与路径: 共享文件夹, 逐层覆盖规则, 路径解析, 符号链接边界.
 - 目录与搜索: 目录列表缓存, 搜索索引, Everything 可选桥接. 系统目录按 `SYS_DIR_NAMES` 目录名集合识别 (大小写不敏感), 受全局 `hideSystem` 开关控制; 名单含 `$RECYCLE.BIN`, `System Volume Information`, `Recovery`, `Boot`, `Documents and Settings`, `$WinREAgent`, `$Windows.~BT`, `$Windows.~WS`, `$SysReset`, `Config.Msi`; `/api/browse` 与 `/api/list` 的普通目录和 junction 均适用.
+- 列表缓存与 ETag (T-20261223-01): `/api/list` 的浏览器校验器由 `src/routes/list.js` 的 `listEtagForBody` 对稳定列表 `body` 计算 SHA-256 截断值 (32 位十六进制) 生成 `W/"list2-<hash>"`, 不使用目录 mtime 直接推导. 哈希覆盖 `dir`/`absPath`/`parent`/`recursive`/`kind`/`total`/`limit`/`truncated`/`entries` 等实际列表内容, 显式排除 `jobs`/`queue`/`active`/`max`; 因此 `hideSystem` 切换, 权限/根状态或规则变化, 子项元数据变化都会改变校验器. 服务端 `listCache` 记录保存 `{ body, etag }`, 命中复用保存的 ETag; 未命中由 `listCachePut` 计算并返回 ETag, 即使因内存预算或 RSS action 跳过写入缓存, 响应仍携带有效 ETag. 目录 mtime 与 TTL 继续用于服务端内存缓存失效; 旧 `W/"list-<mtime>-..."` 格式不再发出, 浏览器旧缓存自动失效. 虚拟根分支保持原有响应策略, 不增加 ETag 缓存.
 - 媒体: 图片/视频缩略图, ffmpeg 转封装/转码, 字幕抽取, 缓存清理与准入.
 - HTTP: 静态页面, 内容接口, 管理接口, SSE 失效事件, 关闭入口.
 

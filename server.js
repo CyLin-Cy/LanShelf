@@ -88,7 +88,7 @@ const shutdownRoute = require('./src/routes/shutdown').route;
 const usersRoute = require('./src/routes/users').route;
 const browseRoute = require('./src/routes/browse').route;
 const configRoute = require('./src/routes/config').route;
-const listRoute = require('./src/routes/list').route;
+const { route: listRoute, listEtagForBody } = require('./src/routes/list');
 const searchRoute = require('./src/routes/search').route;
 const playStatusRoutes = require('./src/routes/play-status');
 const playStatusRoute = playStatusRoutes.route;
@@ -5398,7 +5398,7 @@ async function entryKindOf(it, abs, ownerRoot) {
  * 缓存键里带**目录自己的 mtime**,目录一变立刻失效;TTL 只是"原地覆盖写同名文件
  * 不会改目录 mtime"这个已知盲区的兜底(见 LIST_CACHE_TTL_MS 的注释).
  * 弱 ETag 让浏览器那侧也能拿到 304:命中时连 JSON 都不用重发. */
-const listCache = new Map();   // `${abs}|r|kind` -> { at, dirMtimeMs, body }
+const listCache = new Map();   // cache key -> { at, dirMtimeMs, body, bytes, etag }
 /* Q-10: 列表缓存按序列化后的 UTF-8 字节记账 (估算值, 仅用于可观测性与后续预算). */
 let listCacheBytes = 0;
 const loopDelay = monitorEventLoopDelay({ resolution: 10 });
@@ -5444,27 +5444,28 @@ function listCacheGet(key, dirMtimeMs) {
   if (hit.dirMtimeMs !== dirMtimeMs) { listCacheMisses++; return null; }                 // 目录变过 → 作废
   if (Date.now() - hit.at > LIST_CACHE_TTL_MS) { listCacheMisses++; return null; }       // 太久没验证过 → 重算
   listCacheHits++;
-  return hit.body;
+  return { body: hit.body, etag: hit.etag };
 }
 function listCachePut(key, dirMtimeMs, body) {
+    const etag = listEtag(body);
     /* Q-10: RSS action 级别跳过非关键列表缓存写入 (仍正常返回列表响应), 采样同时驱动软阈值迁移. */
     if (memoryGuard.evaluate(process.memoryUsage().rss).level === 'action') {
       listCacheSkipped++;
-      return false;
+      return etag;
     }
     const listBytes = Buffer.byteLength(JSON.stringify(body), 'utf8');
     /* 大目录响应只正常返回, 不写入常驻缓存; 单条或总预算为 0 表示不限制对应预算. */
     if ((LIST_CACHE_ENTRY_MAX_BYTES > 0 && listBytes > LIST_CACHE_ENTRY_MAX_BYTES)
       || (LIST_CACHE_MAX_BYTES > 0 && listBytes > LIST_CACHE_MAX_BYTES)) {
       listCacheSkipped++;
-      return false;
+      return etag;
     }
     const prev = listCache.get(key);
     if (prev) {
       listCache.delete(key);
       listCacheBytes = Math.max(0, listCacheBytes - (prev.bytes || 0));
     }
-    listCache.set(key, { at: Date.now(), dirMtimeMs, body, bytes: listBytes });
+    listCache.set(key, { at: Date.now(), dirMtimeMs, body, bytes: listBytes, etag });
     listCacheBytes += listBytes;
     while (listCache.size > LIST_CACHE_MAX
       || (LIST_CACHE_MAX_BYTES > 0 && listCacheBytes > LIST_CACHE_MAX_BYTES && listCache.size > 0)) {
@@ -5473,12 +5474,12 @@ function listCachePut(key, dirMtimeMs, body) {
       listCache.delete(oldKey);
       listCacheBytes = Math.max(0, listCacheBytes - ((oldRec && oldRec.bytes) || 0));
     }
-    return true;
+    return etag;
 }
-/** 列目录的弱校验标记:同一个目录在"没被动过"时永远算出同一个值.
+/** 列目录的弱校验标记:由稳定列表内容的 SHA-256 截断值派生, 不用目录 mtime 代替内容指纹.
  *  故意用弱 ETag(W/):它只保证"语义上没变",不保证字节级一致(顺序/字段都不保证). */
-function listEtag(dirMtimeMs, recursive, kind) {
-  return `W/"list-${dirMtimeMs.toString(16)}-${recursive ? 'r' : 's'}-${kind || 'a'}"`;
+function listEtag(body) {
+  return listEtagForBody(body);
 }
 
 async function listSingle(absDir, mark, user, baseRel) {
@@ -8949,7 +8950,7 @@ async function handle(req, res) {
         rootsFor, DATA_DIR_RELOCATED, DATA_DIR, APP_DIR_WRITABLE, APP_VERSION, PORT, THEME_MODES, THEME_FILE,
         THUMB_BG, LIST_LIMIT, getOverrides, getAdminCfg, lookupUserPerms, imageThumbsInfo, thumbBrowseInfo,
         getThemeCfg, taskRegistry, lanUrls,
-        listRecursive, listRoots, sortEntries, listCacheKey, getRootsStamp: () => rootsStamp, listEtag,
+        listRecursive, listRoots, sortEntries, listCacheKey, getRootsStamp: () => rootsStamp,
         markPhase, listCacheGet, listCachePut, listSingle, idxNoteDir, rootFor, toRel, RECURSIVE_LIMIT, LIST_LIMIT,
         canAccess, logDenied, searchViaEverything, searchIndexed, searchEntryFromIndex,
         evConfigured: () => fs.existsSync(EV_DLL) && fs.existsSync(EV_HELPER),

@@ -106,9 +106,9 @@ const child = spawn(process.execPath, [path.join(ROOT, 'server.js')], {
 fs.closeSync(outFd); fs.closeSync(errFd);
 let exited = false;
 child.on('exit', () => { exited = true; });
-function req(method, pathname, body) {
+function req(method, pathname, body, extraHeaders) {
   const payload = body === undefined ? null : Buffer.from(JSON.stringify(body), 'utf8');
-  const hs = { Host: `127.0.0.1:${port}`, 'Sec-Fetch-Site': 'same-origin' };
+  const hs = Object.assign({ Host: `127.0.0.1:${port}`, 'Sec-Fetch-Site': 'same-origin' }, extraHeaders || {});
   if (payload) { hs['Content-Type'] = 'application/json'; hs['Content-Length'] = payload.length; }
   return new Promise((resolve) => {
     const r = http.request({ host: '127.0.0.1', port, path: pathname, method, headers: hs }, (res) => {
@@ -213,6 +213,12 @@ try {
   const stBig = (await req('GET', '/api/stats')).json;
   ok(bigList.status === 200 && stBig && stBig.cacheBytes.listCacheSkipped >= 1 && stBig.cacheBytes.listCache === 0,
     '超过单条字节上限的列表响应正常返回但不进缓存 (skipped+1)', JSON.stringify(stBig && stBig.cacheBytes));
+  const bigEtag = String(bigList.headers.etag || '');
+  const etagRe = /^W\/"list2-[0-9a-f]{32}"$/;
+  ok(etagRe.test(bigEtag), '超过单条字节上限而未写缓存的列表响应仍带内容哈希 ETag', bigEtag);
+  const bigAgain = await req('GET', '/api/list?dir=root', undefined, { 'If-None-Match': bigEtag });
+  ok(bigAgain.status === 304 && bigAgain.text === '' && bigAgain.headers.etag === bigEtag,
+    '未写缓存的列表凭同一内容 ETag 条件请求返回 304', `${bigAgain.status} etag=${bigAgain.headers.etag}`);
   for (let i = 0; i < 20; i++) await req('GET', '/api/list?dir=' + encodeURIComponent('root/d' + i));
   const stSmall = (await req('GET', '/api/stats')).json;
   ok(stSmall && stSmall.cacheBytes.listCache > 0 && stSmall.cacheBytes.listCache <= 2048,

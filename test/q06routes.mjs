@@ -50,7 +50,7 @@ const { route: shutdownRoute } = require(path.join(ROOT, 'src', 'routes', 'shutd
 const { route: usersRoute } = require(path.join(ROOT, 'src', 'routes', 'users.js'));
 const { route: browseRoute } = require(path.join(ROOT, 'src', 'routes', 'browse.js'));
 const { route: configRoute } = require(path.join(ROOT, 'src', 'routes', 'config.js'));
-const { route: listRoute } = require(path.join(ROOT, 'src', 'routes', 'list.js'));
+const { route: listRoute, listEtagForBody } = require(path.join(ROOT, 'src', 'routes', 'list.js'));
 const { route: searchRoute } = require(path.join(ROOT, 'src', 'routes', 'search.js'));
 const playStatusMod = require(path.join(ROOT, 'src', 'routes', 'play-status.js'));
 const playStatusRoute = playStatusMod.route;
@@ -1627,7 +1627,7 @@ const ok = (cond, label, extra) => {
   const guardSrv = fs.readFileSync(path.join(ROOT, 'server.js'), 'utf8');
   ok(guardSrv.includes("require('./src/memory-guard')") && guardSrv.includes('const memoryGuard = createMemoryGuard({') && guardSrv.includes('rssLevel: g.level, rssWarnMB: g.warnMB, rssActionMB: g.actionMB, rssTransitions: g.transitions,'), 'server 接入 memory-guard 并在 /api/stats memory 暴露软阈值字段');
   ok(guardSrv.includes('try { listCache.clear(); listCacheBytes = 0; } catch (_)') && guardSrv.includes('onTransition: (next, prev, rssMB) => {'), 'server action 级别清理非关键 listCache 并记软阈值迁移日志');
-  ok(guardSrv.includes("if (memoryGuard.evaluate(process.memoryUsage().rss).level === 'action') {") && guardSrv.includes('listCacheSkipped++;\n      return false;'), 'server listCachePut 在 RSS action 级别跳过非关键缓存写入并累计 skipped');
+  ok(guardSrv.includes("if (memoryGuard.evaluate(process.memoryUsage().rss).level === 'action') {") && guardSrv.includes('listCacheSkipped++;\n      return etag;'), 'server listCachePut 在 RSS action 级别跳过非关键缓存写入, 累计 skipped 并仍返回 etag');
   /* Q-06 C3: startSearchScan 已提取到 src/search-service.js; RSS action 中止守卫在模块里. */
   const guardMod = fs.readFileSync(path.join(ROOT, 'src', 'search-service.js'), 'utf8');
   ok(guardMod.includes('const rssGuard = memoryGuard.evaluate(process.memoryUsage().rss);') && guardMod.includes("if (rssGuard.level === 'action') {") && guardMod.includes('abortSearchScan(`内存超过 action 阈值 (RSS ${rssGuard.rssMB} MB), 已中止本次索引扫描`);'), 'server 搜索索引扫描每片检查 RSS action, 达阈值中止本次扫描并记录日志');
@@ -2442,9 +2442,20 @@ const ok = (cond, label, extra) => {
   const lt = createRouteTable([listRoute]);
   ok(lt.resolve('/api/list', 'GET') === listRoute && lt.resolve('/api/list', 'HEAD') === listRoute && lt.resolve('/api/list', 'POST') === null && lt.resolve('/api/list', 'DELETE') === null, 'list: 表中仅 GET/HEAD 命中, POST/DELETE 不命中');
 
+  const etagBody = { dir: 'movies', absPath: 'C:\\media\\movies', parent: '', recursive: false, kind: '', total: 1, limit: 5000, truncated: false, entries: [{ name: 'a', dir: true, mtime: 100 }] };
+  const etag1 = listEtagForBody(etagBody);
+  ok(/^W\/"list2-[0-9a-f]{32}"$/.test(etag1), 'list etag: 格式为弱校验 W/"list2-<32位十六进制内容哈希>"', etag1);
+  ok(listEtagForBody(etagBody) === etag1, 'list etag: 相同稳定内容重复计算结果一致');
+  const etagWithJobs = listEtagForBody({ ...etagBody, jobs: [{ rel: 'movies/a.mkv', pct: 42 }], queue: 2, active: 1, max: 20 });
+  const etagWithJobs2 = listEtagForBody({ ...etagBody, jobs: [{ rel: 'movies/b.mkv', pct: 99 }], queue: 0, active: 0, max: 99 });
+  ok(etagWithJobs === etag1 && etagWithJobs2 === etag1, 'list etag: jobs/queue/active/max 不参与哈希, 任务状态变化不影响 ETag');
+  ok(listEtagForBody({ ...etagBody, entries: [{ name: 'a', dir: true, mtime: 101 }] }) !== etag1, 'list etag: entries 元数据变化 -> ETag 变化');
+  ok(listEtagForBody({ ...etagBody, total: 2 }) !== etag1 && listEtagForBody({ ...etagBody, truncated: true }) !== etag1, 'list etag: total 或 truncated 变化 -> ETag 变化');
+  ok(listEtagForBody({ ...etagBody, absPath: undefined }) !== etag1, 'list etag: 本机 absPath 与远程省略 absPath 的表示不同');
+
   function mkList(opt) {
     const o = opt || {};
-    const calls = { err: [], json: [], phases: [], rec: [], idx: [], toRel: [], get: null, put: null, single: null, listRoots: null, rootFor: null, rootsFor: null, etagArgs: null, cacheKeyArgs: null, sortSeen: null, markFn: null, jobs: 0 };
+    const calls = { err: [], json: [], phases: [], rec: [], idx: [], toRel: [], get: null, put: null, single: null, listRoots: null, rootFor: null, rootsFor: null, cacheKeyArgs: null, sortSeen: null, markFn: null, jobs: 0 };
     const req = o.req || { headers: {}, method: o.method || 'GET' };
     const res = {};
     const recResults = o.recResults || null;
@@ -2471,10 +2482,9 @@ const ok = (cond, label, extra) => {
       listCacheKey: (...a) => { calls.cacheKeyArgs = a; return 'KEY'; },
       getRootsStamp: () => { calls.stampCalls = (calls.stampCalls || 0) + 1; return o.stamp || 7; },
       getBrowseOpts: () => ({ hideSystem: o.hideSystem === undefined ? true : o.hideSystem }),
-      listEtag: (...a) => { calls.etagArgs = a; return 'ETAG'; },
       markPhase: (r, name) => { calls.phases.push(name); },
       listCacheGet: (key, mt) => { calls.get = [key, mt]; return o.cached || null; },
-      listCachePut: (key, mt, body) => { calls.put = [key, mt, body]; },
+      listCachePut: (key, mt, body) => { calls.put = [key, mt, body]; return o.putEtag || 'FRESH-ETAG'; },
       listSingle: async (abs, mark, usr, rel) => { calls.single = [abs, mark, usr, rel]; calls.markFn = mark; return o.entries || [{ name: 'a' }, { name: 'b' }]; },
       idxNoteDir: (...a) => { calls.idx.push(a); },
       rootFor: (abs) => { calls.rootFor = abs; return o.owner === undefined ? null : (o.owner === 'EQ' ? { path: abs, name: 'sub' } : o.owner); },
@@ -2523,14 +2533,15 @@ const ok = (cond, label, extra) => {
   ok(await g.run() === 'err' && g.calls.err[0][0] === 400 && g.calls.err[0][1] === '不是文件夹' && g.calls.get === null, 'list: 非目录 -> 400 不是文件夹, 不读缓存');
 
   const cachedBody = { dir: 'cachedDir', entries: [{ name: 'old' }] };
-  g = mkList({ query: '?dir=movies&kind=video', user: 'alice', cached: cachedBody, jobs: { token: 9 } });
+  const cachedRec = { body: cachedBody, etag: 'CACHED-ETAG' };
+  g = mkList({ query: '?dir=movies&kind=video', user: 'alice', cached: cachedRec, jobs: { token: 9 } });
   j = (await g.run(), g.out());
-  ok(g.calls.resolve[0] === 'movies' && g.calls.resolve[1] === 'alice' && g.calls.stat === 'C:\\media\\sub' && g.calls.cacheKeyArgs.join('|') === 'C:\\media\\sub|false|video' && g.calls.etagArgs.join('|') === '1235|false|video' && g.calls.get[0] === 'KEY|R:alice|c7|hs1' && g.calls.get[1] === 1235, 'list: 缓存键 = listCacheKey(abs,recursive,mediaKind) + |R:user + |c<rootsStamp> + |hs<hideSystem>; etag 用 round(mtimeMs) 与 recursive/kind');
-  ok(g.calls.phases.join(',') === 'dirstat,cache-hit' && j.dir === 'cachedDir' && j.entries[0].name === 'old' && j.token === 9 && g.extra() && g.extra().etag === 'ETAG' && g.extra().cache === 'private, no-cache' && g.extra().req === g.req && g.calls.put === null && g.calls.single === null && g.calls.idx.length === 0 && cachedBody.token === undefined, 'list: 缓存命中 -> markPhase dirstat+cache-hit, 响应 {...cachedBody,...jobs}, 第4参 {etag,req,cache}, 不重新列目录/不写回/不污染缓存体');
+  ok(g.calls.resolve[0] === 'movies' && g.calls.resolve[1] === 'alice' && g.calls.stat === 'C:\\media\\sub' && g.calls.cacheKeyArgs.join('|') === 'C:\\media\\sub|false|video' && g.calls.get[0] === 'KEY|R:alice|c7|hs1' && g.calls.get[1] === 1235, 'list: 缓存键 = listCacheKey(abs,recursive,mediaKind) + |R:user + |c<rootsStamp> + |hs<hideSystem>');
+  ok(g.calls.phases.join(',') === 'dirstat,cache-hit' && j.dir === 'cachedDir' && j.entries[0].name === 'old' && j.token === 9 && g.extra() && g.extra().etag === 'CACHED-ETAG' && g.extra().cache === 'private, no-cache' && g.extra().req === g.req && g.calls.put === null && g.calls.single === null && g.calls.idx.length === 0 && cachedBody.token === undefined, 'list: 缓存命中 -> markPhase dirstat+cache-hit, 响应复用缓存记录中的 etag 并追加 jobs, 不重新列目录/不写回/不污染缓存体');
 
-  g = mkList({ query: '?dir=movies&recursive=1&kind=image', user: null, cached: cachedBody, hideSystem: false });
+  g = mkList({ query: '?dir=movies&recursive=1&kind=image', user: null, cached: cachedRec, hideSystem: false });
   await g.run();
-  ok(g.calls.cacheKeyArgs.join('|') === 'C:\\media\\sub|true|image' && g.calls.get[0] === 'KEY|L|c7|hs0' && g.calls.jobs === 1, 'list: 本机用户缓存键段 |L, hideSystem=false -> |hs0, recursive=true 与 kind=image 进入 cacheKey/etag');
+  ok(g.calls.cacheKeyArgs.join('|') === 'C:\\media\\sub|true|image' && g.calls.get[0] === 'KEY|L|c7|hs0' && g.calls.jobs === 1 && g.extra().etag === 'CACHED-ETAG', 'list: 本机用户缓存键段 |L, hideSystem=false -> |hs0, recursive=true 与 kind=image 进入 cacheKey; 命中仍用缓存 etag');
 
   const entries = [{ name: 'a' }, { name: 'b' }, { name: 'c' }];
   g = mkList({ query: '?dir=movies', limit: 2, entries, owner: 'EQ', relMap: { 'C:\\media\\sub': 'movies' }, jobs: { fresh: true } });
@@ -2540,7 +2551,7 @@ const ok = (cond, label, extra) => {
   ok(g.calls.phases.join(',') === 'dirstat,subphase', 'list: listSingle 的 mark 回调转发到 markPhase(res, name)');
   ok(j.dir === 'movies' && j.absPath === 'C:\\media\\sub' && j.parent === '' && j.recursive === false && j.kind === '' && j.total === 3 && j.limit === 2 && j.truncated === true && j.entries.length === 2 && j.entries[0].name === 'a' && j.fresh === true, 'list: 非递归超 LIST_LIMIT -> entries slice, total 保留原数, truncated true; 根路径 owner 匹配 -> parent:""; local absPath 给出; jobs 合并进响应');
   ok(g.calls.put[0] === 'KEY|L|c7|hs1' && g.calls.put[1] === 1235 && g.calls.put[2] !== g.extra() && g.calls.put[2].dir === 'movies' && g.calls.put[2].total === 3 && g.calls.put[2].entries.length === 2 && g.calls.put[2].fresh === undefined && g.calls.put[2].absPath === 'C:\\media\\sub', 'list: listCachePut 写入不含 jobs 的 body (与响应合并前一致)');
-  ok(g.extra() && g.extra().etag === 'ETAG' && g.extra().cache === 'private, no-cache' && g.extra().req === g.req, 'list: 未命中响应同样带 {etag,req,cache:private, no-cache}');
+  ok(g.extra() && g.extra().etag === 'FRESH-ETAG' && g.extra().cache === 'private, no-cache' && g.extra().req === g.req, 'list: 未命中响应使用 listCachePut 按内容返回的 etag 与 req/cache 选项');
 
   const exact = [{ name: 'a' }, { name: 'b' }];
   g = mkList({ query: '?dir=movies', limit: 2, entries: exact });
@@ -2551,7 +2562,7 @@ const ok = (cond, label, extra) => {
   j = (await g.run(), g.out());
   ok(g.calls.cacheKeyArgs.join('|') === 'C:\\media\\sub|true|image' && g.calls.rec.length === 1 && g.calls.rec[0][0] === 'C:\\media\\sub' && g.calls.rec[0][1] === 'image' && g.calls.rec[0][3] === 'alice' && g.calls.rec[0][4] === 'movies/sub' && g.calls.idx.length === 0 && g.calls.put[0] === 'KEY|R:alice|c7|hs1', 'list: 缓存未命中递归 -> listRecursive(abs, mediaKind, mark, user, rel); 不调 idxNoteDir; 远程用户缓存键段 |R:alice');
   ok(j.recursive === true && j.limit === 2 && j.total === 2 && j.truncated === true && j.absPath === undefined && 'absPath' in j && j.entries.length === 2 && j.parent === 'rel:C:\\media', 'list: 递归恰好等于上限 -> truncated true; 远程用户 absPath undefined; parent 经 toRel(dirname(abs))');
-  ok(g.calls.put[2].truncated === true && g.calls.put[2].absPath === undefined && g.calls.put[2].jobs === undefined, 'list: 递归 body 同样不含 jobs 且保留 truncated/absPath 语义');
+  ok(g.calls.put[2].truncated === true && g.calls.put[2].absPath === undefined && g.calls.put[2].jobs === undefined && g.extra().etag === 'FRESH-ETAG', 'list: 递归 body 同样不含 jobs 且保留 truncated/absPath 语义, 响应带内容 etag');
 }
 
 /* ---------- 4b. /api/search route ---------- */
@@ -3730,8 +3741,9 @@ function invoke(method, opts) {
   ok(src.includes("require('./src/routes/config')") && src.includes('getConfigRuntime: () => ({ rootsBroken, usersBroken, sharpMod }), principal,'), 'server 引用 config 路由并注入可变配置旗标 getter 与当前请求 principal');
   ok(src.includes('rootsFor, DATA_DIR_RELOCATED, DATA_DIR, APP_DIR_WRITABLE, APP_VERSION, PORT, THEME_MODES, THEME_FILE,') && src.includes('THUMB_BG, LIST_LIMIT, getOverrides, getAdminCfg, lookupUserPerms, imageThumbsInfo, thumbBrowseInfo,') && src.includes('getThemeCfg, taskRegistry, lanUrls,'), 'mainRouteTable 分派注入 config 所需配置/根过滤/引擎/主题/任务队列/局域网地址函数与常量');
   ok(!/if \(p === '\/api\/config'\) \{/.test(src), '旧内联 /api/config 分支已移除');
-  ok(src.includes("require('./src/routes/list')") && src.includes('listRecursive, listRoots, sortEntries, listCacheKey, getRootsStamp: () => rootsStamp, listEtag,'), 'server 引用 list 路由并注入递归/根列表/排序/缓存键/rootsStamp getter/etag 函数');
+  ok(src.includes("const { route: listRoute, listEtagForBody } = require('./src/routes/list');") && src.includes('listRecursive, listRoots, sortEntries, listCacheKey, getRootsStamp: () => rootsStamp,'), 'server 引用 list 路由与内容 ETag 函数并注入递归/根列表/排序/缓存键/rootsStamp getter');
   ok(src.includes('markPhase, listCacheGet, listCachePut, listSingle, idxNoteDir, rootFor, toRel, RECURSIVE_LIMIT, LIST_LIMIT,'), 'mainRouteTable 分派注入 list 所需阶段计时/缓存读写/单层列目录/索引注记/路径转换/上限常量');
+  ok(src.includes('return { body: hit.body, etag: hit.etag };') && /function listCachePut\(key, dirMtimeMs, body\) \{[\s\S]*?const etag = listEtag\(body\);/.test(src) && src.includes('listCache.set(key, { at: Date.now(), dirMtimeMs, body, bytes: listBytes, etag });'), 'server listCache 保存内容 ETag, 命中回传并存于记录; 未命中先按 body 计算 ETag');
   ok(!/if \(p === '\/api\/list'\) \{/.test(src), '旧内联 /api/list 分支已移除');
   ok(src.includes("require('./src/routes/search')") && src.includes('canAccess, logDenied, searchViaEverything, searchIndexed, searchEntryFromIndex,'), 'server 引用 search 路由并注入访问判定/拒绝日志/Everything 与内置索引搜索函数');
   ok(src.includes('evConfigured: () => fs.existsSync(EV_DLL) && fs.existsSync(EV_HELPER),') && src.includes('getSearchLive: () => ({ searchScan: sSt().scan, searchIdx: sSt().idx, evReady, evInfo, evDownUntil, evFailStreak }),'), 'mainRouteTable 分派注入 evConfigured 与搜索可变状态 getter');

@@ -1,5 +1,21 @@
 'use strict';
 
+const crypto = require('node:crypto');
+
+/* ETag 校验稳定列表内容, 不包含响应末尾附加的易变任务快照. 使用新前缀 list2,
+   旧版按目录 mtime 派生的 list-* 校验器不再命中, 部署后浏览器缓存会自动失效. */
+const LIST_ETAG_VOLATILE_KEYS = new Set(['jobs', 'queue', 'active', 'max']);
+function listEtagForBody(body) {
+  const stable = {};
+  if (body && typeof body === 'object') {
+    for (const k of Object.keys(body)) {
+      if (!LIST_ETAG_VOLATILE_KEYS.has(k)) stable[k] = body[k];
+    }
+  }
+  const hash = crypto.createHash('sha256').update(JSON.stringify(stable), 'utf8').digest('hex').slice(0, 32);
+  return `W/"list2-${hash}"`;
+}
+
 /* T-20261218-12 (Q-06): /api/list (main directory listing with caching and recursive media browse).
    Migrated from the inline branch in server.js handle() (after the global method guard).
    Only GET/HEAD reach this handler; other methods fall through to that guard and get
@@ -18,10 +34,9 @@
      - dirMtimeMs = Math.round(st.mtimeMs);
        ckey = listCacheKey(abs, recursive, mediaKind) + (user===null?'|L':'|R:'+user) + '|c' + getRootsStamp()
        + '|hs' + (getBrowseOpts().hideSystem ? '1' : '0');
-       etag = listEtag(dirMtimeMs, recursive, mediaKind);
        markPhase(res,'dirstat'); cachedBody = listCacheGet(ckey, dirMtimeMs);
-       hit -> markPhase(res,'cache-hit') + 200 {...cachedBody, ...playJobsSnapshot()}
-       with {etag, req, cache:'private, no-cache'};
+       hit -> markPhase(res,'cache-hit') + 200 {...cachedBody.body, ...playJobsSnapshot()}
+       with {etag: cachedBody.etag, req, cache:'private, no-cache'};
      - miss: mark = (name)=>markPhase(res,name); entries = recursive ? await listRecursive(abs, mediaKind, mark, user, rel)
         : await listSingle(abs, mark, user, rel); if (!recursive) await idxNoteDir(abs, entries);
        owner = rootFor(abs); parentRel = (owner && abs === owner.path) ? '' : toRel(path.dirname(abs));
@@ -29,8 +44,10 @@
        shown = entries.length > limit ? entries.slice(0, limit) : entries;
        body = {dir: toRel(abs), absPath: user===null ? abs : undefined, parent: parentRel,
        recursive, kind, total: entries.length, limit, truncated: recursive ? entries.length >= limit :
-       entries.length > limit, entries: shown}; listCachePut(ckey, dirMtimeMs, body);
+       entries.length > limit, entries: shown}; etag = listCachePut(ckey, dirMtimeMs, body);
        200 {...body, ...playJobsSnapshot()} with {etag, req, cache:'private, no-cache'}.
+       etag is SHA-256 over stable list content excluding jobs/queue/active/max; it is created on
+       miss and reused from the cache record on hit. Skipped cache writes still return the etag.
      - rootsStamp is read through the injected getRootsStamp() getter (a module-level let that
        changes when roots are refreshed). */
 
@@ -84,7 +101,7 @@ const route = {
     let st;
     try { st = await c.fsp.stat(abs); } catch { return c.sendError(res, 404, '文件夹不存在'); }
     if (!st.isDirectory()) return c.sendError(res, 400, '不是文件夹');
-    // 目录自己的 mtime:结果缓存与弱 ETag 都以它为准(目录一变就自动不算命中)
+    // 目录自己的 mtime 只用于服务端 listCache 的命中与失效判断(目录一变就自动不算命中); 浏览器 ETag 由稳定列表内容哈希生成.
     const dirMtimeMs = Math.round(st.mtimeMs);
     // 缓存桶按用户分开:本机那份 body 里带 absPath,而且现在条目本身也按权限过滤过了
     // (局域网两个账号看见的子文件夹可能不一样,共用一份 body 就会把别人的子目录名发出去).
@@ -95,14 +112,14 @@ const route = {
       // 开关一变, 同一目录的 body 就不同了(系统目录列不列), 必须进缓存键 --
       // 否则关掉开关后还要等 TTL 过期才看得见
       + '|hs' + (c.getBrowseOpts().hideSystem ? '1' : '0');
-    const etag = c.listEtag(dirMtimeMs, recursive, mediaKind);
     c.markPhase(res, 'dirstat');
-    const cachedBody = c.listCacheGet(ckey, dirMtimeMs);
-    if (cachedBody) {
+    const cached = c.listCacheGet(ckey, dirMtimeMs);
+    if (cached) {
+      const cachedBody = cached.body;
       c.markPhase(res, 'cache-hit');
       // ⚠ jobs 必须在**发出去的时候**追加, 不能进缓存体:它每秒都在变,
       //   进了缓存就会给出一份"卡住的转封装进度"(而列表本身可以缓存几分钟).
-      return c.sendJson(res, 200, { ...cachedBody, ...c.playJobsSnapshot() }, { etag, req, cache: 'private, no-cache' });
+      return c.sendJson(res, 200, { ...cachedBody, ...c.playJobsSnapshot() }, { etag: cached.etag, req, cache: 'private, no-cache' });
     }
     // 分阶段计时:每段各记一次,最后跟总耗时一起打进日志(见 markPhase / finish 钩子)
     const mark = (name) => c.markPhase(res, name);
@@ -132,10 +149,10 @@ const route = {
       entries: shown,
     };
     // 缓存这份结果:同一目录在 TTL 内再被打开就整段跳过(见 listCache 那段注释)
-    c.listCachePut(ckey, dirMtimeMs, body);
+    const etag = c.listCachePut(ckey, dirMtimeMs, body);
     // 同上:缓存的是"目录内容", jobs 每次现取(见上面 cachedBody 那一段的注释)
     return c.sendJson(res, 200, { ...body, ...c.playJobsSnapshot() }, { etag, req, cache: 'private, no-cache' });
   },
 };
 
-module.exports = { route };
+module.exports = { route, listEtagForBody };
