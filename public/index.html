@@ -1254,13 +1254,14 @@ function cardImageThumb(e, cssW) {
     + ` alt="" data-thumb="1" onerror="this.replaceWith(iconSpan('🖼'))">`;
 }
 /** 卡片实际铺多宽(网格窗口化时量出来的;量不到就给当前档位的保守值)
- *  ⚠ 兜底值必须和 CSS 的 --card-w 上限一致(2026-12-11 T 模型):
- *     l 档是 360 而不是 400 -- 2026-11-09 整卡统一 1:1 时就把大号 400 改成了 360
- *     (见 app.css 里那段注释), 这里一直漏改. 只在 vgMetrics 还没量出来时才会走到,
- *     但一旦走到, 缩略图会按 400 的档位去取, 拿到的图比卡片大一档(白下多一次请求). */
+ *  ⚠ 兜底值必须覆盖 CSS 的 --card-w 上限(2026-12-11 T 模型):
+ *     2026-12-23 三档双目标缓增后的桌面上限: 小号196.9167, 中号298.875, 大号401.1667,
+ *     这里分别取整上界 197 / 299 / 402. 旧值 200 / 280 / 360 已不能覆盖大号新上限.
+ *     只在 vgMetrics 还没量出来时才会走到, 但一旦走到, 缩略图会按错误档位去取,
+ *     拿到的图比卡片大一档(白下多一次请求). */
 function gridCardWidth() {
   if (vgMetrics && vgMetrics.cardW) return vgMetrics.cardW;
-  return state.gridSize === 'l' ? 360 : (state.gridSize === 'm' ? 280 : 200);
+  return state.gridSize === 'l' ? 402 : (state.gridSize === 'm' ? 299 : 197);
 }
 
 /* ------------------------------------------------------------------ data */

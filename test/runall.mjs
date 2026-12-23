@@ -250,15 +250,16 @@ const SUITES = [
   { id: 'shutdowncheck', file: 'shutdowncheck.mjs', base: false, note: '优雅关闭: 授权/drain 503/硬上限/退出码/SSE 断开' },
   /* 优雅关闭收尾 (2026-12-15 纳入, 第 5 步). 钉住: SSE 最后一帧 {reason:'shutdown'} 且之后无其它帧 / 非关闭断开不带该帧 / 真 headless Chrome 里收到帧后 SyncBus.stopped=true, connState=shutdown, retryTimer=0, toast 显示 服务已停止, 4.2s 内不再发起 /api/sync/events / 不落 localStorage/sessionStorage / 关闭时精确删 .tmp: 本进程 pid 的缩略图与 play .tmp 删除, 别的 pid 的,正式缓存,.meta,用户 other.tmp,subs 里未登记的半成品都不动; out.log/diag.log 有计数. 自起临时实例 (端口 8813) + headless Chrome (CDP 9361), 不碰 8787. 实测 33/0 (约 15s). */
   { id: 'gracetailcheck', file: 'gracetailcheck.mjs', base: false, note: '优雅关闭收尾: SSE 最后一帧/前端 服务已停止/精确删 .tmp' },
-  /* 卡片尺寸模型 T (2026-12-11 纳入). 背景: 用户报"拉窗口时卡片一直跳", 根因是
+  /* 卡片尺寸模型 T (2026-12-11 纳入; 2026-12-23 小号补双目标缓增曲线). 背景: 用户报"拉窗口时卡片一直跳", 根因是
      .grid 用 minmax(--card-min,1fr), 列数阶跃时 1fr 把余量摊给列 -> 卡片暴涨.
      改成"列宽 = clamp 曲线本身 + 余量居中留白"后, 卡宽与列数解耦.
-     这支钉的是改造后的不变量: 桌面段卡宽恒定 / 中间段连续 / 全程无 >10px 跳变 /
-     无横向溢出 / 卡片 1:1 / 余量居中 / 手机段仍 1fr 铺满 / 共享文件夹卡宽恒定.
-     自起实例 + 临时数据目录, 不碰真实 folders.json. 实测 9 通过 / 0 失败 (约 40s).
+     这支钉的是改造后的不变量: 桌面三档沿 1278/2560 双目标缓增曲线 / 各档两个目标点
+     列数与宽余量命中 / 中间段连续 / 全程无 >10px 跳变 / 无横向溢出 / 卡片 1:1 /
+     余量居中 / 手机段仍 1fr 铺满 / 共享文件夹卡宽恒定.
+     自起实例 + 临时数据目录, 不碰真实 folders.json.
      ⚠ 判据与 vresize.mjs 互补: vresize 管"拖动跟不跟手/节点复不复用",
        这支管"尺寸模型对不对", 两者都要跑. */
-  { id: 'tmodel', file: 'tmodel.mjs', base: false, note: '卡片尺寸模型 T: 零阶跃/居中留白/手机段铺满(自起实例)' },
+  { id: 'tmodel', file: 'tmodel.mjs', base: false, note: '卡片尺寸模型 T: 三档1278/2560双目标缓增/零阶跃/居中留白/手机段铺满(自起实例)' },
   /* 滚动条残留 (2026-12-11 纳入). 背景: 用户报"移动端滚动条并非全面隐藏干净".
      修完六容器后做**二次枚举**发现还漏三处(.vmenu.dp-panel / .ov-link /
      #vChoose .vc-card 各占 11px), 一并补掉.
