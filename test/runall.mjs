@@ -113,11 +113,11 @@ const GROUPS = {
          admui 的三条置灰规则 -> 归 settings 的权限语境
          tierlint 拼 HTML+CSS 做档位对拍 -> 归 legacy
          dpcheck 拼 HTML+CSS 查"定义恰好一套" -> 归 legacy */
-  ui: ['mobilecheck', 'widecheck', 'landscapecheck', 'p1check', 'tmodel', 'spgrid', 'ovgrid', 'cardmenustyle', 'imgplaceholder', 'sbprobe2', 'sbdeskfull', 'sbrepaint', 'cssvar', 'themedark', 'e2e', 'sbrealtime', 'bomlint', 'setcheck', 'cuecheck', 'logpoll', 'gzipcheck', 'docacheck', 'commentlint', 'fwlint'],
-  phone: ['mobilecheck', 'mobmenu', 'landscapecheck', 'commentlint'],
+  ui: ['mobilecheck', 'widecheck', 'landscapecheck', 'p1check', 'tmodel', 'spgrid', 'ovgrid', 'cardmenustyle', 'imgplaceholder', 'homecardprefs', 'sbprobe2', 'sbdeskfull', 'sbrepaint', 'cssvar', 'themedark', 'e2e', 'sbrealtime', 'bomlint', 'setcheck', 'cuecheck', 'logpoll', 'gzipcheck', 'docacheck', 'commentlint', 'fwlint'],
+  phone: ['mobilecheck', 'mobmenu', 'landscapecheck', 'homecardprefs', 'commentlint'],
   folders: ['setcheck', 'commentlint'],
   overlay: ['setovroot', 'commentlint'],
-  settings: ['setcheck', 'setovroot', 'dlgback', 'guardback', 'landscapecheck', 'logpoll', 'logboundcheck', 'logselectcheck', 'commentlint'],
+  settings: ['setcheck', 'setovroot', 'dlgback', 'guardback', 'landscapecheck', 'logpoll', 'logboundcheck', 'logselectcheck', 'homecardprefs', 'commentlint'],
   /* sec 只放"没进默认全量"的那两支. admcheck / admui / synclive 已经在默认表里,
      不必重复列 -- 列了也只是再跑一遍, 白花时间. */
   sec: ['admsec', 'admcrypto'],
@@ -126,7 +126,7 @@ const GROUPS = {
 };
 
 const SUITES = [
-  { id: 'setcheck', file: 'setcheck.mjs', base: true, shape: true, note: '设置页十分区, 列表与网格几何' },
+  { id: 'setcheck', file: 'setcheck.mjs', base: true, shape: true, note: '设置页十一分区, 列表与网格几何' },
   /* 视频缓存上限的三处验证 (2026-12-13 纳入). 背景: Q1 落码之后, envLocked 的置灰 /
      #3 说明的三个分支 / capCeil 与 capFixed 的独立性 三条路径都只靠读码判断"应该没问题",
      从来没跑过. 实跑之后**两处是坏的**: 环境变量接管时三档与数值框都没锁, 而且锁定态
@@ -281,6 +281,9 @@ const SUITES = [
      列表/网格原图与缩略图 onerror, 手机 thumbBox 无背景图, 封面失败链最终回退, 正常图片与
      非图片图标不变, 1278/2560/390 三档布局与浅色/深色截图. 自起实例 + 临时数据 + Chrome. */
   { id: 'imgplaceholder', file: 'imgplaceholder.mjs', base: false, note: '图片占位彩色内联 SVG: 统一出口/五处回退路径/正常图片与非图片不变/三档布局与浅深截图(自起实例)' },
+  /* 主页卡片显示偏好 (T-20261224-02): 本地 15 状态 + 设置分区/预览/批量/恢复默认 +
+     主页网格五类显隐与进度让位/菜单锚点/文字回收/范围排除/窄屏/多标签同步. 自起实例 + Chrome. */
+  { id: 'homecardprefs', file: 'homecardprefs.mjs', base: false, note: '主页卡片偏好: 15 状态/分区预览/批量/恢复默认/主页显隐与菜单锚点/窄屏/多标签同步(自起实例)' },
   /* 滚动条残留 (2026-12-11 纳入). 背景: 用户报"移动端滚动条并非全面隐藏干净".
      修完六容器后做**二次枚举**发现还漏三处(.vmenu.dp-panel / .ov-link /
      #vChoose .vc-card 各占 11px), 一并补掉.
@@ -342,7 +345,7 @@ const SUITES = [
      e2e 1 红 (抓到的正是"暗色下 body 透明"那条). 不是恒绿套件. */
   { id: 'cssvar', file: 'cssvar.mjs', base: true, note: 'CSS 变量必须有值: 静态交叉核对 + 两端主题读 computed' },
   { id: 'themedark', file: 'themedark.mjs', base: true, note: '暗色主题体检: 核心变量 / body 背景 / 对比度 + 截图' },
-  { id: 'e2e', file: 'e2e.mjs', base: true, note: '端到端走流程: 9 分区 / 折叠 / 全屏 / 主题 / 视口, 零 JS 异常' },
+  { id: 'e2e', file: 'e2e.mjs', base: true, note: '端到端走流程: 11 分区 / 折叠 / 全屏 / 主题 / 视口, 零 JS 异常' },
   /* 两条流的实时性 + 增量不丢 (2026-12-12 晚纳入).
      背景: 用户报"关于[管理审计]和[运行日志]的实时性". 实测发现审计会**静默丢记录**
      -- 不是延迟问题. 根因在 /api/admin/audit 的增量读取: `if (off > 0)` 无条件丢掉

@@ -165,9 +165,9 @@ try {
   await sleep(3200);
   await healthCheck('设置页首屏');
 
-  /* ---- 2. 依次点 10 个分区 ---- */
-  console.log('\n=== 2. 依次点侧栏 10 个分区 ===');
-  const secs = ['cue', 'folders', 'users', 'thumb', 'cache', 'play', 'search', 'status', 'log', 'admin'];
+  /* ---- 2. 依次点 11 个分区 ---- */
+  console.log('\n=== 2. 依次点侧栏 11 个分区 ===');
+  const secs = ['cue', 'homegrid', 'folders', 'users', 'thumb', 'cache', 'play', 'search', 'status', 'log', 'admin'];
   /* cue(字幕样式) 是个特例: 它的内容**静态写死在 HTML 里**, 没有 div[id$="Body"] 容器,
      也没有渲染函数. 实测踩过: 按 "spCueBody" 去找得到 null, 被误报成"分区坏了".
      它的判据只能是"section 存在且里面有内容", 不是"body 有子节点". */
@@ -188,8 +188,10 @@ try {
       var b = document.body.getBoundingClientRect();
       var cur = document.querySelector('[data-sec="${s}"]');
       var cap = '${s}'.charAt(0).toUpperCase() + '${s}'.slice(1);
-      var body = document.getElementById('sp' + cap + 'Body');
-      var sec = document.getElementById('sp' + cap);
+      /* homegrid 的 section id 是 spHomeGrid(驼峰)且没有 spHomegridBody 容器, 专用映射. */
+      var isHgc = '${s}' === 'homegrid';
+      var body = isHgc ? null : document.getElementById('sp' + cap + 'Body');
+      var sec = document.getElementById(isHgc ? 'spHomeGrid' : ('sp' + cap));
       return JSON.stringify({
         h: Math.round(b.height),
         active: cur ? cur.getAttribute('aria-current') : null,

@@ -1,5 +1,5 @@
 /* 设置页(管理分区)检查 (2026-10-21): 把托盘那 15 个窗口搬到网页之后, 用 headless Chrome
-   把十个分区逐个打开(字幕样式 / 共享文件夹 / 用户与账号 / 封面图 / 缓存 / 视频播放 /
+   把十一个分区逐个打开(字幕样式 / 主页卡片 / 共享文件夹 / 用户与账号 / 封面图 / 缓存 / 视频播放 /
    搜索与索引 / 运行状态 / 运行日志 / 管理员与远程访问), 断言"每个分区都渲染出了东西 / 没有 JS 异常 /
    没有落进 403 或读取中", 并抓桌面 + 手机两张图.
 
@@ -304,6 +304,29 @@ try {
     // 每个分区都留一张图: 排版问题(控件挤成两字宽 / 长路径顶出横向滚动)只有看图才发现
     await shot('desktop-' + sec);
   }
+  /* 主页卡片分区(T-20261224-02): 静态骨架 + 本地偏好, 没有 Body 容器, 不进上面的 SECS 循环.
+     断言: 点击后分区显示, 预览框 3 张代表卡片, 下方 5 个开关, 无只读标, 默认全开时恢复默认置灰. */
+  await EV(`document.querySelector('#spNav [data-sec="homegrid"]').click()`);
+  await sleep(500);
+  const hgc = JSON.parse(await EV(`(function(){
+    var sec = document.getElementById('spHomeGrid');
+    if (!sec) return JSON.stringify({ none: 1 });
+    return JSON.stringify({
+      hidden: sec.hidden,
+      h2: (sec.querySelector('h2') || {}).textContent || '',
+      prev: !!sec.querySelector('#spHgcPrev'),
+      cards: sec.querySelectorAll('#spHgcGrid .hgc-card').length,
+      rows: sec.querySelectorAll('#spHgcControls .hgc-ctl-row').length,
+      segs: sec.querySelectorAll('#spHgcControls .sp-seg.onoff').length,
+      ro: !!sec.querySelector('.ro-tag'),
+      resetDisabled: !!(document.getElementById('spHgcReset') || {}).disabled,
+      note: !!sec.querySelector('.sp-note')
+    });
+  })()`));
+  ok(!hgc.none && hgc.hidden === false && hgc.h2 === '主页卡片', '主页卡片: 分区已显示且标题正确', JSON.stringify(hgc));
+  ok(hgc.prev && hgc.cards === 3 && hgc.rows === 5 && hgc.segs === 5, '主页卡片: 上方预览框 3 张代表卡片 + 下方 5 个开关', JSON.stringify(hgc));
+  ok(hgc.ro === false && hgc.resetDisabled === true && hgc.note === false, '主页卡片: 无只读标, 默认全开时恢复默认置灰, 无底部保存说明', JSON.stringify(hgc));
+  await shot('desktop-homegrid');
   /* 导航名(2026-10-30 用户点单): 缓存分区页名"缓存与清理" -- 面板标题改"缓存"后页名不能再同词,
      且与用户与账号/搜索与索引同款 X与Y 构词. */
   /* 2026-11-02 侧栏改卡片磁贴后, 按钮里多了图标和副标题, button.textContent 变成
@@ -6394,9 +6417,9 @@ try {
   await freezeSync();
   ok(await EV('document.body.dataset.page === "settings"'
     + ' && document.getElementById("setPage").classList.contains("show")'
-    + ' && document.querySelectorAll("#spNav button[data-sec]").length === 10'
+    + ' && document.querySelectorAll("#spNav button[data-sec]").length === 11'
     + ' && !!document.querySelector(\'#spNav button[aria-current="true"]\')'),
-    '独立文档: /settings 组装页 boot 即开(SET_DOC + show + 十分区 + 当前分区高亮)');
+    '独立文档: /settings 组装页 boot 即开(SET_DOC + show + 十一分区 + 当前分区高亮)');
 /* ---- 拆出的 [Sharp] 独立面板 (2026-11-13 用户点单) ----
    单独放末尾: 不碰前面各分区探针的注入顺序, 自己点分区, 自己注入, 自己还原.
    判据全部走 DOM 与 localStorage, 不读 SP.acc(切分区会被置 null, 拿它当证据会假红). */
@@ -7004,10 +7027,10 @@ await sleep(500);
 
   /* 守门(§8.8-7)与 P2 断言都要扫全部 `.acc > .bd`. 议题八 C 结束时停在一个浮层上,
      上面各段又整段重画过, 不先铺开就会扫到**空集** -- 那种"通过"是假的(第一次跑 P2
-     就吃到了: [0,[]]). 按 VM 目检同款手法逐个点开十个分区, 只读, 不写配置. */
+     就吃到了: [0,[]]). 按 VM 目检同款手法逐个点开十一个分区, 只读, 不写配置. */
   await EV(`(function(){ if (typeof openSetPage === 'function') openSetPage(document.body); return 1; })()`);
   await sleep(650);
-  for (const sec of ['cue', 'folders', 'users', 'thumb', 'cache', 'play', 'search', 'status', 'log', 'admin']) {
+  for (const sec of ['cue', 'homegrid', 'folders', 'users', 'thumb', 'cache', 'play', 'search', 'status', 'log', 'admin']) {
     await EV(`(function(){ var b=document.querySelector('#spNav [data-sec="${sec}"]'); if(b) b.click(); return 1; })()`);
     await sleep(420);
   }

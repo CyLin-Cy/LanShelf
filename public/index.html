@@ -407,6 +407,10 @@
         <span class="nvi"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="2.5"/><path d="M7 15h4M13 15h4M7 11h10"/></svg></span>
         <span class="nvt"><span class="nvl">字幕样式</span><span class="nvd">字号 / 颜色 / 描边</span></span>
       </button>
+      <button type="button" data-sec="homegrid">
+        <span class="nvi"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3.5" y="4" width="7" height="7" rx="1.4"/><rect x="13.5" y="4" width="7" height="7" rx="1.4"/><rect x="3.5" y="14" width="7" height="7" rx="1.4"/><rect x="13.5" y="14" width="7" height="7" rx="1.4"/></svg></span>
+        <span class="nvt"><span class="nvl">主页卡片</span><span class="nvd">预览 / 角标 / 更多操作按钮</span></span>
+      </button>
       <div class="navgrp" role="presentation">管理</div>
       <button type="button" data-sec="folders">
         <span class="nvi"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 8a2 2 0 012-2h3.4l1.8 2.2H19a2 2 0 012 2V18a2 2 0 01-2 2H5a2 2 0 01-2-2V8z"/></svg></span>
@@ -577,6 +581,33 @@
         <div class="sp-foot">
           <button type="button" id="spReset" class="sp-btn">恢复默认</button>
           <!-- 原来旁边的 sp-note"背板拖到 0%..." 2026-11-02 用户点单撤了. -->
+        </div>
+      </section>
+
+      <!-- ============ 主页卡片 (T-20261224-02) ============
+           本地显示偏好, 只写 localStorage['fb-home-grid-cards'], 不读不写服务端配置.
+           上方预览框 + 下方当前预览档位的 5 个开关 + 恢复默认; 预览档位与主页档位互不影响. -->
+      <section class="sp-sec" id="spHomeGrid" hidden aria-labelledby="spHomeGridH">
+        <div class="sp-sechd">
+          <span class="sp-sechd-ic" aria-hidden="true"></span>
+          <h2 id="spHomeGridH">主页卡片</h2>
+          <span class="sp-sechd-meta"></span>
+          <span class="sp-sechd-act"></span>
+        </div>
+        <div class="sp-prev hgc-prev size-s" id="spHgcPrev" aria-label="卡片预览">
+          <div class="sp-scenes" id="spHgcSizes" role="group" aria-label="预览档位">
+            <button type="button" data-hgc-size="l" aria-pressed="false">大号<span class="hgc-count" data-hgc-count="l" hidden></span></button>
+            <button type="button" data-hgc-size="m" aria-pressed="false">中号<span class="hgc-count" data-hgc-count="m" hidden></span></button>
+            <button type="button" data-hgc-size="s" aria-pressed="true">小号<span class="hgc-count" data-hgc-count="s" hidden></span></button>
+            <span class="hgc-sep" aria-hidden="true"></span>
+            <button type="button" data-hgc-size="all" aria-pressed="false">批量设置<span class="hgc-count" data-hgc-count="all" hidden></span></button>
+          </div>
+          <div class="hgc-pv-grid" id="spHgcGrid" aria-hidden="true"></div>
+        </div>
+        <div class="hgc-ctl-head"><b id="spHgcCtlTitle">小号设置</b></div>
+        <div class="hgc-ctl-list" id="spHgcControls"></div>
+        <div class="sp-foot">
+          <button type="button" class="sp-btn" id="spHgcReset">恢复默认</button>
         </div>
       </section>
 
@@ -2475,9 +2506,10 @@ function cardHtml(e, i) {
   const kindLabel = e.dir ? '文件夹'
     : (e.kind === 'image' ? '图片' : (e.kind === 'video' ? '视频' : (e.kind === 'audio' ? '音频' : '文件')));
 
-  const tagHtml = (tag && !(e.rel && jobsByRel.has(e.rel))) ? `<div class="tag">${esc(tag)}</div>` : '';
-  // 正在转封装/转码:左上角换成进度角标, 原来的 .tag **让位**(用户要求:避免抢位置);
-  // 转完/取消/失败后任务从表里消失, 下一次重画就会把 .tag 放回来(见 syncJobs 的 force 重画).
+  /* 类型角标节点只按类型条件输出; 进度角标存在时 .tag 的让位与关闭类都由 CSS 控制
+     (T-20261224-02): 进度角标关闭而类型角标开启时, .tag 必须仍在 DOM 里才能显示. */
+  const tagHtml = tag ? `<div class="tag">${esc(tag)}</div>` : '';
+  // 正在转封装/转码:左上角由 .jbadge 占据; .tag 节点保留, 让位规则见 app.css 的 hgc 段.
   const jb = e.dir ? null : jobFor(e.rel);
   const jbHtml = jb
     ? `<div class="jbadge${jb.tc ? ' tc' : ''}"><span class="jb-k">${esc(jb.word)}</span><span class="jb-p">${esc(jb.pctTxt)}</span></div>`
@@ -3549,8 +3581,7 @@ function patchJobBadges() {
     if (!e) continue;
     const jb = e.dir ? null : jobFor(e.rel);
     const thumb = el.querySelector('.thumb');
-    if (thumb) {                                   // 网格卡片:左上角角标, .tag 让位
-      const tag = thumb.querySelector('.tag');
+    if (thumb) {                                   // 网格卡片:左上角角标; .tag 让位由 CSS 控制, 不写 inline display
       let node = thumb.querySelector('.jbadge');
       if (jb) {
         if (!node) {
@@ -3560,10 +3591,8 @@ function patchJobBadges() {
         node.className = 'jbadge' + (jb.tc ? ' tc' : '');
         const html = `<span class="jb-k">${esc(jb.word)}</span><span class="jb-p">${esc(jb.pctTxt)}</span>`;
         if (node.innerHTML !== html) node.innerHTML = html;
-        if (tag) tag.style.display = 'none';
       } else {
         if (node) node.remove();
-        if (tag) tag.style.display = '';
       }
     }
     // 列表行:角标**只**在"修改时间"那一列(见 listRowHtml 那段注释, 2026-10-20 统一口径).
@@ -7171,6 +7200,363 @@ let toastTimer = 0;function toast(msg, ms) {
   clearTimeout(toastTimer);
   toastTimer = setTimeout(() => { el.hidden = true; }, ms || 7000);
 }
+
+/* ============================ 主页卡片显示偏好 (T-20261224-02) ============================
+   本地显示偏好: localStorage['fb-home-grid-cards'], 结构 { s:{tag,prog,res,dur,more}, m:{...}, l:{...} }.
+   15 个布尔状态默认全部开启; 只有明确 false 表示关闭; 不保存 all / 批量设置字段.
+   只作用于主页网格 #vgrid .card: 通过 body 上五个 hgc-off-* 类 + app.css 的 hgc 段生效.
+   不进入服务端 cfg / SP_DOMAINS / SyncBus, 不写 Cookie. */
+const HGC_STORE_KEY = 'fb-home-grid-cards';
+const HGC_SIZES = ['l', 'm', 's'];
+const HGC_SIZE_LABEL = { l: '大号', m: '中号', s: '小号', all: '批量设置' };
+const HGC_ITEMS = [
+  { key: 'tag', label: '类型角标', term: '类型', noun: '角标', hint: '文件夹图标, 文件扩展名, 播放标识' },
+  { key: 'prog', label: '转封装/转码进度角标', term: '转封装/转码进度', noun: '角标', hint: '任务进行中显示进度' },
+  { key: 'res', label: '图片分辨率角标', term: '图片分辨率', noun: '角标', hint: '右下角显示分辨率' },
+  { key: 'dur', label: '视频时长角标', term: '视频时长', noun: '角标', hint: '右下角显示时长' },
+  { key: 'more', label: '更多操作按钮', term: '更多操作', noun: '按钮', hint: '卡片右侧的 ⋮ 按钮' },
+];
+/* 预览代表卡片: Folder / Picture.jpg / video.mp4. 图片占位直接复用 IMG_PLACEHOLDER_SVG 唯一图形定义. */
+const HGC_FOLDER_SAMPLE = { name: 'Folder', kind: 'folder', time: '12-23 11:13' };
+const HGC_PICTURE_SAMPLE = { name: 'Picture.jpg', kind: 'image', tag: 'JPG', badge: '1920x1080', size: '2.4 MB', time: '12-23 18:20' };
+const HGC_VIDEO_SAMPLE = { name: 'video.mp4', kind: 'video', tag: '▶', badge: '02:18', size: '86.5 MB', time: '12-23 17:05', job: { tc: false, label: '转封装 42%' } };
+const HGC_PREVIEW_ITEMS = [HGC_FOLDER_SAMPLE, HGC_PICTURE_SAMPLE, HGC_VIDEO_SAMPLE];
+/* 批量预览固定三槽映射, 不按下标推断: 左大号 Folder, 中中号 Picture.jpg, 右小号 video.mp4. */
+const HGC_BATCH_SLOTS = [
+  { size: 'l', item: HGC_FOLDER_SAMPLE },
+  { size: 'm', item: HGC_PICTURE_SAMPLE },
+  { size: 's', item: HGC_VIDEO_SAMPLE },
+];
+
+let homeGridCardPrefs = loadHomeGridCardPrefs();
+let homeGridCardPreviewSize = 's';
+let homeGridCardControlsFor = '';
+let homeGridCardRendered = false;
+let homeGridCardSaveWarned = false;
+
+function homeGridCardDefaults() {
+  const out = {};
+  HGC_SIZES.forEach((sz) => {
+    out[sz] = {};
+    HGC_ITEMS.forEach((it) => { out[sz][it.key] = true; });
+  });
+  return out;
+}
+
+function normalizeHomeGridCardPrefs(raw) {
+  const out = homeGridCardDefaults();
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return out;
+  HGC_SIZES.forEach((sz) => {
+    const src = raw[sz];
+    if (!src || typeof src !== 'object' || Array.isArray(src)) return;
+    HGC_ITEMS.forEach((it) => { if (src[it.key] === false) out[sz][it.key] = false; });
+  });
+  return out;
+}
+
+function loadHomeGridCardPrefs() {
+  try {
+    const raw = localStorage.getItem(HGC_STORE_KEY);
+    return normalizeHomeGridCardPrefs(raw ? JSON.parse(raw) : null);
+  } catch (_) {
+    return homeGridCardDefaults();
+  }
+}
+
+/** 写入当前浏览器. 失败时内存状态不回滚, 每段连续失败只提示一次. */
+function saveHomeGridCardPrefs() {
+  const raw = JSON.stringify(homeGridCardPrefs);
+  try {
+    localStorage.setItem(HGC_STORE_KEY, raw);
+    /* 读回校验: 隐私模式/站点数据被拦时 setItem 可能不抛也不存. */
+    if (localStorage.getItem(HGC_STORE_KEY) === raw) {
+      homeGridCardSaveWarned = false;
+      return true;
+    }
+  } catch (_) {}
+  if (!homeGridCardSaveWarned) {
+    homeGridCardSaveWarned = true;
+    try { toast('主页卡片设置保存失败, 刷新后可能恢复默认', 5000); } catch (_) {}
+  }
+  return false;
+}
+
+function homeGridCardPref(size, item) {
+  const p = homeGridCardPrefs[size];
+  return !!(p && p[item] === true);
+}
+
+function homeGridCardOffCount(size) {
+  const p = homeGridCardPrefs[size];
+  if (!p) return 0;
+  return HGC_ITEMS.filter((it) => p[it.key] !== true).length;
+}
+
+function homeGridCardTotalOff() {
+  return HGC_SIZES.reduce((sum, sz) => sum + homeGridCardOffCount(sz), 0);
+}
+
+function homeGridCardAllDefault() {
+  return homeGridCardTotalOff() === 0;
+}
+
+/** 按主页当前档位在 body 上维护五个关闭类; 只在 #vgrid .card 上生效. */
+function applyHomeGridCardPrefs() {
+  const b = document.body;
+  if (!b) return;
+  const size = (state && SIZES.includes(state.gridSize)) ? state.gridSize : 's';
+  const p = homeGridCardPrefs[size] || homeGridCardDefaults()[size];
+  b.classList.toggle('hgc-off-tag', p.tag === false);
+  b.classList.toggle('hgc-off-prog', p.prog === false);
+  b.classList.toggle('hgc-off-res', p.res === false);
+  b.classList.toggle('hgc-off-dur', p.dur === false);
+  b.classList.toggle('hgc-off-more', p.more === false);
+}
+
+/** 设置分区打开时取主页当前档位: 主页文档取 state.gridSize, 独立 /settings 取 fb-grid-size. */
+function homeGridCardInitPreview() {
+  let size = 's';
+  if (HOST === 'home') {
+    if (state && SIZES.includes(state.gridSize)) size = state.gridSize;
+  } else {
+    try {
+      const gs = localStorage.getItem('fb-grid-size');
+      if (SIZES.includes(gs)) size = gs;
+    } catch (_) {}
+  }
+  homeGridCardPreviewSize = size;
+}
+
+function homeGridCardItemState(item) {
+  if (homeGridCardPreviewSize === 'all') {
+    const vals = HGC_SIZES.map((sz) => homeGridCardPref(sz, item));
+    const allOn = vals.every(Boolean);
+    const allOff = vals.every((v) => !v);
+    return { on: allOn ? true : (allOff ? false : null), mixed: !allOn && !allOff };
+  }
+  return { on: homeGridCardPref(homeGridCardPreviewSize, item), mixed: false };
+}
+
+function homeGridCardHintHtml(hint) {
+  const glyph = '<span class="hgc-glyph" role="img" aria-label="⋮"><svg viewBox="0 0 4 16" aria-hidden="true" focusable="false"><circle cx="2" cy="3" r="1.15"/><circle cx="2" cy="8" r="1.15"/><circle cx="2" cy="13" r="1.15"/></svg></span>';
+  return String(hint == null ? '' : hint).split('⋮').map((part) => esc(part)).join(glyph);
+}
+
+function homeGridCardControlsHtml() {
+  const cur = homeGridCardPreviewSize;
+  const prefix = cur === 'all' ? '批量设置' : HGC_SIZE_LABEL[cur];
+  return HGC_ITEMS.map((it) => {
+    const st = homeGridCardItemState(it.key);
+    return '<div class="hgc-ctl-row" data-hgc-row="' + it.key + '">'
+      + '<div class="hgc-ctl-label"><b><span class="hgc-ctl-term">' + esc(it.term) + '</span><span class="hgc-ctl-noun">' + esc(it.noun) + '</span></b>'
+      + '<small>' + homeGridCardHintHtml(it.hint) + '</small></div>'
+      + '<div class="hgc-ctl-side">'
+      + '<div class="sp-seg onoff" role="group" data-hgc-group="' + it.key + '" aria-label="' + esc(prefix + ' ' + it.label + (st.mixed ? ' 三档不一致' : '')) + '">'
+      + '<button type="button" data-hgc-item="' + it.key + '" data-hgc-val="0" aria-pressed="' + String(st.on === false) + '" aria-label="' + esc(prefix + ' ' + it.label + ' 关闭') + '">关闭</button>'
+      + '<button type="button" data-hgc-item="' + it.key + '" data-hgc-val="1" aria-pressed="' + String(st.on === true) + '" aria-label="' + esc(prefix + ' ' + it.label + ' 开启') + '">开启</button>'
+      + '</div>'
+      + '<span class="hgc-mix" data-hgc-mix="' + it.key + '"' + (st.mixed ? '' : ' hidden') + '>三档不一致</span>'
+      + '</div></div>';
+  }).join('');
+}
+
+function homeGridCardSubHtml(item) {
+  if (item.kind === 'folder') return '<span>文件夹</span><span>' + esc(item.time) + '</span>';
+  return '<span>' + esc(item.size) + '</span><span>' + esc(item.time) + '</span>';
+}
+
+function homeGridCardTagHtml(item) {
+  if (item.kind === 'folder') return '<span class="tag" aria-hidden="true">📁</span>';
+  if (item.kind === 'video') return '<span class="tag" aria-hidden="true">▶</span>';
+  return item.tag ? '<span class="tag" aria-hidden="true">' + esc(item.tag) + '</span>' : '';
+}
+
+function homeGridCardThumbInner(item) {
+  if (item.kind === 'folder') return '<span class="ico" aria-hidden="true">📁</span>';
+  if (item.kind === 'image') return '<span class="ico" aria-hidden="true">' + IMG_PLACEHOLDER_SVG + '</span>';
+  if (item.kind === 'video') return '<span class="ico" aria-hidden="true">🎬</span>';
+  return '<span class="ico" aria-hidden="true">📄</span>';
+}
+
+function homeGridCardPreviewCardHtml(item, size) {
+  const p = homeGridCardPrefs[size] || homeGridCardDefaults()[size];
+  let cls = 'card hgc-card';
+  if (p.tag === false) cls += ' pv-off-tag';
+  if (p.prog === false) cls += ' pv-off-prog';
+  if (p.res === false) cls += ' pv-off-res';
+  if (p.dur === false) cls += ' pv-off-dur';
+  if (p.more === false) cls += ' pv-off-more';
+  const jb = item.job
+    ? '<span class="jbadge' + (item.job.tc ? ' tc' : '') + '" aria-hidden="true">' + esc(item.job.label) + '</span>' : '';
+  const badge = item.badge
+    ? '<span class="badge"' + (item.kind === 'video' ? ' data-dur' : '') + ' aria-hidden="true">' + esc(item.badge) + '</span>' : '';
+  return '<article class="' + cls + '" data-kind="' + esc(item.kind) + '" aria-hidden="true">'
+    + '<div class="thumb">' + jb + homeGridCardTagHtml(item) + homeGridCardThumbInner(item) + badge + '</div>'
+    + '<div class="meta"><div class="name">' + esc(item.name) + '</div><div class="sub">' + homeGridCardSubHtml(item) + '</div>'
+    + '<button type="button" class="list-more card-more" tabindex="-1" aria-hidden="true">⋮</button></div>'
+    + '</article>';
+}
+
+function homeGridCardPreviewHtml() {
+  const cur = homeGridCardPreviewSize;
+  if (cur === 'all') {
+    return HGC_BATCH_SLOTS.map((slot) =>
+      '<div class="hgc-pv-slot" data-size="' + slot.size + '" data-kind="' + slot.item.kind + '">'
+      + '<span class="hgc-pv-lab">' + HGC_SIZE_LABEL[slot.size] + '</span>'
+      + homeGridCardPreviewCardHtml(slot.item, slot.size) + '</div>').join('');
+  }
+  return HGC_PREVIEW_ITEMS.map((item) => homeGridCardPreviewCardHtml(item, cur)).join('');
+}
+
+/** 原地同步档位按钮/计数/预览/控件/恢复默认禁用态; 不重建控件节点, 焦点不丢. */
+function syncHomeGridCardControls() {
+  const sec = $('spHomeGrid');
+  if (!sec) return;
+  const cur = homeGridCardPreviewSize;
+  const batch = cur === 'all';
+  const prefix = batch ? '批量设置' : HGC_SIZE_LABEL[cur];
+  const prev = $('spHgcPrev');
+  if (prev) {
+    prev.classList.remove('size-l', 'size-m', 'size-s', 'batch');
+    prev.classList.add(batch ? 'batch' : ('size-' + cur));
+  }
+  const grid = $('spHgcGrid');
+  if (grid) {
+    grid.classList.toggle('batch', batch);
+    grid.innerHTML = homeGridCardPreviewHtml();
+  }
+  const sizes = $('spHgcSizes');
+  if (sizes) {
+    sizes.querySelectorAll('button[data-hgc-size]').forEach((b) => {
+      const key = b.dataset.hgcSize;
+      b.setAttribute('aria-pressed', String(key === cur));
+      const badge = b.querySelector('[data-hgc-count="' + key + '"]');
+      if (badge) {
+        const n = key === 'all' ? homeGridCardTotalOff() : homeGridCardOffCount(key);
+        badge.hidden = n === 0;
+        badge.textContent = n ? String(n) : '';
+      }
+    });
+  }
+  const title = $('spHgcCtlTitle');
+  if (title) title.textContent = batch ? '批量设置' : (HGC_SIZE_LABEL[cur] + '设置');
+  HGC_ITEMS.forEach((it) => {
+    const st = homeGridCardItemState(it.key);
+    const grp = sec.querySelector('#spHgcControls [data-hgc-group="' + it.key + '"]');
+    if (grp) grp.setAttribute('aria-label', prefix + ' ' + it.label + (st.mixed ? ' 三档不一致' : ''));
+    const mix = sec.querySelector('#spHgcControls [data-hgc-mix="' + it.key + '"]');
+    if (mix) mix.hidden = !st.mixed;
+    sec.querySelectorAll('#spHgcControls button[data-hgc-item="' + it.key + '"]').forEach((b) => {
+      const want = b.dataset.hgcVal === '1';
+      b.setAttribute('aria-pressed', String(want ? st.on === true : st.on === false));
+      b.setAttribute('aria-label', prefix + ' ' + it.label + (want ? ' 开启' : ' 关闭'));
+    });
+  });
+  const rb = $('spHgcReset');
+  if (rb) {
+    const atDef = homeGridCardAllDefault();
+    rb.disabled = atDef;
+    if (atDef) rb.title = '当前已是默认值'; else rb.removeAttribute('title');
+  }
+}
+
+function renderHomeGridCardSection() {
+  const sec = $('spHomeGrid');
+  const controls = $('spHgcControls');
+  if (!sec || !controls) return;
+  const cur = homeGridCardPreviewSize;
+  if (homeGridCardControlsFor !== cur) {
+    controls.innerHTML = homeGridCardControlsHtml();
+    homeGridCardControlsFor = cur;
+  }
+  syncHomeGridCardControls();
+  homeGridCardRendered = true;
+}
+
+/** 只切换预览与下方编辑对象, 不写回 fb-grid-size / state.gridSize. */
+function setHomeGridCardPreviewSize(size) {
+  if (size !== 'l' && size !== 'm' && size !== 's' && size !== 'all') return;
+  if (homeGridCardPreviewSize === size) return;
+  homeGridCardPreviewSize = size;
+  renderHomeGridCardSection();
+  announce('预览档位 ' + (size === 'all' ? '批量设置' : (HGC_SIZE_LABEL[size] + '设置')));
+}
+
+/** 单档只改目标档位与目标项; all 同时写三档. 写入失败仍保留内存状态. */
+function setHomeGridCardPref(size, item, on) {
+  if (!HGC_ITEMS.some((it) => it.key === item)) return false;
+  const val = on === true;
+  if (size === 'all') {
+    const same = HGC_SIZES.every((sz) => homeGridCardPref(sz, item) === val);
+    if (same) return false;
+    HGC_SIZES.forEach((sz) => { homeGridCardPrefs[sz][item] = val; });
+  } else if (HGC_SIZES.includes(size)) {
+    if (homeGridCardPref(size, item) === val) return false;
+    homeGridCardPrefs[size][item] = val;
+  } else {
+    return false;
+  }
+  saveHomeGridCardPrefs();
+  applyHomeGridCardPrefs();
+  renderHomeGridCardSection();
+  return true;
+}
+
+/** 只恢复本组 15 项; 预览档位(含批量设置模式), 主页档位和其他偏好都不动. */
+function resetHomeGridCardPrefs() {
+  homeGridCardPrefs = homeGridCardDefaults();
+  saveHomeGridCardPrefs();
+  applyHomeGridCardPrefs();
+  renderHomeGridCardSection();
+}
+
+async function spHomeGridAskReset() {
+  const rb = $('spHgcReset');
+  if (!rb || rb.disabled) return;
+  const ok = await spPermAsk('恢复默认', '把主页卡片恢复成默认值?',
+    '五项设置在三档下全部回到开启. 这些值只存在这台电脑的浏览器里, 随时可以再调.', '恢复', 1);
+  if (!ok) {
+    if (rb.isConnected && !rb.disabled) { try { rb.focus(); } catch (_) {} }
+    return;
+  }
+  resetHomeGridCardPrefs();
+  announce('主页卡片已恢复默认');
+  if (rb.disabled) {
+    const cur = document.querySelector('#spHgcSizes button[data-hgc-size="' + homeGridCardPreviewSize + '"]');
+    if (cur) { try { cur.focus(); } catch (_) {} }
+  }
+}
+
+const spHomeGridSec = $('spHomeGrid');
+if (spHomeGridSec) {
+  spHomeGridSec.addEventListener('click', (ev) => {
+    const t = ev.target;
+    if (!t || !t.closest) return;
+    const sizeBtn = t.closest('#spHgcSizes button[data-hgc-size]');
+    if (sizeBtn) { setHomeGridCardPreviewSize(sizeBtn.dataset.hgcSize); return; }
+    const itemBtn = t.closest('#spHgcControls button[data-hgc-item][data-hgc-val]');
+    if (itemBtn) {
+      const item = itemBtn.dataset.hgcItem;
+      const on = itemBtn.dataset.hgcVal === '1';
+      if (setHomeGridCardPref(homeGridCardPreviewSize, item, on)) {
+        const it = HGC_ITEMS.filter((x) => x.key === item)[0];
+        const prefix = homeGridCardPreviewSize === 'all' ? '批量设置' : (HGC_SIZE_LABEL[homeGridCardPreviewSize] + '设置');
+        announce(prefix + ' ' + (it ? it.label : item) + (on ? ' 开启' : ' 关闭'));
+      }
+      return;
+    }
+    if (t.closest('#spHgcReset')) { spHomeGridAskReset(); }
+  });
+}
+
+/* 同一来源的其它标签页改了这组偏好(或清空 localStorage): 只同步内存/主页/预览/控件, 不回写. */
+window.addEventListener('storage', (e) => {
+  if (!e) return;
+  if (e.key !== HGC_STORE_KEY && e.key !== null) return;
+  homeGridCardPrefs = (e.key === null) ? homeGridCardDefaults() : loadHomeGridCardPrefs();
+  applyHomeGridCardPrefs();
+  if (homeGridCardRendered) renderHomeGridCardSection();
+});
 
 /** 把用户选的这一档存起来.两处:
  *   - localStorage['fb-theme'] -- 主存储(和排序/视图那些一样);
@@ -17825,9 +18211,9 @@ function spAuditStop() { spSyncPause('audit'); }
 
 /* ---------------------------------------------------------------- 分区切换与加载 */
 
-const SP_SECS = ['cue', 'folders', 'users', 'thumb', 'cache', 'play', 'search', 'status', 'log', 'admin'];
+const SP_SECS = ['cue', 'homegrid', 'folders', 'users', 'thumb', 'cache', 'play', 'search', 'status', 'log', 'admin'];
 const SP_EL = {
-  cue: 'spCue', folders: 'spFolders', users: 'spUsers', thumb: 'spThumb', cache: 'spCache',
+  cue: 'spCue', homegrid: 'spHomeGrid', folders: 'spFolders', users: 'spUsers', thumb: 'spThumb', cache: 'spCache',
   play: 'spPlay', search: 'spSearch', status: 'spStatus', log: 'spLog', admin: 'spAdmin',
 };
 
@@ -17886,7 +18272,7 @@ function spNavLabel(sec) {
  *  本机免密 / 远程已登录管理员 / 字幕样式(存 localStorage) 都不算只读 -- 给字幕样式
  *  挂"只读"就是撒谎, 它未登录也能改. */
 function spSecReadonly(sec) {
-  if (sec === 'cue') return false;
+  if (sec === 'cue' || sec === 'homegrid') return false;
   const me = (SP.cfg && SP.cfg.me) || {};
   if (SP.admin && (me.viaLocal || !SP.auth)) return false;
   if (SP.auth) return false;
@@ -17912,6 +18298,7 @@ function spNavRoTag(sec) {
 function spApplySec(sec) {
   spSyncSecTitles();   // 标题文字/图标从左栏同步, 页面可见之前完成, 不会闪
   if (SP_SECS.indexOf(sec) < 0) sec = 'cue';
+  const hgcPrevSec = SP.sec;
   /* 2026-11-17 取消"远程撞 folders 回 cue"(用户点单): 导航按钮恒渲染, 深链与
      sessionStorage 驻留(fb-sp-sec=folders)自然停在 folders, 由 spRenderFolders 画空态解释
      "只能在那台电脑上管理". 分区内容对无权限者仍不可达: 前端空态早退 + 服务端 /api/roots 403.
@@ -17930,6 +18317,12 @@ function spApplySec(sec) {
   spNavLabel(sec);   // 窄档折叠胶囊上的"当前分区"
   spNavRoTag(sec);   // 分区标题旁的"只读"标(只在真正改不动时出)
   spNavSet(false);   // 选完就收起来; 桌面档没有对应样式, 空转
+  /* 主页卡片分区: 每次进入按主页当前档位重置预览档位并画预览/控件; 同分区重画(如 401 自愈)
+     不重置用户手动切到的预览档位. */
+  if (sec === 'homegrid' && (hgcPrevSec !== 'homegrid' || !homeGridCardRendered)) {
+    homeGridCardInitPreview();
+    renderHomeGridCardSection();
+  }
   if (sec === 'cue' && spPrev && spPrev.preload === 'none') {
     // 预览视频只在 cue 分区真正显示时才升档(HTML 是 preload=none, 理由见那条注释).
     // 必须赶在 startSpPreview 的 spSeekScene 挂 loadedmetadata 之前升: 调用点只有
@@ -17966,6 +18359,11 @@ function spShowSec(sec) {
 async function spLoadSec(sec) {
   try {
     if (sec === 'cue') return;
+    if (sec === 'homegrid') {
+      if (!homeGridCardRendered) homeGridCardInitPreview();
+      renderHomeGridCardSection();
+      return;
+    }
     if (!SP.cfg) await spLoadConfig();
     if (sec === 'folders') {
       await Promise.all([spSyncRestart('roots', { noRender: true }),
@@ -18066,6 +18464,9 @@ async function spEnter() {
   // 刷新页面之后把登录态从 sessionStorage 接回来(同一标签页内还在, 关掉标签页就没了)
   if (!SP.auth) SP.auth = spAuthLoad();
   try { await spLoadConfig(); } catch (e) { toast('读不到配置: ' + e.message, 9000); }
+  /* 每次打开设置页(含主页浮层再次打开)都把预览档位重置为主页当前档位; 同文档内 401 自愈
+     走 spShowSec 不经过这里, 不会打断用户手动切到的预览档位. */
+  homeGridCardInitPreview();
   spShowSec(SP.sec);
   // 树内位置恢复(2026-10-23 用户定案): 必须等配置到手才能对上 idx, 所以挂在这里而不是
   // openSetPage 里. 没有待恢复位置时是空操作.
@@ -21514,6 +21915,7 @@ function applyViewMode() {
   document.body.classList.remove('grid-s', 'grid-m', 'grid-l', 'list-s', 'list-m', 'list-l');
   document.body.classList.add('grid-' + state.gridSize, 'list-' + state.listSize);
   syncViewBtn();
+  applyHomeGridCardPrefs();
 }
 
 /** 视图状态的同步(三处要一致):
@@ -21661,6 +22063,9 @@ function copyEntryLink(e) {
 function wireCardMenu(el) {
   const mb = el.querySelector('.card-more');
   const i = Number(el.dataset.i);
+  /* 菜单锚点必须在事件触发时实时判断: 更多操作按钮被偏好隐藏后 getClientRects() 为空,
+     回退到卡片本身, 否则菜单会以隐藏按钮(0x0, 视口左上角)为锚点定位. */
+  const menuAnchor = () => ((mb && mb.getClientRects().length) ? mb : el);
   if (mb) {
     mb.onclick = (ev) => { ev.stopPropagation(); openEntryMenu(mb, i); };
     mb.onkeydown = (ev) => {
@@ -21685,11 +22090,11 @@ function wireCardMenu(el) {
     const img = ev.target.closest('img');
     if (img && String(img.currentSrc || img.src || '').indexOf('/file') >= 0) return;
     ev.preventDefault();
-    openEntryMenu(mb || el, i);
+    openEntryMenu(menuAnchor(), i);
   };
   el.ontouchstart = () => {
     clearTimeout(pressTimer);
-    pressTimer = setTimeout(() => { pressTimer = 0; openEntryMenu(mb || el, i); }, 500);
+    pressTimer = setTimeout(() => { pressTimer = 0; openEntryMenu(menuAnchor(), i); }, 500);
   };
   const cancelPress = () => { if (pressTimer) { clearTimeout(pressTimer); pressTimer = 0; } };
   el.ontouchend = cancelPress;

@@ -4962,3 +4962,153 @@
     #vChoose .vc-audio{scrollbar-width:none}
     #vChoose .vc-audio::-webkit-scrollbar{width:0;height:0}
   }
+
+  /* ================= 主页卡片显示偏好 (T-20261224-02) =================
+     两段: 1) 主页网格 #vgrid .card 的五类元素显隐与文字宽度回收 (只认 ID 限定, 不波及其它宿主);
+           2) 高级设置 #spHomeGrid 分区的预览框与 5 个控制项 (全部用 #spHomeGrid 限定, 压过
+              主页浮层宿主上 body.grid-s/m/l 继承来的卡片规则). */
+
+  /* ---- 1. 主页网格: 按主页当前档位在 body 上的五个关闭类 ---- */
+  body.hgc-off-tag #vgrid .card .thumb > .tag{display:none}
+  body.hgc-off-prog #vgrid .card .thumb > .jbadge{display:none}
+  body.hgc-off-res #vgrid .card .thumb > .badge:not([data-dur]){display:none}
+  body.hgc-off-dur #vgrid .card .thumb > .badge[data-dur]{display:none}
+  body.hgc-off-more #vgrid .card .card-more{display:none}
+  /* 进度角标未关闭且存在时占左上角, 类型角标让位; 进度角标关闭后 .tag 按自身开关显示. */
+  body:not(.hgc-off-prog) #vgrid .card .thumb > .jbadge ~ .tag{display:none}
+  /* 更多操作按钮关闭时回收桌面端名称与副信息的右侧预留宽度; 手机端原本就是 0. */
+  body.hgc-off-more #vgrid .card .meta .name,
+  body.hgc-off-more #vgrid .card .meta .sub{padding-right:0}
+
+  /* ---- 2. 高级设置: 主页卡片分区 ---- */
+  #spHomeGrid .hgc-prev{position:relative;margin:0 0 6px;border:1px solid var(--fg3);border-radius:10px;
+    background:var(--letterbox);overflow:hidden;padding:46px 16px 20px;
+    display:flex;justify-content:center;align-items:flex-start}
+  #spHomeGrid .hgc-prev .sp-scenes{z-index:5}
+  #spHomeGrid .hgc-prev .sp-scenes button{display:inline-flex;align-items:center;gap:4px}
+  #spHomeGrid .hgc-count{display:inline-flex;align-items:center;justify-content:center;
+    min-width:14px;height:14px;padding:0 3px;margin-left:0;box-sizing:border-box;
+    border-radius:999px;background:#ffb020;color:#231800;font-size:9px;font-weight:700;line-height:1}
+  #spHomeGrid .sp-scenes button[aria-pressed="true"] .hgc-count{box-shadow:0 0 0 1px rgba(255,255,255,.92)}
+  #spHomeGrid .hgc-sep{width:1px;height:18px;background:rgba(255,255,255,.2);margin:0 2px;align-self:center}
+
+  #spHomeGrid .hgc-pv-grid{display:flex;justify-content:center;align-items:flex-start;gap:10px;min-width:0;
+    pointer-events:none}
+  #spHomeGrid .hgc-prev.size-l .hgc-pv-grid{--pv-card:164px;gap:10px}
+  #spHomeGrid .hgc-prev.size-m .hgc-pv-grid{--pv-card:138px;gap:9px}
+  #spHomeGrid .hgc-prev.size-s .hgc-pv-grid{--pv-card:114px;gap:10px}
+  #spHomeGrid .hgc-pv-grid.batch{align-items:flex-end;gap:14px}
+  #spHomeGrid .hgc-pv-slot{display:flex;flex-direction:column;align-items:center;gap:6px;min-width:0}
+  #spHomeGrid .hgc-pv-slot .hgc-pv-lab{font-size:10px;line-height:1.2;color:var(--fg2);white-space:nowrap}
+  #spHomeGrid .hgc-pv-grid.batch .hgc-pv-slot[data-size="l"] .card{width:164px}
+  #spHomeGrid .hgc-pv-grid.batch .hgc-pv-slot[data-size="m"] .card{width:138px}
+  #spHomeGrid .hgc-pv-grid.batch .hgc-pv-slot[data-size="s"] .card{width:114px}
+
+  #spHomeGrid .hgc-pv-grid .card{flex:0 0 auto;width:var(--pv-card);height:auto;aspect-ratio:1/1;
+    display:flex;flex-direction:column;min-width:0;pointer-events:none;cursor:default;
+    position:relative;overflow:hidden;border:1px solid var(--line);border-radius:10px;background:var(--bg2);
+    transform:none;box-shadow:none;transition:none}
+  #spHomeGrid .hgc-pv-grid .card:hover{transform:none;border-color:var(--line);box-shadow:none}
+  #spHomeGrid .hgc-pv-grid .card .thumb{position:relative;flex:1 1 auto;min-height:0;aspect-ratio:auto;
+    overflow:hidden;background:var(--letterbox);display:flex;align-items:center;justify-content:center}
+  #spHomeGrid .hgc-pv-grid .card .meta{position:relative;flex:0 0 auto;min-width:0;padding:6px 8px 8px}
+  #spHomeGrid .hgc-pv-grid .card .meta .name{font-size:11.5px;line-height:1.3;min-height:0;font-weight:400;
+    color:var(--fg);padding-right:20px;white-space:nowrap;display:block;overflow:hidden;text-overflow:ellipsis}
+  #spHomeGrid .hgc-pv-grid .card .meta .sub{font-size:9.5px;line-height:1.3;margin-top:1px;padding-right:20px;
+    display:flex;flex-direction:row;align-items:center;justify-content:space-between;gap:6px;color:var(--fg3)}
+  #spHomeGrid .hgc-pv-grid .card .meta .sub span{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}
+  #spHomeGrid .hgc-prev.size-s .hgc-pv-grid .card .meta .sub span:last-child,
+  #spHomeGrid .hgc-pv-grid.batch .hgc-pv-slot[data-size="s"] .card .meta .sub span:last-child{display:none}
+
+  #spHomeGrid .hgc-pv-grid .card .thumb .ico{font-size:38px;opacity:.9;user-select:none}
+  #spHomeGrid .hgc-prev.size-s .hgc-pv-grid .card .thumb .ico,
+  #spHomeGrid .hgc-pv-grid.batch .hgc-pv-slot[data-size="s"] .card .thumb .ico{font-size:32px}
+  #spHomeGrid .hgc-pv-grid .card .thumb .tag{position:absolute;left:5px;top:5px;z-index:2;
+    display:inline-flex;align-items:center;justify-content:center;min-width:17px;min-height:16px;
+    padding:1px 5px;border-radius:4px;background:rgba(0,0,0,.66);color:#cfd8e3;font-size:8.5px;
+    line-height:1.2;font-weight:600;letter-spacing:.3px;text-transform:uppercase;
+    box-shadow:0 0 0 1px var(--chip-bd);pointer-events:none;white-space:nowrap}
+  #spHomeGrid .hgc-pv-grid .card .thumb .tag svg{display:block;width:11px;height:11px}
+  #spHomeGrid .hgc-pv-grid .card .thumb .jbadge{position:absolute;left:5px;top:5px;z-index:3;
+    display:inline-flex;align-items:center;max-width:calc(100% - 10px);padding:1px 5px;border-radius:3px;
+    background:rgba(76,154,255,.92);color:#fff;font-size:8.5px;line-height:1.2;font-weight:600;
+    white-space:nowrap;overflow:hidden;text-overflow:ellipsis;pointer-events:none}
+  #spHomeGrid .hgc-pv-grid .card .thumb .jbadge.tc{background:rgba(255,176,32,.94);color:#2a1e00}
+  #spHomeGrid .hgc-pv-grid .card .thumb .badge{position:absolute;right:5px;bottom:5px;z-index:2;
+    padding:1px 5px;border-radius:4px;background:rgba(0,0,0,.72);color:#fff;font-size:8.5px;
+    line-height:1.35;font-variant-numeric:tabular-nums;letter-spacing:.2px;
+    box-shadow:0 0 0 1px var(--chip-bd);pointer-events:none;white-space:nowrap}
+  #spHomeGrid .hgc-prev.size-s .hgc-pv-grid .card .thumb .tag,
+  #spHomeGrid .hgc-prev.size-s .hgc-pv-grid .card .thumb .jbadge,
+  #spHomeGrid .hgc-pv-grid.batch .hgc-pv-slot[data-size="s"] .card .thumb .tag,
+  #spHomeGrid .hgc-pv-grid.batch .hgc-pv-slot[data-size="s"] .card .thumb .jbadge{left:4px;top:4px;padding:1px 4px;font-size:7.5px}
+  #spHomeGrid .hgc-prev.size-s .hgc-pv-grid .card .thumb .badge,
+  #spHomeGrid .hgc-pv-grid.batch .hgc-pv-slot[data-size="s"] .card .thumb .badge{right:4px;bottom:4px;padding:1px 4px;font-size:7.5px}
+
+  #spHomeGrid .hgc-pv-grid .card .card-more{position:absolute;right:3px;bottom:5px;top:auto;left:auto;z-index:4;
+    width:20px;height:20px;padding:0;margin:0;border:0;border-radius:5px;background:transparent;color:var(--fg2);
+    font-size:15px;line-height:1;display:flex;align-items:center;justify-content:center;
+    box-shadow:none;-webkit-backdrop-filter:none;backdrop-filter:none}
+  #spHomeGrid .hgc-pv-grid .card .card-more::after{display:none}
+
+  /* 预览可见性规则: 放在基础规则之后, 同特异性时以这里为准. */
+  #spHomeGrid .hgc-card.pv-off-tag .thumb > .tag{display:none}
+  #spHomeGrid .hgc-card.pv-off-prog .thumb > .jbadge{display:none}
+  #spHomeGrid .hgc-card.pv-off-res[data-kind="image"] .thumb > .badge:not([data-dur]){display:none}
+  #spHomeGrid .hgc-card.pv-off-dur[data-kind="video"] .thumb > .badge[data-dur]{display:none}
+  #spHomeGrid .hgc-card.pv-off-more .card-more{display:none}
+  #spHomeGrid .hgc-card.pv-off-more .meta .name,
+  #spHomeGrid .hgc-card.pv-off-more .meta .sub{padding-right:0}
+  #spHomeGrid .hgc-card:not(.pv-off-prog) .thumb > .jbadge ~ .tag{display:none}
+
+  #spHomeGrid .hgc-ctl-head{display:flex;align-items:baseline;gap:10px;margin:18px 0 2px;padding:0 1px 4px}
+  #spHomeGrid .hgc-ctl-head b{font-size:12.5px;font-weight:650;color:var(--fg)}
+  #spHomeGrid .hgc-ctl-list{display:flex;flex-direction:column}
+  #spHomeGrid .hgc-ctl-row{display:flex;align-items:center;justify-content:space-between;gap:14px;
+    padding:12px 0;border-top:1px solid var(--line);min-height:58px}
+  #spHomeGrid .hgc-ctl-row:first-child{border-top:0}
+  #spHomeGrid .hgc-ctl-label{min-width:0}
+  #spHomeGrid .hgc-ctl-label b{display:grid;grid-template-columns:8.5em auto;column-gap:.5em;align-items:baseline;
+    font-size:12.5px;font-weight:600;line-height:1.35;color:var(--fg)}
+  #spHomeGrid .hgc-ctl-label b span{display:block;white-space:nowrap}
+  #spHomeGrid .hgc-ctl-label small{display:flex;align-items:center;flex-wrap:wrap;font-size:10.5px;
+    color:var(--fg3);line-height:1.45;margin-top:1px}
+  #spHomeGrid .hgc-glyph{display:inline-flex;align-items:center;justify-content:center;
+    width:1.35em;height:1.35em;margin:0 .28em;flex:0 0 auto;
+    border:1px solid var(--line);border-radius:4px;background:var(--bg2);color:var(--fg2);
+    font-size:1.2em;line-height:1}
+  #spHomeGrid .hgc-glyph svg{display:block;width:4px;height:15px;fill:currentColor}
+  #spHomeGrid .hgc-ctl-side{display:flex;flex-direction:column;align-items:flex-end;gap:3px;flex:0 0 auto}
+  #spHomeGrid .hgc-mix{font-size:10px;line-height:1.2;color:var(--warn-fg);white-space:nowrap}
+  #spHomeGrid .sp-seg.onoff{width:79px}
+  #spHomeGrid .sp-seg.onoff button{padding:0;height:30px;display:flex;align-items:center;justify-content:center;text-align:center}
+  #spHomeGrid .sp-seg.onoff button[aria-pressed="true"]{background:var(--acc2);color:#fff;font-weight:600}
+
+  @media (max-width:560px){
+    #spHomeGrid .hgc-prev{padding:42px 8px 16px}
+    #spHomeGrid .hgc-prev.size-l .hgc-pv-grid{--pv-card:104px;gap:7px}
+    #spHomeGrid .hgc-prev.size-m .hgc-pv-grid{--pv-card:94px;gap:7px}
+    #spHomeGrid .hgc-prev.size-s .hgc-pv-grid{--pv-card:82px;gap:6px}
+    #spHomeGrid .hgc-pv-grid.batch{gap:8px}
+    #spHomeGrid .hgc-pv-grid.batch .hgc-pv-slot[data-size="l"] .card{width:104px}
+    #spHomeGrid .hgc-pv-grid.batch .hgc-pv-slot[data-size="m"] .card{width:94px}
+    #spHomeGrid .hgc-pv-grid.batch .hgc-pv-slot[data-size="s"] .card{width:82px}
+    #spHomeGrid .hgc-pv-grid .card .meta{padding:5px 6px 6px}
+    #spHomeGrid .hgc-pv-grid .card .meta .name{font-size:10px;padding-right:0}
+    #spHomeGrid .hgc-pv-grid .card .meta .sub{font-size:8.5px;padding-right:0}
+    #spHomeGrid .hgc-ctl-row{padding:11px 0;gap:10px}
+    #spHomeGrid .hgc-ctl-label b{font-size:12px}
+    #spHomeGrid .hgc-ctl-label small{font-size:10px}
+  }
+
+  /* 宽度不大于 720px: 预览中的更多操作按钮移到缩略图右上角, 深色玻璃胶囊 (与真实手机网格一致).
+     这条放在 560 段之后, 两个断点同时命中时以这里为准. */
+  @media (max-width:720px){
+    #spHomeGrid .hgc-pv-grid .card .meta{position:static}
+    #spHomeGrid .hgc-pv-grid .card .meta .name,
+    #spHomeGrid .hgc-pv-grid .card .meta .sub{padding-right:0}
+    #spHomeGrid .hgc-pv-grid .card .card-more{top:5px;right:5px;bottom:auto;left:auto;z-index:4;
+      width:18px;height:17px;border-radius:5px;background:rgba(18,28,43,.56);color:#f4f8ff;font-size:12px;
+      box-shadow:inset 0 0 0 1px rgba(255,255,255,.3),0 2px 6px rgba(10,16,26,.28);
+      -webkit-backdrop-filter:blur(8px) saturate(1.15);backdrop-filter:blur(8px) saturate(1.15)}
+  }

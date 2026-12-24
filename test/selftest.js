@@ -1911,8 +1911,10 @@ const RMX_PROBE = `(async function(){
       JSON.stringify(g.tc) + ' / ' + JSON.stringify(g.rm));
     ck('按钮行窄屏兜底:flex-wrap:wrap(窄屏放不下就自动上下叠)',
       g.wrap === 'wrap', String(g.wrap));
-    ck('卡片角标:转封装期间显示角标,.tag 让位;任务结束后 .tag 回来',
-      /jbadge/.test(g.cardJob || '') && /转封装中/.test(g.cardJob || '') && !/class="tag"/.test(g.cardJob || '')
+    /* T-20261224-02: 任务卡片同时输出 .jbadge 与 .tag(类型角标节点按类型保留), 让位由 CSS 控制;
+       这样进度角标关闭而类型角标开启时 .tag 仍可显示. 任务结束后只剩 .tag. */
+    ck('卡片角标:转封装期间同时输出 .jbadge 与 .tag(CSS 让位);任务结束后只剩 .tag',
+      /jbadge/.test(g.cardJob || '') && /转封装中/.test(g.cardJob || '') && /class="tag"/.test(g.cardJob || '')
       && /class="tag"/.test(g.cardIdle || '') && !/jbadge/.test(g.cardIdle || ''),
       (String(g.cardJob).match(/class="(jbadge[^"]*|tag)"/g) || []).join(',') + ' | '
       + (String(g.cardIdle).match(/class="(jbadge[^"]*|tag)"/g) || []).join(','));
