@@ -203,3 +203,11 @@
   - 视觉: 目检新生成 02 浅色默认, 10 桌面批量混合, 19 窄屏默认小号, 22 窄屏批量全关: 固定外框内卡片居中, 空白分布均衡, 批量档位标签与工具栏保持约 9.5/7.5px 间距, 不贴边; 桌面主样板 HTML/CSS 同步 `height:256px` / `<=560 height:190px` 并重拍 7 张 `样板-*.png`, 目检默认与小号白色居中正常.
   - 文档同步: `test/README.md`, `docs/current/ARCHITECTURE.md`, `docs/current/BACKLOG.md`, 桌面样板与桌面计划 R4 记录.
 - 残余: R2/R3/R4 改动均在工作区未提交; 本轮未重跑完整 18 套件或 gate --full, 已跑 homecardprefs 252/0 + setcheck/tmodel/cardmenustyle + quick/doc. 仅 CSS 与测试/样板/文档改动, 未改 JS 行为.
+
+## 11. 收口记录 (2026-12-24)
+
+- 甲方确认 R2-R4 效果无问题, 指示收尾并归档删除桌面 `C:\Users\CyLin\Desktop\12.23`.
+- R2/R3/R4 实现, 测试, 当前契约, 任务记录及日志/截图提交 `670a490` (`fix(T-20261224-02): 校准主页卡片开关与预览框布局`).
+- 归档: 桌面目录 13 个文件复制到 `docs/archive/2026-12-24-home-card/`: 两份计划 MD, 两份样板 HTML, 九张 PNG; 新增该目录 `README.md` 与 `manifest.json`; `docs/archive/README.md` 历史索引新增条目. MD/HTML 加 historical 标记并归一 ASCII 标点与 LF; PNG 原样复制且 SHA-256 与原文件相同; 归档样板用 headless Chrome 重新渲染验证可读.
+- 删除: 核对归档后删除 `C:\Users\CyLin\Desktop\12.23` (`Test-Path` 为 False).
+- 最终静态/文档检查: `fwlint` 805 文件零全角, `bomlint` 788 文件无 BOM; 归档与收尾记录变更后复跑 `quick` 与 `doc` 均通过 (见最终收口输出/本轮记录).

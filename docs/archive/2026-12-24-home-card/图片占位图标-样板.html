@@ -1,0 +1,341 @@
+<!doctype html>
+<!-- 文档属性: historical -->
+<!-- 历史说明: 本文件只用于追溯历史, 不构成当前架构约束. -->
+<!-- 归档说明: 交互样板原文来自桌面 12.23 目录, 2026-12-24 归档; 标点已归一为 ASCII, 换行统一为 LF. 最终实现见 docs/work/T-20261224-01/ 与 docs/work/T-20261224-02/. -->
+<html lang="zh-CN" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>LanShelf 图片占位图标样板</title>
+<style>
+  :root{
+    --bg:#0e1116; --bg2:#151a21; --bg3:#1c232c; --line:#2a333f;
+    --fg:#e6ebf2; --fg2:#9aa7b8; --fg3:#6b7889;
+    --acc:#4c9aff; --acc2:#2f7ae5; --warn:#ffb020; --warn-fg:#ffd489;
+    --acc-soft:rgba(76,154,255,.14); --acc-line:rgba(76,154,255,.42);
+    --card-hover-line:#3d4a5c; --letterbox:#0b0e12;
+    --chip-bd:rgba(255,255,255,.28);
+    --shadow:0 8px 28px rgba(0,0,0,.4);
+    --scroll:#333d4a;
+    color-scheme:dark;
+  }
+  html[data-theme="light"]{
+    --bg:#f4f6fa; --bg2:#fff; --bg3:#eaeef5; --line:#d7dee8;
+    --fg:#1b2430; --fg2:#5a6675; --fg3:#8b97a6;
+    --acc:#2f7ae5; --acc2:#2568cc; --warn:#b26a00; --warn-fg:#8a5200;
+    --acc-soft:rgba(47,122,229,.105); --acc-line:rgba(47,122,229,.5);
+    --card-hover-line:#a7b3c4; --letterbox:#e8ecf2;
+    --chip-bd:transparent;
+    --shadow:0 8px 28px rgba(20,30,45,.14);
+    --scroll:#c3ccd9;
+    color-scheme:light;
+  }
+  *{box-sizing:border-box}
+  html,body{margin:0;min-height:100%}
+  body{
+    background:var(--bg);color:var(--fg);
+    font-family:"Segoe UI","Microsoft YaHei",system-ui,-apple-system,sans-serif;
+    font-size:13px;line-height:1.45;-webkit-font-smoothing:antialiased;
+  }
+  button{font:inherit;color:inherit}
+  .topbar{
+    height:54px;padding:0 18px;display:flex;align-items:center;justify-content:space-between;gap:12px;
+    background:var(--bg2);border-bottom:1px solid var(--line);position:sticky;top:0;z-index:20;
+  }
+  .brand{display:flex;align-items:center;gap:9px;min-width:0}
+  .brand-mark{
+    width:26px;height:26px;border-radius:8px;display:grid;place-items:center;flex:0 0 auto;
+    background:linear-gradient(145deg,var(--acc),#7e6cff);color:#fff;
+  }
+  .brand-mark svg{width:15px;height:15px}
+  .brand-name{font-size:14px;font-weight:700}
+  .brand-sep{width:1px;height:15px;background:var(--line)}
+  .brand-sub{font-size:12px;color:var(--fg2);white-space:nowrap}
+  .top-actions{display:flex;align-items:center;gap:8px;flex:0 0 auto}
+  .theme-lab{font-size:11px;color:var(--fg3);white-space:nowrap}
+  .sp-seg{
+    display:inline-grid;grid-auto-flow:column;grid-auto-columns:minmax(0,1fr);
+    border:1px solid var(--line);border-radius:9px;overflow:hidden;flex:0 0 auto;
+  }
+  .sp-seg button{
+    font:inherit;font-size:12px;padding:6px 13px;border:0;border-left:1px solid var(--line);
+    background:none;color:var(--fg2);cursor:pointer;text-align:center;
+  }
+  .sp-seg button:first-child{border-left:0;border-radius:8px 0 0 8px}
+  .sp-seg button:last-child{border-radius:0 8px 8px 0}
+  .sp-seg button:hover,.sp-seg button:focus-visible{background:var(--bg3)}
+  .sp-seg button[aria-pressed="true"]{background:var(--bg3);color:var(--fg);font-weight:600}
+  .theme-seg button{padding:5px 10px;font-size:11px}
+  .theme-seg button[aria-pressed="true"]{box-shadow:inset 0 0 0 1px var(--card-hover-line)}
+
+  .wrap{max-width:1040px;margin:0 auto;padding:20px 20px 42px}
+  .lead{margin:0 0 16px;color:var(--fg2);font-size:12px;line-height:1.65}
+  .lead b{color:var(--fg);font-weight:600}
+  .block{
+    background:var(--bg2);border:1px solid var(--line);border-radius:14px;
+    padding:15px 17px 17px;margin-bottom:14px;
+  }
+  .block h2{font-size:14px;font-weight:650;margin:0 0 3px}
+  .block .desc{font-size:11px;color:var(--fg3);margin:0 0 12px;line-height:1.55}
+  .compare{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:14px}
+  .compare-item{
+    background:var(--bg);border:1px solid var(--line);border-radius:12px;
+    padding:14px 12px 12px;display:flex;flex-direction:column;align-items:center;gap:10px;min-width:0;
+  }
+  .compare-label{font-size:11px;color:var(--fg2);text-align:center}
+  .compare-label b{color:var(--fg);font-weight:600}
+  .compare-label small{display:block;font-size:10px;color:var(--fg3);margin-top:1px}
+
+  /* 卡片基础样式(与主页卡片同源) */
+  .card{
+    position:relative;display:flex;flex-direction:column;min-width:0;
+    background:var(--bg2);border:1px solid var(--line);border-radius:12px;overflow:hidden;
+    aspect-ratio:1/1;
+  }
+  .thumb{
+    position:relative;flex:1 1 auto;min-height:0;overflow:hidden;background:var(--letterbox);
+    display:flex;align-items:center;justify-content:center;
+  }
+  .thumb .ico{font-size:46px;opacity:.9;user-select:none;line-height:1;display:flex;align-items:center;justify-content:center}
+  .ico-img{display:block;width:1em;height:1em;flex:0 0 auto}
+  .thumb .tag{
+    position:absolute;left:7px;top:7px;z-index:2;display:inline-flex;align-items:center;justify-content:center;
+    min-width:20px;min-height:18px;padding:2px 6px;border-radius:5px;
+    background:rgba(0,0,0,.66);color:#cfd8e3;font-size:10px;line-height:1.2;font-weight:600;
+    letter-spacing:.3px;text-transform:uppercase;box-shadow:0 0 0 1px var(--chip-bd);
+    pointer-events:none;white-space:nowrap;
+  }
+  .thumb .jbadge{
+    position:absolute;left:7px;top:7px;z-index:3;display:inline-flex;align-items:center;
+    max-width:calc(100% - 14px);padding:2px 6px;border-radius:4px;
+    background:rgba(76,154,255,.92);color:#fff;font-size:10px;line-height:1.2;font-weight:600;
+    white-space:nowrap;overflow:hidden;text-overflow:ellipsis;pointer-events:none;
+  }
+  .thumb .badge{
+    position:absolute;right:7px;bottom:7px;z-index:2;padding:2px 7px;border-radius:6px;
+    background:rgba(0,0,0,.72);color:#fff;font-size:10.5px;line-height:1.35;
+    font-variant-numeric:tabular-nums;box-shadow:0 0 0 1px var(--chip-bd);
+    pointer-events:none;white-space:nowrap;
+  }
+  .meta{position:relative;flex:0 0 auto;padding:8px 10px 10px;min-width:0}
+  .meta .name{font-size:13px;line-height:1.3;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;padding-right:26px}
+  .meta .sub{
+    display:flex;justify-content:space-between;gap:8px;margin-top:2px;
+    color:var(--fg3);font-size:11px;line-height:1.35;padding-right:26px;
+  }
+  .meta .sub span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}
+  .more{
+    position:absolute;right:5px;bottom:6px;z-index:4;width:24px;height:24px;padding:0;
+    border:0;border-radius:6px;background:transparent;color:var(--fg2);
+    display:flex;align-items:center;justify-content:center;cursor:default;
+  }
+  .more svg{display:block;width:4px;height:15px}
+
+  .demo-card{width:220px;max-width:100%}
+  .demo-card .thumb .ico{font-size:54px}
+  .cards-row{display:flex;flex-wrap:wrap;justify-content:center;gap:16px}
+  .cards-row .card{width:190px}
+  .cards-row .card .thumb .ico{font-size:46px}
+
+  .size-groups{display:flex;gap:18px;flex-wrap:wrap}
+  .size-group{flex:1 1 240px;min-width:220px;background:var(--bg);border:1px solid var(--line);border-radius:11px;padding:12px 12px 10px}
+  .size-group h3{font-size:11px;font-weight:600;color:var(--fg2);margin:0 0 9px}
+  .size-row{display:flex;gap:10px;align-items:flex-end;flex-wrap:wrap}
+  .size-item{display:flex;flex-direction:column;align-items:center;gap:5px}
+  .size-box{
+    display:flex;align-items:center;justify-content:center;color:var(--fg2);
+    background:var(--letterbox);border:1px solid var(--line);border-radius:11px;
+  }
+  .size-box.grid{width:82px;height:82px}
+  .size-box.list{width:58px;height:58px;border-radius:9px}
+  .size-box.phone{width:70px;height:70px;border-radius:10px}
+  .size-item small{font-size:9.5px;color:var(--fg3);white-space:nowrap}
+
+  .big-wrap{display:flex;align-items:center;gap:18px;flex-wrap:wrap}
+  .big-box{
+    width:210px;height:210px;border-radius:14px;background:var(--letterbox);
+    border:1px solid var(--line);display:flex;align-items:center;justify-content:center;color:var(--fg2);
+  }
+  .big-box .ico-img{width:160px;height:160px}
+  .big-note{flex:1 1 260px;min-width:220px;color:var(--fg2);font-size:11.5px;line-height:1.7}
+  .big-note b{color:var(--fg);font-weight:600}
+  .big-note code{font-family:Consolas,monospace;font-size:10.5px;color:var(--fg);background:var(--bg3);padding:1px 4px;border-radius:4px}
+
+  .foot-note{font-size:10.5px;color:var(--fg3);text-align:center;margin-top:6px;line-height:1.6}
+  @media (max-width:640px){
+    .wrap{padding:14px 12px 30px}
+    .brand-sub,.brand-sep,.theme-lab{display:none}
+    .compare{grid-template-columns:1fr}
+    .demo-card{width:200px}
+    .cards-row .card{width:160px}
+    .size-box.grid{width:82px;height:82px}
+    .big-box{width:170px;height:170px}
+    .big-box .ico-img{width:126px;height:126px}
+  }
+</style>
+</head>
+<body>
+<header class="topbar">
+  <div class="brand">
+    <span class="brand-mark" aria-hidden="true">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="5" width="18" height="14" rx="3"/><circle cx="8.4" cy="10" r="1.6" fill="currentColor" stroke="none"/><path d="M4.8 16.6l4.4-4.1 3.2 2.9 2.9-2.5 4.9 4.3"/></svg>
+    </span>
+    <span class="brand-name">LanShelf</span>
+    <span class="brand-sep"></span>
+    <span class="brand-sub">图片占位图标样板</span>
+  </div>
+  <div class="top-actions">
+    <span class="theme-lab">主题</span>
+    <div class="sp-seg theme-seg" id="themeSeg" role="group" aria-label="样板主题">
+      <button type="button" data-theme-set="light" aria-pressed="false" aria-label="白色主题">白色</button>
+      <button type="button" data-theme-set="dark" aria-pressed="true" aria-label="黑色主题">黑色</button>
+    </div>
+  </div>
+</header>
+
+<main class="wrap">
+  <p class="lead">用彩色内联 SVG"照片相框"替换图片占位 Emoji <b>🖼</b>,并调整上一版单色线条图标的割裂感.新图标使用奶油色相框,蓝天,黄色太阳和蓝紫/绿色山景;外框放大并调宽为 44 x 38,比例和体量更接近左右两侧 Emoji.尺寸继续继承现有 <b>.ico</b> 字号.</p>
+
+  <section class="block">
+    <h2>旧版,上一版与新版对比</h2>
+    <p class="desc">同一张 Picture.jpg 卡片,对比旧版 Emoji,上一版单色 SVG 与新版彩色 SVG.</p>
+    <div class="compare">
+      <div class="compare-item">
+        <div class="compare-label"><b>旧版:Emoji 🖼</b><small>依赖系统 Emoji 字体</small></div>
+        <div id="oldCard"></div>
+      </div>
+      <div class="compare-item">
+        <div class="compare-label"><b>上一版:单色 SVG</b><small>线条与彩色 Emoji 割裂</small></div>
+        <div id="monoCard"></div>
+      </div>
+      <div class="compare-item">
+        <div class="compare-label"><b>新版:彩色 SVG 照片</b><small>彩色填充,接近左右图标观感</small></div>
+        <div id="newCard"></div>
+      </div>
+    </div>
+  </section>
+
+  <section class="block">
+    <h2>在主页卡片中的搭配</h2>
+    <p class="desc">文件夹,图片,视频并排,检查新版图片占位与现有占位风格的关系.</p>
+    <div class="cards-row" id="comboCards"></div>
+  </section>
+
+  <section class="block">
+    <h2>尺寸检查</h2>
+    <p class="desc">直接使用项目现有字号档位:网格 46 / 54 / 68px,列表 18 / 20 / 30px,手机 24 / 28 / 34px.</p>
+    <div class="size-groups">
+      <div class="size-group">
+        <h3>网格占位</h3>
+        <div class="size-row" id="gridSizes"></div>
+      </div>
+      <div class="size-group">
+        <h3>列表占位</h3>
+        <div class="size-row" id="listSizes"></div>
+      </div>
+      <div class="size-group">
+        <h3>手机网格占位</h3>
+        <div class="size-row" id="phoneSizes"></div>
+      </div>
+    </div>
+  </section>
+
+  <section class="block">
+    <h2>放大查看</h2>
+    <p class="desc">用于检查相框圆角,太阳位置和山景折线.</p>
+    <div class="big-wrap">
+      <div class="big-box" id="bigIcon"></div>
+      <div class="big-note">
+        <b>图形结构:</b>奶油色照片相框 + 蓝天 + 黄色太阳 + 蓝紫/绿色山景.<br>
+        <b>比例:</b>外框 44 x 38,横向比例更接近左右两侧近方形图标,整体体量放大.<br>
+        <b>风格:</b>彩色填充,圆角,小幅高光,视觉重量接近文件夹和视频 Emoji.<br>
+        <b>颜色:</b>固定彩色填充,不依赖系统 Emoji 字体;深色和浅色主题下都保持可辨识.<br>
+        <b>尺寸:</b><code>width:1em; height:1em</code>,由外层 <code>.ico</code> 字号决定.
+      </div>
+    </div>
+  </section>
+
+  <div class="foot-note">本页仅用于检查图片占位图标;未修改项目源码或现有主样板.</div>
+</main>
+
+<script>
+(function () {
+  'use strict';
+  var IMG_SVG = '<svg class="ico-img" viewBox="0 0 48 48" aria-hidden="true" focusable="false">' +
+    '<rect x="2" y="5" width="44" height="38" rx="5.5" fill="#fff7e6" stroke="#d8c59d" stroke-width="1.4"/>' +
+    '<rect x="5.5" y="8.5" width="37" height="25.5" rx="3" fill="#69c9ff"/>' +
+    '<circle cx="34" cy="15.5" r="4.2" fill="#ffd34f"/>' +
+    '<circle cx="33.2" cy="14.7" r="2.6" fill="#ffe58c" opacity=".85"/>' +
+    '<path d="M7 31 L16 18 L24.5 25.5 L30.5 21 L41 31 L41 33.5 L7 33.5 Z" fill="#5b7fe3"/>' +
+    '<path d="M7 33.5 C11 28.5 16 29 21.5 33.5 L7 33.5 Z" fill="#49bd72"/>' +
+    '<path d="M21 33.5 C27 28 34 27.5 41 31 L41 33.5 L21 33.5 Z" fill="#3eaa6a"/>' +
+    '<rect x="18.5" y="38" width="11" height="1.8" rx=".9" fill="#d8c59d" opacity=".75"/>' +
+    '</svg>';
+  var MONO_SVG = '<svg class="ico-img" viewBox="0 0 24 24" aria-hidden="true" focusable="false">' +
+    '<rect x="3" y="5" width="18" height="14" rx="3" fill="none" stroke="currentColor" stroke-width="1.7"/>' +
+    '<circle cx="8.4" cy="10" r="1.6" fill="currentColor" stroke="none"/>' +
+    '<path d="M4.8 16.6l4.4-4.1 3.2 2.9 2.9-2.5 4.9 4.3" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/>' +
+    '</svg>';
+  var MORE_SVG = '<svg viewBox="0 0 4 16" fill="currentColor" aria-hidden="true"><circle cx="2" cy="3" r="1.5"/><circle cx="2" cy="8" r="1.5"/><circle cx="2" cy="13" r="1.5"/></svg>';
+  var THEME_KEY = 'lanshelf-sample-image-icon-theme-v1';
+
+  function cardHtml(opt) {
+    var jb = opt.jb ? '<span class="jbadge" aria-hidden="true">' + opt.jb + '</span>' : '';
+    var tag = opt.tag ? '<span class="tag" aria-hidden="true">' + opt.tag + '</span>' : '';
+    var badge = opt.badge ? '<span class="badge" aria-hidden="true">' + opt.badge + '</span>' : '';
+    return '<article class="card' + (opt.cls ? ' ' + opt.cls : '') + '">' +
+      '<div class="thumb">' + jb + tag + '<span class="ico" aria-hidden="true">' + opt.icon + '</span>' + badge + '</div>' +
+      '<div class="meta"><div class="name">' + opt.name + '</div><div class="sub"><span>' + opt.sub1 + '</span><span>' + opt.sub2 + '</span></div>' +
+      '<button class="more" type="button" tabindex="-1" aria-hidden="true">' + MORE_SVG + '</button></div>' +
+      '</article>';
+  }
+
+  function pictureCard(icon) {
+    return cardHtml({ icon: icon, name: 'Picture.jpg', tag: 'JPG', badge: '1920x1080', sub1: '2.4 MB', sub2: '12-23 18:20', cls: 'demo-card' });
+  }
+
+  function render() {
+    document.getElementById('oldCard').innerHTML = pictureCard('🖼');
+    document.getElementById('monoCard').innerHTML = pictureCard(MONO_SVG);
+    document.getElementById('newCard').innerHTML = pictureCard(IMG_SVG);
+
+    document.getElementById('comboCards').innerHTML =
+      cardHtml({ icon: '📁', name: 'Folder', tag: '📁', sub1: '文件夹', sub2: '12-23 11:13' }) +
+      cardHtml({ icon: IMG_SVG, name: 'Picture.jpg', tag: 'JPG', badge: '1920x1080', sub1: '2.4 MB', sub2: '12-23 18:20' }) +
+      cardHtml({ icon: '🎬', name: 'video.mp4', jb: '转封装 42%', badge: '02:18', sub1: '86.5 MB', sub2: '12-23 17:05' });
+
+    function sizeRow(id, sizes, boxClass) {
+      document.getElementById(id).innerHTML = sizes.map(function (s) {
+        return '<div class="size-item"><div class="size-box ' + boxClass + '" style="font-size:' + s[1] + 'px">' + IMG_SVG + '</div><small>' + s[0] + ' · ' + s[1] + 'px</small></div>';
+      }).join('');
+    }
+    sizeRow('gridSizes', [['小号', 46], ['中号', 54], ['大号', 68]], 'grid');
+    sizeRow('listSizes', [['小号', 18], ['中号', 20], ['大号', 30]], 'list');
+    sizeRow('phoneSizes', [['小号', 24], ['中号', 28], ['大号', 34]], 'phone');
+    document.getElementById('bigIcon').innerHTML = IMG_SVG;
+  }
+
+  function applyTheme(theme) {
+    var t = theme === 'light' ? 'light' : 'dark';
+    document.documentElement.dataset.theme = t;
+    document.querySelectorAll('#themeSeg button[data-theme-set]').forEach(function (b) {
+      b.setAttribute('aria-pressed', String(b.dataset.themeSet === t));
+    });
+    try { localStorage.setItem(THEME_KEY, t); } catch (e) {}
+  }
+
+  render();
+  var params = new URLSearchParams(location.search);
+  var theme = params.get('theme');
+  if (theme !== 'light' && theme !== 'dark') {
+    try { theme = localStorage.getItem(THEME_KEY); } catch (e) { theme = null; }
+  }
+  applyTheme(theme === 'light' ? 'light' : 'dark');
+  document.getElementById('themeSeg').addEventListener('click', function (ev) {
+    var b = ev.target.closest('button[data-theme-set]');
+    if (b) applyTheme(b.dataset.themeSet);
+  });
+})();
+</script>
+</body>
+</html>

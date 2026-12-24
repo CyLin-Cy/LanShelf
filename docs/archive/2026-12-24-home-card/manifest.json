@@ -1,0 +1,110 @@
+{
+  "source": "C:\\Users\\CyLin\\Desktop\\12.23",
+  "archivedAt": "2026-12-24",
+  "files": [
+    {
+      "name": "图片占位图标-样板.html",
+      "origBytes": 17228,
+      "archBytes": 17450,
+      "origSha": "7406849C94B78BA8846A0D8046EA9435411208668FC01D6DC91C4A21C9990B4F",
+      "archSha": "0996D60C55ABBFC763FB0174F0A18C978A9578E946E3BD933C432297BD09663C",
+      "mapped": 50
+    },
+    {
+      "name": "图片占位样板-浅色.png",
+      "origBytes": 120396,
+      "archBytes": 120396,
+      "origSha": "25B67EA65B925D1A337CABDFC65C259FB18CDDF0422E0A5B17EBA03910448FA9",
+      "archSha": "25B67EA65B925D1A337CABDFC65C259FB18CDDF0422E0A5B17EBA03910448FA9",
+      "mapped": 0
+    },
+    {
+      "name": "图片占位样板-深色.png",
+      "origBytes": 119815,
+      "archBytes": 119815,
+      "origSha": "ED832A4E4B7157ABB4374748C55F34485469E2DCDF5CA906AB50FEEC9438F7AA",
+      "archSha": "ED832A4E4B7157ABB4374748C55F34485469E2DCDF5CA906AB50FEEC9438F7AA",
+      "mapped": 0
+    },
+    {
+      "name": "样板-恢复默认提醒框-白色.png",
+      "origBytes": 121413,
+      "archBytes": 121413,
+      "origSha": "DE03BEA02433EBD5E63FE67E5B464B57C25EA0AC89579DF115C0A1B8EC063274",
+      "archSha": "DE03BEA02433EBD5E63FE67E5B464B57C25EA0AC89579DF115C0A1B8EC063274",
+      "mapped": 0
+    },
+    {
+      "name": "样板-恢复默认提醒框.png",
+      "origBytes": 117014,
+      "archBytes": 117014,
+      "origSha": "2ACAA7EE8EF82D43629FA375DEB0DEBAE8D879F2A50E0434DD407401C14DE72C",
+      "archSha": "2ACAA7EE8EF82D43629FA375DEB0DEBAE8D879F2A50E0434DD407401C14DE72C",
+      "mapped": 0
+    },
+    {
+      "name": "样板-默认.png",
+      "origBytes": 73574,
+      "archBytes": 73574,
+      "origSha": "C6B523DB13E4262E46209A7DBB0D2B5A7D46846BA59CBEE28D61710165768BCC",
+      "archSha": "C6B523DB13E4262E46209A7DBB0D2B5A7D46846BA59CBEE28D61710165768BCC",
+      "mapped": 0
+    },
+    {
+      "name": "样板-批量设置-白色.png",
+      "origBytes": 76891,
+      "archBytes": 76891,
+      "origSha": "59B8A14D40D10C51B6C68B3250EB7F4A6601F46E09D0974E624D4EFF82F29F86",
+      "archSha": "59B8A14D40D10C51B6C68B3250EB7F4A6601F46E09D0974E624D4EFF82F29F86",
+      "mapped": 0
+    },
+    {
+      "name": "样板-批量设置.png",
+      "origBytes": 76476,
+      "archBytes": 76476,
+      "origSha": "BEC4AC9E0724D7F2C62F3B0A88E082D16D14D46553BBAC875CC36548E61ECECE",
+      "archSha": "BEC4AC9E0724D7F2C62F3B0A88E082D16D14D46553BBAC875CC36548E61ECECE",
+      "mapped": 0
+    },
+    {
+      "name": "样板-小号白色.png",
+      "origBytes": 73903,
+      "archBytes": 73903,
+      "origSha": "69E352315A2300539B861CE07D8B2B8CD42E772D3BE60DB327B71F26C903EB21",
+      "archSha": "69E352315A2300539B861CE07D8B2B8CD42E772D3BE60DB327B71F26C903EB21",
+      "mapped": 0
+    },
+    {
+      "name": "样板-窄屏.png",
+      "origBytes": 41685,
+      "archBytes": 41685,
+      "origSha": "E55DD6C0E2EA2F13365B4B1D1E3DD31F7336591FDD91C0536E06CF89D43D0F77",
+      "archSha": "E55DD6C0E2EA2F13365B4B1D1E3DD31F7336591FDD91C0536E06CF89D43D0F77",
+      "mapped": 0
+    },
+    {
+      "name": "LanShelf-图片占位图标重设计-计划.md",
+      "origBytes": 17117,
+      "archBytes": 16624,
+      "origSha": "EAA4DBB35FACCD1F88CA582A239766E32DA5386AE48F71684F34EE1BFA946781",
+      "archSha": "4FB3E7622DFC1A9FE4863564992E0F45250AABE9D0B89A3A1AF40A82F0B55C5E",
+      "mapped": 406
+    },
+    {
+      "name": "LanShelf-主页卡片-样板.html",
+      "origBytes": 48748,
+      "archBytes": 49024,
+      "origSha": "51EABCA3E59652A5BD73A8AA0DF4303FAD470982F2841EAC007764C953C79502",
+      "archSha": "C92B141C9225D3212FC8702C7C90992C5015C05EB2254E7BCB004720ACC898C3",
+      "mapped": 23
+    },
+    {
+      "name": "LanShelf-主页网格卡片显示开关-计划.md",
+      "origBytes": 74612,
+      "archBytes": 70705,
+      "origSha": "E9E682F2927236AE67EF007AA573CEE51CA973763D0310FC87AFB70DC501CF17",
+      "archSha": "A724F763D436DF57BA693D700A99999296EE31E7665B5FF0E09ACCFC9C482506",
+      "mapped": 2113
+    }
+  ]
+}

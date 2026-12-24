@@ -15,6 +15,7 @@
 | `docs/archive/LanShelf-后续优化任务清单-2026-12-21.md` | P1-P3 后续优化任务清单 (2026-12-21 当前阶段收口快照; P1/P2 与回归测试已完成, 方案 A/search 进一步压缩/P1 并发调参/P3 为 backlog) | 只读历史, 最新权威状态见 docs/work/T-20261218-03/current-summary.md 与 docs/current/CONFLICTS.md |
 | `docs/archive/LanShelf-日志文本区增量追加方案B-2026-12-21.md` | 运行日志与管理审计文本区方案 B 计划 (2026-12-21 桌面 12.21 目录原文, 2026-12-22 归档; 已按计划实施并通过门禁, 见 docs/work/T-20261221-01) | 只读历史, 当前行为见 docs/current/ARCHITECTURE.md 与 docs/work/T-20261221-01/report.md |
 | `docs/archive/LanShelf-三阶段改进路线计划-2026-12-18.md` | 三阶段改进路线计划 (2026-12-18 桌面 12.18 目录原文, 2026-12-22 归档; 最终判定与残余范围见 docs/decisions/D-20261222-01-three-phase-closure.md) | 只读历史, 不再作为当前待办或状态源 |
+| `docs/archive/2026-12-24-home-card/` | 2026-12-24 桌面 12.23 目录归档: 图片占位重设计与主页卡片设置两份计划的最终口径, 两份交互样板 HTML, 九张样板截图与原文件哈希清单; T-20261224-01/02 已实施并验收 R4, 桌面原目录已删除 | 只读历史, 当前实现与契约见 docs/current/ARCHITECTURE.md 与 docs/work/T-20261224-01/02 |
 | `test/定案-*.md` | 过去已实施或已决策的整改记录 | 追溯决策原因, 核对后参考 |
 | `test/archive/` | 归档计划, 草案和过程报告 | 只读历史 |
 | `test-manual/` | 真机, 浏览器, 过程取证和临时说明 | 只读历史或取证资料 |
