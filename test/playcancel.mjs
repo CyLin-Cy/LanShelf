@@ -160,8 +160,12 @@ try {
   // 前提:服务端自己得把这个 mp4 判成"能直出",否则这条用例量的不是用户报的那条路
   const list = await get('/api/list?dir=' + q(ROOTNAME));
   const ent = (list.json && list.json.entries || []).find((e) => e.name === 'native.mp4');
-  ok(Boolean(ent) && ent.native === true, '前提: native.mp4 被判成"浏览器能直出"(native=true)',
-    JSON.stringify(ent || list.body.slice(0, 200)));
+  ok(Boolean(ent) && !Object.prototype.hasOwnProperty.call(ent, 'native'),
+    '前提: 列表条目不带 native 字段(T-20261224-03)', JSON.stringify(ent || list.body.slice(0, 200)));
+  const natPlan = await get('/api/play/plan?rel=' + q(REL('native.mp4')) + '&audio=0');
+  ok(natPlan.status === 200 && natPlan.json && natPlan.json.native === true,
+    '前提: native.mp4 打开时 plan 判成"浏览器能直出"(native=true)',
+    JSON.stringify({ status: natPlan.status, native: natPlan.json && natPlan.json.native }));
   ok(!startedLine('native.mp4') && !startedLine('remux.mkv'), '前提: 列目录本身不起任何转封装');
 
   console.log('\n① native(浏览器能播)的视频发一次 cancel -- 这是用户报的那条路');

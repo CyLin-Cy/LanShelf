@@ -317,18 +317,25 @@ try {
   const list = await get('/api/list?dir=' + q(ROOTNAME));
   const ent = {};
   for (const e of ((list.json && list.json.entries) || [])) ent[e.name] = e;
-  const nat = (n, want, why) => {
-    const e = ent[n];
-    ok(Boolean(e) && e.native === want, `${n} 判成 native=${want}${why ? '(' + why + ')' : ''}`,
-      JSON.stringify(e || {}).slice(0, 140));
-  };
-  nat('native.mp4', true, 'h264+aac, 浏览器认');
-  nat('remux.mkv', false, '只差容器');
-  nat('audio-bad.mkv', false, 'ac3 音轨浏览器解不了');
-  nat('video-bad.mkv', false, 'mpeg4 视频浏览器解不了');
-  nat('clip.ts', false, 'mpegts 容器');
-  nat('two-audio.mkv', false, 'mkv 容器 + 6 声道音轨');
+  // T-20261224-03: 列表不再预算 native, 判定改由打开时 /api/play/plan 按需完成.
+  ok(Object.values(ent).every((e) => e.kind !== 'video' || !Object.prototype.hasOwnProperty.call(e, 'native')),
+    '列目录返回的视频条目不携带 native 字段',
+    JSON.stringify(ent['native.mp4'] || {}).slice(0, 140));
   ok(playFiles().length === 0, '列目录本身不许产生任何缓存产物', playFiles().join(' '));
+  const nat = (n, want, why) => {
+    return get('/api/play/plan?rel=' + q(REL(n)) + '&audio=0').then((r) => {
+      const j = (r && r.json) || {};
+      ok(r && r.status === 200 && ((j.native === true) === want),
+        `${n} 判成 native=${want}${why ? '(' + why + ')' : ''}`,
+        JSON.stringify({ status: r && r.status, native: j.native, kind: j.kind }).slice(0, 160));
+    });
+  };
+  await nat('native.mp4', true, 'h264+aac, 浏览器认');
+  await nat('remux.mkv', false, '只差容器');
+  await nat('audio-bad.mkv', false, 'ac3 音轨浏览器解不了');
+  await nat('video-bad.mkv', false, 'mpeg4 视频浏览器解不了');
+  await nat('clip.ts', false, 'mpegts 容器');
+  await nat('two-audio.mkv', false, 'mkv 容器 + 6 声道音轨');
 
   /* --- 1b. 时长: /api/probe 必须给得出(角标就是靠它补的), 且 MKV 走的是**头解析** --- */
   console.log('\n1b. 时长角标的数据源: /api/probe 对 MKV 也要有时长');
@@ -685,9 +692,12 @@ try {
   ok(srcProf === 'High 10', '前提: 素材确实是 High 10(四字符码仍是 avc1)', srcProf);
   const hList = await get('/api/list?dir=' + q(ROOTNAME));
   const hEnt = ((hList.json && hList.json.entries) || []).find((e) => e.name === 'high10aac.mp4');
-  ok(hEnt && hEnt.native === true,
-    '10-bit H.264 + AAC 仍判"能直出"(现代 Chrome 的软件解码器吃 10-bit;按位深判死会白转一遍)',
+  ok(hEnt && !Object.prototype.hasOwnProperty.call(hEnt, 'native'), '列表条目不带 native(判定改由 plan 按需给出)',
     JSON.stringify(hEnt || {}).slice(0, 140));
+  const hPlan = await get('/api/play/plan?rel=' + q(REL('high10aac.mp4')) + '&audio=0');
+  ok(hPlan.json && hPlan.json.native === true,
+    '10-bit H.264 + AAC 仍判"能直出"(现代 Chrome 的软件解码器吃 10-bit;按位深判死会白转一遍)',
+    JSON.stringify({ status: hPlan.status, native: hPlan.json && hPlan.json.native }).slice(0, 140));
   const hSrc = statOf('high10aac.mp4').size;
   const hRaw = await get('/api/play?rel=' + q(REL('high10aac.mp4')));
   ok(hRaw.bytes === hSrc, '它走 /api/play 是原文件直出(不为位深去做重编码)', `bytes=${hRaw.bytes} 源=${hSrc}`);

@@ -15,7 +15,8 @@
 
    ⚠ DIR 故意没有默认值: 仓库里不许写死开发机的目录名(2026-10-21 清掉了原来那个).
    ⚠ 也不强制目录里真有"要转封装的片"(2026-10-22): /api/play/* 全被桩拦住了, 不会读真实文件,
-     所以找不到 native=false 的片时**自己造一条夹具**(见下面 prep 里的注释). 以前那种
+     所以目录里找不到视频时**自己造一条夹具**(见下面 prep 里的注释; T-20261224-03 起列表不再带 native,
+     按 kind==='video' 挑). 以前那种
      "找不到就报错退出"只会让换机器的人先修环境, 而不是看到排版结果.
 */
 /* node --test 的默认 glob 会扫 test 目录下全部 .cjs/.mjs/.js, 含子目录. 任何人手敲一次
@@ -92,16 +93,19 @@ try {
   const prep = await EV(`(async function(){
     var out = {};
     var items = state.items || [];
-    var pick = function (l) { return l.findIndex(function (e) { return e.kind === 'video' && e.native === false; }); };
+    var pick = function (l) {
+      var j = l.findIndex(function (e) { return e.kind === 'video' && e.rel === '待转封装.mkv'; });
+      return j >= 0 ? j : l.findIndex(function (e) { return e.kind === 'video'; });
+    };
     var idx = pick(items);
     if (idx < 0) { await load(${JSON.stringify(DIR)}, { fromHistory: false }); items = state.items || []; idx = pick(items); }
     /* 夹具(2026-10-22): 列表里没有"要转封装"的片时, 自己造一条塞进去.
        为什么可以造: 下面把 /api/play/plan 与 /api/play/status 整个拦成桩了, 一个字节都不会去读
        真实文件 -- 这份测试验的是状态卡的排版, 不是 ffmpeg. 以前要求 DIR 指向一个真有
-       native=false 的目录, 换台机器/换个临时实例就红, 而那条红既没信息量又挡着别的改动.
-       造出来的这条只要**形状对**: 灯箱按 kind 收进列表, 按 rel 拼地址, 按 native 决定走不走转封装. */
+       需转封装的目录, 换台机器/换个临时实例就红, 而那条红既没信息量又挡着别的改动.
+       造出来的这条只要**形状对**: 灯箱按 kind 收进列表, 按 rel 拼地址, 有 ffmpeg 时由 plan 桩决定走不走转封装. */
     if (idx < 0) {
-      items.push({ name: '转封装夹具.mkv', rel: '__fixture__.mkv', kind: 'video', native: false,
+      items.push({ name: '转封装夹具.mkv', rel: '__fixture__.mkv', kind: 'video',
                    size: 6056400000, mtime: 0, dir: false });
       idx = items.length - 1;
       out.fixture = true;
@@ -154,6 +158,11 @@ try {
         : { converting: true, tier: 1, stage: '音轨转 AAC', pct: 45, speed: '18.7x', seconds: 40, queue: 0, active: 1, max: 1, waiting: false }
       ), { status: 200, headers: { 'Content-Type': 'application/json' } }));
       if (s.indexOf('/api/play/cancel') === 0) return Promise.resolve(new Response('{"ok":true}', { status: 200 }));
+      // 顶栏"用播放器打开"按钮只在有损视频上显示(applyOpenInfo): 桩里把选中的片报成有损,
+      // 让"选择屏在场时顶栏按钮仍可点"这条几何断言不依赖真实文件是否恰好有损.
+      if (s.indexOf('/api/fileinfo') === 0) return Promise.resolve(new Response(JSON.stringify({
+        rel: out.rel, lossy: true, audioBad: true, videoBad: false, subCount: 0, direct: '/file?rel=' + encodeURIComponent(out.rel) + '&k=x',
+      }), { status: 200, headers: { 'Content-Type': 'application/json' } }));
       return window.__origFetch.apply(this, arguments);
     };
     openViewer(items, idx);

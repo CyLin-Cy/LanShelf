@@ -1,8 +1,10 @@
-/* P1: listSingle async MP4 native parity (2026-12-21).
-   Runs a temporary server instance on a temp root and checks /api/list entry.native for real
-   ffmpeg-generated MP4/MOV fixtures: H.264+AAC, H.264+AC3, MPEG-4 Part 2+AAC, faststart vs
-   moov-at-end, and a tiny broken MP4. Then compares /api/list native with /api/play/plan
-   (sync rawPlayable path) for the same files.
+/* T-20261224-03: list no longer computes native; play/plan decides on demand (2026-12-24).
+   Runs a temporary server instance on a temp root and checks:
+     1) /api/list entries for videos carry NO native field (no per-video moov parse while listing);
+     2) /api/play/plan returns the correct native verdict for real ffmpeg-generated MP4/MOV
+        fixtures: H.264+AAC, H.264+AC3, MPEG-4 Part 2+AAC, faststart vs moov-at-end, and a tiny
+        broken MP4;
+     3) /api/probe metadata still parses via the sync mp4Tracks path.
    Usage: node test/mp4async.mjs
    Requires ffmpeg; exits 0 with SKIP when ffmpeg is unavailable. */
 
@@ -103,6 +105,10 @@ try {
   ok(list.status === 200 && list.json && Array.isArray(list.json.entries), '/api/list returns entries', 'status=' + list.status);
   const byName = new Map((list.json && list.json.entries || []).map((e) => [e.name, e]));
   ok(byName.size === 6, 'all 6 fixture files listed', 'count=' + byName.size);
+  for (const [name, e] of byName) {
+    ok(e.kind === 'video' && !Object.prototype.hasOwnProperty.call(e, 'native'),
+      'list entry has no native field ' + name, JSON.stringify(e));
+  }
   const want = {
     'native.mp4': true,
     'fast.mp4': true,
@@ -112,15 +118,11 @@ try {
     'tiny.mp4': true,
   };
   for (const [name, expected] of Object.entries(want)) {
-    const e = byName.get(name);
-    ok(Boolean(e) && e.native === expected, 'list native ' + name + ' === ' + expected, JSON.stringify(e));
-  }
-
-  for (const name of Object.keys(want)) {
     const plan = await get('/api/play/plan?rel=' + q(ROOTNAME + '/' + name) + '&audio=0');
-    const listNative = byName.get(name).native;
-    const planNative = plan.json && plan.json.native === true;
-    ok(plan.status === 200 && planNative === listNative, 'list/plan native parity ' + name + ' (' + listNative + ')', 'plan=' + plan.body.slice(0, 220));
+    const j = plan.json || {};
+    ok(plan.status === 200 && (j.native === true) === expected
+      && (expected ? j.ready === true && j.converting === false : j.native !== true),
+      'plan native ' + name + ' === ' + expected, 'plan=' + plan.body.slice(0, 220));
   }
   const probeWant = {
     'native.mp4': { video: 'avc1', audio: 'mp4a' },
@@ -133,7 +135,7 @@ try {
     const pr = await get('/api/probe?rel=' + q(ROOTNAME + '/' + name));
     const j = pr.json || {};
     ok(pr.status === 200 && j.width === 64 && j.height === 64 && j.video === w.video && j.audio === w.audio,
-      'async mp4Tracks metadata ' + name + ' (64x64 ' + w.video + '/' + w.audio + ')',
+      'probe mp4Tracks metadata ' + name + ' (64x64 ' + w.video + '/' + w.audio + ')',
       JSON.stringify({ status: pr.status, width: j.width, height: j.height, video: j.video, audio: j.audio }));
   }
 } catch (e) {

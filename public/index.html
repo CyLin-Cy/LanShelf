@@ -4419,14 +4419,13 @@ function loadOpenInfo(rel, audioIdx, force) {
     .catch(() => { loadOpenInfoFailed(rel); });
 }
 
-/** 接口没回来时别把用户堵死:这个文件本来就要转(native === false)就先给按钮,
+/** 接口没回来时不提前亮"用播放器打开"按钮(原 cur.native === false 的兜底已随列表去 native 删除);
  *  点开面板还有一条**不带钥匙**的直链兜底(见 showOpenLink). */
 function loadOpenInfoFailed(rel) {
   // 早退只判"非文件夹"(阶段 0-3):图片/音频/其它文件也要能拿到带钥匙的直链,
-  // 所以这里不能再按 kind !== 'video' 把它们挡回去.下面亮按钮那一步自带 video 判据.
+  // 所以这里不能再按 kind !== 'video' 把它们挡回去.
   const cur = viewer.list[viewer.i];
   if (!cur || cur.rel !== rel || cur.dir) return;
-  if (cur.kind === 'video' && cur.native === false && vOpenBtn) vOpenBtn.hidden = false;
   applySubsInfo(null);      // 信息都没拿到,字幕按钮就别露(宁可少给一颗,也别给一颗点了没反应的)
   if (vLink && !vLink.hidden) fillOpenLink(rel, null);
 }
@@ -4834,12 +4833,10 @@ function showCurrent(opts) {
     //   那就会出现"轮询按 ai=2 转, 播的时候地址还是 ai=0"(选了第 3 条播出第 1 条, 还多起一个任务).
     const remuxSrc = () => '/api/play?rel=' + enc(e.rel) + '&audio=' + vAudioIdx;
     const canRemux = Boolean(state.cfg && state.cfg.remux);
-    const nonNative = e.native === false;          // 服务端列目录时告诉我们的
     const canMse = isTs(e) && !!tsMime();          // 只对这三种扩展名启用,mkv/avi/wmv 永远不走 MSE
-    // ★ 选了**非默认音轨**就必须走转封装:原生直出时 <video> 只播它自己挑的那一条,
-    //   用户点了音轨 2 等于没点(服务端 rawPlayable 也会为 ai>0 返回 false, 两边口径一致).
-    const audioSwitched = vAudioIdx > 0;
-    let triedRemux = (nonNative || audioSwitched) && canRemux;
+    // 列表不再带 native: 有 ffmpeg 时打开任何视频都先只读问一次 plan, 由 plan.native 决定直出还是转封装;
+    // 非默认音轨由 plan 的 audioIdx 参数自然返回非 native(服务端 rawPlayable 对 ai>0 恒 false).
+    let triedRemux = canRemux;
     let triedMse = false;
     // ★ forceRemux = "这个文件的编码**这台浏览器真的解不了**,让服务端重编码一遍".
     //   触发路径:服务端按容器/编码白名单说它能直出(所以上面 triedRemux 是 false),而 <video>
@@ -4848,8 +4845,6 @@ function showCurrent(opts) {
     //   所以由客户端在真的失败之后喊一次它(带 force=1,服务端会走第 3 档重编码 + 独立缓存键).
     //   ⚠ 只喊一次:重编码是**有损且慢**的,不能变成"放不出来就一直转"的死循环.
     let forceRemux = false;
-    // 要走转封装 = 要等:先把原生控制条收起来(那时它只有"0:00"和菜单,还会跟进度行叠在一起)
-    if (triedRemux) v.controls = false;
 
     /* ---------------- 这一张卡片的"身份"与"界面状态":两个唯一出口 (2026-10-17, P1-4) ----------------
        为什么要有这两个东西:这一节的 bug 全是同一类 -- 状态变了, 但收尾散在各处(9 处 convertBarOff /
@@ -5037,7 +5032,7 @@ function showCurrent(opts) {
       hideViewerCancelled();
       if (lastChoose) {
         // audioIdx 以当前那条为准: 快照是上一次画的那一份, 期间用户可能换过轨.
-        showChooseDialog({ ...lastChoose.info, audioIdx: vAudioIdx }, lastChoose.handlers);
+        openChoose({ ...lastChoose.info, audioIdx: vAudioIdx }, lastChoose.handlers);
         return;
       }
       const again = await fetchPlan(vAudioIdx);
@@ -5101,11 +5096,27 @@ function showCurrent(opts) {
      *  回到选择屏).它决定"还认不认服务端那条取消记录": 认就弹回取消卡, 不认才继续画选择屏.
      *  ⚠ 打开该片的第一次(planThenMaybeAsk)**不传** -- 那一次必须认, 否则"取消后关灯箱再打开"
      *    会直接跳回选择屏, 用户刚点的那张取消卡等于没出现(C1). */
+    // 选择屏(applyPlan 判非 native 且需要用户点选)与 reopenChoose 直接 showChooseDialog 时,
+    // 没有经过 showPhase; 这里显式收起原生控制条. 其余非 native 路径 showPhase 首行已收.
+    const openChoose = (info, handlers) => {
+      setViewerControls(false);
+      showChooseDialog(info, handlers);
+    };
     const applyPlan = (plan, opts) => {
       const fromChoose = !!(opts && opts.fromChoose);
       if (remuxCancelled || !isCurrent()) return;
       if (!plan) { finalFail('问服务端"这部片要不要转"时没拿到回答(网络或服务端异常)'); return; }
-      if (plan.native) { triedRemux = false; v.src = url; return; }        // 服务端说能直出
+      if (plan.native) {                                                  // 服务端说能直出
+        triedRemux = false;
+        v.src = url;
+        clearTimeout(vSpinTimer);
+        vSpinTimer = setTimeout(() => { vSpin.classList.remove('show'); vpreKick(); }, 4000);
+        return;
+      }
+      // 非 native: 这部片要转, 取消/错误兜底按"走过转封装"处理; 先收起控制条防叠在进度行上.
+      triedRemux = true;
+      clearTimeout(vSpinTimer);
+      setViewerControls(false);
       if (plan.ready) { startRemux(); return; }                            // 已经有产物
       if (plan.converting) { waitRemux(Date.now()); return; }              // 已经在转: 接上(不带 retry)
       // "转封装"还是"转码": 优先用服务端事前给的 kind(见 /api/play/plan);
@@ -5185,7 +5196,7 @@ function showCurrent(opts) {
       //   为什么不重问 plan: 服务端那条取消记录只认 retry=1(retry 之外一概回 cancelled),
       //   拿 plan 再问一次只会把用户弹回取消卡 -- 症状就是"点了没反应, 闪一下还是取消卡".
       lastChoose = { info: chooseInfo, handlers: chooseHandlers };
-      showChooseDialog(chooseInfo, chooseHandlers);
+      openChoose(chooseInfo, chooseHandlers);
     };
     const planThenMaybeAsk = async () => {
       if (remuxCancelled || !isCurrent()) return;
@@ -5531,9 +5542,8 @@ function showCurrent(opts) {
       // 没装 ffmpeg 的 .ts 就别先喂给 <video src> 了(注定 error.code = 4),直接上 MSE
       if (startTsPlayer(v, e)) triedMse = true;
       else v.src = url;
-    } else if (triedRemux) {
-      // 需要转封装/转码的片: **不自动开始**(2026-10-17 改). 先只读地问一次"要不要转/转哪一档",
-      // 再决定: 已转好就直接播 / 已在转就接上进度 / 都没才开始才弹选择框让用户点.
+    } else if (canRemux) {
+      // 有 ffmpeg: 打开任何视频都先只读地问一次 plan(直出/已转好/已在转/已取消/需转 五种分派见 applyPlan).
       // 放到下一个 tick: planThenMaybeAsk 要确认这张卡片还在, 得等 appendChild 之后.
       setTimeout(() => { planThenMaybeAsk(); }, 0);
     } else {

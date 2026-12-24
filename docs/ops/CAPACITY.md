@@ -98,10 +98,10 @@ node tools/dev/bench-capacity.mjs --files=1000000 --dirs=128 --rounds=3 --rsswar
 
 | 阶段 | 改动 | 125 文件结果 | 1k 文件结果 |
 | --- | --- | --- | --- |
-| P1 | `listSingle` 的 `makeEntry` 改用异步 MP4 解析链 (`rawPlayableAsync` -> `mp4TracksAsync`), 同步 `rawPlayable` 保留给播放判定; 新增 `test/mp4async.mjs` 19/0 | listSub 14602.8ms -> 4328.3ms (约 3.37x) | listSub p50/p95 5515.2/10115.2ms (基线 15469.2/15479.4ms); statsAfter eventLoop p99 24.44ms (基线 114.43ms); RSS 58.52MB; 0 请求失败; search 仍约 32.3s |
+| P1 | `listSingle` 的 `makeEntry` 改用异步 MP4 解析链 (`rawPlayableAsync` -> `mp4TracksAsync`), 同步 `rawPlayable` 保留给播放判定; 新增 `test/mp4async.mjs` (T-20261224-03 起已删除该异步链并改为打开时 plan 按需判定, 本行为历史记录) | listSub 14602.8ms -> 4328.3ms (约 3.37x) | listSub p50/p95 5515.2/10115.2ms (基线 15469.2/15479.4ms); statsAfter eventLoop p99 24.44ms (基线 114.43ms); RSS 58.52MB; 0 请求失败; search 仍约 32.3s |
 | P2 | `resolvePathUnfilteredAsync` 改用 native `fsp.realpath`, 新增 `realRootNative` 缓存与 `mapNativeRealToConfigured`, 映射盘 UNC 回写盘符根; 抽出 `src/root-realpath.js` 与 `test/rootrealpath.mjs` 30/0 | search 17577.7ms -> 6922.4ms (约 2.54x) | search p50/p95 7235.4/7523.5ms (P1 基线 32272.1/33333.6ms, 约 4.46x/4.43x); entries 1009 未丢; statsAfter eventLoop p99 123.47ms; RSS 57.91MB; 0 请求失败 |
 
-残余: search 约 7.2s, listSub 约 5.5s/10.1s (1k 文件), 搜索 O(n), load 峰值未采样, 高规格未覆盖; C-32 状态为 accepted with residual, 不再称全部 fixed. 详见 `docs/decisions/D-20261222-01-three-phase-closure.md`.
+残余: search 约 7.2s, 搜索 O(n), load 峰值未采样, 高规格未覆盖; listSub 的逐视频解析已于 T-20261224-03 (2026-12-24) 从列表路径移除 (打开时 plan 现算). C-32 状态为 accepted with residual, 不再称全部 fixed. 详见 `docs/decisions/D-20261222-01-three-phase-closure.md`.
 
 ## 4. 慢盘 / 日志写失败 / 高负载时的行为
 
@@ -128,7 +128,7 @@ node tools/dev/bench-capacity.mjs --concurrent=4 --scantimeout=600000 --play=1
 
 - E4 已补齐 (2026-12-21, 见 3.2): E: HDD 100k 基准, SMB+netem 失败初跑与 1k 调优重跑, 默认阈值 512MB 真实 3M 文件负载触发 action (2M 仅部分运行且未触发), 4 路 60 分钟 720p15 长时转码 30 分钟 (含取消 1 路, 5s 后 ffmpegProcs 3 且 tmpFiles 0, 1 分钟后重启恢复 4 路, 优雅关闭 exit 0 与 0 个残留 ffmpeg/.tmp). 原 "慢盘/网络盘模拟, 真实 512MB 注入, 长时多路解码/转码未做" 已由本轮实测覆盖, 但仍有下列范围限制.
 - A2 高延迟 SMB 实证 (2026-12-21 已加固, C-32 accepted with residual): 旧同步版 `searchEntryFromIndex` 对每条命中执行 `resolvePath` (fs.realpathSync) 与 fs.statSync, 在 SMB + netem 50ms 下 100 条命中实测约 105s 且阻塞事件循环 (statsAfter eventLoop p99 104622.72ms, max 105293.81ms). `searchEntryFromIndex` 异步化 (`3.3`) 后 search p50 31783.7ms; P2 native realpath (`3.4`) 后 125 文件 6922.4ms, 1k 文件 p50/p95 7235.4/7523.5ms, entries 1009 未丢, statsAfter eventLoop p99 123.47ms. 仍余: search 约 7.2s, 搜索 O(n) 全表, load 峰值未采样, 高规格未覆盖.
-- `listSingle` 的 readdir 与 stat 已异步; P1 后 `makeEntry` 对视频条目改用异步 MP4 解析链 (`rawPlayableAsync`/`mp4TracksAsync`), 同步 `rawPlayable` 保留给 playReason/playStatus/mkv-parse. SMB + netem 下 listSub: 125 文件 14602.8ms -> 4328.3ms, 1k 文件 p50/p95 5515.2/10115.2ms (基线 15469.2/15479.4ms); 1k statsAfter eventLoop p99 24.44ms. 本机 SSD 7813 文件约 734ms 为旧版基准读数.
+- `listSingle` 的 readdir 与 stat 已异步; T-20261224-03 (2026-12-24) 起 `makeEntry` 不再解析视频容器 (列表无 `native`), 判定由打开时 `/api/play/plan` 同步进行; 原异步 MP4 解析链 (`rawPlayableAsync`/`mp4TracksAsync` 等 11 个函数) 已删除. 下列 SMB + netem 数据为旧异步链时期读数 (现列表不再逐视频解析): 125 文件 14602.8ms -> 4328.3ms, 1k 文件 p50/p95 5515.2/10115.2ms (基线 15469.2/15479.4ms); 1k statsAfter eventLoop p99 24.44ms. 本机 SSD 7813 文件约 734ms 为旧版基准读数.
 - 搜索遍历仍为 O(n) 全表 (1M 条约 38ms/次); 异步分片只保证不长时间阻塞事件循环, 不降低总耗时.
 - `loadIndexFile` 整读文件后解析, 峰值内存仍只采样到首扫就绪后 / 列表与搜索测量后 / 结束三点, 加载瞬间峰值未单独采样; 3M 默认阈值的 action 证据来自扫描阶段 RSS 512.66MB, 不是 load 峰值.
 - 日志 err 通道只捕获经 `process.stderr.write` 的输出; 原生崩溃栈直写不经队列 (进程随即退出, 由托盘启动前轮转兜底); `drainThen` 300ms 超时后极端慢盘下在途日志批次可能部分写入或丢失 (排队行已同步写出).

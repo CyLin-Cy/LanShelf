@@ -92,13 +92,11 @@ const LONGVID = {
   dir: false, kind: 'video', size: 3000000, mtime: 1750000000000, durationSec: 42, ext: 'mkv',
 };
 /* 转封装/取消那一趟(第 8 趟)专用: 只在 dir=rmx 的清单里出现.
-   ★ native:false 是关键 -- 前端据此走 waitRemux + /api/play/status(见 index.html 里
-   `const triedRemux = (nonNative || audioSwitched) && canRemux`). 别的趟的 '片段.mp4' 不能加这个
-   标记: 那会让它们改走轮询, 把"直出/字幕/切音轨"那几条断言全带跑偏. */
+   T-20261224-03 起列表不再带 native: 有 ffmpeg 时前端打开任何视频都先问 /api/play/plan,
+   桩里只有这一部回非 native(需转封装), 别的片回 native:true(直出), 于是它们照旧直接播. */
 const RMXVID = {
   name: '待转封装.mkv', rel: '待转封装.mkv',
   dir: false, kind: 'video', size: 3000000, mtime: 1750000000000, durationSec: 42, ext: 'mkv',
-  native: false,
 };
 
 /* 第 8 趟那条片的音轨清单(2026-10-18 起是**可点选**的, 桩要按音轨号回答).
@@ -189,7 +187,7 @@ const waitBox = { on: false };
         const dir = u.searchParams.get('dir') || '';
         // dir=adv 那一趟多给一部超长名的视频(ADV_PROBE 用;别的趟还是原来那三格)
         const entries = dir === 'adv' ? ENTRIES.concat([LONGVID])
-          : dir === 'rmx' ? ENTRIES.concat([RMXVID])      // 第 8 趟: 多一部 native=false 的片
+          : dir === 'rmx' ? ENTRIES.concat([RMXVID])      // 第 8 趟: 多一部需转封装的片
             : ENTRIES;
         return send(200, 'application/json', JSON.stringify({
           dir, entries, total: entries.length,
@@ -287,10 +285,13 @@ const waitBox = { on: false };
         const aiW = Number(u.searchParams.get('audio')) || 0;
         hits.push('/api/play/plan?audio=' + aiW);   // 记下轨号: 选择屏预选默认轨会多问一次(2026-10-18)
         // RMXVID = "需要转"的那一部(第 8 趟要的就是选择框);
-        // 别的片一律回 ready(等价于"产物已经在缓存里"): 那样前面几趟(字幕/切音轨)照旧直接播,
-        // 不会被新的选择框打断 -- 它们量的不是这件事, 别让它们改道.
+        // 别的片: 第 1 条音轨回 native:true(直出), 那样前面几趟(字幕)照旧直接播;
+        // 选了非默认音轨(audio>0)回非 native + ready(等价产物已在缓存) -> 前端走 /api/play?audio=N,
+        // 与真实服务 rawPlayable(ai>0)=false 的口径一致(切音轨那趟断言播放地址带 audio=1).
         if (rel !== RMXVID.rel) {
-          return send(200, 'application/json', JSON.stringify({ rel, ready: true, converting: false, queue: 0, active: 0, max: 1 }));
+          return send(200, 'application/json', JSON.stringify(aiW > 0
+            ? { rel, ready: true, converting: false, queue: 0, active: 0, max: 1 }
+            : { rel, ready: true, converting: false, native: true, queue: 0, active: 0, max: 1 }));
         }
         // 按**点的那条音轨**回答(形状照抄真服务: playReason 是"选中那条"的口径):
         // 第 2 条是 AAC -> audioBad=false, 于是原因行会从"无法播放 AC-3音轨"变成"无法播放 mkv视频",
@@ -1323,8 +1324,8 @@ const RMX_PROBE = `(async function(){
     var passMark = await (await fetch('/api/__test/hits')).json();
     try { await load('rmx', { fromHistory: false }); } catch (e) { out.loadErr = String(e); }
     var items = state.items || [];
-    out.rels = items.map(function (e) { return e.rel + ':native=' + e.native; });
-    var idx = items.findIndex(function (e) { return e.kind === 'video' && e.native === false; });
+    out.rels = items.map(function (e) { return e.rel; });
+    var idx = items.findIndex(function (e) { return e.kind === 'video' && e.rel === '待转封装.mkv'; });
     out.idx = idx;
     if (idx < 0) return out;
     openViewer(state.items, idx);
@@ -1998,7 +1999,7 @@ const RMX_PROBE = `(async function(){
       JSON.stringify({ 空目录前: av.e1chip, 空目录后: av.e2chip, 搜索后: av.e3chip,
                        角标: [av.e1badges, av.e2badges, av.e3badges], 文案没变: av.e3tx === av.e1tx }));
     /* ---------------- 第八趟: 转封装被取消那一屏 + 重新转封装(2026-10-17) ----------------
-       单开一个页面 + dir=rmx 那份清单(多一部 native=false 的片, 见桩服务的 RMXVID):
+单开一个页面 + dir=rmx 那份清单(多一部需转封装的片, 见桩服务的 RMXVID):
        前面几趟的断言都建立在"片段.mp4 能直出"上, 不能把它们改成走轮询. */
     const rmxRun = await withChrome(async ({ S, EV }) => {
       await S('Emulation.setUserAgentOverride', { userAgent: DESKTOP_UA });
@@ -2015,8 +2016,8 @@ const RMX_PROBE = `(async function(){
     const planHits = (rmxRun.hits || []).filter((h) => h.indexOf('/api/play/plan') === 0);
     // 桩里第 2 条是 AAC(= audio=1, 能原样复制), 第 3 条是默认轨(= audio=2)
     const PICK = '/api/play/start?audio=1&retry=1';
-    ck('转封装:那一趟的清单里确实有 native=false 的视频(否则下面几条是空跑)',
-      rp.idx >= 0 && (rp.rels || []).some((r) => /native=false/.test(r)),
+    ck('转封装:那一趟的清单里确实有待转封装.mkv(否则下面几条是空跑)',
+      rp.idx >= 0 && (rp.rels || []).some((r) => /待转封装\.mkv$/.test(r)),
       JSON.stringify(rp.rels));
     ck('不自动开始:打开该片后先弹选择框, 且第一个 status 请求是"点了按钮"那次(带 retry=1)',
       (rp.a || {}).choose === true

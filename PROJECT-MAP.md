@@ -8,9 +8,9 @@
 
 ## server.js
 
-`server.js` 共 9850 行, 443 个顶层函数, 34 个分区.
+`server.js` 共 9670 行, 432 个顶层函数, 34 个分区.
 
-归属来自 `tools/dev/sections.mjs` 的函数名精确匹配 (366/443 已归类).
+归属来自 `tools/dev/sections.mjs` 的函数名精确匹配 (366/432 已归类).
 
 > 注意: 函数在文件里的**物理顺序与分区不一致** (例如 `writeFileAtomic` 属 utilities,
 > 但物理位置排在 ffmpeg 家族之后). 所以下表是"逻辑归属", 不是"物理边界".
@@ -52,7 +52,7 @@
 | raw files: 静态文件 | 8 | `acceptGzip` `staticGz` `derivedDocGet` `derivedDocPut` `readStaticCached` `serveIndex` `serveSettings` `serveStatic` |
 | 路由 | 2 | `handleContentLogin` `handle` |
 | 初始化 | 2 | `consoleSupportsUtf8` `main` |
-| (未归类) | 77 | `canonicalDataDirKey` `instanceLockPipeName` `probeInstanceLockHolder` `acquireInstanceLock` `anyAutoOn` `exitAfterLogFlush` `cleanLogText` `redactLogSecrets` `sanitizeReqUrlForLog` `winPathNorm` `isDriveAbsoluteLocal` `pathUnder` `toolTempRoots` `toolTrustedRoots` `canonicalToolPath` `inspectSharpCandidate` `inspectFfmpegCandidate` `verifyFfmpegExe` `updateBrowseOpts` `updateRootsCfg` `resolveCandidate` `resolvePathUnfilteredAsync` `resolvePathAsync` `userKeyEpoch` `updateAdminCfg` `auditHealthInfo` `appendAuditRaw` `scheduleAuditRetry` `flushAuditRetry` `adminAuditStrict` `auditToolPath` `isLoopbackIp` `verifyLocalToken` `evaluateSource` `isTrustedLocalSource` `resolvePrincipal` `isDocumentRoutePath` `persistCfgOrThrow` `updateSearchCfg` `getSearchSvc` `sSt` `updateCovers` `updateThumbCfg` `effectiveCapMode` `effectiveCapLimit` `readCapState` `eventLoopStats` `memoryStats` `getThumbSvc` `autoCutoffMs` `planTrim` `applyTrim` `admitPlay` `playAdmissionError` `getPlaySvc` `getLastTranscode` `getSubSvc` `mp4AudioChannels` `mp4AacChannels` `parseAscChannels` `readChunkFromHandle` `mp4TopBoxAsync` `boxAtAsync` `seekBoxAsync` `readTkhdDimensionsAsync` `mp4AvcProfileAsync` `mp4AacChannelsAsync` `mp4AudioChannelsAsync` `mp4TracksAsync` `mp4CodecsOkAsync` `rawPlayableAsync` `rawContentPolicy` `contentDispositionName` `sendMethodNotAllowed` `sendCfgSaveError` `validateHostShell` `validateHostShellOnce` |
+| (未归类) | 66 | `canonicalDataDirKey` `instanceLockPipeName` `probeInstanceLockHolder` `acquireInstanceLock` `anyAutoOn` `exitAfterLogFlush` `cleanLogText` `redactLogSecrets` `sanitizeReqUrlForLog` `winPathNorm` `isDriveAbsoluteLocal` `pathUnder` `toolTempRoots` `toolTrustedRoots` `canonicalToolPath` `inspectSharpCandidate` `inspectFfmpegCandidate` `verifyFfmpegExe` `updateBrowseOpts` `updateRootsCfg` `resolveCandidate` `resolvePathUnfilteredAsync` `resolvePathAsync` `userKeyEpoch` `updateAdminCfg` `auditHealthInfo` `appendAuditRaw` `scheduleAuditRetry` `flushAuditRetry` `adminAuditStrict` `auditToolPath` `isLoopbackIp` `verifyLocalToken` `evaluateSource` `isTrustedLocalSource` `resolvePrincipal` `isDocumentRoutePath` `persistCfgOrThrow` `updateSearchCfg` `getSearchSvc` `sSt` `updateCovers` `updateThumbCfg` `effectiveCapMode` `effectiveCapLimit` `readCapState` `eventLoopStats` `memoryStats` `getThumbSvc` `autoCutoffMs` `planTrim` `applyTrim` `admitPlay` `playAdmissionError` `getPlaySvc` `getLastTranscode` `getSubSvc` `mp4AudioChannels` `mp4AacChannels` `parseAscChannels` `rawContentPolicy` `contentDispositionName` `sendMethodNotAllowed` `sendCfgSaveError` `validateHostShell` `validateHostShellOnce` |
 
 ### 代码里的锚点路标
 
@@ -94,7 +94,7 @@
 
 ## public/index.html
 
-`public/index.html` 共 22350 行, 687 个函数, 102 个分区 (含文件头).
+`public/index.html` 共 23220 行, 729 个函数, 105 个分区 (含文件头).
 
 这里的归属按锚点区间算 -- index.html 的锚点是逐段写的, 物理顺序与逻辑分区基本一致.
 
@@ -129,14 +129,17 @@
 | 外挂字幕(.srt / .vtt) | 8 | `langTag` `guessLangFromName` `loadExtSubtitle` `switchAudio` `step` `closeViewer` `focusablesIn` `trapTab` |
 | 手机:手指左右滑 = 上一张 / 下一张 | 4 | `vSeekProbe` `vSeekMoved` `vSwipeDecide` `vSeekAbort` |
 | 多选态的返回键 | 1 | `onCrumbClick` |
-| 主题 | 9 | `themeSysText` `themeNow` `applyTheme` `syncThemeColor` `applyThumbLetterbox` `saveThemePref` `writeThemeCookie` `warnThemeStore` `syncThemeBtn` |
+| 主题 | 5 | `themeSysText` `themeNow` `applyTheme` `syncThemeColor` `applyThumbLetterbox` |
+| 主页卡片显示偏好 (T-20261224-02) | 28 | `homeGridCardDefaults` `normalizeHomeGridCardPrefs` `loadHomeGridCardPrefs` `saveHomeGridCardPrefs` `homeGridCardPref` `homeGridCardOffCount` `homeGridCardTotalOff` `homeGridCardAllDefault` `applyHomeGridCardPrefs` `homeGridCardInitPreview` `homeGridCardItemState` `homeGridCardHintHtml` `homeGridCardControlsHtml` `homeGridCardSubHtml` `homeGridCardTagHtml` `homeGridCardThumbInner` `homeGridCardPreviewCardHtml` `homeGridCardPreviewHtml` `syncHomeGridCardControls` `renderHomeGridCardSection` `setHomeGridCardPreviewSize` `setHomeGridCardPref` `resetHomeGridCardPrefs` `spHomeGridAskReset` `saveThemePref` `writeThemeCookie` `warnThemeStore` `syncThemeBtn` |
 | ☰ 更多菜单(**手机专用**):视图 / 排序 / 主题 三节全在这一个里 | 4 | `syncMoreBtn` `syncMoreScroll` `openMoreMenu` `closeMoreMenu` |
 | 主题的三段式(电脑端;手机段整组藏起来,同一份选项在 ☰ 的"主题"那一节里) | 1 | `syncThemeMenu` |
 | 设置:灯箱两侧那两条翻页条 | 8 | `applyLbSettings` `syncSetMenu` `openSetMenu` `closeSetMenu` `setLbSetting` `toggleLbRev` `spGoSettings` `setThemeMode` |
 | 双击返回守卫 | 2 | `spGuardPush` `spGuardClear` |
 | 多选返回键的 intercept 吞并 | 1 | `spGuardHit` |
-| 前进/刷新恢复的"激活闭环" | 28 | `spCurIdx` `spSyncIdx` `spCurrentTop` `spResumeIsCompact` `spResumeSetCompact` `spResumeDismiss` `spResumeOverlayShow` `spResumeMaybeShow` `spResumeBoot` `spGuardHeal` `spGuardRecheck` `spMarkChainBroken` `spFrameUrl` `spFrame` `spFrameReplace` `spGoSync` `spPushTrail` `spJumpUp` `spCloseTo` `spIsFloor` `spAtFloor` `spFloorGoto` `spGoto` `spExitTop` `spFloorPress` `applyCueStyle` `saveCueStyle` `syncCueUI` |
+| 前进/刷新恢复的"激活闭环" | 30 | `spCurIdx` `spSyncIdx` `spCurrentTop` `spResumeIsCompact` `spResumeSetCompact` `spResumeDismiss` `spResumeOverlayShow` `spResumeMaybeShow` `spResumeBoot` `spGuardHeal` `spGuardRecheck` `spMarkChainBroken` `spFrameUrl` `spFrame` `spFrameReplace` `spGoSync` `spPushTrail` `spJumpUp` `spCloseTo` `spIsFloor` `spAtFloor` `spFloorGoto` `spGoto` `spExitTop` `spFloorPress` `normalizeCueColor` `cueRecentColor` `loadCueRecent` `applyCueStyle` `saveCueStyle` |
+| 颜色空间辅助: 浮层用 HSL 定位, 存储与显示统一为 #rrggbb ---- */ | 11 | `cueHexToHsl` `cueHslToHex` `cueParseHexInput` `cueHslUI` `cueHslFromColor` `renderCueRecent` `rememberCueRecent` `clearCueRecent` `renderCueRow` `renderCuePopover` `syncCueUI` |
 | 预览窗: 三段场景在同一个文件里, 靠 seek 切 | 4 | `spSeekScene` `startSpPreview` `stopSpPreview` `spShowMissing` |
+| 自绘调色浮层: 打开/关闭, 当前色 + 十六进制, 2D 色域板, 色相滑杆, 最近使用 ---- */ | 5 | `cuePopOpen` `openCuePop` `closeCuePop` `cueFieldPointer` `commitCueHexInput` |
 | 设置页: 管理分区 | 1 | `spFetch` |
 | 统一数据-画面同步总线 SyncBus | 27 | `spSyncMerge` `spSyncStable` `spSyncStableKey` `spBrowseVisibleAncestor` `spFoldersSyncRefresh` `spFoldersPendingConsume` `spSyncRenderQueue` `spSyncRenderHeld` `spSyncRenderFlush` `spSyncRenderRelease` `spSyncRenderFocusTimeout` `spSyncMarkDirty` `spSyncClearDirty` `spSyncClearAllDirty` `spSyncWatchDirty` `spSyncDedupFetch` `spSyncFrozen` `spSyncTick` `spSyncStart` `spSyncBackoff` `spSyncRun` `spSyncKick` `spSyncRestart` `spSyncPause` `spSyncLeave` `spSyncStop` `spSyncCatchUp` |
 | 失效信号长连接 | 5 | `spSyncDisconnect` `spSyncScheduleRetry` `spSyncAuthLeave` `spSyncConnect` `spSyncInvalidate` |
