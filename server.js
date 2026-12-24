@@ -515,7 +515,6 @@ const DEFAULT_BROWSE_SOURCE = 'thumb';
 const DEFAULT_SOURCE_MAX_MB = 2;
 const SOURCE_MAX_MB_MIN = 1;
 const SOURCE_MAX_MB_MAX = 100;
-const DIM_BUDGET_MS = Number(process.env.DIM_BUDGET_MS || 1200); // 列目录时最多花多久读图片尺寸
 // 递归列目录("图片/视频"标签页会扫所有子文件夹)的上限.
 // 原先写死 5000:手机上一次渲染 5000 张卡片,滚动高度到 22 万像素,DOM 和滚动都很吃力.
 // 收到 2000 后布局与用法不变,状态栏照样显示"结果过多已截断";想调回可用环境变量.
@@ -581,18 +580,6 @@ let listCacheMisses = 0;
 // 图片尺寸缓存.以前列目录,封面,/api/dims 三条路各自把文件开头重读一遍,
 // 同一张大目录复访时是一样的活再干一次.键 = 路径|size|mtime(取整),与 probeCache 同口径.
 const DIM_CACHE_MAX = Math.max(64, Number(process.env.DIM_CACHE_MAX || 8000));
-// 内联读尺寸的图片张数上限:超过就一张都不内联读,角标交给前端滚到哪补哪(/api/dims).
-// 为什么要有:分阶段计时实测(热态,3525 张的目录)readdir=2ms **stat=58ms**
-// **dim=1245ms** cover=2ms json=5ms gzip=1ms -- 打开一个大目录 94% 的时间就花在
-// "把 1200ms 的尺寸预算跑满"上,而且跑满也只够读一千来张(冷盘更少).
-// 这 1.2 秒换来的只是首屏那二十几张贴图上的"宽x高".现在改成:大目录先秒回,
-// 角标由 /api/dims 按需补(dimCache 已经在,重复请求不再读文件头).
-// 设成 0 或负数 = 关掉这个门槛,回到"所有目录都内联读到预算用光"的老行为.
-const DIM_INLINE_MAX = Number(process.env.DIM_INLINE_MAX == null ? 300 : process.env.DIM_INLINE_MAX);
-function dimsInlineWanted(count) {
-  if (!count) return false;
-  return DIM_INLINE_MAX <= 0 || count <= DIM_INLINE_MAX;
-}
 
 const IMG_EXT = new Set(['.jpg', '.jpeg', '.jfif', '.png', '.gif', '.webp', '.bmp', '.avif', '.ico', '.tif', '.tiff', '.heic', '.heif']);
 const VID_EXT = new Set(['.mp4', '.webm', '.mkv', '.mov', '.avi', '.m4v', '.wmv', '.flv', '.ts', '.m2ts', '.mts', '.mpg', '.mpeg', '.3gp', '.ogv']);
@@ -5508,24 +5495,8 @@ async function listSingle(absDir, mark, user, baseRel) {
   // stat 走并发上限:盘符根可能有几千个条目,Promise.all 一次性全发出去会 EMFILE
   const entries = await mapLimit(kept, ENTRY_CONCURRENCY, (x) => makeEntry(x.abs, x.it.name, x.dir));
   if (mark) mark('stat');
-  // 图片尺寸(卡片角标上的 宽x高)要读每个文件的开头,几千张的大目录在机械盘上
-  // 能拖到 20 秒,所以给个时间预算:读不完就先返回,剩下的由页面按需调 /api/dims 补.
-  const imgs = entries.filter((e) => e.kind === 'image' && e.size > 0 && e.size < 200 * 1024 * 1024);
-  if (imgs.length && !dimsInlineWanted(imgs.length)) {
-    // 张数超上限:一张都不内联读,直接返回(角标由前端滚到哪补哪)
-    log(`图片 ${imgs.length} 张超过内联上限 ${DIM_INLINE_MAX},尺寸交给前端按需补(/api/dims):${absDir}`);
-  } else if (imgs.length) {
-    const deadline = Date.now() + DIM_BUDGET_MS;
-    let read = 0, skipped = 0;
-    await mapLimit(imgs, 8, async (e) => {
-      if (Date.now() > deadline) { skipped++; return; }
-      // 带缓存:同一张图第二次打开这个目录(或它做过封面)就不用再读文件头
-      const dim = await readImageSizeCached(path.join(absDir, e.name), e.size, e.mtime);
-      if (dim) { e.width = dim.width; e.height = dim.height; read++; } else skipped++;
-    });
-    if (mark) mark('dim');
-    if (skipped) log(`图片 ${imgs.length} 张,只来得及读 ${read} 张尺寸(超 ${DIM_BUDGET_MS}ms 就先返回):${absDir}`);
-  }
+  // 图片宽高不在列目录时预读(不再逐张读文件头): 由前端进入视口附近时按需调 /api/dims 补
+  // (与视频时长角标同一套懒补; 进入目录只剩 readdir + stat).
   // 子文件夹的封面:**只查缓存,不做新查找**(见上面 coverCache 那段).
   // 以前这里是"每个子文件夹一次 readdir",所以不得不设 300 个上限 + 1200ms 预算,
   // 大目录里成片的文件夹没有封面.现在没封面的那些打上 lazyCover,前端滚到哪个就
@@ -5589,25 +5560,9 @@ async function listRecursive(absDir, kind, mark, user, baseRel) {
       for (const e of made) out.push(e);
     }
   }
-  const imgs = out.filter((e) => e.kind === 'image' && e.size > 0 && e.size < 200 * 1024 * 1024);
-  // 和 listSingle 一样给个时间预算:"图片/视频"标签页会跨根扫几千张图,
-  // 每张都要 realpath + 读文件头,没有 deadline 的话页面会一直转圈.
-  const deadline = Date.now() + DIM_BUDGET_MS;
-  if (dimsInlineWanted(imgs.length)) {
-    await mapLimit(imgs, 8, async (e) => {
-      if (Date.now() > deadline) return;
-      // e.rel 来自刚才那次列目录的内部结果(已经过了 /api/list 的权限层)=> 不再过滤;
-      // 这个 abs 只进缩略图/尺寸缓存,不会直接回给用户
-      const abs = resolvePathUnfiltered(e.rel);
-      if (!abs) return;
-      const dim = await readImageSizeCached(abs, e.size, e.mtime);
-      if (dim) { e.width = dim.width; e.height = dim.height; }
-    });
-  } else if (imgs.length) {
-    log(`图片/视频 ${imgs.length} 张超过内联上限 ${DIM_INLINE_MAX},尺寸交给前端按需补(/api/dims):${absDir}`);
-  }
+  // 递归扫描同样不在列目录时预读图片宽高(原内联读段已移除): 角标由前端按需 /api/dims 补.
   sortEntries(out);
-  if (mark) mark('scan+dim');
+  if (mark) mark('scan');
   return out;
 }
 

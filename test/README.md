@@ -146,6 +146,7 @@ grep SUMMARY /tmp/check.out
 | `mobmenu.mjs` | 共享文件夹的**手机**手势与 ⋮ 菜单. 361x780 触摸模拟: 长按进选择模式 / 多选只剩批量动作 / 批量隐藏与全部恢复 / 菜单在 361 宽不截断不出屏 | Chrome |
 | `playcancel.mjs` | "取消转封装"只做减法 - 不许起任务, 不许落缓存. 对 native 视频与从没打开过的非原生视频都要成立 | 无 |
 | `mp4async.mjs` | 列表不再预算 native + plan 按需判定 (T-20261224-03, 2026-12-24 起). 用 ffmpeg 生成 H.264+AAC, H.264+AC3, MPEG-4 Part 2+AAC, faststart/moov-at-end, MOV 与 1 字节坏文件, 断言 `/api/list` 视频条目不携带 `native`, `/api/play/plan` 对各夹具的 native 结论正确, `/api/probe` 元数据仍由同步 mp4Tracks 解析 | ffmpeg |
+| `listdims.mjs` | 列表不再内联读图片尺寸 (T-20261224-05, 2026-12-24 起). 纯 Node 生成 PNG 小图, 临时实例断言 `/api/list` 与 `recursive=1&kind=image` 的图片条目不含 `width/height`, 请求日志无 `dim=` 阶段, 递归为 `scan=` 非 `scan+dim=`, `/api/dims` 仍返回正确宽高 | 无 |
 | `rootrealpath.mjs` | P2 native realpath 根映射回归 (2026-12-21 起). 纯函数单测注入 fs/underRoot/realRoot, 覆盖映射盘根/子根, UNC, junction/SUBST, 根自身, 尾随斜杠, 大小写, 根外/前缀伪装/缺失, 缓存与 native 不可用回退; Windows 上额外用 `subst` 映射临时盘并起临时实例验证 `/api/search` 的 rel/absPath 为盘符形式 | Windows subst 可选 |
 | `cachecheck.mjs` | 静态文件 `no-store` -> `no-cache` 后 304 协商是否真通; 以及 `/api/thumbcache` 的缓存数字口径 | 无 |
 | `perfcheck.mjs` | 静态文件"全量 200" vs "304 协商"两条路径的耗时对比 | 无 |

@@ -2,16 +2,21 @@
 
 任务编号: T-20261224-05
 
-当前状态: planned
+当前状态: passed (已收口)
 
 当前负责人: lead
 
 已完成的交付:
 
-- 任务包已建立 (brief.md / status.md); 待 T-20261224-03 提交后开工.
+- 服务端 (server.js): `listSingle`/`listRecursive` 两处内联读图尺寸段移除; 删除 `DIM_BUDGET_MS`/`DIM_INLINE_MAX`/`dimsInlineWanted`; `mark('scan+dim')` 改 `mark('scan')`; `node --check server.js` 通过, 全库零残留引用.
+- 索引: `tools/dev/sections.mjs` 去 `dimsInlineWanted`; `PROJECT-MAP.md` 重新生成.
+- 测试: 新建 `test/listdims.mjs` (纯 Node PNG 夹具 + 临时实例, 14/0: 列表无 width/height, `/api/dims` 正确, 日志无 dim=/scan+dim=, 递归 scan=); `runall.mjs` 登记; `test/README.md` 补说明.
+- 文档: `docs/current/ARCHITECTURE.md` 新增 T-20261224-05 契约条; `docs/current/BACKLOG.md` 收口记录.
+- 回归: `listdims` 14/0, `q06routes` 962/0, `selftest` 284/0, `--tier=quick` 9/9, `--only=doc` 6/6; `fwlint` 814 文件零全角, `bomlint` 797 文件无 BOM.
+- 效果复测 [实测]: 真实 8787 (PID 9852) `其他 (I:)/(图集)` `/api/list` 首次 37ms 日志无 dim= 阶段 (改造前 287ms/dim 280ms), 96 图片 withWidth=0; `/api/dims?rel=.../901.jpg` 返回 850x1529; `recursive=1&kind=image` 13ms 日志 `scan=2ms`.
 
-未解决事项: 等 T-20261224-03 收尾提交 (两者同改 server.js, 顺序执行); 实施细节已读码确认 (两处内联块,三常量,`mark('scan+dim')`).
+未解决事项: 未推送远端; 真实 8787 由 lead 的 `node server.js` 子进程托管; T-05 未重跑 --iso 全量 (仅定向回归+quick+doc).
 
-下一步: T-03 提交后: 移除两处内联读取,删除三常量,`scan+dim` 改 `scan`; 新建 `test/listdims.mjs` 并在 runall/README 登记; 同步 ARCHITECTURE/BACKLOG/PROJECT-MAP/sections; 回归并复测 `图集` 目录; 写 report/verdict 并提交.
+下一步: 无, 已收口.
 
 最后更新时间: 2026-12-24
