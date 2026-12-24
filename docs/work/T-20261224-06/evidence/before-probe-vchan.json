@@ -1,0 +1,60 @@
+{
+  "label": "vchan-attr",
+  "B": "数据 (H:)/等待处理(本子)",
+  "C": "数据 (H:)/等待处理(本子)/[Vchan] 千娇百媚 1-2 2续",
+  "wait": 500,
+  "clear": true,
+  "toB": {
+    "ok": true
+  },
+  "toC": {
+    "ok": true,
+    "ms": 584
+  },
+  "before": {
+    "inflightThumb": 24,
+    "startedThumb": 59
+  },
+  "probeBeforeClear": {
+    "ms": 637,
+    "status": 200,
+    "bytes": 57628
+  },
+  "cleared": {
+    "attrCleared": 30,
+    "left": 30,
+    "withSrc": 0
+  },
+  "afterClear": {
+    "inflightThumb": 2
+  },
+  "probeAfterClear": {
+    "ms": 6,
+    "status": 200,
+    "bytes": 57628
+  },
+  "back": {
+    "ok": true,
+    "ms": 56
+  },
+  "backWall": 1798126527.7653,
+  "netAfterBack": [
+    {
+      "url": "/api/list?dir=%E6%95%B0%E6%8D%AE%20(H%3A)%2F%E7%AD%89%E5%BE%85%E5%A4%84%E7%90%86(%E6%9C%AC",
+      "reqAfterClick": -7,
+      "status": 200,
+      "respAfterClick": -1797946423902,
+      "failed": ""
+    },
+    {
+      "url": "/api/list?dir=%E6%95%B0%E6%8D%AE%20(H%3A)%2F%E7%AD%89%E5%BE%85%E5%A4%84%E7%90%86(%E6%9C%AC",
+      "reqAfterClick": 4,
+      "status": 200,
+      "respAfterClick": -1797946423882,
+      "failed": ""
+    }
+  ],
+  "netAllCount": 136,
+  "netSampleWall": 1798126527.820353,
+  "longTasks": []
+}

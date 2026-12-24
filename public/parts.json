@@ -5,7 +5,7 @@
   "counts": {
     "home": 88,
     "set": 352,
-    "both": 286
+    "both": 289
   },
   "funcs": {
     "adoptStatusCard": "both",
@@ -29,6 +29,9 @@
     "bgNow": "both",
     "bgToast": "both",
     "buildEntryMenu": "both",
+    "cancelListMedia": "both",
+    "cancelPrefetch": "both",
+    "cancelVideoThumbs": "both",
     "cardHtml": "both",
     "cardImageThumb": "both",
     "cardThumbSrc": "both",

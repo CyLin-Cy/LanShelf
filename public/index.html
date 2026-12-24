@@ -1300,6 +1300,9 @@ async function load(dir, opts) {
   const my = ++seq;
   // 先记下当前目录滚到哪了,返回时才能回到原来的位置
   if (!opts || !opts.skipMemo) rememberScroll(state.dir);
+  // 离开/刷新当前网格前先取消还在加载的图片与预取. 否则冷缩略图会把浏览器对同源的
+  // 6 个 HTTP/1.1 连接占满, 下面这条 /api/list 只能排在它们后面, 返回上一级要等几秒.
+  cancelListMedia();
   if (!opts || !opts.silent) setStatus('正在加载...');
   const rec = state.filter !== 'all' ? '1' : '0';
   const kind = state.filter !== 'all' ? state.filter : '';
@@ -1990,6 +1993,7 @@ let vthumbObserver = null;
 const vthumbQueue = [];
 let vthumbActive = 0;
 const VTHUMB_CONCURRENCY = 2;
+const vthumbAborts = new Set();
 const vthumbProbed = new Set();     // 'rel|w' -> 已经问过(含失败)
 const VTHUMB_MAX = 3000;
 const vthumbUrlCache = new Map();   // 'rel|w' -> 拿到的那张图的 URL
@@ -1998,7 +2002,10 @@ function pumpVideoThumbs() {
   while (vthumbActive < VTHUMB_CONCURRENCY && vthumbQueue.length) {
     const job = vthumbQueue.shift();
     vthumbActive++;
-    fetch(job.url, { cache: 'force-cache' })
+    const ac = (typeof AbortController === 'function') ? new AbortController() : null;
+    const rec = ac ? { ac, key: job.key } : null;
+    if (rec) vthumbAborts.add(rec);
+    fetch(job.url, { cache: 'force-cache', signal: ac ? ac.signal : undefined })
       .then((r) => {
         // 服务端没有 ffmpeg 时 /api/thumb 对视频给的是非图片内容:用 content-type 挡一道,
         // 别把一段 JSON 塞进 background-image(那样只会静默显示不出来,更难查).
@@ -2007,8 +2014,18 @@ function pumpVideoThumbs() {
         job.el.style.backgroundImage = `url('${job.url}')`;
       })
       .catch(() => { /* 保持 🎬 图标 */ })
-      .finally(() => { vthumbActive--; pumpVideoThumbs(); });
+      .finally(() => { if (rec) vthumbAborts.delete(rec); vthumbActive--; pumpVideoThumbs(); });
   }
+}
+
+/** 离开目录前中止还在排队的手机视频缩略图请求. */
+function cancelVideoThumbs() {
+  for (const job of vthumbQueue.splice(0)) vthumbProbed.delete(job.key);
+  for (const rec of vthumbAborts) {
+    try { rec.ac.abort(); } catch (_) {}
+    vthumbProbed.delete(rec.key);
+  }
+  vthumbAborts.clear();
 }
 
 function observeVideoThumbs() {
@@ -2069,6 +2086,7 @@ const PREFETCH_MAX = 600;
 // 读它就是暂时性死区报错(这个文件里为同类顺序问题踩过坑:灯箱那组滑动常量一度写在
 // 用到它的监听后面,浮层直接打不开).
 let prePaused = false;
+const preAborts = new Set();
 
 function queuePrefetch(url) {
   if (!url) return;
@@ -2084,10 +2102,35 @@ function pumpPrefetch() {
   while (preActive < PRE_CONCURRENCY && preQueue.length) {
     const url = preQueue.shift();
     preActive++;
-    fetch(url, { cache: 'force-cache' })
+    const ac = (typeof AbortController === 'function') ? new AbortController() : null;
+    const rec = ac ? { ac, url } : null;
+    if (rec) preAborts.add(rec);
+    fetch(url, { cache: 'force-cache', signal: ac ? ac.signal : undefined })
       .catch(() => {})
-      .finally(() => { preActive--; pumpPrefetch(); });
+      .finally(() => { if (rec) preAborts.delete(rec); preActive--; pumpPrefetch(); });
   }
+}
+
+/** 离开当前网格前, 取消正在加载的图片/缩略图请求并释放浏览器连接. */
+function cancelListMedia() {
+  cancelPrefetch();
+  cancelVideoThumbs();
+  if (!mainEl) return;
+  mainEl.querySelectorAll('img').forEach((im) => {
+    try { im.removeAttribute('srcset'); im.removeAttribute('src'); } catch (_) {}
+  });
+  mainEl.querySelectorAll('[style*="background-image"]').forEach((el) => {
+    if (/\/api\/thumb\?|\/file\?/.test(el.style.backgroundImage || '')) el.style.backgroundImage = '';
+  });
+}
+
+function cancelPrefetch() {
+  for (const url of preQueue.splice(0)) prefetched.delete(url);
+  for (const rec of preAborts) {
+    try { rec.ac.abort(); } catch (_) {}
+    prefetched.delete(rec.url);
+  }
+  preAborts.clear();
 }
 
 /** 渲染完调用:把"图片类缩略图"盯上,近处(1200px)一出现就在后台先要一份.

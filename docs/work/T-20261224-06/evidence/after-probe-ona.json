@@ -1,0 +1,235 @@
+{
+  "label": "ona-fixed",
+  "B": "数据 (H:)/等待处理(本子)",
+  "C": "数据 (H:)/等待处理(本子)/O.N.A [HS2 Chara] TYPE 5",
+  "wait": 500,
+  "clear": false,
+  "toB": {
+    "ok": true
+  },
+  "toC": {
+    "ok": true,
+    "ms": 70
+  },
+  "before": {
+    "startedThumb": 59,
+    "inflightThumb": 18
+  },
+  "afterClear": {
+    "startedThumb": 59,
+    "inflightThumb": 18
+  },
+  "back": {
+    "ok": true,
+    "ms": 68
+  },
+  "backFetch": [
+    {
+      "u": "/api/list?dir=%E6%95%B0%E6%8D%AE%20(H%3A)%2F%E7%AD%89%E5%BE%85%E5%A4%84%E7%90%86",
+      "startAfterClick": 3.4,
+      "dur": 10.6,
+      "status": 200
+    },
+    {
+      "u": "/api/cover?rel=%E6%95%B0%E6%8D%AE%20(H%3A)%2F%E7%AD%89%E5%BE%85%E5%A4%84%E7%90%8",
+      "startAfterClick": 27.9,
+      "dur": 5.6,
+      "status": 200
+    },
+    {
+      "u": "/api/cover?rel=%E6%95%B0%E6%8D%AE%20(H%3A)%2F%E7%AD%89%E5%BE%85%E5%A4%84%E7%90%8",
+      "startAfterClick": 28.1,
+      "dur": 5.5,
+      "status": 200
+    },
+    {
+      "u": "/api/cover?rel=%E6%95%B0%E6%8D%AE%20(H%3A)%2F%E7%AD%89%E5%BE%85%E5%A4%84%E7%90%8",
+      "startAfterClick": 28.1,
+      "dur": 8.9,
+      "status": 200
+    },
+    {
+      "u": "/api/cover?rel=%E6%95%B0%E6%8D%AE%20(H%3A)%2F%E7%AD%89%E5%BE%85%E5%A4%84%E7%90%8",
+      "startAfterClick": 34.2,
+      "dur": 3.9,
+      "status": 200
+    },
+    {
+      "u": "/api/cover?rel=%E6%95%B0%E6%8D%AE%20(H%3A)%2F%E7%AD%89%E5%BE%85%E5%A4%84%E7%90%8",
+      "startAfterClick": 34.5,
+      "dur": 3.8,
+      "status": 200
+    },
+    {
+      "u": "/api/cover?rel=%E6%95%B0%E6%8D%AE%20(H%3A)%2F%E7%AD%89%E5%BE%85%E5%A4%84%E7%90%8",
+      "startAfterClick": 37.5,
+      "dur": 3.5,
+      "status": 200
+    },
+    {
+      "u": "/api/cover?rel=%E6%95%B0%E6%8D%AE%20(H%3A)%2F%E7%AD%89%E5%BE%85%E5%A4%84%E7%90%8",
+      "startAfterClick": 38.8,
+      "dur": 2.3,
+      "status": 200
+    },
+    {
+      "u": "/api/cover?rel=%E6%95%B0%E6%8D%AE%20(H%3A)%2F%E7%AD%89%E5%BE%85%E5%A4%84%E7%90%8",
+      "startAfterClick": 39,
+      "dur": 3,
+      "status": 200
+    },
+    {
+      "u": "/api/cover?rel=%E6%95%B0%E6%8D%AE%20(H%3A)%2F%E7%AD%89%E5%BE%85%E5%A4%84%E7%90%8",
+      "startAfterClick": 41.6,
+      "dur": 3.4,
+      "status": 200
+    },
+    {
+      "u": "/api/cover?rel=%E6%95%B0%E6%8D%AE%20(H%3A)%2F%E7%AD%89%E5%BE%85%E5%A4%84%E7%90%8",
+      "startAfterClick": 41.8,
+      "dur": 3.3,
+      "status": 200
+    },
+    {
+      "u": "/api/cover?rel=%E6%95%B0%E6%8D%AE%20(H%3A)%2F%E7%AD%89%E5%BE%85%E5%A4%84%E7%90%8",
+      "startAfterClick": 42.2,
+      "dur": 3.2,
+      "status": 200
+    },
+    {
+      "u": "/api/cover?rel=%E6%95%B0%E6%8D%AE%20(H%3A)%2F%E7%AD%89%E5%BE%85%E5%A4%84%E7%90%8",
+      "startAfterClick": 45.7,
+      "dur": 2.3,
+      "status": 200
+    },
+    {
+      "u": "/api/cover?rel=%E6%95%B0%E6%8D%AE%20(H%3A)%2F%E7%AD%89%E5%BE%85%E5%A4%84%E7%90%8",
+      "startAfterClick": 46,
+      "dur": 2.1,
+      "status": 200
+    },
+    {
+      "u": "/api/cover?rel=%E6%95%B0%E6%8D%AE%20(H%3A)%2F%E7%AD%89%E5%BE%85%E5%A4%84%E7%90%8",
+      "startAfterClick": 46.3,
+      "dur": 2.1,
+      "status": 200
+    },
+    {
+      "u": "/api/cover?rel=%E6%95%B0%E6%8D%AE%20(H%3A)%2F%E7%AD%89%E5%BE%85%E5%A4%84%E7%90%8",
+      "startAfterClick": 50,
+      "dur": 2.7,
+      "status": 200
+    },
+    {
+      "u": "/api/cover?rel=%E6%95%B0%E6%8D%AE%20(H%3A)%2F%E7%AD%89%E5%BE%85%E5%A4%84%E7%90%8",
+      "startAfterClick": 50.3,
+      "dur": 2.6,
+      "status": 200
+    },
+    {
+      "u": "/api/cover?rel=%E6%95%B0%E6%8D%AE%20(H%3A)%2F%E7%AD%89%E5%BE%85%E5%A4%84%E7%90%8",
+      "startAfterClick": 50.8,
+      "dur": 2.1,
+      "status": 200
+    },
+    {
+      "u": "/api/cover?rel=%E6%95%B0%E6%8D%AE%20(H%3A)%2F%E7%AD%89%E5%BE%85%E5%A4%84%E7%90%8",
+      "startAfterClick": 53.6,
+      "dur": 2.5,
+      "status": 200
+    },
+    {
+      "u": "/api/cover?rel=%E6%95%B0%E6%8D%AE%20(H%3A)%2F%E7%AD%89%E5%BE%85%E5%A4%84%E7%90%8",
+      "startAfterClick": 53.8,
+      "dur": 2.4,
+      "status": 200
+    },
+    {
+      "u": "/api/cover?rel=%E6%95%B0%E6%8D%AE%20(H%3A)%2F%E7%AD%89%E5%BE%85%E5%A4%84%E7%90%8",
+      "startAfterClick": 54,
+      "dur": 2.5,
+      "status": 200
+    },
+    {
+      "u": "/api/cover?rel=%E6%95%B0%E6%8D%AE%20(H%3A)%2F%E7%AD%89%E5%BE%85%E5%A4%84%E7%90%8",
+      "startAfterClick": 56.9,
+      "dur": 2.6,
+      "status": 200
+    },
+    {
+      "u": "/api/cover?rel=%E6%95%B0%E6%8D%AE%20(H%3A)%2F%E7%AD%89%E5%BE%85%E5%A4%84%E7%90%8",
+      "startAfterClick": 57.2,
+      "dur": 2.1,
+      "status": 200
+    },
+    {
+      "u": "/api/cover?rel=%E6%95%B0%E6%8D%AE%20(H%3A)%2F%E7%AD%89%E5%BE%85%E5%A4%84%E7%90%8",
+      "startAfterClick": 57.4,
+      "dur": 2,
+      "status": 200
+    },
+    {
+      "u": "/api/cover?rel=%E6%95%B0%E6%8D%AE%20(H%3A)%2F%E7%AD%89%E5%BE%85%E5%A4%84%E7%90%8",
+      "startAfterClick": 59.9,
+      "dur": 2.4,
+      "status": 200
+    },
+    {
+      "u": "/api/cover?rel=%E6%95%B0%E6%8D%AE%20(H%3A)%2F%E7%AD%89%E5%BE%85%E5%A4%84%E7%90%8",
+      "startAfterClick": 60.2,
+      "dur": 2.2,
+      "status": 200
+    },
+    {
+      "u": "/api/cover?rel=%E6%95%B0%E6%8D%AE%20(H%3A)%2F%E7%AD%89%E5%BE%85%E5%A4%84%E7%90%8",
+      "startAfterClick": 60.3,
+      "dur": 2.3,
+      "status": 200
+    },
+    {
+      "u": "/api/cover?rel=%E6%95%B0%E6%8D%AE%20(H%3A)%2F%E7%AD%89%E5%BE%85%E5%A4%84%E7%90%8",
+      "startAfterClick": 62.7,
+      "dur": 2.1,
+      "status": 200
+    },
+    {
+      "u": "/api/cover?rel=%E6%95%B0%E6%8D%AE%20(H%3A)%2F%E7%AD%89%E5%BE%85%E5%A4%84%E7%90%8",
+      "startAfterClick": 62.9,
+      "dur": 2,
+      "status": 200
+    },
+    {
+      "u": "/api/cover?rel=%E6%95%B0%E6%8D%AE%20(H%3A)%2F%E7%AD%89%E5%BE%85%E5%A4%84%E7%90%8",
+      "startAfterClick": 63.1,
+      "dur": 1.9,
+      "status": 200
+    },
+    {
+      "u": "/api/cover?rel=%E6%95%B0%E6%8D%AE%20(H%3A)%2F%E7%AD%89%E5%BE%85%E5%A4%84%E7%90%8",
+      "startAfterClick": 65.7,
+      "dur": 2.2,
+      "status": 200
+    }
+  ],
+  "longTasks": [
+    {
+      "s": 81,
+      "d": 62
+    }
+  ],
+  "netAfterBack": [
+    {
+      "u": "/api/list?dir=%E6%95%B0%E6%8D%AE%20(H%3A)%2F%E7%AD%89%E5%BE%85%E5%A4%84%E7%",
+      "reqAfterClick": 4,
+      "status": 200,
+      "failed": ""
+    },
+    {
+      "u": "/api/thumb?rel=%E6%95%B0%E6%8D%AE%20(H%3A)%2F%E7%AD%89%E5%BE%85%E5%A4%84%E7",
+      "reqAfterClick": 68,
+      "status": 0,
+      "failed": ""
+    }
+  ],
+  "backWall": 1798126607.9617999
+}

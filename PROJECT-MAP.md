@@ -94,7 +94,7 @@
 
 ## public/index.html
 
-`public/index.html` 共 23220 行, 729 个函数, 105 个分区 (含文件头).
+`public/index.html` 共 23263 行, 732 个函数, 105 个分区 (含文件头).
 
 这里的归属按锚点区间算 -- index.html 的锚点是逐段写的, 物理顺序与逻辑分区基本一致.
 
@@ -110,8 +110,8 @@
 | 网格"窗口化"渲染(只看得到的那几行) | 12 | `resetGridState` `mainContentWidth` `measureCardGrid` `gridCardOuterHtml` `wireGridCard` `gridCardNode` `paintGridWindow` `paintGridReuse` `relayoutGridQuick` `listMetricsFresh` `quickRelayout` `renderGridWindow` |
 | 列表"窗口化" | 3 | `resetListState` `measureListRows` `listRowHtml` |
 | 文件夹封面的"按需找"(见服务端 coverCache 那段) | 5 | `coverPending` `queueCover` `pumpCovers` `applyCover` `observeCovers` |
-| 视频缩略图:滚到可见才铺背景(手机端) | 2 | `pumpVideoThumbs` `observeVideoThumbs` |
-| 缩略图预取(item 6) | 17 | `queuePrefetch` `pumpPrefetch` `observePrefetch` `wireRow` `paintListWindow` `renderListWindow` `render` `coverMedia` `vthumbSrc` `vthumbTag` `vthumbHtml` `coverFallback` `listThumbW` `listIcon` `listSub` `cardHtml` `iconSpan` |
+| 视频缩略图:滚到可见才铺背景(手机端) | 3 | `pumpVideoThumbs` `cancelVideoThumbs` `observeVideoThumbs` |
+| 缩略图预取(item 6) | 19 | `queuePrefetch` `pumpPrefetch` `cancelListMedia` `cancelPrefetch` `observePrefetch` `wireRow` `paintListWindow` `renderListWindow` `render` `coverMedia` `vthumbSrc` `vthumbTag` `vthumbHtml` `coverFallback` `listThumbW` `listIcon` `listSub` `cardHtml` `iconSpan` |
 | 惰性补图片尺寸:服务端列目录时可能来不及读完(大目录), | 9 | `queueDim` `pumpDims` `resetDims` `queueDur` `pumpDur` `observeDims` `hydrateVideos` `wireVthumb` `startVthumb` |
 | .ts 兜底:浏览器自己的 MSE 直接吃 MPEG-TS | 3 | `isTs` `tsMime` `tsAppendOnce` |
 | .ts 卡片封面:轻量 MSE,最多同时做 2 张 | 9 | `tsCoverCacheGet` `tsCoverCacheTrim` `tsCoverCapture` `queueTsCover` `tsCoverDone` `clearTsCovers` `pumpTsCovers` `tsCoverFail` `runTsCover` |

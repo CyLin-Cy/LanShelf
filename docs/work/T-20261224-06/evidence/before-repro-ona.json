@@ -1,0 +1,108 @@
+{
+  "label": "ona-thumb-cold",
+  "B": "数据 (H:)/等待处理(本子)",
+  "C": "数据 (H:)/等待处理(本子)/O.N.A [HS2 Chara] TYPE 5",
+  "mode": "history",
+  "wait": 500,
+  "rounds": [
+    {
+      "round": 1,
+      "toB": {
+        "ms": 55,
+        "ok": true,
+        "cards": 30
+      },
+      "toC": {
+        "ms": 113,
+        "ok": true,
+        "cards": 30
+      },
+      "beforeBack": {
+        "waitMs": 526,
+        "mediaStarted": 53,
+        "mediaInflight": 29
+      },
+      "back": {
+        "ms": 1924,
+        "ok": true
+      },
+      "backFetchSummary": {
+        "list": [
+          {
+            "url": "/api/list?dir=%E6%95%B0%E6%8D%AE%20(H%3A)%2F%E7%AD%89%E5%BE%85%E5%A4%84%E7%90%86(%E6%9C%AC%E5%AD%90)&recursive=0&kind=",
+            "startAfterClick": 3.4,
+            "dur": 1876.8,
+            "status": 200
+          }
+        ],
+        "covers": 20,
+        "coverMaxDur": 8.9,
+        "other": [
+          {
+            "url": "/api/thumb?rel=%E6%95%B0%E6%8D%AE%20(H%3A)%2F%E7%AD%89%E5%BE%85%E5%A4%84%E7%90%86(%E6%9C%AC%E5%AD%90)%2FO.N.A%20%5BHS2%20Chara%5D%20TYPE%205%2F(7).png&w=240&f=webp",
+            "startAfterClick": 0.6,
+            "dur": 1042.9,
+            "status": 200
+          },
+          {
+            "url": "/api/thumb?rel=%E6%95%B0%E6%8D%AE%20(H%3A)%2F%E7%AD%89%E5%BE%85%E5%A4%84%E7%90%86(%E6%9C%AC%E5%AD%90)%2FO.N.A%20%5BHS2%20Chara%5D%20TYPE%205%2F(8).png&w=240&f=webp",
+            "startAfterClick": 182.3,
+            "dur": 197.2,
+            "status": 200
+          },
+          {
+            "url": "/api/thumb?rel=%E6%95%B0%E6%8D%AE%20(H%3A)%2F%E7%AD%89%E5%BE%85%E5%A4%84%E7%90%86(%E6%9C%AC%E5%AD%90)%2FO.N.A%20%5BHS2%20Chara%5D%20TYPE%205%2F9.png&w=240&f=webp",
+            "startAfterClick": 379.6,
+            "dur": -2723,
+            "status": 0
+          },
+          {
+            "url": "/api/thumb?rel=%E6%95%B0%E6%8D%AE%20(H%3A)%2F%E7%AD%89%E5%BE%85%E5%A4%84%E7%90%86(%E6%9C%AC%E5%AD%90)%2FO.N.A%20%5BHS2%20Chara%5D%20TYPE%205%2F10.png&w=240&f=webp",
+            "startAfterClick": 1043.5,
+            "dur": 253.2,
+            "status": 200
+          },
+          {
+            "url": "/api/thumb?rel=%E6%95%B0%E6%8D%AE%20(H%3A)%2F%E7%AD%89%E5%BE%85%E5%A4%84%E7%90%86(%E6%9C%AC%E5%AD%90)%2FO.N.A%20%5BHS2%20Chara%5D%20TYPE%205%2F11.png&w=240&f=webp",
+            "startAfterClick": 1296.7,
+            "dur": 1.9,
+            "status": 200
+          }
+        ]
+      },
+      "longTasks": [],
+      "afterBack": {
+        "mediaStarted": 68,
+        "mediaInflight": 16
+      },
+      "netDuringBack": []
+    }
+  ],
+  "serverDirect": [
+    {
+      "round": 1,
+      "at": 5,
+      "ms": 5,
+      "status": 200,
+      "err": ""
+    },
+    {
+      "round": 1,
+      "at": 3,
+      "ms": 3,
+      "status": 200,
+      "err": ""
+    },
+    {
+      "round": 1,
+      "at": 3,
+      "ms": 3,
+      "status": 200,
+      "err": ""
+    }
+  ],
+  "final": {
+    "mediaTotal": 68,
+    "thumbReqs": 68
+  }
+}

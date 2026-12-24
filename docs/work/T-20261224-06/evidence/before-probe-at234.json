@@ -1,0 +1,64 @@
+{
+  "label": "at234-clear",
+  "B": "数据 (H:)/等待处理(本子)",
+  "C": "数据 (H:)/等待处理(本子)/[23.4ド (イチリ)] 堕天計画3 -不感天使は強制感度アップで堕とす- [绅士仓库汉化] [DL版]",
+  "wait": 500,
+  "clear": true,
+  "toB": {
+    "ok": true
+  },
+  "toC": {
+    "ok": true,
+    "ms": 160
+  },
+  "before": {
+    "inflightThumb": 23,
+    "startedThumb": 57
+  },
+  "probeBeforeClear": {
+    "ms": 429,
+    "status": 200,
+    "bytes": 54145
+  },
+  "cleared": {
+    "removed": 30,
+    "left": 0
+  },
+  "afterClear": {
+    "inflightThumb": 2
+  },
+  "probeAfterClear": {
+    "ms": 11,
+    "status": 200,
+    "bytes": 54145
+  },
+  "back": {
+    "ok": true,
+    "ms": 55
+  },
+  "backWall": 1798126480.0407,
+  "netAfterBack": [
+    {
+      "url": "/api/list?dir=%E6%95%B0%E6%8D%AE%20(H%3A)%2F%E7%AD%89%E5%BE%85%E5%A4%84%E7%90%86(%E6%9C%AC",
+      "reqAfterClick": -12,
+      "status": 200,
+      "respAfterClick": -1797946423901,
+      "failed": ""
+    },
+    {
+      "url": "/api/list?dir=%E6%95%B0%E6%8D%AE%20(H%3A)%2F%E7%AD%89%E5%BE%85%E5%A4%84%E7%90%86(%E6%9C%AC",
+      "reqAfterClick": 3,
+      "status": 200,
+      "respAfterClick": -1797946423893,
+      "failed": ""
+    }
+  ],
+  "netAllCount": 165,
+  "netSampleWall": 1798126480.093017,
+  "longTasks": [
+    {
+      "s": 35,
+      "d": 59
+    }
+  ]
+}
