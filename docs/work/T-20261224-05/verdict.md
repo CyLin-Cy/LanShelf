@@ -13,13 +13,13 @@
 2. `/api/list` 图片条目不含 `width/height`: [实测] 真实 8787 96 张图片 `withWidth=0`; `listdims.mjs` 断言 listSingle 与 recursive 均无 width/height 自有属性. 通过.
 3. 前端角标/灯箱/详情经懒补正常: 未改 `public/index.html`; `/api/dims` 返回正确宽高 (`901.jpg` -> 850x1529); `selftest` 284/0 通过. 通过.
 4. `/api/dims` 与 `dimCache` 未改: `src/routes/dims.js` 未改; `readImageSizeCached` 现仅 `/api/dims` 调用; 三张夹具 `/api/dims` 断言 8x6 / 48x12 / 12x48. 通过.
-5. 回归套件: `listdims` 14/0, `q06routes` 962/0, `selftest` 284/0, `--tier=quick` 9/9, `--only=doc` 6/6. 通过.
+5. 回归套件: `listdims` 14/0, `q06routes` 962/0, `selftest` 284/0, `--tier=quick` 9/9, `--only=doc` 6/6; `--iso` 全量 87 项 86 通过, 仅 `logboundcheck` 因环境端口 8902 被 `nvcontainer` 占用失败, 备用端口 8912 复验 19/0. 通过.
 6. 文档/索引同步且无死代码: `server.js` grep 零残留; `sections.mjs` 已去 `dimsInlineWanted`; `PROJECT-MAP.md` 重新生成; `ARCHITECTURE.md`/`BACKLOG.md`/`test/README.md`/`runall.mjs` 已更新. 通过.
 
 ## 未阻塞的残余
 
-- T-05 未重跑 `--iso` 全量 (仅定向回归 + quick + doc); 依据: 改动只涉及两处列表内联段与三个死常量, 新套件 `listdims` 覆盖两处列表路径与 `/api/dims`, `q06routes`/`selftest` 通过.
-- 未推送远端.
+- `--iso` 全量唯一失败 `logboundcheck` 为系统 `nvcontainer` 占用固定端口 8902 的环境问题 (与 T-03 同一原因); 换端口复验 19/0, 其余 86 套件全通过.
+- 已推送远端 main.
 
 ## 提交
 

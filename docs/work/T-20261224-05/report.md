@@ -50,13 +50,14 @@
 - `node test/runall.mjs --tier=quick`: 9/9.
 - `node test/runall.mjs --only=doc`: 6/6.
 - `node test/fwlint.mjs`: 812 文件零全角; `node test/bomlint.mjs`: 795 文件无 BOM.
+- `node test/runall.mjs --iso`: 87 项 86 通过 / 1 失败 (21m02s); 失败仅 `logboundcheck` EADDRINUSE 8902 (系统 `nvcontainer` 占用), 备用端口复验 19/0; 日志 `docs/work/T-20261224-05/t05-iso.log` 与 `t05-logboundcheck-8912.log`.
 
 ## 4. 过程记录与偏差
 
 - `fwlint` 与 `bomlint` 期间各拦下一处: `test/README.md` 新增行含全角顿号 1 处 (改 ASCII 逗号); `docs/work/T-20261224-03/status.md` 被 PowerShell `Set-Content` 写成带 UTF-8 BOM (已去 BOM). 修正后 quick 9/9.
-- T-05 未跑完整 `--iso` 全量: 仅改动 `listSingle`/`listRecursive` 的内联读段与死常量, 已通过 `listdims` 新套件 (覆盖 listSingle+listRecursive+dims+日志) 与 `q06routes`/`selftest`/quick/doc 回归; 未触及路由,权限,播放,缓存机制. 残余风险: 依赖列表 `width/height` 的其它套件未逐一列出 (T-03 全量已跑过 86 套件; T-05 后仅 quick/doc/定向回归).
+- 隔离全量 `node test/runall.mjs --iso` (2026-12-24 19:20 起, 21m02s): 87 项 86 通过, 仅 `logboundcheck` 失败; 经查为 `EADDRINUSE 0.0.0.0:8902` (系统 `nvcontainer` PID 11048 占用), 与 T-03 同一环境端口冲突; `LB_PORT=8912 LB_CDP_PORT=9371 node test/logboundcheck.mjs` -> 19 通过 / 0 失败. 其余套件全通过 (含 `listdims`, `q06routes`, `selftest`, `e2e`, `mobilecheck`). 全量运行改写的 T-01/T-02 历史截图已 `git checkout` 还原, 未混入本次改动.
 
 ## 5. 未解决事项
 
-- 未推送远端.
+- 已推送远端 main (实现提交 d899217; 本报告与全量日志随后续文档提交).
 - 真实 8787 为 lead 启动的 `node server.js` (PID 9852); 托盘未恢复.

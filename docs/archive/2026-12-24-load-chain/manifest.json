@@ -1,0 +1,38 @@
+{
+  "source": "C:\\Users\\CyLin\\Desktop\\12.24",
+  "archivedAt": "2026-12-24",
+  "files": [
+    {
+      "name": "备案件-扩展名与容器不符的mp4评估.md",
+      "origBytes": 7361,
+      "archBytes": 7248,
+      "origSha": "E88B1418B4781D92F93CB7C97BCE4A8CBCB25536CED7B1583088462C42BA1753",
+      "archSha": "C15FD6578B5696BB3DE744665CD45DED0E92B94275A759C670E3A57665A1FC39",
+      "mapped": 216
+    },
+    {
+      "name": "整改方案-图片尺寸改为按需懒补.md",
+      "origBytes": 22535,
+      "archBytes": 21552,
+      "origSha": "560A9C863CE6BD055CFCB151259B8E3AB5D3C0D05F574F0C6742ED3B8539F47D",
+      "archSha": "2FF55774D0FDA97AA8D4735A33E4E73C7E7514BC0FB415FDA5A6EC3B91A723B2",
+      "mapped": 651
+    },
+    {
+      "name": "整改方案-视频native按需判定.md",
+      "origBytes": 30714,
+      "archBytes": 29175,
+      "origSha": "45A90F86CDD0445D19A8BDAD2E4EE01BB5713C32ECA8C741D3742B81D746F2E6",
+      "archSha": "0AF6F7FCEB8ABC63B9BA73A9F09A64393B7648EC9A33E53437F0DCC130C82A21",
+      "mapped": 929
+    },
+    {
+      "name": "检查报告-进入文件夹与主页加载链路.md",
+      "origBytes": 21193,
+      "archBytes": 20286,
+      "origSha": "1AC079C4BD953321B10F615B5682BA5FEF411FAD54B2B810310C8E4B4E724943",
+      "archSha": "2B3625D580CF26DC91E023336DFD128E397CDFAAF58AC7432230441C3AB42C4D",
+      "mapped": 613
+    }
+  ]
+}

@@ -79,7 +79,7 @@
 
 ## 5. 隔离全量结果 ([实测])
 
-`node test/runall.mjs --iso`: `selected=86 passed=82 failed=4 skipped=0`, 耗时 21m07s, 日志 `docs/work/T-20261224-03/logs/t03-iso.log`.
+`node test/runall.mjs --iso`: `selected=86 passed=82 failed=4 skipped=0`, 耗时 21m07s, 日志 `docs/work/T-20261224-03/t03-iso.log`.
 
 4 个失败逐一定位:
 
@@ -88,7 +88,7 @@
 | `fwlint` | 全角 125 处, 5 个文件 | 本任务新写的 `docs/work/T-20261224-03/*` 与 `docs/work/T-20261224-05/*` 初稿混入全角标点 | 已全部改为 ASCII; 重跑 `node test/fwlint.mjs` 810 文件零全角 |
 | `docacheck` | `EADDRINUSE 0.0.0.0:8806` | 端口 8806 被系统组件 `msedgewebview2` (PID 4004, ofm-desktop 的 WebView) 绑定, 非本项目进程 | `DCPORT=8816 node test/docacheck.mjs` -> 36 通过 / 0 失败 |
 | `exccheck` | C 实例 `EADDRINUSE 0.0.0.0:8806` -> 3 条失败 | 同上; 该套件 C 实例端口 8806 硬编码于源码, 无环境变量覆盖 | 在 `git worktree` 检出基线 `af23892` 跑同一套件 -> 同样 13 通过 / 3 失败 (同端口拒绝), 证明与本任务改动无关 |
-| `logboundcheck` | `EADDRINUSE 0.0.0.0:8902` (且 `q08methods.mjs` 也用 8902) | 端口 8902 被系统 `nvcontainer` (PID 11048) 绑定 | `LB_PORT=8912 LB_CDP_PORT=9371 node test/logboundcheck.mjs` -> 19 通过 / 0 失败, 日志 `docs/work/T-20261224-03/logs/t03-logboundcheck-8912.log` |
+| `logboundcheck` | `EADDRINUSE 0.0.0.0:8902` (且 `q08methods.mjs` 也用 8902) | 端口 8902 被系统 `nvcontainer` (PID 11048) 绑定 | `LB_PORT=8912 LB_CDP_PORT=9371 node test/logboundcheck.mjs` -> 19 通过 / 0 失败, 日志 `docs/work/T-20261224-03/t03-logboundcheck-8912.log` |
 
 除以上 4 项外, 其余 82 个套件全部通过 (含 `mobilecheck 48/0`,`homecardprefs 252/0`,`e2e`,`selftest` 等).
 

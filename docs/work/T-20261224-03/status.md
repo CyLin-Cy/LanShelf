@@ -15,8 +15,8 @@
 - 回归: `mp4async` 19/0, `transcodecheck` 133/0, `playcancel` 20/0, `channels` 10/0, `q06routes` 962/0, `selftest` 284/0, `--tier=quick` 9/9, `--only=doc` 6/6.
 - 效果复测 [实测]: 真实 8787 启动新代码后 `/api/list?dir=其他 (I:)/(beta)视频/av` 首次 70ms (日志 `stat=3ms`), 131 条中 129 个视频均无 `native`; 对 129 个视频逐一 `/api/play/plan?audio=0` 全部 native=true, 与 `rawPlayable` 判据一致; `093.mp4` plan 12ms,重复 7ms; `/api/probe` 8ms 返回时长/宽高/编码.
 
-未解决事项: 隔离全量 `--iso` 正在后台运行 (日志 `test/t03-iso.log`), 完成前状态保持 review; 真实 8787 由 lead 用 `node server.js` 直接启动 (托盘已于 13:43:21 退出, 新进程 PID 见 report.md); 未推送远端.
+未解决事项: 隔离全量 `--iso` 已完成 (86 项 82 通过; 4 项失败定位为端口占用/文档标点, 详见 report.md 第 5 节; 日志 `docs/work/T-20261224-03/t03-iso.log`); 真实 8787 由 lead 用 `node server.js` 直接启动 (托盘已于 13:43:21 退出); 已推送远端 main (108b0de).
 
-下一步: 收 `--iso` 结果, 写 `report.md` 与 `verdict.md`, 提交 T-03; 随后实施 T-20261224-05.
+下一步: 无, 已收口.
 
 最后更新时间: 2026-12-24
