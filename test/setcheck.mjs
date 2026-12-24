@@ -317,7 +317,7 @@ try {
       prev: !!sec.querySelector('#spHgcPrev'),
       cards: sec.querySelectorAll('#spHgcGrid .hgc-card').length,
       rows: sec.querySelectorAll('#spHgcControls .hgc-ctl-row').length,
-      segs: sec.querySelectorAll('#spHgcControls .sp-seg.onoff').length,
+      segs: sec.querySelectorAll('#spHgcControls .sp-seg').length,
       ro: !!sec.querySelector('.ro-tag'),
       resetDisabled: !!(document.getElementById('spHgcReset') || {}).disabled,
       note: !!sec.querySelector('.sp-note')

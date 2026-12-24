@@ -13,7 +13,7 @@
 按桌面计划 `LanShelf-主页网格卡片显示开关-计划.md` 与样板 `LanShelf-主页卡片-样板.html` 完成主页网格卡片五类元素 x 三档共 15 个本地显示开关:
 
 - 本地偏好 `localStorage['fb-home-grid-cards']`: `{s,m,l} x {tag,prog,res,dur,more}`, 默认全开, 仅明确 `false` 关闭, 未知字段忽略, 不保存 `all`; 不进入服务端配置, `SP_DOMAINS`, SyncBus; 不写 Cookie.
-- 高级设置 "常用" 分组在字幕样式后新增 `homegrid` 分区 `#spHomeGrid`: 上方预览框 + 右上角三档/批量设置 + 下方当前档位 5 个 `.sp-seg.onoff` 开关 + 恢复默认.
+- 高级设置 "常用" 分组在字幕样式后新增 `homegrid` 分区 `#spHomeGrid`: 上方预览框 + 右上角三档/批量设置 + 下方当前档位 5 个纯 `.sp-seg` 开关 (R2 校准为外框 104x32px, 每格约 50.5x30px) + 恢复默认.
 - 预览固定代表卡片 Folder / Picture.jpg / video.mp4; Picture.jpg 复用 T-20261224-01 的 `IMG_PLACEHOLDER_SVG`; 批量预览固定左大号 Folder, 中中号 Picture.jpg, 右小号 video.mp4, 每槽读取对应档位状态.
 - 初始预览每次打开设置页跟随主页当前档位: 主页文档取 `state.gridSize`, 独立 `/settings` 取 `fb-grid-size`, 缺省小号; 手动切预览只改分区本地状态, 不回写.
 - 恢复默认复用 `spPermAsk` lv1 提醒框; 确认才重置 15 项, 保留当前预览档位 (含批量设置模式) 与主页/列表档位/主题等其他偏好; 默认焦点取消, 取消/Esc/遮罩不重置; 确认后焦点回当前预览档位按钮.
@@ -115,7 +115,7 @@
 
 1. 静态源码与分区位置: `public/index.html` 静态定义/SP 接线/无新增接口或 SyncBus; 分区在字幕样式后, 管理分组前.
 2. 本地偏好纯逻辑/归一化/存储: 无键全开, 缺字段, 非布尔, 非法 JSON, 部分对象, 未知字段, 不存 all; 单开关只改目标档位/项; 批量写三档; 恢复默认只改本组并保留其他键与批量模式; 写失败抛错与静默失败均保留内存并提示一次; 不产生保存请求/Cookie.
-3. 分区结构/5 控件/预览框: 上方预览 -> 标题 -> 5 开关 -> 底部恢复默认; 无 "仅当前浏览器" 胶囊/无档位状态文案/无底部保存说明; 名称分段与副称逐字; 副称无中文标点; 限定词列 8.5em 约 106px 左对齐; 尾词同列; `.sp-seg.onoff` 79px/30px 等宽; `.hgc-glyph` 17px 与文字垂直居中; 3 张代表卡片; 无 toast.
+3. 分区结构/5 控件/预览框: 上方预览 -> 标题 -> 5 开关 -> 底部恢复默认; 无 "仅当前浏览器" 胶囊/无档位状态文案/无底部保存说明; 名称分段与副称逐字; 副称无中文标点; 限定词列 8.5em 约 106px 左对齐; 尾词同列; R2 校准后为纯 `.sp-seg` 外框 104x32px, 每格约 50.5x30px 等宽, 390 窄屏仍 104px; `.hgc-glyph` 17px 与文字垂直居中; 3 张代表卡片; 无 toast.
 4. 开关/计数/批量/混合态: 15 独立状态; 切换后预览即时; 批量三档写入, 三档不一致两格均不选中并显示 `三档不一致`; 单档 5 与批量 15 计数; 批量不产生额外字段; 切回单档/刷新/恢复正确.
 5. 恢复默认提醒框: 按钮全开置灰/非默认可用; lv1 alertdialog 壳, 标题/胶囊/主问句/说明/按钮逐字; 默认焦点取消; 遮罩不关; Esc/取消不重置且焦点回按钮; 确认后 15 全开/写存储/计数清空/按钮置灰/焦点回当前预览档位; 批量模式保留; 正常操作无 toast.
 6. 主页网格五类/四组合/文字回收: 1278/2560 网格三档列数/卡宽/卡高/居中余量不变; 逐项隐藏; 进度类型四种组合 computed style; 图片分辨率与视频时长交叉不误伤; 隐藏按钮后名称/副信息 padding-right 归零; 搜索/筛选结果仍生效; 列表/共享文件夹/添加/选择浮层不误伤; 卡片点击仍打开.
@@ -142,3 +142,64 @@
 ## 7. 过程备注
 
 - 实施者 cards-dev 在完成代码与测试后因外部配额失败未能写入报告; lead 接管核对 diff, 修复 `test/homecardprefs.mjs` 601 行全角字符测试字面量 (改为 Unicode 转义以过 `fwlint`), 补充 `runall`/`setcheck` 过期分区数量说明与 `homegrid` 末尾遍历, 补齐 BACKLOG 与任务记录, 运行全部回归并交独立验收; cards-verify 给出 `[PASS] 接受` 并记录附注.
+
+## 8. 后续校准 R2: 开关宽度对齐 "自动寻找封面"
+
+- 触发: 甲方 2026-12-24 指出主页卡片分区 [关闭|开启] 比同页 "自动寻找封面" 显得拥挤, 随后提供两处控件截图并要求复核尺寸. lead 首次误判为尺寸相同, 经逐像素量测后纠正: "自动寻找封面" 外框 104x32px, 选中格蓝底 50x30px; 主页卡片初版外框 79x32px, 蓝底 38x30px. 高度相同, 宽度少 25px, 每格少约 12px 横向留白.
+- 原因: "自动寻找封面" 的 `spSeg` 未传 `cls:'onoff'`, 实际输出纯 `.sp-seg`, 按钮沿用全局 `padding:6px 13px`, 每格约 50.5px, 外框自然宽 104px; 初版主页卡片手写 `class="sp-seg onoff"`, 命中 `.sp-seg.onoff{width:79px}` 与 `button{padding:0}`, 单格压到约 39.5px. 原计划与样板中 "复用 `.sp-seg.onoff` 79px" 的前提与参考实现不符.
+- 修正 (甲方确认推荐值后实施):
+  - `public/index.html` 的 `homeGridCardControlsHtml` 将开关根节点改为纯 `class="sp-seg"`, 不再借用管理页紧凑 `onoff` 类.
+  - `public/app.css` 将原 `#spHomeGrid .sp-seg.onoff` 三条规则改为 `#spHomeGrid .hgc-ctl-side .sp-seg`: 固定 `width:104px;flex:0 0 auto`, 按钮 `padding:0;height:30px;display:flex;align-items:center;justify-content:center;text-align:center`, 选中态仍 `var(--acc2)` 白字. 外框含 1px 边框共 32px 高; 每格扣外边框与 1px 中缝后约 50.5px; 390px 窄屏也保持 104px, 不随手机段 `.sp-seg button{padding:7px 0}` 缩窄.
+  - `test/homecardprefs.mjs` 断言改为纯 `.sp-seg`, 外框 104x32 (容差 0.6), 每格约 50.5x30 等宽, 390 窄屏仍 104; 其余 237 条断言保持.
+  - `test/setcheck.mjs` 分区开关查询由 `.sp-seg.onoff` 改为 `.sp-seg`.
+  - `test/README.md`, `docs/current/ARCHITECTURE.md`, `docs/current/BACKLOG.md` 更新当前口径.
+  - 桌面主样板 `LanShelf-主页卡片-样板.html` 同步为纯 `.sp-seg` + 104px 规则, 7 张样板截图 (默认/小号白色/批量设置深浅/窄屏/恢复默认提醒框深浅) 重拍; 桌面计划 `LanShelf-主页网格卡片显示开关-计划.md` 更新 4.2, 14 节与变更记录, 保留旧记录为历史.
+- R2 实测:
+  - `node test/homecardprefs.mjs`: 237 通过 / 0 失败, exit 0 (`homecardprefs-r2.log`); 截图 29 张已重生成, 目检浅色默认, 390px 默认与批量全关: 开关明显变宽, 与参考比例一致, 无溢出.
+  - `node test/runall.mjs --iso --only=setcheck,tmodel,cardmenustyle`: 首轮 setcheck 668/1, 失败原因为测试仍查询 `.sp-seg.onoff`; 更新查询后 `setcheck` 669/0 (`setcheck-r2.log`), 首轮中 `tmodel` 26/0, `cardmenustyle` 39/0 (`ui-r2.log`).
+  - `node test/runall.mjs --tier=quick`: 9/9 通过 (`quick-r2.log`); `node test/runall.mjs --only=doc`: 6/6 通过 (`doc-r2.log`); `git diff --check` exit 0.
+- 残余: 本轮未重跑完整 18 套件或 gate --full; 只改 CSS 宽度/class 与相关断言, 未改 JS 行为, 已以新增回归与隔离 setcheck/tmodel/cardmenustyle/quick/doc 覆盖. 工作区改动尚未提交, 等待甲方决定并入既有提交或单独提交.
+
+## 9. 后续优化 R3: 预览框界面设计
+
+- 触发: 甲方 2026-12-24 要求检查主页卡片预览框界面设计; lead 对桌面 1280, 721, 720, 560, 390, 360, 340, 320 实测后提出三项优化, 甲方回复 "同意,123都做上".
+- 实测发现:
+  - 工具栏底与单档卡片顶: 320-560px 为 161.5px 对 161px (边缘接触 -0.5px); 720/721/1280px 为 171.5px 对 175px (3.5px). 批量模式因卡片上方有档位标签天然多出约 17px 间距, 单档明显偏贴.
+  - 极窄档: 320px 预览框外缘 14..306px, 内容内盒 23..297px; 单档中号 94px 三卡总宽 296px 大于内盒 274px (左右越界约 2px, 被 overflow 裁切), 大号 104px 总宽 326px 左右越界约 17px; 批量三槽 296px 挤入内边距, 距外框仅约 5px. 340px 大号仍越界约 7px, 360px 大号虽未裁切但侵入内边距.
+  - 浅色主题预览底为浅灰 `--letterbox`, 工具条沿用字幕样式固定深色半透明浮层, 对比偏重.
+- 实施:
+  - `public/app.css`: `#spHomeGrid .hgc-prev` 顶部内边距桌面 46->52px, <=560 42->50px.
+  - `public/app.css`: <=560 单档三卡改为 `--pv-card:min(名义宽,calc((100vw - 60px) * 比例))`, 比例分别为 104/312, 94/312, 82/312, gap 保持 7/7/6px; 在 <=372px 连续等比缩小, 372px 及以上仍为 104/94/82px; 小号/中号共用大号可用宽基准以保持大>中>小.
+  - `public/app.css`: <=560 批量三槽宽度改为 `min(名义宽,calc((100vw - 62px) * 名义宽/280))`, gap 保持 8px; 在 <=342px 连续等比缩小, 342px 及以上保持 104/94/82px.
+  - `public/app.css`: 新增浅色主题作用域 `html[data-theme="light"] #spHomeGrid .hgc-prev .sp-scenes` 浅底 (255,255,255,.9), 边框 `var(--line)`, 轻投影; 未选按钮 `var(--fg2)`, hover/focus `var(--fg)` + 浅灰底; 选中按钮 `var(--acc2)` 白字; 分隔线 `rgba(22,32,44,.18)`. 深色主题保持原 `.sp-scenes` 深底浮层, 未改基础规则或字幕样式.
+  - `test/homecardprefs.mjs`: 探针增加 toolbar 几何与主题色; 新增桌面间距 9.5px, 390px 间距 7.5px, 浅色/深色工具条颜色, 320px 四种模式卡片位于内容盒内/无溢出/等比尺寸 (单档 l 86.67 > m 78.33 > s 68.33; 批量 95.83/86.61/75.51). 断言总数 237 -> 244.
+  - `test/README.md`, `docs/current/ARCHITECTURE.md`, `docs/current/BACKLOG.md` 更新当前口径; 桌面主样板 `LanShelf-主页卡片-样板.html` 同步 R3 CSS 并重拍 7 张 `样板-*.png`; 桌面计划 `LanShelf-主页网格卡片显示开关-计划.md` 更新变更记录与 4.1 节.
+- R3 实测:
+  - `node test/homecardprefs.mjs`: 244 通过 / 0 失败, exit 0 (`homecardprefs-r3.log`); 29 张项目截图由本次运行重生成.
+  - `node test/runall.mjs --iso --only=setcheck,tmodel,cardmenustyle`: 3/3 套件通过 (`ui-r3.log`): setcheck 669/0, tmodel 26/0, cardmenustyle 39/0.
+  - `node test/runall.mjs --tier=quick`: 9/9 通过 (`quick-r3.log`); `node test/runall.mjs --only=doc`: 6/6 通过 (`doc-r3.log`); `git diff --check` exit 0.
+  - 目检: 更新后 02 浅色默认/18 浅色预览: 工具条为白底轻边, 未选深灰字, 选中强调蓝白字, 与浅灰预览底和白色卡片统一, 不再压暗; 19/22 窄屏: 工具栏与卡片留有约 7.5px 间距, 无贴边; 桌面默认与批量截图间距更舒展; 桌面样板 7 张截图均重拍, 目检默认/小号白色/批量设置白色/窄屏正常.
+- 残余: R2 + R3 改动均在工作区未提交; 本轮未重跑完整 18 套件或 gate --full, 已覆盖 homecardprefs 244/0 + setcheck/tmodel/cardmenustyle + quick/doc. 未改 JS 行为, 仅 CSS 与测试/样板/文档.
+
+## 10. 后续优化 R4: 预览框固定高度, 消除档位切换跳动
+
+- 触发: 甲方 2026-12-24 提出 "以大号为最大预览框尺寸, 中号/小号卡片居中" 以减少界面跳动; lead 实测发现仅固定到大号单档仍会因批量模式多出行高而跳动, 建议固定到四模式最大高度 (桌面 256px / <=560 190px) 并给出取舍, 甲方回复 "行,按你推荐来设计".
+- 改动前实测 (R3 基础上):
+  - 1280: s/m/l/all 框高 188/212/238/256px, 控制项标题 top 334/358/384/402, 恢复默认 top 670.9/694.9/720.9/738.9. 相对小号, 中号跳 +24px, 大号 +26px (相对中号), 批量相对大号 +18px.
+  - 390: s/m/l/all 框高 150/162/172/190px, 控制项标题 top 286/298/308/326.
+  - 320: s/m/l/all 框高 136.3/146.3/154.7/181.8px (等比缩放后在内容区顶对齐, 小号仍顶在工具栏下方).
+- 实施 (`public/app.css`, 仅 `#spHomeGrid .hgc-prev`):
+  - 桌面/`>560px`: `height:256px; align-items:center`; `<=560px`: `height:190px` (保留顶部内边距 52/50px 与底部 20/16px).
+  - 工具栏仍 `position:absolute` 贴顶, 不参与居中; 卡片在工具栏下方内容区居中: 桌面单档 s/m/l 上下各留约 34/22/9px, 390px 各留约 20/14/9px; 批量网格高 182/122px 填满可用内容区, 极窄档缩小后在内容区居中.
+  - 结果: 1280/720/390/320 四视口 x s/m/l/all 四模式外框高度固定为 256 或 190px, 外框 top/bottom, 控制项标题 top, 恢复默认 top 在四模式间完全一致; 单档卡片中心与批量网格中心都等于内容区垂直中心 (1280/720 中心约 272px, 390/320 约 230px).
+  - 取舍: 默认小号框比 R3 桌面增高 68px (188->256), 390px 增高 40px (150->190), 320px 增高 53.7px (136.3->190); 900px 高桌面和 844px 高手机仍完整显示恢复默认, 不需要滚动; 更矮视口按正常页面纵向滚动.
+- 测试更新 (`test/homecardprefs.mjs`, 244 -> 252 断言):
+  - pvProbe 增加 gridRect 与 prev 的 padding/border 计算; 新断言在 1280/720/390/320 捕获 s/m/l/all, 验证固定框高, 外框顶底, 控制项标题, 恢复默认位置全部一致, 以及单档三卡与批量网格中心位于内容区中心.
+  - R3 单档顶距断言按 R4 新位置更新: 桌面小号工具栏底到卡片顶 43.5px, 390px 小号 27.5px; 顶部内边距/极窄档缩放/浅色工具条等 R3 断言保持.
+- R4 实测:
+  - `node test/homecardprefs.mjs`: 252 通过 / 0 失败, exit 0 (`homecardprefs-r4.log`); 29 张项目截图重生成.
+  - `node test/runall.mjs --iso --only=setcheck,tmodel,cardmenustyle`: 3/3 通过 (`ui-r4.log`): setcheck 669/0, tmodel 26/0, cardmenustyle 39/0.
+  - `node test/runall.mjs --tier=quick`: 9/9 通过 (`quick-r4.log`); `node test/runall.mjs --only=doc`: 6/6 通过 (`doc-r4.log`); `git diff --check` exit 0.
+  - 视觉: 目检新生成 02 浅色默认, 10 桌面批量混合, 19 窄屏默认小号, 22 窄屏批量全关: 固定外框内卡片居中, 空白分布均衡, 批量档位标签与工具栏保持约 9.5/7.5px 间距, 不贴边; 桌面主样板 HTML/CSS 同步 `height:256px` / `<=560 height:190px` 并重拍 7 张 `样板-*.png`, 目检默认与小号白色居中正常.
+  - 文档同步: `test/README.md`, `docs/current/ARCHITECTURE.md`, `docs/current/BACKLOG.md`, 桌面样板与桌面计划 R4 记录.
+- 残余: R2/R3/R4 改动均在工作区未提交; 本轮未重跑完整 18 套件或 gate --full, 已跑 homecardprefs 252/0 + setcheck/tmodel/cardmenustyle + quick/doc. 仅 CSS 与测试/样板/文档改动, 未改 JS 行为.

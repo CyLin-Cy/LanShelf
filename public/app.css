@@ -4981,11 +4981,25 @@
   body.hgc-off-more #vgrid .card .meta .sub{padding-right:0}
 
   /* ---- 2. 高级设置: 主页卡片分区 ---- */
+  /* R4 固定预览框高度: 桌面 256px 取四种模式最大值 (批量设置当前 182px 内容高),
+     <=560 固定 190px. 单档卡片在工具栏下方内容区垂直居中; 切换档位时外框底边,
+     控制项标题与恢复默认位置都不移动. 工具栏仍 absolute 贴顶, 不参与居中计算. */
   #spHomeGrid .hgc-prev{position:relative;margin:0 0 6px;border:1px solid var(--fg3);border-radius:10px;
-    background:var(--letterbox);overflow:hidden;padding:46px 16px 20px;
-    display:flex;justify-content:center;align-items:flex-start}
+    background:var(--letterbox);overflow:hidden;padding:52px 16px 20px;height:256px;
+    display:flex;justify-content:center;align-items:center}
   #spHomeGrid .hgc-prev .sp-scenes{z-index:5}
   #spHomeGrid .hgc-prev .sp-scenes button{display:inline-flex;align-items:center;gap:4px}
+  /* 浅色主题预览工具条: 预览底是浅灰 --letterbox, 深色浮层对比偏重; 改为浅底深字, 选中项用强调蓝白字.
+     只限定 #spHomeGrid 预览, 不动字幕样式的基础 .sp-scenes. */
+  html[data-theme="light"] #spHomeGrid .hgc-prev .sp-scenes{background:rgba(255,255,255,.9);border-color:var(--line);
+    box-shadow:0 2px 8px rgba(20,30,45,.08)}
+  html[data-theme="light"] #spHomeGrid .hgc-prev .sp-scenes button{color:var(--fg2)}
+  html[data-theme="light"] #spHomeGrid .hgc-prev .sp-scenes button:hover,
+  html[data-theme="light"] #spHomeGrid .hgc-prev .sp-scenes button:focus-visible{color:var(--fg);background:rgba(20,30,45,.06)}
+  html[data-theme="light"] #spHomeGrid .hgc-prev .sp-scenes button[aria-pressed="true"]{background:var(--acc2);color:#fff}
+  html[data-theme="light"] #spHomeGrid .hgc-prev .sp-scenes button[aria-pressed="true"]:hover,
+  html[data-theme="light"] #spHomeGrid .hgc-prev .sp-scenes button[aria-pressed="true"]:focus-visible{background:var(--acc2);color:#fff}
+  html[data-theme="light"] #spHomeGrid .hgc-sep{background:rgba(22,32,44,.18)}
   #spHomeGrid .hgc-count{display:inline-flex;align-items:center;justify-content:center;
     min-width:14px;height:14px;padding:0 3px;margin-left:0;box-sizing:border-box;
     border-radius:999px;background:#ffb020;color:#231800;font-size:9px;font-weight:700;line-height:1}
@@ -5080,19 +5094,26 @@
   #spHomeGrid .hgc-glyph svg{display:block;width:4px;height:15px;fill:currentColor}
   #spHomeGrid .hgc-ctl-side{display:flex;flex-direction:column;align-items:flex-end;gap:3px;flex:0 0 auto}
   #spHomeGrid .hgc-mix{font-size:10px;line-height:1.2;color:var(--warn-fg);white-space:nowrap}
-  #spHomeGrid .sp-seg.onoff{width:79px}
-  #spHomeGrid .sp-seg.onoff button{padding:0;height:30px;display:flex;align-items:center;justify-content:center;text-align:center}
-  #spHomeGrid .sp-seg.onoff button[aria-pressed="true"]{background:var(--acc2);color:#fff;font-weight:600}
+  /* T-20261224-02 后续校准: 开关宽度对齐同页 "自动寻找封面" 的纯 .sp-seg 自然宽度.
+     外框 104x32, 每格约 50.5x30 (104 - 2px 边框 - 1px 中缝后两格等分), 文字两侧各约 13px.
+     79px 是管理页 .sp-seg.onoff 的紧凑口径, 这里不使用; 390 窄屏也固定 104px, 不随手机段
+     .sp-seg button{padding:7px 0} 缩窄. */
+  #spHomeGrid .hgc-ctl-side .sp-seg{width:104px;flex:0 0 auto}
+  #spHomeGrid .hgc-ctl-side .sp-seg button{padding:0;height:30px;display:flex;align-items:center;justify-content:center;text-align:center}
+  #spHomeGrid .hgc-ctl-side .sp-seg button[aria-pressed="true"]{background:var(--acc2);color:#fff;font-weight:600}
 
   @media (max-width:560px){
-    #spHomeGrid .hgc-prev{padding:42px 8px 16px}
-    #spHomeGrid .hgc-prev.size-l .hgc-pv-grid{--pv-card:104px;gap:7px}
-    #spHomeGrid .hgc-prev.size-m .hgc-pv-grid{--pv-card:94px;gap:7px}
-    #spHomeGrid .hgc-prev.size-s .hgc-pv-grid{--pv-card:82px;gap:6px}
+    #spHomeGrid .hgc-prev{padding:50px 8px 16px;height:190px}
+    /* 单档三卡在 <=372px 按 104:94:82 等比连续缩放, 372px 及以上维持原值.
+       小号/中号共用大号的可用宽基准算比例, 保证极窄档下仍保持 大号 > 中号 > 小号. */
+    #spHomeGrid .hgc-prev.size-l .hgc-pv-grid{--pv-card:min(104px,calc((100vw - 60px) * 0.3333333333));gap:7px}
+    #spHomeGrid .hgc-prev.size-m .hgc-pv-grid{--pv-card:min(94px,calc((100vw - 60px) * 0.3012820513));gap:7px}
+    #spHomeGrid .hgc-prev.size-s .hgc-pv-grid{--pv-card:min(82px,calc((100vw - 60px) * 0.2628205128));gap:6px}
     #spHomeGrid .hgc-pv-grid.batch{gap:8px}
-    #spHomeGrid .hgc-pv-grid.batch .hgc-pv-slot[data-size="l"] .card{width:104px}
-    #spHomeGrid .hgc-pv-grid.batch .hgc-pv-slot[data-size="m"] .card{width:94px}
-    #spHomeGrid .hgc-pv-grid.batch .hgc-pv-slot[data-size="s"] .card{width:82px}
+    /* 批量三槽在 <=342px 随可用宽度连续缩放 (总宽 = 2g + 三卡 = 100vw - 46px), 342px 及以上维持 104/94/82. */
+    #spHomeGrid .hgc-pv-grid.batch .hgc-pv-slot[data-size="l"] .card{width:min(104px,calc((100vw - 62px) * 0.3714285714))}
+    #spHomeGrid .hgc-pv-grid.batch .hgc-pv-slot[data-size="m"] .card{width:min(94px,calc((100vw - 62px) * 0.3357142857))}
+    #spHomeGrid .hgc-pv-grid.batch .hgc-pv-slot[data-size="s"] .card{width:min(82px,calc((100vw - 62px) * 0.2928571429))}
     #spHomeGrid .hgc-pv-grid .card .meta{padding:5px 6px 6px}
     #spHomeGrid .hgc-pv-grid .card .meta .name{font-size:10px;padding-right:0}
     #spHomeGrid .hgc-pv-grid .card .meta .sub{font-size:8.5px;padding-right:0}

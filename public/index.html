@@ -7351,7 +7351,7 @@ function homeGridCardControlsHtml() {
       + '<div class="hgc-ctl-label"><b><span class="hgc-ctl-term">' + esc(it.term) + '</span><span class="hgc-ctl-noun">' + esc(it.noun) + '</span></b>'
       + '<small>' + homeGridCardHintHtml(it.hint) + '</small></div>'
       + '<div class="hgc-ctl-side">'
-      + '<div class="sp-seg onoff" role="group" data-hgc-group="' + it.key + '" aria-label="' + esc(prefix + ' ' + it.label + (st.mixed ? ' 三档不一致' : '')) + '">'
+      + '<div class="sp-seg" role="group" data-hgc-group="' + it.key + '" aria-label="' + esc(prefix + ' ' + it.label + (st.mixed ? ' 三档不一致' : '')) + '">'
       + '<button type="button" data-hgc-item="' + it.key + '" data-hgc-val="0" aria-pressed="' + String(st.on === false) + '" aria-label="' + esc(prefix + ' ' + it.label + ' 关闭') + '">关闭</button>'
       + '<button type="button" data-hgc-item="' + it.key + '" data-hgc-val="1" aria-pressed="' + String(st.on === true) + '" aria-label="' + esc(prefix + ' ' + it.label + ' 开启') + '">开启</button>'
       + '</div>'

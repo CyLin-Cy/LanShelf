@@ -5,7 +5,7 @@
      单开关只改目标档位/项, 批量写三档, 恢复默认只改本组; 写失败保留内存并提示一次; 无服务端保存请求.
    - 高级设置 "主页卡片" 分区: 位于常用组字幕样式之后; 上方预览框 + 下方当前档位 5 个开关;
      无 "仅当前浏览器" 胶囊 / 档位状态文案 / 保存说明; 5 项名称分段 8.5em 限定词列 + 尾词同列;
-     副称逐字与内联 SVG 三点; 79px onoff 控件; 档位计数与批量合计; 批量混合态; 初始预览跟随主页档位;
+     副称逐字与内联 SVG 三点; 纯 .sp-seg 104x32 控件 (与自动寻找封面同宽, 每格约 50.5x30); 预览框固定高度居中/顶距/极窄档等比缩放/浅色工具条; 档位计数与批量合计; 批量混合态; 初始预览跟随主页档位;
      预览三张代表卡片与批量固定三槽映射; 预览即时反映显隐与优先级; 恢复默认 lv1 提醒框与焦点.
    - 主页网格 #vgrid .card: 五类元素显隐, 进度/类型四种组合, 图片分辨率与视频时长互不误伤,
      更多按钮隐藏后右键/长按仍以卡片为锚点打开菜单, 隐藏按钮不进入 Tab, 桌面文字宽度回收,
@@ -340,6 +340,15 @@ try {
     var prev = document.getElementById('spHgcPrev');
     var grid = document.getElementById('spHgcGrid');
     var pr = prev.getBoundingClientRect();
+    var pcs = getComputedStyle(prev);
+    var gr = grid.getBoundingClientRect();
+    var tb = prev.querySelector('.sp-scenes');
+    var tbr = tb ? tb.getBoundingClientRect() : null;
+    var tbs = tb ? getComputedStyle(tb) : null;
+    var tbBtns = tb ? [].slice.call(tb.querySelectorAll('button[data-hgc-size]')) : [];
+    var tbOn = tbBtns.filter(function(b){ return b.getAttribute('aria-pressed') === 'true'; })[0] || null;
+    var tbOff = tbBtns.filter(function(b){ return b.getAttribute('aria-pressed') === 'false'; })[0] || null;
+    var sep = prev.querySelector('.hgc-sep');
     var cards = [].slice.call(grid.querySelectorAll('.hgc-card')).map(function(c){
       var nm = c.querySelector('.name'), sub = c.querySelector('.sub'), th = c.querySelector('.thumb');
       var tag = th.querySelector('.tag'), jb = th.querySelector('.jbadge');
@@ -384,8 +393,19 @@ try {
     });
     return JSON.stringify({
       prev: { w: pr.width, h: pr.height, left: pr.left, top: pr.top, right: pr.right, bottom: pr.bottom, cls: prev.className,
-        bg: getComputedStyle(prev).backgroundColor, border: getComputedStyle(prev).borderColor, overflow: prev.scrollWidth - prev.clientWidth },
+        bg: pcs.backgroundColor, border: pcs.borderColor, overflow: prev.scrollWidth - prev.clientWidth,
+        padTop: parseFloat(pcs.paddingTop), padBottom: parseFloat(pcs.paddingBottom),
+        borderTop: parseFloat(pcs.borderTopWidth), borderBottom: parseFloat(pcs.borderBottomWidth) },
+      gridRect: { top: gr.top, bottom: gr.bottom, h: gr.height, left: gr.left, right: gr.right },
+      toolbar: tbr ? { left: tbr.left, right: tbr.right, top: tbr.top, bottom: tbr.bottom,
+        bg: tbs.backgroundColor, border: tbs.borderTopColor,
+        offColor: tbOff ? getComputedStyle(tbOff).color : '',
+        onBg: tbOn ? getComputedStyle(tbOn).backgroundColor : '',
+        onColor: tbOn ? getComputedStyle(tbOn).color : '',
+        sepBg: sep ? getComputedStyle(sep).backgroundColor : '' } : null,
       gridCls: grid.className, cards: cards, slots: slots, btns: btns,
+      ctrl: { titleTop: document.getElementById('spHgcCtlTitle').getBoundingClientRect().top,
+        resetTop: document.getElementById('spHgcReset').getBoundingClientRect().top },
       title: (document.getElementById('spHgcCtlTitle') || {}).textContent || '',
       resetDisabled: !!(document.getElementById('spHgcReset') || {}).disabled
     });
@@ -398,7 +418,7 @@ try {
       var small = r.querySelector('small');
       var smallClone = small.cloneNode(true);
       smallClone.querySelectorAll('.hgc-glyph').forEach(function(g){ g.replaceWith('⋮'); });
-      var seg = r.querySelector('.sp-seg.onoff');
+      var seg = r.querySelector('.sp-seg');
       var btns = [].slice.call(seg.querySelectorAll('button'));
       var mix = r.querySelector('.hgc-mix');
       var br = b.getBoundingClientRect(), tr = term.getBoundingClientRect(), nr = noun.getBoundingClientRect();
@@ -412,7 +432,7 @@ try {
         glyphBox: gr ? { w: gr.width, h: gr.height, cy: gr.top + gr.height / 2 } : null,
         smallCy: smr.top + smr.height / 2,
         bFont: parseFloat(getComputedStyle(b).fontSize), termW: tr.width, termLeft: tr.left, nounLeft: nr.left, nounRight: nr.right,
-        segW: sr.width, segRight: sr.right, segClass: seg.className, groupLabel: seg.getAttribute('aria-label'),
+        segW: sr.width, segH: sr.height, segRight: sr.right, segClass: seg.className, groupLabel: seg.getAttribute('aria-label'),
         btns: btns.map(function(x){ var xr = x.getBoundingClientRect(); return { val: x.dataset.hgcVal, text: x.textContent.trim(),
           pressed: x.getAttribute('aria-pressed'), label: x.getAttribute('aria-label'),
           w: xr.width, h: xr.height, bg: getComputedStyle(x).backgroundColor, color: getComputedStyle(x).color }; }),
@@ -604,9 +624,9 @@ try {
     '限定词列宽 = 8.5em (约 106px)', ctl0.rows.map((r) => r.termW + '/' + (8.5 * r.bFont)));
   ok(ctl0.rows.every((r) => near(r.termLeft, ctl0.rows[0].termLeft, 0.5) && near(r.nounLeft, ctl0.rows[0].nounLeft, 0.5)),
     '限定词左对齐, 五项尾词 "角标/按钮" 在同一列上下对齐', ctl0.rows.map((r) => [r.termLeft, r.nounLeft]));
-  ok(ctl0.rows.every((r) => r.segClass === 'sp-seg onoff' && near(r.segW, 79, 0.6) && r.btns.length === 2
-    && r.btns.every((b) => near(b.h, 30, 0.6)) && near(r.btns[0].w, r.btns[1].w, 0.6)),
-    '控件复用 .sp-seg.onoff: 79px 宽, 每格高 30px, 两格等宽', ctl0.rows.map((r) => [r.segW, r.btns.map((b) => [b.w, b.h])]));
+  ok(ctl0.rows.every((r) => r.segClass === 'sp-seg' && near(r.segW, 104, 0.6) && near(r.segH, 32, 0.6) && r.btns.length === 2
+    && r.btns.every((b) => near(b.w, 50.5, 0.6) && near(b.h, 30, 0.6)) && near(r.btns[0].w, r.btns[1].w, 0.6)),
+    '控件为纯 .sp-seg: 外框 104x32, 每格约 50.5x30, 两格等宽, 对齐自动寻找封面', ctl0.rows.map((r) => [r.segW, r.segH, r.btns.map((b) => [b.w, b.h])]));
   ok(ctl0.rows.every((r) => r.btns[0].pressed === 'false' && r.btns[1].pressed === 'true'
     && r.btns[1].bg !== 'rgba(0, 0, 0, 0)' && r.btns[1].color === 'rgb(255, 255, 255)'),
     '默认 15 项全开: 开启格 aria-pressed=true 且为强调色实底白字, 关闭格未选中', ctl0.rows.map((r) => r.btns.map((b) => [b.pressed, b.bg, b.color])));
@@ -629,6 +649,9 @@ try {
     '小号单档预览卡片 114px 且 1:1', pv0.cards.map((c) => [c.card.w, c.card.h]));
   ok(near(pv0.cards[1].card.left - pv0.cards[0].card.right, 10, 1.2) && near(pv0.cards[2].card.left - pv0.cards[1].card.right, 10, 1.2),
     '小号单档预览 gap = 10px', [pv0.cards[1].card.left - pv0.cards[0].card.right, pv0.cards[2].card.left - pv0.cards[1].card.right]);
+  const gap0 = pv0.toolbar ? pv0.cards[0].card.top - pv0.toolbar.bottom : -1;
+  ok(pv0.toolbar && near(gap0, 43.5, 1),
+    '桌面小号在固定预览框内容区居中: 工具栏底到卡片顶约 43.5px, 不再贴边', { gap: gap0, toolbar: pv0.toolbar, cardTop: pv0.cards[0].card.top });
   const cF = pv0.cards[0], cP = pv0.cards[1], cV = pv0.cards[2];
   const svgConst = await EV('IMG_PLACEHOLDER_SVG');
   const svgNorm = await EV('(function(){var d=document.createElement("div"); d.innerHTML=IMG_PLACEHOLDER_SVG; return d.querySelector("svg.ico-img").outerHTML;})()');
@@ -939,7 +962,8 @@ try {
   /* 浅色主题 + 恢复默认提醒框浅色截图, 以及主题可辨识 */
   await EV('document.querySelector(\'#spHgcSizes button[data-hgc-size="s"]\').click(); true'); await sleep(150);
   await EV('setThemeMode("light"); true'); await sleep(300);
-  const themeLight = JSON.parse(await EV('JSON.stringify({theme: document.documentElement.dataset.theme, prevBg: getComputedStyle(document.getElementById("spHgcPrev")).backgroundColor, cardBg: getComputedStyle(document.querySelector("#spHgcGrid .hgc-card")).backgroundColor, nameColor: getComputedStyle(document.querySelector("#spHgcGrid .hgc-card .name")).color})'));
+  const themeProbe = async () => JSON.parse(await EV('JSON.stringify({theme: document.documentElement.dataset.theme, prevBg: getComputedStyle(document.getElementById("spHgcPrev")).backgroundColor, cardBg: getComputedStyle(document.querySelector("#spHgcGrid .hgc-card")).backgroundColor, nameColor: getComputedStyle(document.querySelector("#spHgcGrid .hgc-card .name")).color, toolbarBg: getComputedStyle(document.querySelector("#spHgcPrev .sp-scenes")).backgroundColor, toolbarBorder: getComputedStyle(document.querySelector("#spHgcPrev .sp-scenes")).borderTopColor, toolbarOff: getComputedStyle(document.querySelector("#spHgcPrev .sp-scenes button[aria-pressed=\\"false\\"]")).color, toolbarOnBg: getComputedStyle(document.querySelector("#spHgcPrev .sp-scenes button[aria-pressed=\\"true\\"]")).backgroundColor, toolbarOnColor: getComputedStyle(document.querySelector("#spHgcPrev .sp-scenes button[aria-pressed=\\"true\\"]")).color, sepBg: getComputedStyle(document.querySelector("#spHgcPrev .hgc-sep")).backgroundColor})'));
+  const themeLight = await themeProbe();
   await snap('02-section-default-light.png', 1280, 900, 1);
   await setPref('all', 'tag', false); await sleep(120);
   await EV('document.getElementById("spHgcReset").click(); true'); await sleep(180);
@@ -947,9 +971,14 @@ try {
   await EV('document.getElementById("spAskCancel").click(); true'); await sleep(150);
   await EV('resetHomeGridCardPrefs(); true'); await sleep(100);
   await EV('setThemeMode("dark"); true'); await sleep(300);
-  const themeDark = JSON.parse(await EV('JSON.stringify({theme: document.documentElement.dataset.theme, prevBg: getComputedStyle(document.getElementById("spHgcPrev")).backgroundColor, cardBg: getComputedStyle(document.querySelector("#spHgcGrid .hgc-card")).backgroundColor, nameColor: getComputedStyle(document.querySelector("#spHgcGrid .hgc-card .name")).color})'));
+  const themeDark = await themeProbe();
   ok(themeLight.theme === 'light' && themeDark.theme === 'dark' && themeLight.prevBg !== themeDark.prevBg && themeLight.cardBg !== themeDark.cardBg && themeLight.nameColor !== themeDark.nameColor,
     '浅色/深色主题下预览框, 卡片底与文字色均可辨识且随主题变化', { light: themeLight, dark: themeDark });
+  ok(themeLight.toolbarBg === 'rgba(255, 255, 255, 0.9)' && themeLight.toolbarOnBg !== themeDark.toolbarOnBg
+    && themeLight.toolbarOnColor === 'rgb(255, 255, 255)' && themeLight.toolbarOff !== themeDark.toolbarOff
+    && themeLight.sepBg === 'rgba(22, 32, 44, 0.18)' && themeDark.toolbarBg === 'rgba(10, 13, 18, 0.78)',
+    '浅色预览工具条为浅底深字, 选中项改为强调蓝白字, 分隔线随主题; 深色主题保持原深色浮层',
+    { light: themeLight, dark: themeDark });
   await snap('17-preview-dark-theme.png', 1280, 900, 1);
   await EV('setThemeMode("light"); true'); await sleep(250);
   await snap('18-preview-light-theme.png', 1280, 900, 1);
@@ -1272,6 +1301,9 @@ try {
   ok(near(pv390.cards[0].card.w, 82, 1) && near(pv390.cards[1].card.w, 82, 1) && near(pv390.cards[2].card.w, 82, 1)
     && near(pv390.cards[1].card.left - pv390.cards[0].card.right, 6, 1.2),
     '<=560 单档小号预览: 卡片 82px, gap 6', pv390.cards.map((c) => c.card.w));
+  const gap390 = pv390.toolbar ? pv390.cards[0].card.top - pv390.toolbar.bottom : -1;
+  ok(pv390.toolbar && near(gap390, 27.5, 1),
+    '390px 小号在固定预览框内容区居中: 工具栏底到卡片顶约 27.5px, 不再贴边', { gap: gap390, toolbar: pv390.toolbar, cardTop: pv390.cards[0].card.top });
   const noHOver390 = JSON.parse(await EV('JSON.stringify({doc: document.documentElement.scrollWidth - innerWidth, main: document.querySelector(".sp-main").scrollWidth - document.querySelector(".sp-main").clientWidth, secRight: document.getElementById("spHomeGrid").getBoundingClientRect().right, vw: innerWidth})'));
   ok(noHOver390.doc <= 1 && noHOver390.main <= 1 && noHOver390.secRight <= noHOver390.vw + 1,
     '390px 设置分区无横向溢出', noHOver390);
@@ -1315,6 +1347,71 @@ try {
     '390px 批量预览三张卡片都在预览框内, 页面与分区无横向溢出', countCheck);
   await snap('22-batch-counts-390.png', 390, 844, 1);
   await EV('resetHomeGridCardPrefs(); true'); await sleep(120);
+  await EV('document.querySelector(\'#spHgcSizes button[data-hgc-size="s"]\').click(); true'); await sleep(150);
+
+  /* 320px 极窄档: 三档单档按 104:94:82 等比缩放, 批量三槽同比例缩小; 全部卡片留在预览内容盒内, 不出血不裁切. */
+  await view(320, 844, false, 1); await sleep(350);
+  const narrow320 = {};
+  for (const mode of ['s', 'm', 'l', 'all']) {
+    await EV(`document.querySelector('#spHgcSizes button[data-hgc-size="${mode}"]').click(); true`); await sleep(180);
+    const pv = await pvProbe();
+    const box = JSON.parse(await EV(`(function(){
+      var p = document.getElementById('spHgcPrev'); var r = p.getBoundingClientRect(); var cs = getComputedStyle(p);
+      return JSON.stringify({ left: r.left + parseFloat(cs.borderLeftWidth) + parseFloat(cs.paddingLeft),
+        right: r.right - parseFloat(cs.borderRightWidth) - parseFloat(cs.paddingRight),
+        top: r.top + parseFloat(cs.borderTopWidth) + parseFloat(cs.paddingTop),
+        bottom: r.bottom - parseFloat(cs.borderBottomWidth) - parseFloat(cs.paddingBottom),
+        docOverflow: document.documentElement.scrollWidth - innerWidth,
+        mainOverflow: document.querySelector('.sp-main').scrollWidth - document.querySelector('.sp-main').clientWidth });
+    })()`));
+    const inside = pv.cards.every((c) => c.card.left >= box.left - 0.8 && c.card.right <= box.right + 0.8
+      && c.card.top >= box.top - 0.8 && c.card.bottom <= box.bottom + 0.8);
+    narrow320[mode] = { pv, box, inside };
+  }
+  ok(narrow320.s.inside && narrow320.m.inside && narrow320.l.inside && narrow320.all.inside,
+    '320px 极窄档: 单档 s/m/l 与批量三槽全部位于预览内容盒内, 不裁切不出血',
+    Object.fromEntries(Object.entries(narrow320).map(([k, v]) => [k, { inside: v.inside, box: v.box, cards: v.pv.cards.map((c) => [c.card.left, c.card.right, c.card.top, c.card.bottom]) }])));
+  const w320s = narrow320.s.pv.cards[0].card.w, w320m = narrow320.m.pv.cards[0].card.w, w320l = narrow320.l.pv.cards[0].card.w;
+  ok(near(w320s, 68.33, 0.8) && near(w320m, 78.33, 0.8) && near(w320l, 86.67, 0.8) && w320l > w320m && w320m > w320s,
+    '320px 单档等比缩放: 大号约 86.67 > 中号约 78.33 > 小号约 68.33, 保留档位大小关系', [w320s, w320m, w320l]);
+  const bw320 = narrow320.all.pv.cards.map((c) => c.card.w);
+  ok(near(bw320[0], 95.83, 0.8) && near(bw320[1], 86.61, 0.8) && near(bw320[2], 75.51, 0.8),
+    '320px 批量三槽等比缩放: 约 95.83 / 86.61 / 75.51, 保留 大>中>小', bw320);
+  ok(['s', 'm', 'l', 'all'].every((k) => narrow320[k].box.docOverflow <= 1 && narrow320[k].box.mainOverflow <= 1 && narrow320[k].pv.prev.overflow <= 1),
+    '320px 四种预览模式均无页面或分区横向溢出', Object.fromEntries(Object.entries(narrow320).map(([k, v]) => [k, [v.box.docOverflow, v.box.mainOverflow, v.pv.prev.overflow]])));
+  await EV('document.querySelector(\'#spHgcSizes button[data-hgc-size="s"]\').click(); true'); await sleep(150);
+
+  /* R4 预览框固定高度: 桌面 256px / <=560 190px; s/m/l/all 切换时外框底边与控制项标题/恢复默认位置不动, 单档卡片在内容区居中. */
+  const fixedFrame = {};
+  for (const W of [1280, 720, 390, 320]) {
+    await view(W, 900, false, 1); await sleep(300);
+    const got = {};
+    for (const mode of ['s', 'm', 'l', 'all']) {
+      await EV(`document.querySelector('#spHgcSizes button[data-hgc-size="${mode}"]').click(); true`); await sleep(180);
+      got[mode] = await pvProbe();
+    }
+    const expectH = W > 560 ? 256 : 190;
+    const base = got.s;
+    const same = (arr, val, tol) => arr.every((x) => near(x, val, tol));
+    const contentTop = base.prev.top + base.prev.borderTop + base.prev.padTop;
+    const contentBottom = base.prev.bottom - base.prev.borderBottom - base.prev.padBottom;
+    const centerY = (contentTop + contentBottom) / 2;
+    const modes = ['s', 'm', 'l', 'all'];
+    const stable = modes.every((k) => {
+      const p = got[k].prev;
+      return near(p.h, expectH, 0.8) && near(p.top, base.prev.top, 0.5) && near(p.bottom, base.prev.bottom, 0.5)
+        && near(got[k].ctrl.titleTop, base.ctrl.titleTop, 0.5) && near(got[k].ctrl.resetTop, base.ctrl.resetTop, 0.5);
+    });
+    const singlesCentered = ['s', 'm', 'l'].every((k) => got[k].cards.every((c) => near(c.card.top + c.card.h / 2, centerY, 0.9)));
+    const batchCentered = near((got.all.gridRect.top + got.all.gridRect.bottom) / 2, centerY, 0.9);
+    fixedFrame[W] = { expectH, centerY, stable, singlesCentered, batchCentered,
+      heights: modes.map((k) => got[k].prev.h), prevTop: base.prev.top, prevBottom: base.prev.bottom,
+      titleTops: modes.map((k) => got[k].ctrl.titleTop), resetTops: modes.map((k) => got[k].ctrl.resetTop),
+      singleCenters: ['s', 'm', 'l'].map((k) => got[k].cards[0].card.top + got[k].cards[0].card.h / 2),
+      gridCenter: (got.all.gridRect.top + got.all.gridRect.bottom) / 2 };
+    ok(stable, `${W}px 固定预览框 R4: 四种模式外框高 ${expectH}px, 外框底边/控制项标题/恢复默认位置完全不动`, fixedFrame[W]);
+    ok(singlesCentered && batchCentered, `${W}px 固定预览框 R4: 单档 s/m/l 卡片与批量网格都在工具栏下方内容区垂直居中`, fixedFrame[W]);
+  }
   await EV('document.querySelector(\'#spHgcSizes button[data-hgc-size="s"]\').click(); true'); await sleep(150);
 
   /* 720 / 721 断点: 预览按钮位置 */
@@ -1523,10 +1620,10 @@ try {
       mainOverflow: document.querySelector('.sp-main').scrollWidth - document.querySelector('.sp-main').clientWidth,
       secRight: sr.right, vw: innerWidth,
       rowsIn: rows.length === 5 && rows.every(function(r){ var x = r.getBoundingClientRect(); return x.left >= sr.left - 1 && x.right <= innerWidth + 1 && x.width > 0; }),
-      segs: [].slice.call(document.querySelectorAll('#spHgcControls .sp-seg.onoff')).map(function(s){ return s.getBoundingClientRect().width; }) });
+      segs: [].slice.call(document.querySelectorAll('#spHgcControls .sp-seg')).map(function(s){ return s.getBoundingClientRect().width; }) });
   })()`));
-  ok(mobileSecFit.docOverflow <= 1 && mobileSecFit.mainOverflow <= 1 && mobileSecFit.rowsIn && mobileSecFit.segs.every((w) => near(w, 79, 0.6)),
-    '手机 390 主页浮层设置分区可用: 5 个开关不被裁切, 79px 控件完整, 无横向溢出', mobileSecFit);
+  ok(mobileSecFit.docOverflow <= 1 && mobileSecFit.mainOverflow <= 1 && mobileSecFit.rowsIn && mobileSecFit.segs.every((w) => near(w, 104, 0.6)),
+    '手机 390 主页浮层设置分区可用: 5 个开关不被裁切, 104px 控件完整, 无横向溢出', mobileSecFit);
   await snap('31-mobile-overlay-preview.png', 390, 844, 2);
   await EV('closeSetPage(false); true'); await sleep(250);
 
