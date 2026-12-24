@@ -73,6 +73,7 @@
 
 - `node test/runall.mjs --tier=quick`: 9/9 通过.
 - `node test/runall.mjs --only=doc`: 6/6 通过.
+- `node test/runall.mjs --iso` (完整): 88 项 87 通过 / 1 失败, 耗时 20m51s; 唯一失败 `capcheck` 为可用空间读数瞬时波动 (页面 229.2 GB vs 服务端实测 228.5 GB, 容差 0.3 GB), 单独重跑 `node test/capcheck.mjs` 123 通过 / 0 失败; 全量日志 `evidence/t06-iso.log`. `[实测]`
 - `node test/runall.mjs --iso --only=selftest,sputilcheck,syncaliascheck,syncgatecheck,imgplaceholder,mobilecheck,homecardprefs,e2e,playcancel,mp4async,listdims,q06routes`: 12/12 通过 (4m21s); 含 selftest 284/0, mobilecheck 48/0, homecardprefs 252/0, e2e 34/0, imgplaceholder 207/0, sputilcheck 104/0, syncgatecheck 9/0, syncaliascheck 11/0, q06routes 962/0, listdims 14/0, playcancel 20/0, mp4async 19/0.
 - `node test/thumbcancel.mjs`: 7 通过 / 0 失败; 基线 worktree 5 通过 / 2 失败.
 - `node test/fwlint.mjs`: 823 文件零全角; `node test/bomlint.mjs`: 806 文件无 BOM; `git diff --check` 通过.
@@ -80,15 +81,15 @@
 
 ## 7. 残余与说明
 
-- 未重跑完整 `--iso` 全量 (约 21 分钟); 已跑 quick/doc 与 12 支直接相关隔离套件 (覆盖前端版式, 手机, 主页卡片, 端到端, 图片占位, 播放取消, 列表尺寸等).
+- 完整 `--iso` 全量已跑完: 88 项 87 通过, 唯一失败 `capcheck` 为可用空间读数瞬时波动 (容差 0.3 GB), 单独重跑 123/0; 其余全部通过 (含 `selftest`, `mobilecheck`, `homecardprefs`, `e2e`, `imgplaceholder`, `logboundcheck` 等).
 - 修复在 `load()` 每次调用时都会取消当前网格的媒体请求 (包括同目录刷新/切标签); 这些图片在新列表渲染后会重新加载/从缓存命中, 常规场景返回仍在几十 ms.
 - 仅取消客户端请求; 服务端正在生成的那 3 个任务会自然跑完, 排队中的任务由请求关闭触发取消.
 - 临时配置已恢复: `config/thumbs.json` 的 `browseSource=auto`, `/api/config` 确认生效; 测试缓存副本已清理; 真实 8787 仍由托盘托管运行 (PID 18912).
-- 本次改动尚未提交/推送.
+- 修复提交 `2be645c` 已推送 `origin/main`; 全量结果补记随文档提交推送.
 
 ## 8. 证据文件
 
 - `evidence/before-repro-ona.json`, `evidence/after-probe-ona.json`
 - `evidence/before-probe-at234.json`, `evidence/before-probe-vchan.json`, `evidence/after-probe-vchan.json`
-- `evidence/thumbcancel-baseline.log`, `evidence/thumbcancel-fixed.log`
+- `evidence/thumbcancel-baseline.log`, `evidence/thumbcancel-fixed.log`, `evidence/t06-iso.log`
 - 手动复现脚本在 `%TEMP%\t06\` (`repro.mjs`, `probe.mjs`, `probe2.mjs`), 不入库; 永久回归为 `test/thumbcancel.mjs`.

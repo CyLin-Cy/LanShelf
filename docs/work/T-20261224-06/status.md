@@ -14,13 +14,13 @@
 - 修复: `public/index.html` 的 `load()` 开头调用 `cancelListMedia()`: 摘除 `#main` 内 `img` 的 `src/srcset`, 清理指向 `/api/thumb` 或 `/file` 的内联 `background-image`; `cancelPrefetch()`/`cancelVideoThumbs()` 清空队列并用 `AbortController` 中止在途 fetch, 同时回滚 `prefetched`/`vthumbProbed`. `public/parts.json` 重新生成 (729 函数), `PROJECT-MAP.md` 重新生成.
 - 回归测试: 新增 `test/thumbcancel.mjs` (临时实例 + 代理延迟 `/api/thumb` 500ms + headless Chrome). 修复后 7 通过 / 0 失败 (返回 42-64ms, list fetch 10-18ms); 基线 `6b391a6` worktree 5 通过 / 2 失败 (返回 536-2568ms, list fetch 505-2518ms). 已登记 `runall.mjs` 与 `test/README.md`.
 - 修复后真实冷缓存复测: O.N.A 返回 68ms (fetch 10.6ms, 进入时 18 个缩略图在途); Vchan 250 图返回 67ms (fetch 6.1ms, 14 个在途). `[实测]`
-- 回归: quick 9/9, doc 6/6; `--iso --only=...` 12/12 (selftest 284/0, mobilecheck 48/0, homecardprefs 252/0, e2e 34/0, imgplaceholder 207/0, sputilcheck 104/0, q06routes 962/0 等); fwlint 823 文件零全角, bomlint 无 BOM. `[实测]`
+- 回归: quick 9/9, doc 6/6; `--iso --only=...` 12/12 (selftest 284/0, mobilecheck 48/0, homecardprefs 252/0, e2e 34/0, imgplaceholder 207/0, sputilcheck 104/0, q06routes 962/0 等); 完整 `--iso` 88 项 87 通过 / 1 失败 (唯一 `capcheck` 为可用空间读数瞬时波动, 单独重跑 123/0); fwlint 零全角, bomlint 无 BOM. `[实测]`
 - 临时配置 `browseSource` 已恢复 `auto`; 测试产生的 `.thumbcache*` 副本已清理; 真实 8787 仍在运行 (PID 18912).
 
 未解决事项:
 
-- 未跑完整 `--iso` 全量 (约 21 分钟); 已跑 quick/doc 与 12 支相关隔离套件.
-- 变更未提交/未推送 (等待甲方指示).
+- 完整 `--iso` 全量唯一失败 `capcheck` 为环境读数波动 (页面 229.2 GB vs 服务端 228.5 GB, 容差 0.3 GB), 单独重跑 123/0, 非本次改动引入.
+- 修复提交 `2be645c` 已推送 `origin/main`; 全量结果补记随文档提交推送.
 
 下一步: 无, 已收口.
 
