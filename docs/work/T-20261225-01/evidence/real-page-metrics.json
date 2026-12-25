@@ -1,0 +1,543 @@
+{
+ "desktopOnly": {
+  "vw": 1305,
+  "menuW": 186,
+  "menuH": 884,
+  "clientH": 882,
+  "scrollH": 2002,
+  "scrollTop": 1120,
+  "rowH": 32,
+  "heads": [
+   "外挂字幕(53 条)",
+   "字幕延迟0.0s",
+   "字幕位置默认",
+   "字幕字号中号"
+  ],
+  "headPadBottom": "4px",
+  "segs": [
+   {
+    "w": 168,
+    "h": 32,
+    "cells": [
+     {
+      "t": "-0.5s",
+      "w": 55.3,
+      "h": 32,
+      "clipped": false
+     },
+     {
+      "t": "↺",
+      "w": 56.3,
+      "h": 32,
+      "clipped": false
+     },
+     {
+      "t": "+0.5s",
+      "w": 56.3,
+      "h": 32,
+      "clipped": false
+     }
+    ]
+   },
+   {
+    "w": 168,
+    "h": 32,
+    "cells": [
+     {
+      "t": "↓",
+      "w": 55.3,
+      "h": 32,
+      "clipped": false
+     },
+     {
+      "t": "↺",
+      "w": 56.3,
+      "h": 32,
+      "clipped": false
+     },
+     {
+      "t": "↑",
+      "w": 56.3,
+      "h": 32,
+      "clipped": false
+     }
+    ]
+   },
+   {
+    "w": 168,
+    "h": 32,
+    "cells": [
+     {
+      "t": "小",
+      "w": 55.3,
+      "h": 32,
+      "clipped": false
+     },
+     {
+      "t": "中",
+      "w": 56.3,
+      "h": 32,
+      "clipped": false
+     },
+     {
+      "t": "大",
+      "w": 56.3,
+      "h": 32,
+      "clipped": false
+     }
+    ]
+   }
+  ]
+ },
+ "narrow176": {
+  "vw": 176,
+  "menuW": 150,
+  "menuH": 684,
+  "clientH": 682,
+  "scrollH": 2686,
+  "scrollTop": 2004,
+  "rowH": 44,
+  "heads": [
+   "外挂字幕(53 条)",
+   "字幕延迟0.0s",
+   "字幕位置默认",
+   "字幕字号中号"
+  ],
+  "headPadBottom": "4px",
+  "segs": [
+   {
+    "w": 132,
+    "h": 44,
+    "cells": [
+     {
+      "t": "-0.5s",
+      "w": 43.3,
+      "h": 44,
+      "clipped": false
+     },
+     {
+      "t": "↺",
+      "w": 44.3,
+      "h": 44,
+      "clipped": false
+     },
+     {
+      "t": "+0.5s",
+      "w": 44.3,
+      "h": 44,
+      "clipped": false
+     }
+    ]
+   },
+   {
+    "w": 132,
+    "h": 44,
+    "cells": [
+     {
+      "t": "↓",
+      "w": 43.3,
+      "h": 44,
+      "clipped": false
+     },
+     {
+      "t": "↺",
+      "w": 44.3,
+      "h": 44,
+      "clipped": false
+     },
+     {
+      "t": "↑",
+      "w": 44.3,
+      "h": 44,
+      "clipped": false
+     }
+    ]
+   },
+   {
+    "w": 132,
+    "h": 44,
+    "cells": [
+     {
+      "t": "小",
+      "w": 43.3,
+      "h": 44,
+      "clipped": false
+     },
+     {
+      "t": "中",
+      "w": 44.3,
+      "h": 44,
+      "clipped": false
+     },
+     {
+      "t": "大",
+      "w": 44.3,
+      "h": 44,
+      "clipped": false
+     }
+    ]
+   }
+  ]
+ },
+ "mobile361": {
+  "vw": 361,
+  "menuW": 186,
+  "menuH": 778,
+  "clientH": 776,
+  "scrollH": 2686,
+  "scrollTop": 1910,
+  "rowH": 44,
+  "heads": [
+   "外挂字幕(53 条)",
+   "字幕延迟0.0s",
+   "字幕位置默认",
+   "字幕字号中号"
+  ],
+  "headPadBottom": "4px",
+  "segs": [
+   {
+    "w": 168,
+    "h": 44,
+    "cells": [
+     {
+      "t": "-0.5s",
+      "w": 55.3,
+      "h": 44,
+      "clipped": false
+     },
+     {
+      "t": "↺",
+      "w": 56.3,
+      "h": 44,
+      "clipped": false
+     },
+     {
+      "t": "+0.5s",
+      "w": 56.3,
+      "h": 44,
+      "clipped": false
+     }
+    ]
+   },
+   {
+    "w": 168,
+    "h": 44,
+    "cells": [
+     {
+      "t": "↓",
+      "w": 55.3,
+      "h": 44,
+      "clipped": false
+     },
+     {
+      "t": "↺",
+      "w": 56.3,
+      "h": 44,
+      "clipped": false
+     },
+     {
+      "t": "↑",
+      "w": 56.3,
+      "h": 44,
+      "clipped": false
+     }
+    ]
+   },
+   {
+    "w": 168,
+    "h": 44,
+    "cells": [
+     {
+      "t": "小",
+      "w": 55.3,
+      "h": 44,
+      "clipped": false
+     },
+     {
+      "t": "中",
+      "w": 56.3,
+      "h": 44,
+      "clipped": false
+     },
+     {
+      "t": "大",
+      "w": 56.3,
+      "h": 44,
+      "clipped": false
+     }
+    ]
+   }
+  ]
+ },
+ "desktopMixed": {
+  "vw": 1305,
+  "menuW": 201.3,
+  "menuH": 389.5,
+  "clientH": 388,
+  "scrollH": 388,
+  "scrollTop": 0,
+  "rowH": 32,
+  "heads": [
+   "内置音轨(2 条)",
+   "外挂字幕(1 条)",
+   "字幕延迟0.0s",
+   "字幕位置默认",
+   "字幕字号中号"
+  ],
+  "headPadBottom": "4px",
+  "segs": [
+   {
+    "w": 191.3,
+    "h": 32,
+    "cells": [
+     {
+      "t": "-0.5s",
+      "w": 63.1,
+      "h": 32,
+      "clipped": false
+     },
+     {
+      "t": "↺",
+      "w": 64.1,
+      "h": 32,
+      "clipped": false
+     },
+     {
+      "t": "+0.5s",
+      "w": 64.1,
+      "h": 32,
+      "clipped": false
+     }
+    ]
+   },
+   {
+    "w": 191.3,
+    "h": 32,
+    "cells": [
+     {
+      "t": "↓",
+      "w": 63.1,
+      "h": 32,
+      "clipped": false
+     },
+     {
+      "t": "↺",
+      "w": 64.1,
+      "h": 32,
+      "clipped": false
+     },
+     {
+      "t": "↑",
+      "w": 64.1,
+      "h": 32,
+      "clipped": false
+     }
+    ]
+   },
+   {
+    "w": 191.3,
+    "h": 32,
+    "cells": [
+     {
+      "t": "小",
+      "w": 63.1,
+      "h": 32,
+      "clipped": false
+     },
+     {
+      "t": "中",
+      "w": 64.1,
+      "h": 32,
+      "clipped": false
+     },
+     {
+      "t": "大",
+      "w": 64.1,
+      "h": 32,
+      "clipped": false
+     }
+    ]
+   }
+  ]
+ },
+ "desktopLong": {
+  "vw": 1305,
+  "menuW": 260,
+  "menuH": 288,
+  "clientH": 286,
+  "scrollH": 286,
+  "scrollTop": 0,
+  "rowH": 32,
+  "heads": [
+   "外挂字幕(1 条)",
+   "字幕延迟0.0s",
+   "字幕位置默认",
+   "字幕字号中号"
+  ],
+  "headPadBottom": "4px",
+  "segs": [
+   {
+    "w": 250,
+    "h": 32,
+    "cells": [
+     {
+      "t": "-0.5s",
+      "w": 82.7,
+      "h": 32,
+      "clipped": false
+     },
+     {
+      "t": "↺",
+      "w": 83.7,
+      "h": 32,
+      "clipped": false
+     },
+     {
+      "t": "+0.5s",
+      "w": 83.7,
+      "h": 32,
+      "clipped": false
+     }
+    ]
+   },
+   {
+    "w": 250,
+    "h": 32,
+    "cells": [
+     {
+      "t": "↓",
+      "w": 82.7,
+      "h": 32,
+      "clipped": false
+     },
+     {
+      "t": "↺",
+      "w": 83.7,
+      "h": 32,
+      "clipped": false
+     },
+     {
+      "t": "↑",
+      "w": 83.7,
+      "h": 32,
+      "clipped": false
+     }
+    ]
+   },
+   {
+    "w": 250,
+    "h": 32,
+    "cells": [
+     {
+      "t": "小",
+      "w": 82.7,
+      "h": 32,
+      "clipped": false
+     },
+     {
+      "t": "中",
+      "w": 83.7,
+      "h": 32,
+      "clipped": false
+     },
+     {
+      "t": "大",
+      "w": 83.7,
+      "h": 32,
+      "clipped": false
+     }
+    ]
+   }
+  ]
+ },
+ "viaShort": {
+  "vw": 1305,
+  "menuW": 178,
+  "menuH": 321,
+  "clientH": 319,
+  "scrollH": 319,
+  "scrollTop": 0,
+  "rowH": 32,
+  "heads": [
+   "外挂字幕(2 条)",
+   "字幕延迟0.0s",
+   "字幕位置默认",
+   "字幕字号中号"
+  ],
+  "headPadBottom": "4px",
+  "segs": [
+   {
+    "w": 168,
+    "h": 32,
+    "cells": [
+     {
+      "t": "-0.5s",
+      "w": 55.3,
+      "h": 32,
+      "clipped": false
+     },
+     {
+      "t": "↺",
+      "w": 56.3,
+      "h": 32,
+      "clipped": false
+     },
+     {
+      "t": "+0.5s",
+      "w": 56.3,
+      "h": 32,
+      "clipped": false
+     }
+    ]
+   },
+   {
+    "w": 168,
+    "h": 32,
+    "cells": [
+     {
+      "t": "↓",
+      "w": 55.3,
+      "h": 32,
+      "clipped": false
+     },
+     {
+      "t": "↺",
+      "w": 56.3,
+      "h": 32,
+      "clipped": false
+     },
+     {
+      "t": "↑",
+      "w": 56.3,
+      "h": 32,
+      "clipped": false
+     }
+    ]
+   },
+   {
+    "w": 168,
+    "h": 32,
+    "cells": [
+     {
+      "t": "小",
+      "w": 55.3,
+      "h": 32,
+      "clipped": false
+     },
+     {
+      "t": "中",
+      "w": 56.3,
+      "h": 32,
+      "clipped": false
+     },
+     {
+      "t": "大",
+      "w": 56.3,
+      "h": 32,
+      "clipped": false
+     }
+    ]
+   }
+  ]
+ }
+}

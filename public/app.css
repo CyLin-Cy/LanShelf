@@ -922,7 +922,7 @@
        也就 130px 左右, 260 会空掉半个面板. max-content 让它按最长那一行收缩, 而那两类
        **需要宽度**的内容(PGS/VobSub 的整段解释,剪不掉的超长文件名)仍然被 max-width 截在 260. */
   .ov-submenu{width:max-content;max-width:min(260px,calc(100vw - 24px));
-    overflow-y:auto;overscroll-behavior:contain;-webkit-overflow-scrolling:touch;
+    overflow-y:auto;overflow-x:hidden;overscroll-behavior:contain;-webkit-overflow-scrolling:touch;
     touch-action:pan-y}              /* 明确只吃竖向滚: 别让浏览器先猜你是不是要横滑翻页 */
   /* ⚠ 这里**不许**再写 scrollbar-width / scrollbar-color(2026-12-11 实测后删掉).
      标准属性一旦出现, 下面的 ::-webkit-scrollbar{width:8px} 会被**整个忽略**,
@@ -935,6 +935,15 @@
      "没有滚动条, 只是每行挤在一起"看起来像没生效. flex:0 0 auto = 高度锁死, 撑不下就交给面板滚.
      ⚠ 别把这条提到 .vmenu 上: 详情面板(.dp-panel)里正有靠 flex:1 撑满的 .dp-body, 会把面板弄坏. */
   .ov-submenu > *{flex:0 0 auto}
+  /* T-20261225-01: 仅字幕时面板按 max-content 收缩到分段控件自然宽度(约 107px),
+     -0.5s / +0.5s 两侧只剩 2-4px, 文字贴住外框. 给分段控件 168px 最小宽度;
+     极窄视口按 100vw - 44px 收缩(176px 视口下 132px), 不撑出面板.
+     经典占位滚动条下, 最小宽度与内容盒恰好等宽, Chrome 亚像素取整会多出 11px 横向滚动条;
+     上一条 overflow-x:hidden 把横向溢出裁掉, 实测三档横向滚动条高度均为 0 且三格文案不裁切.
+     只限定灯箱字幕菜单, 不改基础 .vmenu .vseg, 长音轨/长字幕名仍可继续把面板撑宽. */
+  .ov-submenu .vseg{min-width:min(168px,calc(100vw - 44px))}
+  /* T-20261225-01: 标题底部内边距 2px -> 4px, 标题与下方控件间距约 3px -> 5px; 只动字幕菜单标题. */
+  .ov-submenu .vhead{padding-bottom:4px}
   .ov-submenu::-webkit-scrollbar{width:8px}
   .ov-submenu::-webkit-scrollbar-track{background:transparent}
   .ov-submenu::-webkit-scrollbar-thumb{background:var(--scroll);border-radius:8px;border:2px solid var(--bg2)}
@@ -1553,6 +1562,9 @@
     #closeSearch::after{content:"";position:absolute;top:-6px;right:-5px;bottom:-6px;left:-5px}
     .field{padding:7px 10px}
     .vmenu button{height:38px}          /* 菜单项也是触碰目标 */
+    /* T-20261225-01: 灯箱字幕菜单整行统一 44px 触控高度(普通行与三项分段控件一致).
+       必须写在上一条 .vmenu button 之后, 同优先级才能覆盖; 其他菜单保持 38px. */
+    .ov-submenu button{height:44px}
     /* 例外:详情面板头部的 ✕ 不是菜单项(它是标题栏里的关闭键). 38px 会把它拉成一条
        跟标题栏一样高的长条, 所以这里压回和电脑端一致的 26px; 热区靠伪元素补到 38px. */
     .vmenu.dp-panel .dp-head .dp-x{height:26px;width:26px;position:relative}

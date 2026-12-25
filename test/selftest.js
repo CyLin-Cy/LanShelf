@@ -451,12 +451,16 @@ const waitBox = { on: false };
 }
 
 /* ------------------------------------------- CDP ------------------------------------------- */
-async function withChrome(fn) {
+async function withChrome(fn, opts) {
   const ud = fs.mkdtempSync(path.join(os.tmpdir(), 'fb-chrome-selftest-'));
   const logFd = fs.openSync(path.join(os.tmpdir(), 'fb-selftest-chrome.err'), 'w');
-  const chr = spawn(CHROME, ['--headless=new', '--remote-debugging-port=' + DBG, '--user-data-dir=' + ud,
-    '--no-first-run', '--no-default-browser-check', '--disable-gpu', '--hide-scrollbars', '--window-size=400,900',
-    'about:blank'], { stdio: ['ignore', logFd, logFd] });
+  /* T-20261225-01: 默认 --hide-scrollbars 保持既有档位不变; sizeRun 传 realScrollbars
+     使用经典占位滚动条, 否则横向滚动条(11px)会被隐藏而漏检. */
+  const chrArgs = ['--headless=new', '--remote-debugging-port=' + DBG, '--user-data-dir=' + ud,
+    '--no-first-run', '--no-default-browser-check', '--disable-gpu'];
+  if (!(opts && opts.realScrollbars)) chrArgs.push('--hide-scrollbars');
+  chrArgs.push('--window-size=400,900', 'about:blank');
+  const chr = spawn(CHROME, chrArgs, { stdio: ['ignore', logFd, logFd] });
   try {
     let target = null;
     for (let i = 0; i < 60 && !target; i++) {
@@ -1024,6 +1028,96 @@ const MENU_PROBE3 = `(function(){
   btn.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
   out.closedByBtn = el.hidden;
   el.hidden = true;
+  if (vw && !wasShown) vw.classList.remove('show');
+  return out;
+})()`;
+
+/* 灯箱字幕菜单三项控件尺寸 (T-20261225-01): 仅字幕最小宽度, 手机 44px, 标题底部 4px.
+   一次量两种状态: 仅字幕(53 条短外挂名, 无音轨) 与 字幕/音轨(长音轨行撑宽).
+   探针自己临时给 #viewer 加 show, 菜单去 hidden, 量完恢复; 不改页面持久状态. */
+const SUB_SIZE_PROBE = `(function(){
+  var out = {};
+  var el = document.getElementById('vSubMenu');
+  var btn = document.getElementById('vSub');
+  var vw = document.getElementById('viewer');
+  if (!el || !btn || !vw) return { missing: true };
+  var wasShown = vw.classList.contains('show');
+  if (!wasShown) vw.classList.add('show');
+  var ext = [];
+  for (var i = 22; i <= 53; i++) ext.push({ name: i + '.srt', lang: 'zh', kind: 'srt', size: 12, mtimeMs: 34 });
+  function w(x) { return Math.round(x.getBoundingClientRect().width * 10) / 10; }
+  function h(x) { return Math.round(x.getBoundingClientRect().height * 10) / 10; }
+  function measure() {
+    el.hidden = false;
+    el.style.maxHeight = '';
+    placeMenu(el, btn);
+    var segs = [].slice.call(el.querySelectorAll('.vseg'));
+    var row = el.querySelector('[data-extsub]') || el.querySelector('[data-audio]') || el.querySelector('[data-sub]');
+    var heads = [].slice.call(el.querySelectorAll('.vhead'));
+    var head = heads.filter(function (x) { return /字幕延迟/.test(x.textContent || ''); })[0] || heads[0];
+    var vv = head ? head.querySelector('.vv') : null;
+    var ecs = getComputedStyle(el);
+    var borderV = (parseFloat(ecs.borderTopWidth) || 0) + (parseFloat(ecs.borderBottomWidth) || 0);
+    return {
+      vw: innerWidth,
+      menuW: w(el),
+      menuH: h(el),
+      clientW: el.clientWidth,
+      scrollW: el.scrollWidth,
+      overflowX: el.scrollWidth > el.clientWidth + 1,
+      hScroll: Math.round((el.offsetHeight - el.clientHeight - borderV) * 10) / 10,
+      overflowXStyle: ecs.overflowX,
+      scrollH: el.scrollHeight,
+      clientH: el.clientHeight,
+      canScroll: el.scrollHeight > el.clientHeight + 2,
+      rowH: row ? h(row) : 0,
+      segN: segs.length,
+      segs: segs.map(function (s) {
+        return {
+          w: w(s), h: h(s),
+          cells: [].slice.call(s.children).map(function (b) {
+            var cs = getComputedStyle(b);
+            return {
+              w: w(b), h: h(b), text: (b.textContent || '').trim(),
+              padL: cs.paddingLeft, padR: cs.paddingRight, font: cs.fontSize,
+              clipped: b.scrollWidth > b.clientWidth + 1,
+              clientW: b.clientWidth, scrollW: b.scrollWidth,
+            };
+          }),
+        };
+      }),
+      headPadTop: head ? getComputedStyle(head).paddingTop : '',
+      headPadBottom: head ? getComputedStyle(head).paddingBottom : '',
+      headPadLeft: head ? getComputedStyle(head).paddingLeft : '',
+      headFont: head ? getComputedStyle(head).fontSize : '',
+      vvMarginLeft: vv ? getComputedStyle(vv).marginLeft : '',
+    };
+  }
+  // A: 仅字幕(53 条短外挂名), 无音轨
+  applySubsInfo({ subCount: 0, subs: [], extSubs: ext, extSubsOther: [] });
+  renderSubMenu();
+  out.only = measure();
+  // B: 字幕/音轨(长音轨行撑宽), 与 SUB_PROBE2 同一组数据
+  applySubsInfo({ subCount: 2, subs: [{ index: 0, codec: 'subrip', image: false, lang: 'zh' },
+                                      { index: 1, codec: 'hdmv_pgs_subtitle', image: true, lang: 'zh', title: '繁體中文' }],
+                  extSubs: [{ name: '片段.zh.srt', lang: 'zh', kind: 'srt', size: 99, mtimeMs: 100 }],
+                  audios: [{ index: 0, codec: 'aac', channels: 2, channel_layout: 'stereo', lang: 'zh', def: false },
+                           { index: 1, codec: 'ac-3', channels: 6, channel_layout: '5.1', lang: 'eng', title: '国语', def: true, bitRate: 640000 }] });
+  renderSubMenu();
+  out.mixed = measure();
+  // C: 其它菜单对照(手机段 #moreMenu 仍应为 38px)
+  var more = document.getElementById('moreMenu');
+  if (more) {
+    var wasHidden = more.hidden;
+    more.hidden = false;
+    var mb = more.querySelector('button');
+    out.more = { rowH: mb ? h(mb) : 0 };
+    more.hidden = wasHidden;
+  }
+  // 收尾: 还原可见性与高度, 不把临时布局留给后面的探针
+  el.style.maxHeight = '';
+  el.hidden = true;
+  el.scrollTop = 0;
   if (vw && !wasShown) vw.classList.remove('show');
   return out;
 })()`;
@@ -1901,6 +1995,108 @@ const RMX_PROBE = `(async function(){
       hits.some((h) => h === '/api/play?audio=1'), JSON.stringify(hits.slice(-8)));
     ck('音轨:切换后字幕自动重挂(切音轨不该把正在看的字幕弄丢);vResume 已消费干净',
       s5.subActive === true && s5.tracks >= 1 && s5.resume === null, JSON.stringify(s5));
+
+    /* ---------------- 灯箱字幕菜单三项控件尺寸 (T-20261225-01) ----------------
+       单开一趟: 1280 桌面, 721/720 断点两侧, 361x794 手机, 176x700 极窄;
+       每个视口都量"仅字幕"与"字幕/音轨"两种状态.
+       本趟传 realScrollbars: true(不加 --hide-scrollbars), 否则经典横向滚动条会被隐藏,
+       hScroll <= 0.5 的断言就测不到 11px 横向滚动条回归; 桌面 menuW 184-188 同时锁定纵向滚动条确实占位. */
+    const sizeRun = await withChrome(async ({ S, EV }) => {
+      await S('Emulation.setUserAgentOverride', { userAgent: DESKTOP_UA });
+      await S('Emulation.setDeviceMetricsOverride', { width: 1280, height: 900, deviceScaleFactor: 1, mobile: false });
+      await S('Page.navigate', { url });
+      await sleep(2500);
+      const out = {};
+      out.d1280 = await EV(SUB_SIZE_PROBE);
+      for (const v of [['d721', 721, 900], ['d720', 720, 900], ['m361', 361, 794], ['n176', 176, 700]]) {
+        await S('Emulation.setDeviceMetricsOverride', { width: v[1], height: v[2], deviceScaleFactor: 1, mobile: false });
+        await sleep(260);
+        out[v[0]] = await EV(SUB_SIZE_PROBE);
+      }
+      return out;
+    }, { realScrollbars: true });
+    const sz = sizeRun || {};
+    const s1280 = sz.d1280 || {};
+    const s721 = sz.d721 || {};
+    const s720 = sz.d720 || {};
+    const s361 = sz.m361 || {};
+    const s176 = sz.n176 || {};
+    const onlyOf = (x) => x.only || {};
+    const mixedOf = (x) => x.mixed || {};
+    const segsOf = (x) => onlyOf(x).segs || [];
+    const segWidths = (x) => segsOf(x).map((s) => s.w);
+    const allSegH = (x, hv) => segsOf(x).length === 3 && segsOf(x).every((s) => s.h === hv
+      && (s.cells || []).length === 3 && s.cells.every((c) => c.h === hv));
+    if (process.env.SELFTEST_SHOW_SIZE) console.log('SIZE=' + JSON.stringify(sz));
+    ck('字幕菜单尺寸: 仅字幕时桌面 .vseg 宽度 >= 160px, 三行同宽(桌面 1280)',
+      !s1280.missing && segsOf(s1280).length === 3
+      && segsOf(s1280).every((s) => s.w >= 160 && s.w <= 176)
+      && Math.abs(segsOf(s1280)[0].w - segsOf(s1280)[1].w) <= 0.2
+      && Math.abs(segsOf(s1280)[0].w - segsOf(s1280)[2].w) <= 0.2
+      && onlyOf(s1280).overflowX === false
+      && onlyOf(s1280).hScroll <= 0.5 && onlyOf(s1280).overflowXStyle === 'hidden'
+      && onlyOf(s1280).menuW >= 184 && onlyOf(s1280).menuW <= 188,
+      JSON.stringify({ widths: segWidths(s1280), menuW: onlyOf(s1280).menuW, overflowX: onlyOf(s1280).overflowX,
+        hScroll: onlyOf(s1280).hScroll, overflowXStyle: onlyOf(s1280).overflowXStyle }));
+    ck('字幕菜单尺寸: 仅字幕桌面三格等分(约 56px), 文案完整无省略, 面板不超 260px 上限',
+      segsOf(s1280).length === 3
+      && segsOf(s1280).every((s) => (s.cells || []).length === 3
+        && s.cells.every((c) => c.w >= 52 && c.w <= 60 && c.clipped === false && c.text.length > 0))
+      && segsOf(s1280)[0].cells.map((c) => c.text).join('|') === '-0.5s|↺|+0.5s'
+      && onlyOf(s1280).menuW <= 260,
+      JSON.stringify(segsOf(s1280).map((s) => s.cells)));
+    ck('字幕菜单尺寸: 仅字幕桌面行高 32px(普通行与分段按钮一致), 标题 padding-bottom 4px, 字号 11px, 左右 12px, 读数间距 5px',
+      onlyOf(s1280).rowH === 32 && allSegH(s1280, 32)
+      && onlyOf(s1280).headPadBottom === '4px' && onlyOf(s1280).headFont === '11px'
+      && onlyOf(s1280).headPadLeft === '12px' && onlyOf(s1280).headPadTop === '6px'
+      && onlyOf(s1280).vvMarginLeft === '5px',
+      JSON.stringify({ rowH: onlyOf(s1280).rowH, segH: segsOf(s1280).map((s) => s.h),
+        headPadBottom: onlyOf(s1280).headPadBottom, headPadTop: onlyOf(s1280).headPadTop,
+        headFont: onlyOf(s1280).headFont, headPadLeft: onlyOf(s1280).headPadLeft, vv: onlyOf(s1280).vvMarginLeft }));
+    /* 桩里的长音轨标签比方案合成夹具(174.7px)更长, 会把面板撑到 241.7px; 这里钉的是
+       "长音轨行仍能撑宽, 168px 下限不封顶, 三行同宽, 不超 260px", 而不是某个固定宽度. */
+    ck('字幕菜单尺寸: 字幕/音轨场景无回归(长音轨行仍撑宽面板, 分段控件不被 168px 下限限制, 三行同宽且不超 260px)',
+      mixedOf(s1280).segN === 3
+      && (mixedOf(s1280).segs || []).every((s) => s.w > 176 && s.w <= 252 && s.h === 32)
+      && Math.abs((mixedOf(s1280).segs[0] || {}).w - (mixedOf(s1280).segs[1] || {}).w) <= 0.2
+      && Math.abs((mixedOf(s1280).segs[0] || {}).w - (mixedOf(s1280).segs[2] || {}).w) <= 0.2
+      && mixedOf(s1280).menuW > onlyOf(s1280).menuW && mixedOf(s1280).menuW <= 260
+      && mixedOf(s1280).rowH === 32 && mixedOf(s1280).overflowX === false && mixedOf(s1280).hScroll <= 0.5,
+      JSON.stringify({ widths: (mixedOf(s1280).segs || []).map((s) => s.w), menuW: mixedOf(s1280).menuW,
+        onlyMenuW: onlyOf(s1280).menuW, rowH: mixedOf(s1280).rowH, overflowX: mixedOf(s1280).overflowX,
+        hScroll: mixedOf(s1280).hScroll }));
+    ck('字幕菜单尺寸: 721px 仍走桌面档(32px), 720px 起整菜单按钮 44px(普通行与分段按钮一致)',
+      onlyOf(s721).rowH === 32 && allSegH(s721, 32)
+      && onlyOf(s720).rowH === 44 && allSegH(s720, 44)
+      && mixedOf(s720).rowH === 44 && mixedOf(s720).segN === 3
+      && (mixedOf(s720).segs || []).every((s) => s.h === 44 && s.cells.every((c) => c.h === 44)),
+      JSON.stringify({ d721: { rowH: onlyOf(s721).rowH, segH: segsOf(s721).map((s) => s.h) },
+        d720: { rowH: onlyOf(s720).rowH, segH: segsOf(s720).map((s) => s.h) },
+        mixed720: { rowH: mixedOf(s720).rowH, segH: (mixedOf(s720).segs || []).map((s) => s.h) } }));
+    ck('字幕菜单尺寸: 手机 361x794 仅字幕 .vseg >= 160px 且三行同宽, 整菜单 44px, 无横向溢出',
+      !s361.missing && onlyOf(s361).vw === 361
+      && segsOf(s361).length === 3
+      && segsOf(s361).every((s) => s.w >= 160 && s.w <= 176 && s.h === 44
+        && s.cells.length === 3 && s.cells.every((c) => c.h === 44 && c.clipped === false))
+      && onlyOf(s361).rowH === 44 && onlyOf(s361).overflowX === false
+      && onlyOf(s361).hScroll <= 0.5 && onlyOf(s361).headPadBottom === '4px',
+      JSON.stringify({ vw: onlyOf(s361).vw, widths: segWidths(s361), menuW: onlyOf(s361).menuW,
+        rowH: onlyOf(s361).rowH, segH: segsOf(s361).map((s) => s.h), hScroll: onlyOf(s361).hScroll,
+        cells: segsOf(s361).map((s) => s.cells) }));
+    ck('字幕菜单尺寸: 手机段其它菜单(#moreMenu)行高仍为 38px, 未被 .ov-submenu 规则误伤',
+      (s361.more || {}).rowH === 38 && (s720.more || {}).rowH === 38,
+      JSON.stringify({ m361: s361.more, d720: s720.more }));
+    ck('字幕菜单尺寸: 176px 极窄仅字幕面板 <= 176px, .vseg <= 132px, 无横向溢出, 三格文案仍是全称',
+      !s176.missing && onlyOf(s176).vw === 176
+      && segsOf(s176).length === 3
+      && segsOf(s176).every((s) => s.w >= 120 && s.w <= 132 && s.h === 44
+        && s.cells.length === 3 && s.cells.every((c) => c.clipped === false))
+      && onlyOf(s176).menuW <= 176 && onlyOf(s176).overflowX === false
+      && onlyOf(s176).hScroll <= 0.5
+      && segsOf(s176)[0].cells.map((c) => c.text).join('|') === '-0.5s|↺|+0.5s'
+      && onlyOf(s176).rowH === 44,
+      JSON.stringify({ vw: onlyOf(s176).vw, widths: segWidths(s176), menuW: onlyOf(s176).menuW,
+        overflowX: onlyOf(s176).overflowX, hScroll: onlyOf(s176).hScroll, cells: segsOf(s176).map((s) => s.cells) }));
 
     /* ---- 取消/后台按钮行 + 角标 + 状态条 + 提示条(2026-10-16) ---- */
     ck('取消按钮:通用提示(复制链接)不再带出按钮行,也不收走控制条 -- A 的回归',

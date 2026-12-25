@@ -1,0 +1,20 @@
+=== node --check test/selftest.js ===
+exit=0
+=== fwlint ===
+[ok] fwlint   846 文件, 零全角
+exit=0
+=== bomlint ===
+[ok] bomlint  829 文件, 无 BOM
+exit=0
+=== git diff --check ===
+exit=0
+=== doc ===
+[ok] themelint   完成
+[ok] partlint    完成
+[ok] changeloglint完成
+================================================================
+COUNTS selected=6 passed=6 failed=0 skipped=0
+SUMMARY 6/6 通过, 总耗时 4.1s
+日志 C:\Users\CyLin\AppData\Local\Temp\lanshelf-check\check-2026-12-25T19-01-43.log
+JSON C:\Users\CyLin\AppData\Local\Temp\lanshelf-check\check-2026-12-25T19-01-43.json
+exit=0
