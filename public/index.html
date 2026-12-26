@@ -1196,6 +1196,61 @@ window.PlayerControls = (function () {
     return s.userVisible !== false;
   }
 
+  /* HEVC capability + silent no-video fallback (T-20261226-02).
+     probeHevcDecode uses injected environment accessors so unit tests can cover it without DOM.
+     Conservative: no HEVC direct-play unless both Main and Main10 probes are accepted; runtime
+     silent-video detection covers any remaining profile/level/decoder mismatch. */
+  var HEVC_PROBES = [
+    'video/mp4; codecs="hvc1.1.6.L120.90"',
+    'video/mp4; codecs="hvc1.2.4.L120.90"',
+  ];
+
+  function isHevcCodec(codec) {
+    var c = String(codec || '').toLowerCase().split('.')[0];
+    return c === 'hev1' || c === 'hvc1' || c === 'hvc2' || c === 'hevc';
+  }
+
+  function probeHevcDecode(env, info) {
+    var e = env || {}, o = info || {};
+    if (typeof e.canPlayType !== 'function') return Promise.resolve(false);
+    var quick = [];
+    for (var i = 0; i < HEVC_PROBES.length; i++) {
+      try { quick.push(String(e.canPlayType(HEVC_PROBES[i]) || '').trim()); }
+      catch (_) { quick.push(''); }
+    }
+    if (quick.some(function (x) { return !x; })) return Promise.resolve(false);
+    var mc = e.mediaCapabilities;
+    if (!mc || typeof mc.decodingInfo !== 'function') return Promise.resolve(true);
+    var width = Math.max(1, Number(o.videoWidth) || 1920);
+    var height = Math.max(1, Number(o.videoHeight) || 1080);
+    var checks = HEVC_PROBES.map(function (contentType) {
+      return Promise.resolve().then(function () {
+        return mc.decodingInfo({
+          type: 'file',
+          video: { contentType: contentType, width: width, height: height, bitrate: 8000000, framerate: 30 },
+        });
+      }).then(function (r) { return !(r && r.supported === false); }, function () { return true; });
+    });
+    var waitMs = Math.max(0, Number(e.timeoutMs) || 1800);
+    return Promise.race([
+      Promise.all(checks).then(function (all) { return all.every(Boolean); }),
+      new Promise(function (resolve) { setTimeout(function () { resolve(true); }, waitMs); }),
+    ]);
+  }
+
+  function silentVideoFailure(st) {
+    var s = st || {};
+    if (s.error) return false;
+    if (s.paused || s.ended) return false;
+    if (!s.hasSource) return false;
+    if (!(Number(s.readyState) >= 2)) return false;
+    if (Number(s.videoWidth) > 0 || Number(s.videoHeight) > 0) return false;
+    if (!(Number(s.advancedSec) > 0.25)) return false;
+    var frames = Number(s.frames);
+    if (isFinite(frames) && frames > 0) return false;
+    return true;
+  }
+
   /* ---------------------------------------------------------------- icons */
 
   var ICON = {
@@ -1917,6 +1972,9 @@ window.PlayerControls = (function () {
     cueLiftLine: cueLiftLine,
     shouldAutoHide: shouldAutoHide,
     resolveVisible: resolveVisible,
+    isHevcCodec: isHevcCodec,
+    probeHevcDecode: probeHevcDecode,
+    silentVideoFailure: silentVideoFailure,
     createController: createController,
     _const: { SWIPE_MAX_SEC: SWIPE_MAX_SEC, SWIPE_START_PX: SWIPE_START_PX, SWIPE_SLOPE: SWIPE_SLOPE, EDGE_GUARD_PX: EDGE_GUARD_PX, AUTO_HIDE_MS: AUTO_HIDE_MS, HUD_FADE_MS: HUD_FADE_MS, SEEK_STEP_SEC: SEEK_STEP_SEC, SEEK_PAGE_SEC: SEEK_PAGE_SEC },
   };
@@ -5868,6 +5926,7 @@ function showCurrent(opts) {
     //   所以由客户端在真的失败之后喊一次它(带 force=1,服务端会走第 3 档重编码 + 独立缓存键).
     //   ⚠ 只喊一次:重编码是**有损且慢**的,不能变成"放不出来就一直转"的死循环.
     let forceRemux = false;
+    let expectVideoCodec = '';          // T-20261226-02: plan.video for the silent-decode watchdog
 
     /* ---------------- 这一张卡片的"身份"与"界面状态":两个唯一出口 (2026-10-17, P1-4) ----------------
        为什么要有这两个东西:这一节的 bug 全是同一类 -- 状态变了, 但收尾散在各处(9 处 convertBarOff /
@@ -6101,6 +6160,7 @@ function showCurrent(opts) {
       + (forceRemux ? '&force=1' : '');
     // 序号守卫: 连点两条轨 / 重开卡片时, 晚到的回包不许写进已经变了的那一屏
     let planSeq = 0;
+    let planApplySeq = 0;               // T-20261226-02: async capability preflight stale guard
     const fetchPlan = async (ai) => {
       const my = ++planSeq;
       try {
@@ -6125,10 +6185,57 @@ function showCurrent(opts) {
       setViewerControls(false);
       showChooseDialog(info, handlers);
     };
-    const applyPlan = (plan, opts) => {
+    /** T-20261226-02: conservative HEVC capability probe. Returns true only when this browser
+        cannot decode HEVC at all (or cannot pass both Main/Main10 probes). Any error -> false so
+        normal playback proceeds and the runtime silent-video watchdog can catch real failures. */
+    const hevcProbeUnsupported = async (plan) => {
+      if (!plan || forceRemux || plan.forced) return false;
+      const PC = window.PlayerControls;
+      if (!PC || typeof PC.isHevcCodec !== 'function' || !PC.isHevcCodec(plan.video)) return false;
+      if (typeof PC.probeHevcDecode !== 'function') return false;
+      try {
+        const probe = document.createElement('video');
+        const ok = await PC.probeHevcDecode({
+          canPlayType: (t) => probe.canPlayType(t),
+          mediaCapabilities: navigator.mediaCapabilities || null,
+        }, { videoWidth: plan.videoWidth, videoHeight: plan.videoHeight });
+        return ok === false;
+      } catch (_) { return false; }
+    };
+    /** T-20261226-02: immediate playback (native/ready cache) cannot use HEVC here; start the
+        existing forced H.264 cache path right away instead of showing a silent black video. */
+    const startForcedHevc = () => {
+      if (remuxCancelled || !isCurrent()) return;
+      forceRemux = true;
+      triedRemux = true;
+      remuxKind = 'transcode';
+      showViewerHint('当前浏览器无法解码 HEVC, 正在转为 H.264 兼容版本...', { dim: true });
+      waitRemux(Date.now(), undefined, true);
+    };
+    const routeUnsupportedHevc = async (plan, opts, applyId) => {
+      forceRemux = true;
+      triedRemux = true;
+      if (plan && (plan.native || plan.ready)) { startForcedHevc(); return; }
+      // Not converted yet: fetch the forced plan and keep the existing audio picker, but its
+      // action now starts force=1 H.264 instead of wasting a normal HEVC remux.
+      const forced = await fetchPlan(vAudioIdx);
+      if (applyId !== planApplySeq || remuxCancelled || !isCurrent()) return;
+      if (forced.stale) return;
+      if (forced.failed || !forced.plan) { finalFail('这台浏览器不支持 H.265, 查询 H.264 兼容版本时没拿到回答(网络或服务端异常)'); return; }
+      return applyPlan(forced.plan, opts);
+    };
+    const applyPlan = async (plan, opts) => {
       const fromChoose = !!(opts && opts.fromChoose);
+      const applyId = ++planApplySeq;
       if (remuxCancelled || !isCurrent()) return;
       if (!plan) { finalFail('问服务端"这部片要不要转"时没拿到回答(网络或服务端异常)'); return; }
+      expectVideoCodec = String(plan.video || '').toLowerCase();
+      const unsupported = await hevcProbeUnsupported(plan);
+      if (applyId !== planApplySeq || remuxCancelled || !isCurrent()) return;
+      if (unsupported) {
+        await routeUnsupportedHevc(plan, opts, applyId);
+        return;
+      }
       if (plan.native) {                                                  // 服务端说能直出
         triedRemux = false;
         v.src = url;
@@ -6359,6 +6466,15 @@ function showCurrent(opts) {
             return;
           }
           if (d.error) { finalFail(d.error); return; }
+          /* T-20261226-02 D1: a read-only status may be reporting the OTHER cache key's task
+             (for example a normal task while this card needs force=1). Once that foreign task
+             ends, the requested key has no job/cache and returns ready:false, converting:false.
+             Explicitly start the requested key once instead of polling this idle state forever. */
+          if (d && d.ready === false && d.converting === false) {
+            if (!isRetry) { waitRemux(t0, whyTxt, true); return; }
+            finalFail('转封装任务没有成功启动, 请稍后重试.');
+            return;
+          }
           // ★ 那条"取消/后台"按钮行:这一档算转封装还是转码由服务端的 tier 决定
           //   (0/1 = 换容器 / 只换音轨;2 = 视频重编码),文案跟着切 -- 用户要求:
           //   转封装时写"取消转封装/后台转封装", 转码时写"取消转码/后台转码".
@@ -6512,6 +6628,63 @@ function showCurrent(opts) {
           if (v.parentNode === vStage && viewer.list[viewer.i] === e) startRemux();
         });
     };
+
+    /* T-20261226-02: silent video decode failure watchdog.
+       Chrome without HEVC hardware decode can play the audio track and advance currentTime while
+       readyState=4 and error=null, but videoWidth/videoHeight stay 0 and no frame is decoded.
+       The error-only fallback never fires for that case. Arm a short check on each "playing";
+       if time advances while dimensions stay 0 and no video frame was produced, force H.264 once. */
+    let silentWatchTimer = 0, silentWatchT0 = 0, silentWatchSrc = '';
+    const clearSilentWatch = () => {
+      if (silentWatchTimer) { clearTimeout(silentWatchTimer); silentWatchTimer = 0; }
+    };
+    const silentSnapshot = () => {
+      let frames = null;
+      try {
+        if (typeof v.getVideoPlaybackQuality === 'function') {
+          const q = v.getVideoPlaybackQuality();
+          if (q && typeof q.totalVideoFrames === 'number') frames = q.totalVideoFrames;
+        }
+        if (frames == null && typeof v.webkitDecodedFrameCount === 'number') frames = v.webkitDecodedFrameCount;
+      } catch (_) {}
+      return {
+        error: v.error, paused: v.paused, ended: v.ended,
+        hasSource: !!(v.currentSrc || v.src || v.getAttribute('src')),
+        readyState: v.readyState, videoWidth: v.videoWidth, videoHeight: v.videoHeight,
+        advancedSec: (Number(v.currentTime) || 0) - silentWatchT0, frames: frames,
+      };
+    };
+    const armSilentWatch = () => {
+      clearSilentWatch();
+      const PCw = window.PlayerControls;
+      if (!PCw || typeof PCw.isHevcCodec !== 'function' || !PCw.isHevcCodec(expectVideoCodec)) return;
+      if (forceRemux || remuxCancelled || !expectVideoCodec || !isCurrent()) return;
+      const src = v.currentSrc || v.src || '';
+      if (!src) return;
+      silentWatchSrc = src;
+      silentWatchT0 = Number(v.currentTime) || 0;
+      silentWatchTimer = setTimeout(() => {
+        silentWatchTimer = 0;
+        if (forceRemux || remuxCancelled || !isCurrent()) return;
+        if ((v.currentSrc || v.src || '') !== silentWatchSrc) return;
+        const st = silentSnapshot();
+        const PC = window.PlayerControls;
+        if (!PC || typeof PC.silentVideoFailure !== 'function' || !PC.silentVideoFailure(st)) return;
+        forceRemux = true;
+        triedRemux = true;
+        remuxKind = 'transcode';
+        clearSilentWatch();
+        try { v.pause(); } catch (_) {}
+        try { v.removeAttribute('src'); v.load(); } catch (_) {}
+        showViewerHint('当前浏览器无法解码 HEVC, 正在转为 H.264 兼容版本...', { dim: true });
+        waitRemux(Date.now(), undefined, true);
+      }, 1200);
+    };
+    v.addEventListener('playing', armSilentWatch);
+    v.addEventListener('pause', clearSilentWatch);
+    v.addEventListener('ended', clearSilentWatch);
+    v.addEventListener('emptied', clearSilentWatch);
+    v.addEventListener('error', clearSilentWatch);
 
     // ★ 真的有第一帧了 = 这才是"该播了":把原生控制条放回来(转封装那条路在下面把它关掉了,
     //   见 showPhase). ⚠ 顺序要紧: showPhase('off') 会把它关掉, 所以放回必须写在它**后面**.

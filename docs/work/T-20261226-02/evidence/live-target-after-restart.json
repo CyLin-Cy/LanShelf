@@ -1,0 +1,16 @@
+{
+  "clicked": true,
+  "state": {
+    "src": "http://127.0.0.1:8787/api/play?rel=%E5%A4%87%E4%BB%BD%20(G%3A)%2F6.%E7%94%B5%E5%BD%B1%2F%E6%97%A0%E9%97%B4%E9%81%93.Affairs.2002.BluRay.1080p.x265.10bit.2Audio-MNHD-FRDS.mkv&audio=1",
+    "t": 1.501,
+    "ready": 4,
+    "vw": 1920,
+    "vh": 832,
+    "frames": 40,
+    "err": null,
+    "paused": false,
+    "ctl": true,
+    "hint": ""
+  },
+  "errors": []
+}

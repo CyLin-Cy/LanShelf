@@ -585,11 +585,13 @@ function playStatus(abs, st, audioIdx = 0, opts) {
     playJobs.delete(t.key);
     job = null;                       // ★ 同上:显式重试必须**这一次**就把新任务起起来
   }
-  // ★ 另一个键上正在跑的任务也要如实回报.
-  //   为什么:force 与普通用的是**两把独立键**(见 playTarget), 而前端/外部脚本不一定两边都带
-  //   force 参数.不回报的下场是"它以为没在转" -> 又起一个任务 -> 同一部片白转两遍
-  //   (第 3 档就是几十分钟 + 白写一份同大的产物).这里只回报进度, **什么都不启**.
-  if (!job) {
+  // ★ 另一个键上正在跑的任务只对"普通只读查询"如实回报 (T-20261226-02 D1).
+  //   force 与普通用两把独立键. 普通只读轮询遇到别人的强制任务时照实回报, 避免误以为空闲
+  //   又起一个普通任务. 但 force=1 的客户端需要自己的 H.264 产物, 不能被普通键任务盖住:
+  //   否则显式 POST start?force=1 会被吞成 converting:true, 普通任务结束后 force 键既无
+  //   缓存也无任务, 前端就永久空转. 普通客户端显式 start 时也应启动自己的键. 因此只在
+  //   !force && !mayStart 时看 otherKey.
+  if (!job && !force && !mayStart) {
     const otherKey = playTarget(abs, st, audioIdx, !force).key;
     const oj = playJobs.get(otherKey);
     if (oj && !oj.cancelled && !oj.error) {
@@ -677,6 +679,9 @@ function playReason(abs, st, audios, audioIdx = 0) {
     audio, video,
     audioBad: !!audio && !MP4_NATIVE_AUDIO.has(aLow),
     videoBad: !!video && !videoTrackOk(video),
+    // T-20261226-02: capability preflight needs the real video dimensions (MediaCapabilities).
+    videoWidth: Number(t.width) || 0,
+    videoHeight: Number(t.height) || 0,
     // 位深提示(不参与"能不能直出"):High 10 / 4:2:2 / 4:4:4 的 H.264 在**老/弱**浏览器上
     // 可能解不了(本机 Chrome 能放, 见 videoTrackOk 那段实测).面板可以据此写一句提醒.
     videoProfileBad: badAvcProfile(t.vprofile),

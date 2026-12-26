@@ -775,7 +775,7 @@ const ok = (cond, label, extra) => {
   ok(ppt.resolve('/api/play/plan', 'GET') === playPlanRoute && ppt.resolve('/api/play/plan', 'HEAD') === playPlanRoute && ppt.resolve('/api/play/plan', 'POST') === null, 'play/plan 表: 仅 GET/HEAD 命中, POST 不消费 (由后续方法闸发 405)');
   function mkPlan(opt) {
     const o = opt || {};
-    const calls = { err: [], json: [], statusOpts: null };
+    const calls = { err: [], json: [], statusOpts: null, reason: null };
     const st = o.st || { isFile: () => true, size: 123 };
     const ctx = {
       res: {}, u: new URL('http://x/api/play/plan' + (o.query || '')),
@@ -787,7 +787,7 @@ const ok = (cond, label, extra) => {
       clampAudioIdx: (a, audios) => { calls.clamp = [a, audios]; return o.audioIdx === undefined ? 0 : o.audioIdx; },
       rawPlayable: () => !!o.raw,
       playQueueInfo: () => ({ queue: 1, active: 0, max: 20 }),
-      playReason: () => o.reason || { videoBad: false, containerBad: true },
+      playReason: (abs2, st2, auds, ai) => { calls.reason = [abs2, st2, auds, ai]; return o.reason || { videoBad: false, containerBad: true }; },
       playStatus: (abs, st2, audioIdx, opts) => { calls.statusOpts = opts; return { ready: false, converting: false }; },
       sendError: (res, st2, msg) => { calls.err.push([st2, msg]); return 'err'; },
       sendJson: (res, st2, obj) => { calls.json.push([st2, obj]); return 'json'; },
@@ -802,10 +802,14 @@ const ok = (cond, label, extra) => {
   ok(await pl.run() === 'err' && pl.calls.err[0][0] === 400 && pl.calls.err[0][1] === '这不是文件', 'play/plan: 非文件 -> 400');
   pl = mkPlan({ kind: 'audio' });
   ok(await pl.run() === 'err' && pl.calls.err[0][0] === 400 && pl.calls.err[0][1] === '这不是视频', 'play/plan: 非视频 -> 400');
-  pl = mkPlan({ query: '?audio=1', audioIdx: 1, audios: [{ idx: 0 }, { idx: 1 }], raw: true });
+  pl = mkPlan({ query: '?audio=1', audioIdx: 1, audios: [{ idx: 0 }, { idx: 1 }], raw: true,
+    reason: { video: 'hvc1', videoLabel: 'H.265', videoWidth: 1920, videoHeight: 832 } });
   let j = (await pl.run(), pl.calls.json[0][1]);
   ok(pl.calls.clamp[0] === '1' && pl.calls.clamp[1].length === 2 && j.audioIdx === 1 && j.audios.length === 2 && j.size === 123, 'play/plan: audio 参数与 probeAudioInfo 传给 clampAudioIdx, 回 audioIdx/audios/size');
   ok(j.ready === true && j.converting === false && j.native === true && j.queue === 1 && j.active === 0 && j.max === 20 && pl.calls.statusOpts === null, 'play/plan: 可直出且非 force -> native:true + playQueueInfo, 不调 playStatus', JSON.stringify(j));
+  ok(j.video === 'hvc1' && j.videoLabel === 'H.265' && j.videoWidth === 1920 && j.videoHeight === 832
+    && pl.calls.reason && pl.calls.reason[3] === 1,
+    'play/plan: T-20261226-02 native 回包带 source video/videoLabel/videoWidth/videoHeight 供 HEVC 能力预检', JSON.stringify(j));
   pl = mkPlan({ query: '?force=1', raw: true, reason: { videoBad: false, containerBad: true } });
   j = (await pl.run(), pl.calls.json[0][1]);
   ok(j.native === undefined && j.plan === 'video' && j.lossy === true && j.lossKind === 'video' && j.forced === true && j.kind === 'transcode' && j.videoBad === false, 'play/plan: force=1 -> reason 强制 video/lossy/forced 且 kind=transcode', JSON.stringify(j));

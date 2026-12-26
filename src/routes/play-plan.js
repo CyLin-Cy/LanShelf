@@ -7,7 +7,7 @@
      - resolvePath/stat/non-file/non-video -> 404/404/400/400;
      - audios = await probeAudioInfo(abs, st); audioIdx = clampAudioIdx(audio, audios); force flag;
      - !force && rawPlayable -> 200 { rel, audioIdx, audios, size, ready:true, converting:false,
-       native:true, ...playQueueInfo() };
+       native:true, video, videoLabel, videoWidth, videoHeight, ...playQueueInfo() };
      - reason = force ? { ...playReason, plan:'video', lossy:true, lossKind:'video', forced:true } : playReason;
      - kind = (reason.videoBad || force) ? 'transcode' : 'remux';
      - 200 { rel, audioIdx, audios, size, kind, ...reason, ...playStatus(start:false, force), ...playQueueInfo() }. */
@@ -32,9 +32,16 @@ const route = {
     const audioIdx = c.clampAudioIdx(u.searchParams.get('audio'), audios);
     const force = u.searchParams.get('force') === '1';
     if (!force && c.rawPlayable(abs, st, audioIdx)) {
+      /* T-20261226-02: native plans still carry the video codec + dimensions so the client can
+         probe HEVC decode capability before assigning the original URL to <video>. */
+      const meta = c.playReason(abs, st, audios, audioIdx) || {};
       return c.sendJson(c.res, 200, Object.assign({
         rel, audioIdx, audios, size: st.size,
         ready: true, converting: false, native: true,
+        video: meta.video || null,
+        videoLabel: meta.videoLabel || '',
+        videoWidth: Number(meta.videoWidth) || 0,
+        videoHeight: Number(meta.videoHeight) || 0,
       }, c.playQueueInfo()));
     }
     const reason = force
