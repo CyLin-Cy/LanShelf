@@ -1,0 +1,15 @@
+{
+ "during": {
+  "ctlVisible": false,
+  "rootOpacity": "0",
+  "rootVis": "hidden",
+  "hudHidden": false,
+  "hudCls": "vctl-hud show",
+  "hudOpacity": "1",
+  "hudVis": "visible",
+  "delta": "+15s",
+  "time": "0:25 / 2:00",
+  "cur": 11.259
+ },
+ "afterCurrentTime": 25.9075
+}

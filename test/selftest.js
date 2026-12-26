@@ -1607,7 +1607,9 @@ const RMX_PROBE = `(async function(){
   if (!fs.existsSync(INDEX)) throw new Error('找不到 ' + INDEX);
   if (!fs.existsSync(CHROME)) throw new Error('找不到 Chrome: ' + CHROME + '(可用 CHROME_PATH 指定)');
   const { srv, port, hits } = await startStub(await makeThumbJpeg());
-  const url = 'http://127.0.0.1:' + port + '/';
+  /* T-20261226-01: selftest asserts native <video controls> behavior, so it runs the forced native fallback path.
+     The custom player path is covered by test/playercontrols.mjs. */
+  const url = 'http://127.0.0.1:' + port + '/?player=native';
   if (process.env.SELFTEST_DUMP) {
     const d = await withChrome(async ({ S, EV, waitStyled }) => {
       await S('Emulation.setUserAgentOverride', { userAgent: process.env.SELFTEST_UA === 'desk' ? DESKTOP_UA : MOBILE_UA });

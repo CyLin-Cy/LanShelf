@@ -954,6 +954,975 @@
 <script src="/sp-stores.js"></script>
 <script src="/fbc.js"></script>
 <script>
+/* T-20261226-01: self-built player control layer (custom controls + swipe seek).
+   Loaded before the main page script; exposes window.PlayerControls.
+   Pure helpers live at the top (unit-tested by test/playercontrols.mjs); the DOM
+   controller createController(opts) is at the bottom. No external dependencies. */
+window.PlayerControls = (function () {
+  'use strict';
+
+  var SWIPE_MAX_SEC = 60;      /* full video width maps to +-60s */
+  var SWIPE_START_PX = 10;     /* horizontal lock threshold */
+  var SWIPE_SLOPE = 1.2;       /* |dx| >= |dy| * slope */
+  var EDGE_GUARD_PX = 20;      /* left/right dead zone for system back gesture */
+  var AUTO_HIDE_MS = 3000;
+  var HUD_FADE_MS = 500;
+  var SEEK_STEP_SEC = 5;
+  var SEEK_PAGE_SEC = 30;
+
+  /* ---------------------------------------------------------------- pure helpers */
+
+  function pad2(n) { return n < 10 ? '0' + n : '' + n; }
+
+  /** Format seconds as m:ss or h:mm:ss. Invalid or negative values become 0:00. */
+  function formatTime(sec) {
+    var s = Number(sec);
+    if (!isFinite(s) || s < 0) s = 0;
+    s = Math.floor(s + 1e-6);
+    var h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60), r = s % 60;
+    if (h > 0) return h + ':' + pad2(m) + ':' + pad2(r);
+    return m + ':' + pad2(r);
+  }
+
+  /** Spoken duration for aria-valuetext: "1 分 23 秒" / "1 小时 2 分 3 秒". */
+  function formatAriaTime(sec) {
+    var s = Number(sec);
+    if (!isFinite(s) || s < 0) s = 0;
+    s = Math.floor(s + 1e-6);
+    var h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60), r = s % 60;
+    if (h > 0) return h + ' 小时 ' + m + ' 分 ' + r + ' 秒';
+    if (m > 0) return m + ' 分 ' + r + ' 秒';
+    return r + ' 秒';
+  }
+
+  /** Linear drag mapping: dx pixels over width pixels -> seconds (right = forward). */
+  function mapDragToDelta(dx, width, maxSec) {
+    var w = Number(width), mx = Number(maxSec) || SWIPE_MAX_SEC;
+    var d = Number(dx);
+    if (!isFinite(d) || !isFinite(w) || w <= 0) return 0;
+    var raw = d / w * mx;
+    if (raw === 0) return 0;
+    var n = Math.round(raw);
+    if (n === 0) n = raw > 0 ? 1 : -1;
+    return n;
+  }
+
+  /** Read TimeRanges into plain {start,end} pairs. */
+  function seekableRanges(seekable) {
+    var out = [];
+    if (!seekable) return out;
+    var n = Number(seekable.length) || 0;
+    for (var i = 0; i < n; i++) {
+      try {
+        var s = Number(seekable.start(i)), e = Number(seekable.end(i));
+        if (isFinite(s) && isFinite(e) && e > s) out.push({ start: s, end: e });
+      } catch (_) {}
+    }
+    return out;
+  }
+
+  /** Clamp start+delta into [0,duration] and into the seekable ranges.
+      Returns null when duration is not finite or no seekable range exists. */
+  function clampSeekTarget(start, delta, duration, seekable) {
+    var dur = Number(duration);
+    if (!isFinite(dur) || dur <= 0) return null;
+    var ranges = seekableRanges(seekable);
+    if (!ranges.length) return null;
+    var s0 = Number(start);
+    if (!isFinite(s0) || s0 < 0) s0 = 0;
+    var want = s0 + Number(delta || 0);
+    if (!isFinite(want)) want = s0;
+    var clamped = false;
+    if (want < 0) { want = 0; clamped = true; }
+    if (want > dur) { want = dur; clamped = true; }
+    var t = want, inside = false, i;
+    for (i = 0; i < ranges.length; i++) {
+      if (t >= ranges[i].start - 1e-3 && t <= ranges[i].end + 1e-3) {
+        inside = true;
+        t = Math.min(Math.max(t, ranges[i].start), ranges[i].end);
+        break;
+      }
+    }
+    if (!inside) {
+      var best = want, bd = Infinity;
+      for (i = 0; i < ranges.length; i++) {
+        var edges = [ranges[i].start, ranges[i].end];
+        for (var k = 0; k < 2; k++) {
+          var dd = Math.abs(edges[k] - want);
+          if (dd < bd) { bd = dd; best = edges[k]; }
+        }
+      }
+      t = best;
+    }
+    t = Math.round(t * 1000) / 1000;
+    return {
+      target: t, start: s0,
+      delta: Math.round((t - s0) * 1000) / 1000,
+      moved: Math.abs(t - s0) > 0.001,
+      clamped: clamped || Math.abs(t - want) > 0.001,
+    };
+  }
+
+  function applySeekPreview(s, dx, e) {
+    var delta = mapDragToDelta(dx, e.width, e.maxSec);
+    var res = clampSeekTarget(s.startTime, delta, e.duration, e.seekable);
+    var ns = {
+      phase: 'seeking', id: s.id, x0: s.x0, y0: s.y0, t0: s.t0, startTime: s.startTime,
+      dx: dx, delta: delta, target: res ? res.target : null, valid: !!res && res.moved,
+    };
+    return {
+      state: ns, action: 'preview',
+      preview: {
+        delta: delta, target: res ? res.target : null, valid: !!res && res.moved,
+        actualDelta: res ? Math.round(res.delta) : 0,
+      },
+    };
+  }
+
+  /** Gesture state machine: idle -> pressing -> seeking -> idle (commit/cancel).
+      Events: down/move/up/cancel. Returns { state, action } where action is one of
+      ignored | pressed | preview | seek | tap | suppress | cancel | cancel-seek. */
+  function gestureStep(state, ev) {
+    var s = state || { phase: 'idle' };
+    var e = ev || {};
+    var type = e.type;
+    if (type === 'down') {
+      if (s.phase && s.phase !== 'idle') return { state: { phase: 'cancelled', id: e.id }, action: 'cancel' };
+      var edge = Number(e.edge) || 0, w = Number(e.width) || 0, rx = Number(e.relX);
+      if (edge > 0 && w > 0 && isFinite(rx) && (rx < edge || rx > w - edge)) {
+        return { state: { phase: 'idle' }, action: 'ignored' };
+      }
+      return {
+        state: { phase: 'pressing', id: e.id, x0: Number(e.x), y0: Number(e.y), t0: Number(e.t) || 0, startTime: Number(e.startTime) || 0 },
+        action: 'pressed',
+      };
+    }
+    if (!s.phase || s.phase === 'idle') return { state: s, action: 'ignored' };
+    if (type === 'cancel') {
+      return { state: { phase: 'idle' }, action: s.phase === 'seeking' ? 'cancel-seek' : 'cancel' };
+    }
+    if (s.phase === 'cancelled') {
+      if (type === 'up' || type === 'cancel') return { state: { phase: 'idle' }, action: 'suppress' };
+      return { state: s, action: 'ignored' };
+    }
+    if (e.id !== undefined && s.id !== undefined && e.id !== s.id) return { state: s, action: 'ignored' };
+    var dx = Number(e.x) - s.x0, dy = Number(e.y) - s.y0;
+    if (type === 'move') {
+      var adx = Math.abs(dx), ady = Math.abs(dy);
+      if (s.phase === 'pressing') {
+        var startPx = Number(e.startPx) || SWIPE_START_PX;
+        if (adx < startPx && ady < startPx) return { state: s, action: 'ignored' };
+        if (adx < ady * (Number(e.slope) || SWIPE_SLOPE)) return { state: { phase: 'cancelled', id: s.id }, action: 'cancel' };
+        return applySeekPreview({ phase: 'seeking', id: s.id, x0: s.x0, y0: s.y0, t0: s.t0, startTime: s.startTime }, dx, e);
+      }
+      if (s.phase === 'seeking') return applySeekPreview(s, dx, e);
+      return { state: s, action: 'ignored' };
+    }
+    if (type === 'up') {
+      if (s.phase === 'seeking') {
+        var res = clampSeekTarget(s.startTime, mapDragToDelta(dx, e.width, e.maxSec), e.duration, e.seekable);
+        if (res && res.moved) return { state: { phase: 'idle' }, action: 'seek', commit: res };
+        return { state: { phase: 'idle' }, action: 'suppress' };
+      }
+      return { state: { phase: 'idle' }, action: 'tap' };
+    }
+    return { state: s, action: 'ignored' };
+  }
+
+  /** Platform gate. iOS/iPadOS (all browsers) and non-Chromium browsers stay native.
+      ?player=native forces native; ?player=custom forces custom (debug / future iPhone check). */
+  function detectPlayerMode(env) {
+    var e = env || {};
+    var ua = String(e.userAgent || '');
+    var platform = String(e.platform || '');
+    var touch = Number(e.maxTouchPoints) || 0;
+    var m = /[?&]player=([a-z]+)/i.exec(String(e.search || ''));
+    var want = m ? m[1].toLowerCase() : '';
+    if (want === 'native') return 'native';
+    var ios = /iP(ad|hone|od)/.test(ua) || (platform === 'MacIntel' && touch > 1);
+    var desktopSafari = /Safari/.test(ua) && !/Chrome|Chromium|Edg|OPR|CriOS|FxiOS/.test(ua);
+    if (want === 'custom') return 'custom';
+    if (ios || desktopSafari) return 'native';
+    if (!/Chrome|Chromium|Edg/.test(ua)) return 'native';
+    if (e.hasPointerEvent === false) return 'native';
+    if (e.hasFullscreenApi === false && e.hasWebkitFullscreen === false && e.hasPseudoFullscreen === false) return 'native';
+    return 'custom';
+  }
+
+  /** Negative snapToLines value that lifts a bottom-anchored native cue above the controls.
+      Chrome anchors negative line numbers at the cue bottom: line = -(renderedLines + extraLines).
+      Rendered line count is estimated from explicit newlines plus wrapped width. */
+  function cueLiftLine(o) {
+    var opt = o || {};
+    var vw = Number(opt.videoWidth) || 0, vh = Number(opt.videoHeight) || 0;
+    var lift = Number(opt.liftPx) || 0;
+    if (vw <= 0 || vh <= 0 || lift <= 0) return null;
+    var scale = Number(opt.fontScale) || 1;
+    /* Chrome sizes native cues from the shorter video side (5% of min(width,height)), so a tall portrait video uses its width. */
+    var fontPx = Math.min(vw, vh) * 0.05 * scale;
+    var stepPx = fontPx * 1.222;
+    var k = Math.max(1, Math.ceil(lift / stepPx));
+    var text = String(opt.text == null ? '' : opt.text);
+    var lines = text.split(/\r?\n/);
+    var maxW = vw * 0.9;
+    var measure = typeof opt.measure === 'function' ? opt.measure : null;
+    var n = 0;
+    for (var i = 0; i < lines.length; i++) {
+      var ln = lines[i];
+      var w = measure ? Number(measure(ln, fontPx)) : ln.length * fontPx * 0.6;
+      var wrapped = maxW > 0 ? Math.max(1, Math.ceil(w / maxW)) : 1;
+      n += wrapped;
+    }
+    if (n < 1) n = 1;
+    return -(n + k);
+  }
+
+  /** Whether the auto-hide timer may hide the controls in this snapshot. */
+  function shouldAutoHide(st) {
+    var s = st || {};
+    if (!s.enabled || !s.visible) return false;
+    if (!s.playing || s.paused || s.ended || s.error || s.buffering) return false;
+    if (s.menuOpen || s.dragging || s.focusWithin || s.pointerOver) return false;
+    if (s.gesture && s.gesture !== 'idle') return false;
+    return true;
+  }
+
+  /** Resolve visibility from a state snapshot (pure; mirrors the controller). */
+  function resolveVisible(st) {
+    var s = st || {};
+    if (!s.enabled || !s.ready || s.error) return false;
+    if (s.paused || s.ended || s.menuOpen || s.dragging || s.focusWithin || s.pointerOver) return true;
+    if (!s.playing) return true;
+    return s.userVisible !== false;
+  }
+
+  /* ---------------------------------------------------------------- icons */
+
+  var ICON = {
+    play: '<svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true" focusable="false"><path d="M8 5v14l11-7z" fill="currentColor"/></svg>',
+    pause: '<svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true" focusable="false"><path d="M7 5h4v14H7zM13 5h4v14h-4z" fill="currentColor"/></svg>',
+    replay: '<svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true" focusable="false"><path d="M12 5V2L7 6l5 4V7a5 5 0 1 1-5 5H5a7 7 0 1 0 7-7z" fill="currentColor"/></svg>',
+    volOn: '<svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true" focusable="false"><path d="M4 9v6h4l5 4V5L8 9H4zm12.5 3a4.5 4.5 0 0 0-2.5-4v8a4.5 4.5 0 0 0 2.5-4zM14 3.2v2.1a7 7 0 0 1 0 13.4v2.1a9 9 0 0 0 0-17.6z" fill="currentColor"/></svg>',
+    volOff: '<svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true" focusable="false"><path d="M4 9v6h4l5 4V5L8 9H4zm11.1 3l2.5-2.5 1.4 1.4-2.5 2.5 2.5 2.5-1.4 1.4-2.5-2.5-2.5 2.5-1.4-1.4 2.5-2.5-2.5-2.5 1.4-1.4 2.5 2.5z" fill="currentColor"/></svg>',
+    fsEnter: '<svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true" focusable="false"><path d="M5 5h5v2H7v3H5V5zm9 0h5v5h-2V7h-3V5zM5 14h2v3h3v2H5v-5zm12 0h2v5h-5v-2h3v-3z" fill="currentColor"/></svg>',
+    fsExit: '<svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true" focusable="false"><path d="M8 5h2v5H5V8h3V5zm6 0h2v3h3v2h-5V5zM5 14h5v5H8v-3H5v-2zm9 0h5v2h-3v3h-2v-5z" fill="currentColor"/></svg>',
+  };
+
+  /* ---------------------------------------------------------------- controller */
+
+  function createController(opts) {
+    var o = opts || {};
+    var viewer = o.viewer;
+    var root = null, bar = null, hud = null;
+    var prog, trackEl, bufEl, fillEl, knobEl, bubbleEl, timeEl, playBtn, muteBtn, fsBtn, hudDelta, hudTime;
+    var video = null;
+    var abort = null, mountAbort = null;
+    var enabled = false, ready = false, error = false, ended = false, playing = false, paused = true, buffering = false;
+    var visible = false, userVisible = true;
+    var menuOpen = false, dragging = false, focusWithin = false, pointerOver = false;
+    var hideTimer = 0, hudTimer = 0, hudHideTimer = 0, rafId = 0;
+    var gesture = { phase: 'idle' };
+    var suppressClickUntil = 0;
+    var pseudoFs = false;
+    var dragState = null;
+    var lastTimeText = '', lastAria = '';
+    var pendingPreview = null, rafPreview = 0;
+    var lastPointerType = 'mouse';
+    var coarse = false;
+    try { coarse = !!(window.matchMedia && window.matchMedia('(pointer: coarse)').matches); } catch (_) {}
+    var mounted = false, destroyed = false;
+
+    function now() { return (window.performance && performance.now) ? performance.now() : Date.now(); }
+
+    function buildDom() {
+      root = document.createElement('div');
+      root.id = 'vCtl';
+      root.className = 'vctl';
+      root.setAttribute('role', 'group');
+      root.setAttribute('aria-label', '播放控制');
+      root.innerHTML =
+        '<div class="vctl-bar" id="vCtlBar">' +
+          '<div class="vctl-prog" id="vCtlProg" role="slider" tabindex="0" aria-label="播放进度" aria-valuemin="0" aria-valuemax="0" aria-valuenow="0" aria-valuetext="0:00 / 0:00">' +
+            '<div class="vctl-track"><div class="vctl-buf" id="vCtlBuf"></div><div class="vctl-fill" id="vCtlFill"></div><div class="vctl-knob" id="vCtlKnob"></div></div>' +
+            '<div class="vctl-bubble" id="vCtlBubble" hidden></div>' +
+          '</div>' +
+          '<div class="vctl-row">' +
+            '<button type="button" class="vctl-btn" id="vCtlPlay" aria-label="播放" title="播放">' +
+              '<span class="vctl-ico i-play">' + ICON.play + '</span><span class="vctl-ico i-pause">' + ICON.pause + '</span><span class="vctl-ico i-replay">' + ICON.replay + '</span></button>' +
+            '<span class="vctl-time" id="vCtlTime">0:00 / 0:00</span>' +
+            '<span class="vctl-gap"></span>' +
+            '<button type="button" class="vctl-btn" id="vCtlMute" aria-label="静音" aria-pressed="false" title="静音">' +
+              '<span class="vctl-ico i-vol-on">' + ICON.volOn + '</span><span class="vctl-ico i-vol-off">' + ICON.volOff + '</span></button>' +
+            '<button type="button" class="vctl-btn" id="vCtlFs" aria-label="全屏" title="全屏">' +
+              '<span class="vctl-ico i-fs-on">' + ICON.fsEnter + '</span><span class="vctl-ico i-fs-off">' + ICON.fsExit + '</span></button>' +
+          '</div>' +
+        '</div>';
+      viewer.appendChild(root);
+      /* HUD lives beside the bar, not inside it: when the bar auto-hides during playback a swipe
+         must still show the seek HUD. */
+      hud = document.createElement('div');
+      hud.id = 'vCtlHud';
+      hud.className = 'vctl-hud';
+      hud.setAttribute('aria-live', 'off');
+      hud.hidden = true;
+      hud.innerHTML = '<div class="vctl-hud-delta" id="vCtlHudDelta"></div><div class="vctl-hud-time" id="vCtlHudTime"></div>';
+      viewer.appendChild(hud);
+      hudDelta = hud.querySelector('#vCtlHudDelta');
+      hudTime = hud.querySelector('#vCtlHudTime');
+      bar = root.querySelector('#vCtlBar');
+      prog = root.querySelector('#vCtlProg');
+      trackEl = root.querySelector('.vctl-track');
+      bufEl = root.querySelector('#vCtlBuf');
+      fillEl = root.querySelector('#vCtlFill');
+      knobEl = root.querySelector('#vCtlKnob');
+      bubbleEl = root.querySelector('#vCtlBubble');
+      timeEl = root.querySelector('#vCtlTime');
+      playBtn = root.querySelector('#vCtlPlay');
+      muteBtn = root.querySelector('#vCtlMute');
+      fsBtn = root.querySelector('#vCtlFs');
+    }
+
+    /* ---- visibility ---- */
+
+    function snapshot() {
+      return {
+        enabled: enabled, ready: ready, error: error, visible: visible, playing: playing, paused: paused,
+        ended: ended, buffering: buffering, menuOpen: menuOpen, dragging: dragging,
+        focusWithin: focusWithin, pointerOver: pointerOver, userVisible: userVisible, gesture: gesture.phase,
+      };
+    }
+    function syncVisible() {
+      if (!mounted) return;
+      var want = resolveVisible(snapshot());
+      if (want !== visible) {
+        visible = want;
+        if (root) {
+          root.classList.toggle('show', visible);
+          try { if (visible) root.removeAttribute('inert'); else root.setAttribute('inert', ''); } catch (_) {}
+        }
+        if (!visible) hideHudNow();
+        if (typeof o.onVisibilityChange === 'function') { try { o.onVisibilityChange(visible); } catch (_) {} }
+        if (visible) { scheduleHide(); startRaf(); } else { clearHideTimer(); stopRaf(); }
+      }
+      if (visible) scheduleHide(); else clearHideTimer();
+    }
+    function clearHideTimer() { if (hideTimer) { clearTimeout(hideTimer); hideTimer = 0; } }
+    function scheduleHide() {
+      clearHideTimer();
+      if (!shouldAutoHide(snapshot())) return;
+      hideTimer = setTimeout(function () {
+        hideTimer = 0;
+        if (!shouldAutoHide(snapshot())) return;
+        userVisible = false;
+        syncVisible();
+      }, AUTO_HIDE_MS);
+    }
+    function showControls() { userVisible = true; syncVisible(); scheduleHide(); }
+    function toggleControls() {
+      userVisible = !visible;
+      syncVisible();
+      if (visible) scheduleHide();
+    }
+    function hideControls() { userVisible = false; syncVisible(); }
+
+    /* ---- HUD ---- */
+
+    function hideHudNow() {
+      if (hudTimer) { clearTimeout(hudTimer); hudTimer = 0; }
+      if (hudHideTimer) { clearTimeout(hudHideTimer); hudHideTimer = 0; }
+      if (rafPreview) { cancelAnimationFrame(rafPreview); rafPreview = 0; }
+      pendingPreview = null;
+      if (hud) { hud.classList.remove('show'); hud.hidden = true; }
+    }
+    function paintHud(p) {
+      if (!hud || !video) return;
+      var dur = video.duration;
+      var validDur = isFinite(dur) && dur > 0;
+      var cur = video.currentTime || 0;
+      if (!p || p.target == null) {
+        hudDelta.textContent = '--';
+        hudTime.textContent = formatTime(cur) + ' / ' + (validDur ? formatTime(dur) : '--:--');
+      } else {
+        var d = Math.round(p.actualDelta || 0);
+        hudDelta.textContent = (d > 0 ? '+' : '') + d + 's';
+        hudTime.textContent = formatTime(p.target) + ' / ' + (validDur ? formatTime(dur) : '--:--');
+      }
+      if (hud.hidden) { hud.hidden = false; }
+      hud.classList.add('show');
+    }
+    function showPreview(p) {
+      pendingPreview = p;
+      if (rafPreview) return;
+      rafPreview = requestAnimationFrame(function () {
+        rafPreview = 0;
+        var q = pendingPreview;
+        pendingPreview = null;
+        if (q && gesture.phase === 'seeking') paintHud(q);
+      });
+    }
+    function fadeHud() {
+      if (!hud) return;
+      if (hudTimer) { clearTimeout(hudTimer); hudTimer = 0; }
+      hudTimer = setTimeout(function () {
+        hudTimer = 0;
+        if (!hud) return;
+        hud.classList.remove('show');
+        hudHideTimer = setTimeout(function () { hudHideTimer = 0; if (hud && !hud.classList.contains('show')) hud.hidden = true; }, 220);
+      }, HUD_FADE_MS);
+    }
+
+    /* ---- UI sync ---- */
+
+    function updatePlayUi() {
+      if (!root || !video) return;
+      var isEnded = !!video.ended;
+      var isPlaying = !video.paused && !isEnded;
+      root.classList.toggle('is-playing', isPlaying);
+      root.classList.toggle('is-ended', isEnded);
+      root.classList.toggle('is-buffering', buffering);
+      var label = isEnded ? '重播' : (isPlaying ? '暂停' : '播放');
+      if (playBtn && playBtn.getAttribute('aria-label') !== label) {
+        playBtn.setAttribute('aria-label', label);
+        playBtn.title = label;
+      }
+    }
+    function updateMuteUi() {
+      if (!root || !video) return;
+      var muted = !!video.muted || Number(video.volume) === 0;
+      root.classList.toggle('is-muted', muted);
+      if (muteBtn) {
+        muteBtn.setAttribute('aria-pressed', muted ? 'true' : 'false');
+        var label = muted ? '取消静音' : '静音';
+        if (muteBtn.getAttribute('aria-label') !== label) { muteBtn.setAttribute('aria-label', label); muteBtn.title = label; }
+      }
+    }
+    function updateFsUi() {
+      if (!root || !fsBtn) return;
+      var on = isFullscreenLike();
+      root.classList.toggle('is-fs', on);
+      var label = on ? '退出全屏' : '全屏';
+      if (fsBtn.getAttribute('aria-label') !== label) { fsBtn.setAttribute('aria-label', label); fsBtn.title = label; }
+    }
+    function updateBuffer() {
+      if (!root || !video) return;
+      var dur = video.duration;
+      var pct = 0;
+      if (isFinite(dur) && dur > 0) {
+        try {
+          var b = video.buffered;
+          var end = 0;
+          for (var i = 0; i < b.length; i++) { var e = b.end(i); if (e > end) end = e; }
+          if (end > dur) end = dur;
+          pct = Math.max(0, Math.min(100, end / dur * 100));
+        } catch (_) { pct = 0; }
+      }
+      root.style.setProperty('--vbuf', pct.toFixed(2) + '%');
+    }
+    function updateProgress() {
+      if (!root || !video) return;
+      var dur = video.duration;
+      var cur = video.currentTime || 0;
+      if (dragging && dragState && dragState.target != null) cur = dragState.target;
+      var validDur = isFinite(dur) && dur > 0;
+      var pct = validDur ? Math.max(0, Math.min(100, cur / dur * 100)) : 0;
+      root.style.setProperty('--vpos', pct.toFixed(3) + '%');
+      var tt = formatTime(cur) + ' / ' + (validDur ? formatTime(dur) : '--:--');
+      if (tt !== lastTimeText && timeEl) { timeEl.textContent = tt; lastTimeText = tt; }
+      if (prog) {
+        if (validDur) {
+          var maxS = String(Math.round(dur));
+          var nowS = String(Math.round(cur));
+          if (prog.getAttribute('aria-valuemax') !== maxS) prog.setAttribute('aria-valuemax', maxS);
+          if (prog.getAttribute('aria-valuenow') !== nowS) prog.setAttribute('aria-valuenow', nowS);
+          var vt = '当前 ' + formatAriaTime(cur) + ', 总长 ' + formatAriaTime(dur);
+          if (vt !== lastAria) { prog.setAttribute('aria-valuetext', vt); lastAria = vt; }
+        } else {
+          prog.setAttribute('aria-valuemax', '0');
+          prog.setAttribute('aria-valuenow', '0');
+          if (lastAria !== '') { prog.setAttribute('aria-valuetext', '时长未知'); lastAria = ''; }
+        }
+      }
+      updateBuffer();
+    }
+    function startRaf() {
+      if (rafId || destroyed) return;
+      var frame = function () {
+        rafId = 0;
+        if (!visible || !video || destroyed) return;
+        updateProgress();
+        rafId = requestAnimationFrame(frame);
+      };
+      rafId = requestAnimationFrame(frame);
+    }
+    function stopRaf() { if (rafId) { cancelAnimationFrame(rafId); rafId = 0; } }
+
+    /* ---- media events ---- */
+
+    function onPlay() {
+      playing = true; paused = false; ended = false; buffering = false; error = false;
+      userVisible = true; updatePlayUi(); syncVisible(); scheduleHide();
+    }
+    function onPause() {
+      playing = false; paused = true; buffering = false; updatePlayUi(); syncVisible();
+    }
+    function onEnded() {
+      ended = true; playing = false; paused = true; buffering = false;
+      userVisible = true; updatePlayUi(); updateProgress(); syncVisible();
+    }
+    function onPlaying() {
+      buffering = false; playing = true; paused = false; ended = false; updatePlayUi(); syncVisible(); scheduleHide();
+    }
+    function onWaiting() { buffering = true; root && root.classList.add('is-buffering'); syncVisible(); }
+    function onReady() {
+      ready = true; error = false;
+      if (enabled) { userVisible = true; }
+      updatePlayUi(); updateMuteUi(); updateProgress(); syncVisible();
+    }
+    function onMeta() {
+      updateProgress(); updatePlayUi();
+      if (typeof o.onLayoutChange === 'function') { try { o.onLayoutChange(); } catch (_) {} }
+    }
+    function onTime() { updateProgress(); if (video && video.ended && !ended) onEnded(); }
+    function onProgress() { updateBuffer(); }
+    function onSeek() { updateProgress(); }
+    function onVolume() { updateMuteUi(); }
+    function onError() { error = true; ready = false; playing = false; paused = true; syncVisible(); }
+    function onEmptied() {
+      ready = false; error = false; ended = false; playing = false; paused = true; buffering = false;
+      userVisible = true; updatePlayUi(); syncVisible();
+    }
+
+    /* ---- commands ---- */
+
+    function togglePlay() {
+      if (!video) return;
+      if (video.paused || video.ended) {
+        try { var p = video.play(); if (p && p.catch) p.catch(function () {}); } catch (_) {}
+      } else {
+        try { video.pause(); } catch (_) {}
+      }
+      showControls();
+    }
+    function toggleMute() {
+      if (!video) return;
+      video.muted = !video.muted;
+      updateMuteUi();
+      showControls();
+    }
+    function seekTo(target) {
+      if (!video || target == null || !isFinite(target)) return false;
+      try { video.currentTime = target; } catch (_) { return false; }
+      updateProgress();
+      return true;
+    }
+    function seekBy(delta) {
+      if (!video) return false;
+      var res = clampSeekTarget(video.currentTime || 0, delta, video.duration, video.seekable);
+      if (!res || !res.moved) return false;
+      return seekTo(res.target);
+    }
+
+    /* ---- fullscreen ---- */
+
+    function fsElement() {
+      return document.fullscreenElement || document.webkitFullscreenElement || null;
+    }
+    function isFullscreenLike() { return !!fsElement() || pseudoFs; }
+    function enterPseudoFs() {
+      if (!viewer) return;
+      pseudoFs = true;
+      viewer.classList.add('vfs-pseudo');
+      updateFsUi(); showControls(); refreshLayout();
+    }
+    function exitPseudoFs() {
+      pseudoFs = false;
+      if (viewer) viewer.classList.remove('vfs-pseudo');
+      updateFsUi(); showControls(); refreshLayout();
+    }
+    function onFsChange() {
+      if (!fsElement() && pseudoFs) return;
+      updateFsUi(); showControls(); refreshLayout();
+    }
+    function toggleFullscreen() {
+      if (!video || !viewer) return;
+      if (pseudoFs) { exitPseudoFs(); return; }
+      if (fsElement()) {
+        var ex = document.exitFullscreen || document.webkitExitFullscreen;
+        try { var r = ex && ex.call(document); if (r && r.catch) r.catch(function () {}); } catch (_) {}
+        return;
+      }
+      var req = viewer.requestFullscreen || viewer.webkitRequestFullscreen;
+      if (req) {
+        var fell = false;
+        var fallback = function () {
+          if (fell) return; fell = true;
+          enterPseudoFs();
+        };
+        try {
+          var p = req.call(viewer);
+          if (p && p.then) p.then(function () { onFsChange(); }).catch(fallback);
+          else setTimeout(onFsChange, 120);
+          return;
+        } catch (_) { fallback(); return; }
+      }
+      enterPseudoFs();
+    }
+    function refreshLayout() {
+      updateProgress();
+      if (typeof o.onLayoutChange === 'function') { try { o.onLayoutChange(); } catch (_) {} }
+    }
+    function getLiftPx() {
+      if (!visible || !bar || !video) return 0;
+      var br = bar.getBoundingClientRect(), vr = video.getBoundingClientRect();
+      if (br.height <= 0 || vr.height <= 0) return 0;
+      var overlap = vr.bottom - br.top;
+      if (overlap <= 0) return 0;
+      return Math.round(overlap + 6);
+    }
+
+    /* ---- video gestures ---- */
+
+    function rectOfVideo() { return video ? video.getBoundingClientRect() : { left: 0, top: 0, width: 0, height: 0 }; }
+
+    function onVideoPointerDown(e) {
+      if (!enabled || !ready || !video) return;
+      lastPointerType = e.pointerType || 'mouse';
+      if (lastPointerType === 'mouse') { showControls(); return; }
+      if (e.isPrimary === false) {
+        var c = gestureStep(gesture, { type: 'cancel' });
+        gesture = c.state; hideHudNow();
+        return;
+      }
+      var r = rectOfVideo();
+      var step = gestureStep(gesture, {
+        type: 'down', id: e.pointerId, x: e.clientX, y: e.clientY, t: now(),
+        relX: e.clientX - r.left, width: r.width, edge: EDGE_GUARD_PX, startTime: video.currentTime || 0,
+      });
+      gesture = step.state;
+      if (step.action === 'pressed') {
+        clearHideTimer();
+        try { video.setPointerCapture(e.pointerId); } catch (_) {}
+        hideHudNow();
+      } else if (step.action === 'cancel') {
+        hideHudNow();
+      }
+    }
+    function onVideoPointerMove(e) {
+      if (gesture.phase !== 'pressing' && gesture.phase !== 'seeking') return;
+      if (e.pointerId !== gesture.id) return;
+      var r = rectOfVideo();
+      var step = gestureStep(gesture, {
+        type: 'move', id: e.pointerId, x: e.clientX, y: e.clientY, width: r.width,
+        maxSec: SWIPE_MAX_SEC, duration: video.duration, seekable: video.seekable,
+      });
+      gesture = step.state;
+      if (step.action === 'cancel') { hideHudNow(); return; }
+      if (step.action === 'preview') { showPreview(step.preview); if (e.cancelable) e.preventDefault(); }
+    }
+    function onVideoPointerUp(e) {
+      if (gesture.phase === 'idle') return;
+      if (gesture.phase === 'cancelled') {
+        gesture = { phase: 'idle' };
+        suppressClickUntil = now() + 600;
+        hideHudNow();
+        scheduleHide();
+        return;
+      }
+      if (e.pointerId !== gesture.id) return;
+      var r = rectOfVideo();
+      var step = gestureStep(gesture, {
+        type: 'up', id: e.pointerId, x: e.clientX, y: e.clientY, width: r.width,
+        maxSec: SWIPE_MAX_SEC, duration: video.duration, seekable: video.seekable,
+      });
+      gesture = step.state;
+      try { video.releasePointerCapture(e.pointerId); } catch (_) {}
+      if (step.action === 'seek') {
+        suppressClickUntil = now() + 600;
+        seekTo(step.commit.target);
+        fadeHud();
+      } else if (step.action === 'tap') {
+        suppressClickUntil = now() + 600;
+        handleVideoTap();
+      } else if (step.action === 'suppress') {
+        suppressClickUntil = now() + 600;
+        hideHudNow();
+      }
+      scheduleHide();
+    }
+    function onVideoPointerCancel(e) {
+      /* lostpointercapture fires right after pointerup; by then the gesture is idle and the HUD is
+         fading out on its own timer, so do not clear it here. */
+      if (!gesture || gesture.phase === 'idle') return;
+      if (e && e.pointerId !== undefined && gesture.id !== undefined && e.pointerId !== gesture.id) return;
+      var step = gestureStep(gesture, { type: 'cancel', id: e && e.pointerId });
+      gesture = step.state;
+      if (step.action === 'cancel-seek' || step.action === 'cancel') hideHudNow();
+      scheduleHide();
+    }
+    function onVideoClick(e) {
+      if (now() < suppressClickUntil) { try { e.preventDefault(); e.stopPropagation(); } catch (_) {} return; }
+      if (lastPointerType === 'touch' || lastPointerType === 'pen' || coarse) {
+        handleVideoTap();
+      } else {
+        togglePlay();
+      }
+    }
+    function handleVideoTap() {
+      if (!enabled || !ready) return;
+      toggleControls();
+    }
+
+    /* ---- progress slider ---- */
+
+    function ratioAt(clientX) {
+      var r = trackEl.getBoundingClientRect();
+      if (r.width <= 0) return 0;
+      return Math.max(0, Math.min(1, (clientX - r.left) / r.width));
+    }
+    function targetAt(clientX) {
+      if (!video) return null;
+      var dur = video.duration;
+      if (!isFinite(dur) || dur <= 0) return null;
+      return clampSeekTarget(0, ratioAt(clientX) * dur, dur, video.seekable);
+    }
+    function paintDragPreview() {
+      if (!dragState || dragState.target == null) return;
+      var dur = video.duration;
+      var validDur = isFinite(dur) && dur > 0;
+      if (validDur) {
+        var pct = Math.max(0, Math.min(100, dragState.target / dur * 100));
+        root.style.setProperty('--vpos', pct.toFixed(3) + '%');
+      }
+      if (bubbleEl) { bubbleEl.textContent = formatTime(dragState.target); bubbleEl.hidden = false; }
+      if (timeEl) timeEl.textContent = formatTime(dragState.target) + ' / ' + (validDur ? formatTime(dur) : '--:--');
+    }
+    function onProgDown(e) {
+      if (!enabled || !ready || !video) return;
+      if (e.button !== undefined && e.button !== 0) return;
+      e.preventDefault(); e.stopPropagation();
+      var res = targetAt(e.clientX);
+      if (!res) return;
+      dragging = true;
+      dragState = { id: e.pointerId, target: res.target };
+      try { prog.setPointerCapture(e.pointerId); } catch (_) {}
+      clearHideTimer();
+      paintDragPreview();
+      syncVisible();
+    }
+    function onProgMove(e) {
+      if (!dragging || !dragState || e.pointerId !== dragState.id) return;
+      var res = targetAt(e.clientX);
+      if (res) dragState.target = res.target;
+      paintDragPreview();
+      if (e.cancelable) e.preventDefault();
+    }
+    function onProgUp(e) {
+      if (!dragging || !dragState || e.pointerId !== dragState.id) return;
+      var t = dragState.target;
+      dragging = false; dragState = null;
+      try { prog.releasePointerCapture(e.pointerId); } catch (_) {}
+      if (bubbleEl) bubbleEl.hidden = true;
+      if (t != null) seekTo(t);
+      updateProgress(); syncVisible(); scheduleHide();
+    }
+    function onProgCancel(e) {
+      if (!dragging || !dragState || e.pointerId !== dragState.id) return;
+      dragging = false; dragState = null;
+      if (bubbleEl) bubbleEl.hidden = true;
+      updateProgress(); syncVisible(); scheduleHide();
+    }
+    function onProgKey(e) {
+      if (!enabled) return;
+      var k = e.key;
+      if (k === ' ' || k === 'Enter') { e.preventDefault(); e.stopPropagation(); togglePlay(); return; }
+      var delta = 0;
+      if (k === 'ArrowLeft' || k === 'ArrowDown') delta = -SEEK_STEP_SEC;
+      else if (k === 'ArrowRight' || k === 'ArrowUp') delta = SEEK_STEP_SEC;
+      else if (k === 'PageDown') delta = -SEEK_PAGE_SEC;
+      else if (k === 'PageUp') delta = SEEK_PAGE_SEC;
+      else if (k === 'Home' || k === 'End') {
+        e.preventDefault(); e.stopPropagation();
+        if (!video) return;
+        var dur = video.duration;
+        if (!isFinite(dur) || dur <= 0) return;
+        var res0 = clampSeekTarget(0, k === 'Home' ? 0 : dur, dur, video.seekable);
+        if (res0) seekTo(res0.target);
+        showControls();
+        return;
+      } else return;
+      e.preventDefault(); e.stopPropagation();
+      if (seekBy(delta)) showControls();
+    }
+
+    /* ---- bind / unbind ---- */
+
+    function resetState() {
+      enabled = false; ready = false; error = false; ended = false; playing = false; paused = true; buffering = false;
+      visible = false; userVisible = true; dragging = false; dragState = null; gesture = { phase: 'idle' };
+      pendingPreview = null;
+      lastTimeText = ''; lastAria = '';
+      if (root) { root.classList.remove('show', 'is-playing', 'is-ended', 'is-buffering'); try { root.setAttribute('inert', ''); } catch (_) {} }
+      if (hud) { hud.classList.remove('show'); hud.hidden = true; }
+      if (bubbleEl) bubbleEl.hidden = true;
+    }
+
+    function bind(v) {
+      unbind();
+      if (!v || destroyed) return;
+      video = v;
+      resetState();
+      abort = new AbortController();
+      var sig = { signal: abort.signal };
+      v.addEventListener('play', onPlay, sig);
+      v.addEventListener('pause', onPause, sig);
+      v.addEventListener('ended', onEnded, sig);
+      v.addEventListener('timeupdate', onTime, sig);
+      v.addEventListener('durationchange', onMeta, sig);
+      v.addEventListener('loadedmetadata', onMeta, sig);
+      v.addEventListener('loadeddata', onReady, sig);
+      v.addEventListener('canplay', onMeta, sig);
+      v.addEventListener('progress', onProgress, sig);
+      v.addEventListener('seeking', onSeek, sig);
+      v.addEventListener('seeked', onSeek, sig);
+      v.addEventListener('waiting', onWaiting, sig);
+      v.addEventListener('playing', onPlaying, sig);
+      v.addEventListener('volumechange', onVolume, sig);
+      v.addEventListener('error', onError, sig);
+      v.addEventListener('emptied', onEmptied, sig);
+      v.addEventListener('pointerdown', onVideoPointerDown, sig);
+      v.addEventListener('pointermove', onVideoPointerMove, sig);
+      v.addEventListener('pointerup', onVideoPointerUp, sig);
+      v.addEventListener('pointercancel', onVideoPointerCancel, sig);
+      v.addEventListener('lostpointercapture', onVideoPointerCancel, sig);
+      v.addEventListener('click', onVideoClick, sig);
+      ready = v.readyState >= 2;
+      error = !!v.error;
+      paused = v.paused; ended = v.ended; playing = !v.paused && !ended;
+      updatePlayUi(); updateMuteUi(); updateFsUi(); updateProgress();
+      if (ready) { enabled = true; userVisible = true; syncVisible(); }
+    }
+
+    function unbind() {
+      if (abort) { try { abort.abort(); } catch (_) {} abort = null; }
+      clearHideTimer();
+      hideHudNow();
+      stopRaf();
+      if (dragging) { dragging = false; dragState = null; if (bubbleEl) bubbleEl.hidden = true; }
+      gesture = { phase: 'idle' };
+      video = null;
+      resetState();
+      if (mounted) syncVisible();
+      if (typeof o.onVisibilityChange === 'function') { try { o.onVisibilityChange(false); } catch (_) {} }
+    }
+
+    function setEnabled(on) {
+      enabled = !!on;
+      if (enabled) userVisible = true;
+      syncVisible();
+    }
+
+    /* ---- mount ---- */
+
+    function mount() {
+      if (mounted || destroyed || !viewer) return;
+      mounted = true;
+      buildDom();
+      viewer.classList.add('pc-custom');
+      mountAbort = new AbortController();
+      var sig = { signal: mountAbort.signal };
+      playBtn.addEventListener('click', function (e) { e.stopPropagation(); togglePlay(); }, sig);
+      muteBtn.addEventListener('click', function (e) { e.stopPropagation(); toggleMute(); }, sig);
+      fsBtn.addEventListener('click', function (e) { e.stopPropagation(); toggleFullscreen(); }, sig);
+      prog.addEventListener('pointerdown', onProgDown, sig);
+      prog.addEventListener('pointermove', onProgMove, sig);
+      prog.addEventListener('pointerup', onProgUp, sig);
+      prog.addEventListener('pointercancel', onProgCancel, sig);
+      prog.addEventListener('lostpointercapture', onProgCancel, sig);
+      prog.addEventListener('keydown', onProgKey, sig);
+      root.addEventListener('focusin', function (e) {
+        try { focusWithin = !!(e.target && e.target.matches && e.target.matches(':focus-visible')); } catch (_) { focusWithin = true; }
+        syncVisible();
+      }, sig);
+      root.addEventListener('focusout', function () { focusWithin = false; syncVisible(); }, sig);
+      bar.addEventListener('pointerenter', function (e) { if (e.pointerType === 'mouse') { pointerOver = true; showControls(); } }, sig);
+      bar.addEventListener('pointerleave', function (e) { if (e.pointerType === 'mouse') { pointerOver = false; syncVisible(); } }, sig);
+      viewer.addEventListener('pointermove', function (e) {
+        if (e.pointerType === 'mouse') { if (!visible) showControls(); else scheduleHide(); }
+      }, sig);
+      viewer.addEventListener('pointerleave', function () { pointerOver = false; syncVisible(); }, sig);
+      viewer.addEventListener('pointerdown', function (e) { if (e.pointerType === 'mouse') { focusWithin = false; } }, sig);
+      document.addEventListener('fullscreenchange', onFsChange, sig);
+      document.addEventListener('webkitfullscreenchange', onFsChange, sig);
+      window.addEventListener('resize', refreshLayout, sig);
+      window.addEventListener('orientationchange', function () { setTimeout(refreshLayout, 120); }, sig);
+      document.addEventListener('visibilitychange', function () {
+        if (document.visibilityState === 'hidden') {
+          var step = gestureStep(gesture, { type: 'cancel' });
+          gesture = step.state; hideHudNow(); clearHideTimer();
+        } else if (visible) { scheduleHide(); refreshLayout(); }
+      }, sig);
+      syncVisible();
+    }
+
+    function destroy() {
+      if (destroyed) return;
+      destroyed = true;
+      unbind();
+      if (mountAbort) { try { mountAbort.abort(); } catch (_) {} mountAbort = null; }
+      if (root && root.parentNode) root.parentNode.removeChild(root);
+      if (hud && hud.parentNode) hud.parentNode.removeChild(hud);
+      root = null; hud = null; mounted = false;
+      if (viewer) viewer.classList.remove('pc-custom', 'vfs-pseudo');
+    }
+
+    function reset() { unbind(); }
+
+    function onViewerClose() {
+      unbind();
+      if (pseudoFs) { pseudoFs = false; if (viewer) viewer.classList.remove('vfs-pseudo'); }
+      if (fsElement() === viewer) {
+        var ex = document.exitFullscreen || document.webkitExitFullscreen;
+        try { var r = ex && ex.call(document); if (r && r.catch) r.catch(function () {}); } catch (_) {}
+      }
+      updateFsUi();
+    }
+
+    return {
+      mount: mount, destroy: destroy, bind: bind, unbind: unbind, reset: reset, onViewerClose: onViewerClose,
+      setEnabled: setEnabled, setMenuOpen: function (on) { menuOpen = !!on; if (menuOpen) showControls(); else syncVisible(); },
+      isControlsVisible: function () { return visible; },
+      isFullscreenLike: isFullscreenLike,
+      exitPseudoFs: exitPseudoFs,
+      ownsKeyboardTarget: function () {
+        var ae = document.activeElement;
+        return !!(root && ae && root.contains(ae));
+      },
+      ownsTouch: function (target) { return !!(target && target.closest && target.closest('video')); },
+      getLiftPx: getLiftPx,
+      refreshLift: function () { if (typeof o.onLayoutChange === 'function') { try { o.onLayoutChange(); } catch (_) {} } },
+      refreshLayout: refreshLayout,
+      /* exposed for tests */
+      _debug: function () { return snapshot(); },
+    };
+  }
+
+  return {
+    formatTime: formatTime,
+    formatAriaTime: formatAriaTime,
+    mapDragToDelta: mapDragToDelta,
+    seekableRanges: seekableRanges,
+    clampSeekTarget: clampSeekTarget,
+    gestureStep: gestureStep,
+    detectPlayerMode: detectPlayerMode,
+    cueLiftLine: cueLiftLine,
+    shouldAutoHide: shouldAutoHide,
+    resolveVisible: resolveVisible,
+    createController: createController,
+    _const: { SWIPE_MAX_SEC: SWIPE_MAX_SEC, SWIPE_START_PX: SWIPE_START_PX, SWIPE_SLOPE: SWIPE_SLOPE, EDGE_GUARD_PX: EDGE_GUARD_PX, AUTO_HIDE_MS: AUTO_HIDE_MS, HUD_FADE_MS: HUD_FADE_MS, SEEK_STEP_SEC: SEEK_STEP_SEC, SEEK_PAGE_SEC: SEEK_PAGE_SEC },
+  };
+})();
+</script>
+<script>
 'use strict';
 
 const $ = (id) => document.getElementById(id);
@@ -964,6 +1933,15 @@ const $ = (id) => document.getElementById(id);
 const SET_DOC = !!(document.body && document.body.dataset.page === 'settings');
 /* Q-07 D3: 显式宿主标识 (public/sp-shell.js 的 resolveHost; 在顶层最早的宿主分支之前定义, 避免 TDZ). */
 const HOST = resolveHost(SET_DOC);
+/* T-20261226-01: platform gate for the custom player. ?player=native forces the native path,
+   ?player=custom forces the custom path for debugging; iOS/WebKit and non-Chromium stay native. */
+let playerMode = (window.PlayerControls && window.PlayerControls.detectPlayerMode) ? window.PlayerControls.detectPlayerMode({
+  userAgent: navigator.userAgent, platform: navigator.platform || '', maxTouchPoints: navigator.maxTouchPoints || 0,
+  search: location.search, hasPointerEvent: typeof PointerEvent !== 'undefined',
+  hasFullscreenApi: !!(document.documentElement && document.documentElement.requestFullscreen),
+  hasWebkitFullscreen: !!(document.documentElement && document.documentElement.webkitRequestFullscreen),
+  hasPseudoFullscreen: true,
+}) : 'native';
 // view = 形式(grid/list);gridSize / listSize = 各形式自己的档位,分别记着(切回去还是上次那一档)
 const state = { dir: '', filter: 'all', sort: 'name:asc', view: 'grid', q: '', cfg: null,
   items: [], truncated: false, gridSize: 's', listSize: 'm',
@@ -3280,6 +4258,7 @@ document.addEventListener('visibilitychange', () => {
  *  为什么:这时它就是个"0:00 ... ⋮"的空壳(还没拿到时长),位置又正好压在百分比那一行上,
  *  两个叠在一起就成了'0:00 音轨转 AAC - 17.8x'.真开始播(loadeddata)或浮层收起时再放回来. */
 function setViewerControls(on) {
+  if (playerMode === 'custom' && window.__playerCtl) { window.__playerCtl.setEnabled(!!on); return; }
   const v = vStage.querySelector('video');
   if (v) v.controls = on;
 }
@@ -4740,6 +5719,7 @@ function showCurrent(opts) {
   if (!e.dir) loadOpenInfo(e.rel, vAudioIdx);      // 带上当前音轨(切轨后 showCurrent 会重问)
   hideOpenLink();            // 切片子时把上一条直链收起来(不然会留着上一部的地址)
   const url = fileUrl(e.rel);
+  if (window.__playerCtl) window.__playerCtl.reset();
   // stop whatever was playing before swapping the stage out
   vStage.querySelectorAll('video,audio').forEach((m) => { try { m.pause(); m.removeAttribute('src'); m.load(); } catch (_) {} });
   clearTimeout(vSpinTimer);
@@ -4865,7 +5845,7 @@ function showCurrent(opts) {
     }
   } else if (e.kind === 'video') {
     const v = document.createElement('video');
-    v.controls = true; v.autoplay = true; v.playsInline = true;
+    v.controls = (playerMode !== 'custom'); v.autoplay = true; v.playsInline = true;
     // 浏览器只认 MP4/WebM 这类容器:.ts(MPEG-TS),.mkv,.avi,.wmv 直接喂给它
     // 会报 DEMUXER_ERROR_COULD_NOT_OPEN.装了 ffmpeg 时改走 /api/play -- 服务端
     // 用"只换容器不重编码"的方式转成 MP4 存进缓存,之后还能拖进度.
@@ -5593,6 +6573,7 @@ function showCurrent(opts) {
       v.src = url;
     }
     vStage.appendChild(v);
+    if (window.__playerCtl) window.__playerCtl.bind(v);
     v.play().catch(() => {});   // click is a user gesture; ignore policy rejections
     // 转封装第一次可能要几十秒,这时候别把转圈的兜底定时器算进来
     if (!triedRemux) vSpinTimer = setTimeout(() => { vSpin.classList.remove('show'); vpreKick(); }, 4000);
@@ -5851,6 +6832,7 @@ function applySubStyle(track, nudge) {
     try { cue.lineAlign = 'end'; } catch (_) {}     // 底边落在线上:字幕从这条线往上长, 不会越挪越偏
     moved++;
   }
+  if (window.__playerCtl) window.__playerCtl.refreshLift();
   return moved;
 }
 
@@ -5864,6 +6846,7 @@ function resetCuePosition(track) {
     try { cue.line = base.line; } catch (_) {}
     try { cue.lineAlign = base.lineAlign; } catch (_) {}
   }
+  if (window.__playerCtl) window.__playerCtl.refreshLift();
 }
 
 /** 字号是 CSS 变量:改了就生效, 不用重挂 track(见样式表里 #viewer video::cue) */
@@ -5937,6 +6920,7 @@ function setSubFont(size) {
   subFont = SUB_FONT_PRESETS[size] ? size : 'm';
   try { localStorage.setItem('fb-sub-font', subFont); } catch (_) {}
   applySubFont();
+  if (window.__playerCtl) window.__playerCtl.refreshLift();
   syncSubMenu();
 }
 
@@ -5969,6 +6953,7 @@ function closeSubMenu(focusBack) {
   vSubMenu.hidden = true;
   vSubMenu.classList.remove('ov-t', 'ov-b');   // 渐隐是"这一刻还能不能滚"的状态, 关掉就清(见 syncSubScroll)
   if (vSubBtn) vSubBtn.setAttribute('aria-expanded', 'false');
+  if (window.__playerCtl) window.__playerCtl.setMenuOpen(false);
   if (focusBack && vSubBtn) vSubBtn.focus();
 }
 
@@ -6278,10 +7263,13 @@ function attachSubTrack(v, url, opts) {
   //   字幕会变成"0 延迟 / 未定位".每次 load 都重应用;基线法 + 幂等的 applySubStyle 保证无害.
   el.addEventListener('load', () => {
     if (!el.track) return;
+    /* WebView 124 needs the track showing first, then the lift applied in a later task to repaint cues. */
+    try { el.track.mode = 'showing'; } catch (_) {}
     snapshotCueBaseline(el.track);
     applySubOffset(el.track, subOffset);
-    applySubStyle(el.track, subNudge);
-    try { el.track.mode = 'showing'; } catch (_) {}
+    window.__playerLiftSuspend = true;
+    try { applySubStyle(el.track, subNudge); } finally { window.__playerLiftSuspend = false; }
+    setTimeout(function () { if (window.__playerCtl) window.__playerCtl.refreshLift(); }, 60);
   });
   trackEl = el;
   trackUrl = url;
@@ -6499,6 +7487,7 @@ if (vSubBtn && vSubMenu) {
       if (first) { try { first.focus({ preventScroll: true }); } catch (_) { try { first.focus(); } catch (__) {} } }
     }
     vSubBtn.setAttribute('aria-expanded', 'true');
+    if (window.__playerCtl) window.__playerCtl.setMenuOpen(true);
   };
   // 滚动监听只挂一次(和 ☰ 的 syncMoreScroll 一个套路)
   if (!vSubMenu.dataset.scrollWired) {
@@ -6655,6 +7644,7 @@ function closeViewer(fromHistory) {
   vEl.classList.remove('show', 'media');
   document.body.style.overflow = '';
   clearTimeout(vSpinTimer);
+  if (window.__playerCtl) window.__playerCtl.onViewerClose();
   // 和 showCurrent() 一样主动断源:只 pause() 的话,正在传的大视频要等元素被 GC
   // 才释放连接,这几秒里还会继续下几 MB.removeAttribute + load() 立刻停掉.
   vStage.querySelectorAll('video,audio').forEach((m) => {
@@ -6693,6 +7683,7 @@ function focusablesIn(root) {
   return Array.prototype.filter.call(
     root.querySelectorAll('a[href], button, input, select, textarea, [tabindex]'),
     (el) => !el.disabled && el.tabIndex >= 0 && el.getClientRects().length > 0
+      && !(el.closest && el.closest('.vctl') && !el.closest('.vctl').classList.contains('show'))
   );
 }
 
@@ -6831,6 +7822,7 @@ vEl.addEventListener('wheel', (ev) => {
 /* ---- 手机:手指左右滑翻页的实现(变量声明见上面 events 那一段之前) ---- */
 vEl.addEventListener('touchstart', (ev) => {
   if (!viewer.open || ev.touches.length !== 1) { tTracking = false; return; }
+  if (playerMode === 'custom' && window.__playerCtl && (window.__playerCtl.ownsTouch(ev.target) || (ev.target && ev.target.closest && ev.target.closest('#vCtl')))) { tTracking = false; return; }
   const t = ev.touches[0];
   tStartX = t.clientX; tStartY = t.clientY; tStartT = Date.now();
   tTracking = true;
@@ -23000,6 +23992,11 @@ document.addEventListener('keydown', (ev) => {
   if (HOST === 'settings') return;   // Q-07: 设置页不挂主页快捷键; F5 走浏览器原生刷新
   if (viewer.open) {
     const k = ev.key;
+    if (playerMode === 'custom' && window.__playerCtl && k === 'Escape' && window.__playerCtl.isFullscreenLike() && vEl.classList.contains('vfs-pseudo')) {
+      ev.preventDefault();
+      window.__playerCtl.exitPseudoFs();
+      return;
+    }
     // 上一张:<- / a / w / ⬆️  下一张:-> / d / s / ⬇️(WASD 那套手感)
     if (k === 'Escape') {
       ev.preventDefault();
@@ -23010,6 +24007,11 @@ document.addEventListener('keydown', (ev) => {
       // 直链面板开着就先收面板(第一次 Esc 不该把整个灯箱关掉); 但"灯箱里没东西可看"时
       // (选择屏进来的那种)连灯箱一起关 -- 和 [关闭] 用同一条判据, 见 linkPanelShouldExit.
       if (vLink && !vLink.hidden) { hideOpenLink(); if (linkPanelShouldExit()) closeViewer(); } else closeViewer();
+    }
+    else if (playerMode === 'custom' && window.__playerCtl && window.__playerCtl.ownsKeyboardTarget()) {
+      // Focus is inside the custom controls: global page/space/subtitle shortcuts must not fire.
+      if (k === 'Tab') trapTab(vEl, ev);
+      return;
     }
     else if (k === 'ArrowLeft' || k === 'a' || k === 'A' || k === 'w' || k === 'W' || k === 'ArrowUp') {
       ev.preventDefault(); step(-1);
@@ -23129,6 +24131,94 @@ function adoptThemePref() {
   const p = (themeApi && themeApi.pref) || document.documentElement.dataset.themePref;
   if (THEME_MODES.indexOf(p) >= 0) state.theme = p;
 }
+
+/* T-20261226-01: glue between the custom player module and the viewer state.
+   Native cue positioning stays the resting state; while the custom bar is visible and
+   overlaps the video bottom, native cues are lifted with negative snapToLines. */
+const playerGlue = (function () {
+  'use strict';
+  var measureCtx = null;
+  function measureText(text, fontPx) {
+    try {
+      if (!measureCtx) measureCtx = document.createElement('canvas').getContext('2d');
+      measureCtx.font = fontPx + 'px sans-serif';
+      return measureCtx.measureText(String(text || '')).width;
+    } catch (_) { return String(text || '').length * fontPx * 0.6; }
+  }
+  function applyRestingCue(cue, base) {
+    if (subNudge === null || subNudge === undefined) {
+      try { cue.snapToLines = base.snapToLines; } catch (_) {}
+      try { cue.line = base.line; } catch (_) {}
+      try { cue.lineAlign = base.lineAlign; } catch (_) {}
+      return;
+    }
+    var line = Math.max(SUB_LINE_MIN, Math.min(SUB_LINE_BASE, SUB_LINE_BASE - subNudge * SUB_LINE_STEP));
+    try { cue.snapToLines = false; } catch (_) {}
+    try { cue.line = line; } catch (_) {}
+    try { cue.lineAlign = 'end'; } catch (_) {}
+  }
+  function refreshLift() {
+    if (window.__playerLiftSuspend) return;
+    var ctl = window.__playerCtl;
+    if (playerMode !== 'custom' || !ctl) return;
+    var tr = trackEl && trackEl.track;
+    if (!tr || !tr.cues) return;
+    var v = vStage.querySelector('video');
+    if (!v) return;
+    var lift = ctl.isControlsVisible() ? ctl.getLiftPx() : 0;
+    var vw = Number(v.videoWidth) || 0, vh = Number(v.videoHeight) || 0;
+    var fontScale = (SUB_FONT_PRESETS[subFont] || 100) / 100;
+    var changed = false;
+    for (var i = 0; i < tr.cues.length; i++) {
+      var cue = tr.cues[i];
+      var base = cueBaseline.get(cue);
+      if (!base) continue;
+      if (base.line !== 'auto') continue;
+      var bLine = cue.line, bSnap = cue.snapToLines, bAlign = cue.lineAlign;
+      /* A manual position chosen in the subtitle menu takes precedence over the auto lift. */
+      if (subNudge !== null && subNudge !== undefined) {
+        applyRestingCue(cue, base);
+      } else if (lift > 0 && vw > 0 && vh > 0) {
+        var ln = window.PlayerControls.cueLiftLine({ text: cue.text, videoWidth: vw, videoHeight: vh, fontScale: fontScale, liftPx: lift, measure: measureText });
+        if (ln !== null) {
+          try { cue.snapToLines = true; } catch (_) {}
+          try { cue.line = ln; } catch (_) {}
+        } else {
+          applyRestingCue(cue, base);
+        }
+      } else {
+        applyRestingCue(cue, base);
+      }
+      if (cue.line !== bLine || cue.snapToLines !== bSnap || cue.lineAlign !== bAlign) changed = true;
+    }
+    /* Android WebView 124 keeps painting the old cue box after cue.line changes until the track
+       re-lays out; a same-frame mode toggle forces the repaint (desktop Chromium does not need it). */
+    if (changed && /Android/.test(navigator.userAgent || '')) {
+      try { var tm = tr.mode; tr.mode = 'hidden'; tr.mode = 'showing'; } catch (_) {}
+    }
+  }
+  function init() {
+    if (playerMode !== 'custom' || !window.PlayerControls) return;
+    try {
+      var ctl = window.PlayerControls.createController({
+        viewer: vEl,
+        onVisibilityChange: function () { refreshLift(); },
+        onLayoutChange: function () { refreshLift(); },
+      });
+      ctl.mount();
+      window.__playerCtl = ctl;
+      ctl.setMenuOpen(subOpen());
+    } catch (err) {
+      window.__playerCtl = null;
+      playerMode = 'native';
+      try { console.warn('[player] custom controls init failed, fallback to native:', (err && err.message) || err); } catch (_) {}
+      var vv = vStage.querySelector('video');
+      if (vv) vv.controls = true;
+    }
+  }
+  return { init: init, refreshLift: refreshLift };
+})();
+playerGlue.init();
 
 (async function init() {
   /* T-20261216-11 (批次 C): 启动三步写成具名嵌套函数, 行为与原 init() 逐语句等价.

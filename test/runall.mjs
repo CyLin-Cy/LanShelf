@@ -222,6 +222,7 @@ const SUITES = [
   { id: 'mp4async', file: 'mp4async.mjs', base: false, note: '列表无 native + /api/play/plan 按需判定(需 ffmpeg)' },
   { id: 'listdims', file: 'listdims.mjs', base: false, note: '图片尺寸不内联预算(列表无 width/height; /api/dims 懒补; 递归 scan)' },
   { id: 'thumbcancel', file: 'thumbcancel.mjs', base: false, note: '返回上级不被缩略图请求阻塞(代理延迟 /api/thumb + 浏览器返回计时)' },
+  { id: 'playercontrols', file: 'playercontrols.mjs', base: false, note: '自建播放控制层: 纯函数/平台门控/控制条/横滑手势/字幕上移/全屏(自起实例 + Chrome)' },
   { id: 'rootrealpath', file: 'rootrealpath.mjs', base: false, note: 'P2 native realpath 根映射回归 (映射盘/UNC/junction/subst)' },
   { id: 'perfcheck', file: 'perfcheck.mjs', base: false, note: '静态文件 200 vs 304 两条路径耗时' },
   /* MKV/WebM 两段式读取纯解析函数 (2026-12-15 纳入). 钉住: SeekHead 正常/缺失/在窗口外, 未知长度 Segment, 错误 SeekID 或偏移越界时 mkvSeekTarget 返回 null, SeekPosition 相对 Segment 负载起点, 目标元素跨出 64KB 窗口时声明长度完整. 从 server.js 抠 ebmlId..mkvReadTracks 求值, 不启动服务. 实测 35/0 (秒级). */
