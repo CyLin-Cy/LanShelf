@@ -1,0 +1,84 @@
+=== A. pure helpers ===
+  OK  module exposes subtitle geometry helpers
+  OK  constants: pos step 5, font 50..300 step 10 default 100, pos default 0
+  OK  contentRect: non-zero stage origin kept, wide video centered vertically  [{"left":100,"top":125,"width":800,"height":450}]
+  OK  geometry: bar overlaps content bottom -> B=overlap+6; p=100 at top of travel  [{"B":81,"T":0,"travel":339,"bottomPx":420}]
+  OK  geometry: maxWidth is 90% of contentRect width  [720]
+  OK  geometry: no overlap -> B=GAP only; top overlap -> T=overlap+GAP  [{"B":6,"T":36}]
+  OK  normalize: pos nearest 5, font nearest 10
+  OK  subtitleFontPx: min(w,h)*5%*(normalized x/100)
+=== B. browser (real isolated server + headless Chrome) ===
+--- custom mode: menu rows / position / size ---
+  OK  open wide.mp4 in custom mode
+  OK  video rendered in lightbox  [{"l":180,"t":170,"w":640,"h":360,"b":530}]
+  OK  subtitle menu opens
+  OK  click external subtitle row
+  OK  subtitle menu reopens after attach
+  OK  custom menu has 3 rows x 3 buttons (delay/position/size)  [{"heads":["外挂字幕(4 条)","字幕延迟0.0s","字幕位置0%","字幕大小100%"],"segs":[["-0.5s","↺","+0.5s"],["↓","↺","↑"],["-","↺","+"]],"delay":3,"pos":3,"size":3}]
+  OK  custom menu headings: 字幕延迟 0.0s / 字幕位置 0% / 字幕大小 100% (no 小号/中号/大号)  [["外挂字幕(4 条)","字幕延迟0.0s","字幕位置0%","字幕大小100%"]]
+  OK  row buttons: delay [-0.5s ↺ +0.5s], position [↓ ↺ ↑], size [- ↺ +]  [[["-0.5s","↺","+0.5s"],["↓","↺","↑"],["-","↺","+"]]]
+  OK  position + 20 steps reaches 100%, heading 100% + accent, reset aria-pressed=false  [{"txt":"100%","k":true,"pos":100,"pressed":"false"}]
+  OK  position up at 100% stays 100%
+  OK  position - 20 steps back to 0%, heading 0% not accented, reset pressed=true  [{"txt":"0%","k":false,"pos":0,"pressed":"true"}]
+  OK  position down at 0% stays 0%
+  OK  position +1 step = 5%
+  OK  position reset returns to 0%
+  OK  size + 20 steps reaches 300%, heading 300%, --cue-font-size 300%  [{"txt":"300%","k":true,"x":300,"pressed":"false","css":"300%"}]
+  OK  size + at 300% stays 300%
+  OK  size - down to 50%, heading 50%  [{"txt":"50%","k":true,"x":50,"pressed":"false"}]
+  OK  size - at 50% stays 50%
+  OK  size +1 step = +10 (50->60)
+  OK  click size reset button
+  OK  size reset returns to 100%
+  OK  focus stays on the clicked size button (no menu rebuild)
+--- overlay geometry (pseudo fullscreen, 1000x600) ---
+  OK  pseudo fullscreen entered
+  OK  overlay visible with 2-line subtitle text  [{"shown":true,"text":"LINE ONE\nLINE TWO"}]
+  OK  p=0: block bottom = content bottom - B  [{"expect":510,"got":510,"B":71.25,"geo0":{"B":71.25,"T":40.25,"N":451,"travel":377.6875,"bottomPx":71.25,"contentH":562.5,"blockH":73.3125,"contentTop":18.75,"contentLeft":0,"contentW":1000,"blockBottom":510,"blockTop":436.6875,"blockLeft":426.6171875,"blockW":146.765625,"layer":{"l":0,"t":18.75,"w":1000,"h":562.5},"styleBottom":"71.25px","pos":0,"viewerTop":0,"videoTop":0,"barTop":516,"barH":84}}]
+  OK  overlay layer rect equals contentRect (not stage)  [{"l":0,"t":18.75,"w":1000,"h":562.5}]
+  OK  block width within 90% of content width  [{"blockW":146.765625,"max":900}]
+  OK  native cue untouched (line auto, snap true) and track mode hidden in custom mode  [{"line":"auto","snap":true,"mode":"hidden"}]
+  OK  p=100: block top = content top + T  [{"expect":59,"got":59,"T":40.25,"geo100":{"T":40.25,"contentTop":18.75,"blockTop":59,"pos":100,"blockBottom":132.3125,"blockH":73.3125,"shown":true,"styleBottom":"448.938px","bottomPx":448.9375,"B":71.25,"travel":377.6875,"layerTop":18.75}}]
+  OK  p=100: block fully inside content rect (not clipped at top)  [{"T":40.25,"contentTop":18.75,"blockTop":59,"pos":100,"blockBottom":132.3125,"blockH":73.3125,"shown":true,"styleBottom":"448.938px","bottomPx":448.9375,"B":71.25,"travel":377.6875,"layerTop":18.75}]
+  OK  playing: controls visible right after start  [true]
+  OK  controls hide after 3s: overlay rectangle unchanged (0px jump)  [{"before":{"l":426.6171875,"t":436.6875,"w":146.765625,"h":73.3125,"b":510},"after":{"l":426.6171875,"t":436.6875,"w":146.765625,"h":73.3125,"b":510},"vis":false}]
+  OK  controls woken: overlay rectangle still unchanged  [{"rect":{"l":426.6171875,"t":436.6875,"w":146.765625,"h":73.3125,"b":510}}]
+  OK  300% in 600-short-side stage -> 90px font (short side 5% * 3)  [{"font":300,"css":"90px"}]
+  OK  300% + 2 lines stays inside video rect  [{"block":{"l":279.8515625,"t":290.0625,"w":440.296875,"h":219.9375,"b":510},"video":{"l":0,"t":0,"w":1000,"h":600,"b":600}}]
+--- rich text whitelist + XSS (S8) ---
+  OK  open subtitle menu for rich-text track
+  OK  rich text: <i>, <b>, <u> rendered as elements  [{"i":2,"b":2,"u":1,"text":"ITALIC and BOLD\nNESTED\nUNDER CLASS VOICE\n漢kan"}]
+  OK  rich text: nested/italic/bold/underline text kept  [ITALIC and BOLD
+NESTED
+UNDER CLASS VOICE
+漢kan]
+  OK  rich text: no script node from VTT
+  OK  XSS payload: no script/img nodes, no execution, text kept  [{"scripts":0,"imgs":0,"xss":0,"text":"SAFE\nwindow.__xss=1"}]
+  OK  overlay innerHTML has no script/img tags  [<div class="vsub-cue">SAFE
+window.__xss=1</div>]
+--- tall video in pseudo fullscreen: overlay follows contentRect (no pillarbox) ---
+  OK  open tall.mp4
+  OK  open subtitle menu for tall video
+  OK  tall video: overlay layer = contentRect width/left (pillarbox excluded), not stage  [{"vrW":1000,"vrH":600,"crW":337.5,"crH":600,"crL":331.25,"layerW":337.5,"layerH":600,"layerL":331.25,"shown":true}]
+  OK  tall video overlay visible  [{"shown":true,"text":"TALL SUB"}]
+  OK  tall video: position +5% moves block up inside content rect  [{"pos":5,"before":510,"after":489.296875}]
+--- storage: fb-sub-font-size / old keys ignored / no migration ---
+  OK  fb-sub-font-size saved as string 250  [250]
+  OK  fb-vsub saved as {t,o,p} with p=10, no old n field  [{"rel":"browse/tall.mp4","saved":{"t":"ext:tall.zh-1.srt","o":0,"p":10},"pos":10}]
+  OK  reopen wide.mp4 after reload
+  OK  fb-sub-font-size 113 -> rounded to 110; old fb-sub-font=l ignored  [{"font":110,"pos":0,"css":"110%","oldFont":"l"}]
+  OK  invalid font -> 100; old record with only n=3 -> pos 0 (no migration)  [{"font":100,"pos":0,"raw":"{\"t\":\"\",\"o\":0,\"n\":3}"}]
+--- native fallback (S7): position row hidden, saved p untouched ---
+  OK  custom mode: p set to 25 and saved  [{"pos":25,"saved":{"t":"","o":0,"p":25}}]
+  OK  ?player=native resolves native mode
+  OK  native fallback: no position buttons, delay + size rows present  [{"open":true,"heads":["外挂字幕(4 条)","字幕延迟0.0s","字幕大小100%"],"pos":0,"size":3,"delay":3,"rel":"browse/wide.mp4","posVal":25,"saved":{"t":"","o":0,"p":25}}]
+  OK  native fallback: headings 字幕延迟/字幕大小 only, no 字幕位置  [["外挂字幕(4 条)","字幕延迟0.0s","字幕大小100%"]]
+  OK  native fallback: saved p=25 loaded but not rewritten/cleared  [{"posVal":25,"saved":{"t":"","o":0,"p":25}}]
+  OK  native fallback: track showing (browser draws), no overlay shown  [{"v":true,"tr":true,"mode":"showing","hasLayer":false,"shown":false,"subActive":true,"nativeControls":true}]
+  OK  native: click size +
+  OK  native fallback: size + -> 110% and --cue-font-size 110%
+  OK  custom again: open subtitle menu
+  OK  custom again: position row restored showing saved 25%  [{"pos":3,"txt":"25%","posVal":25}]
+  OK  no uncaught page exceptions during the whole run  [[]]
+
+RESULT subtitlepos: 70 passed / 0 failed

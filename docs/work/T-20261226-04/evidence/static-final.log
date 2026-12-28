@@ -1,0 +1,38 @@
+== node --check test/playmodes.mjs ==
+exit=0
+== node test/fwlint.mjs ==
+[ok] fwlint   871 文件, 零全角
+exit=0
+== node test/bomlint.mjs ==
+[ok] bomlint  854 文件, 无 BOM
+exit=0
+== node test/commentlint.mjs ==
+
+扫描 177 个文件, 注释 928,560 字符; 违规 0 处
+exit=0
+== node test/partlint.mjs ==
+  OK  全部标记取值都是 home / set / both
+
+规则 2: parts.json 里的名字在代码里必须存在 (幽灵条目 = 红)
+  OK  parts.json 的 729 个条目在 index.html 主脚本里都有顶层函数
+  [INFO] counts 一致: home 88 / set 352 / both 289
+
+规则 3 (方案 C 之后启用, 本阶段只报告)
+  [INFO] 顶层 let 131 个; 方案 C 收敛之前不算违规
+
+[ok] partlint  3 项通过, 0 处违规
+exit=0
+== node test/runall.mjs --only=doc ==
+[ok] fwlint      871 文件, 零全角
+[ok] versionlint 完成
+[ok] themelint   完成
+[ok] partlint    完成
+[ok] changeloglint完成
+================================================================
+COUNTS selected=6 passed=6 failed=0 skipped=0
+SUMMARY 6/6 通过, 总耗时 4.6s
+日志 C:\Users\CyLin\AppData\Local\Temp\lanshelf-check\check-2026-12-26T18-52-19.log
+JSON C:\Users\CyLin\AppData\Local\Temp\lanshelf-check\check-2026-12-26T18-52-19.json
+exit=0
+== git diff --check ==
+exit=0

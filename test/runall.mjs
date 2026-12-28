@@ -113,7 +113,7 @@ const GROUPS = {
          admui 的三条置灰规则 -> 归 settings 的权限语境
          tierlint 拼 HTML+CSS 做档位对拍 -> 归 legacy
          dpcheck 拼 HTML+CSS 查"定义恰好一套" -> 归 legacy */
-  ui: ['mobilecheck', 'widecheck', 'landscapecheck', 'p1check', 'tmodel', 'spgrid', 'ovgrid', 'cardmenustyle', 'imgplaceholder', 'homecardprefs', 'sbprobe2', 'sbdeskfull', 'sbrepaint', 'cssvar', 'themedark', 'e2e', 'sbrealtime', 'bomlint', 'setcheck', 'cuecheck', 'logpoll', 'gzipcheck', 'docacheck', 'commentlint', 'fwlint'],
+  ui: ['mobilecheck', 'widecheck', 'landscapecheck', 'p1check', 'tmodel', 'spgrid', 'ovgrid', 'cardmenustyle', 'imgplaceholder', 'homecardprefs', 'sbprobe2', 'sbdeskfull', 'sbrepaint', 'cssvar', 'themedark', 'e2e', 'sbrealtime', 'bomlint', 'setcheck', 'cuecheck', 'logpoll', 'gzipcheck', 'docacheck', 'commentlint', 'fwlint', 'playerstage', 'playmodes', 'subtitlepos'],
   phone: ['mobilecheck', 'mobmenu', 'landscapecheck', 'homecardprefs', 'commentlint'],
   folders: ['setcheck', 'commentlint'],
   overlay: ['setovroot', 'commentlint'],
@@ -223,6 +223,9 @@ const SUITES = [
   { id: 'listdims', file: 'listdims.mjs', base: false, note: '图片尺寸不内联预算(列表无 width/height; /api/dims 懒补; 递归 scan)' },
   { id: 'thumbcancel', file: 'thumbcancel.mjs', base: false, note: '返回上级不被缩略图请求阻塞(代理延迟 /api/thumb + 浏览器返回计时)' },
   { id: 'playercontrols', file: 'playercontrols.mjs', base: false, note: '自建播放控制层: 纯函数/平台门控/控制条/横滑手势/字幕上移/全屏(自起实例 + Chrome)' },
+  { id: 'playerstage', file: 'playerstage.mjs', base: false, note: '全屏舞台收尾: 原生/伪全屏同几何/整层控件显隐/悬停焦点菜单保持/缓冲/字幕避让(自起实例 + Chrome)' },
+  { id: 'playmodes', file: 'playmodes.mjs', base: false, note: '播放模式与顶栏按钮: 五模式真实自然结束/随机袋/队列边界/偏好/静默自动下一部/面板键盘/顶栏视觉/移动端布局(自起实例 + Chrome)' },
+  { id: 'subtitlepos', file: 'subtitlepos.mjs', base: false, note: '字幕位置/大小/自绘字幕层 (T-20261227-01): 三行菜单/百分比步进/内容区几何/底栏显隐不动/白名单富文本与 XSS/原生回退隐藏位置行/不迁移旧值(自起实例 + Chrome)' },
   { id: 'playdecode', file: 'playdecode.mjs', base: false, note: 'HEVC 能力预检与静默无画面兜底: 纯函数/强制转码选择/运行时一次性回退/H.264 对照(自起实例 + Chrome)' },
   { id: 'rootrealpath', file: 'rootrealpath.mjs', base: false, note: 'P2 native realpath 根映射回归 (映射盘/UNC/junction/subst)' },
   { id: 'perfcheck', file: 'perfcheck.mjs', base: false, note: '静态文件 200 vs 304 两条路径耗时' },

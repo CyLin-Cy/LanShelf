@@ -910,12 +910,12 @@
     <!-- 下载:和"用播放器打开"同一排,样式共用 .ov-open(窄屏只留图标那一份见样式表).
          hidden 是必须的:脚本生效之前不能让它闪一下.它是**常显**的(灯箱里只会有非文件夹,
          见 openViewer 的 filter),显隐由 showCurrent() 统一同步. -->
-    <button class="ov-open" id="vDownload" type="button" hidden><span class="ov-open-full">⬇️ 下载</span><span class="ov-open-short">⬇️</span></button>
+    <button class="ov-open ov-act" id="vDownload" type="button" hidden><span class="ov-ico" aria-hidden="true"><svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true" focusable="false"><path d="M12 4v11m0 0l-4.2-4.2M12 15l4.2-4.2M5 19h14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></span><span class="ov-open-full">下载</span><span class="ov-open-short">下载</span></button>
     <!-- 字幕:视频里**有内嵌字幕轨**,或旁边有**外挂 .srt/.vtt/.ass/.ssa**,或有"认得出来但挂不上"的
          (.sup / VobSub)时出现(判据 = /api/fileinfo 的 subCount / extSubs / extSubsOther,见 applySubsInfo).
          为什么在这儿而不是原生控制条里:控制条是浏览器自己画的(shadow DOM),插不进东西.
          颜色用 .acc 那条(浅色主题下 --acc 是深色,别写死浅蓝). -->
-    <button class="ov-open ov-sub" id="vSub" type="button" hidden aria-haspopup="menu" aria-expanded="false"><span class="ov-open-full">字幕</span><span class="ov-open-short">字幕</span></button>
+    <button class="ov-open ov-act ov-sub" id="vSub" type="button" hidden aria-haspopup="menu" aria-expanded="false"><span class="ov-ico" aria-hidden="true"><svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true" focusable="false"><rect x="3" y="5" width="18" height="14" rx="3" fill="none" stroke="currentColor" stroke-width="2"/><path d="M7 14.5h4.2M13.2 14.5H17" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg></span><span class="ov-open-full">字幕</span><span class="ov-open-short">字幕</span></button>
   </div>
   <button class="nav prev" id="vPrev">⬅️</button>
   <div class="stage" id="vStage" tabindex="-1"></div>
@@ -969,6 +969,9 @@ window.PlayerControls = (function () {
   var HUD_FADE_MS = 500;
   var SEEK_STEP_SEC = 5;
   var SEEK_PAGE_SEC = 30;
+  /* T-20261227-01: subtitle position (percent of safe area, bottom-anchored) and size (percent of the standard cue font). */
+  var SUB_POS_DEFAULT = 0, SUB_POS_MIN = 0, SUB_POS_MAX = 100, SUB_POS_STEP = 5, SUB_POS_GAP = 6;
+  var SUB_FONT_DEFAULT = 100, SUB_FONT_MIN = 50, SUB_FONT_MAX = 300, SUB_FONT_STEP = 10;
 
   /* ---------------------------------------------------------------- pure helpers */
 
@@ -1149,32 +1152,76 @@ window.PlayerControls = (function () {
     return 'custom';
   }
 
-  /** Negative snapToLines value that lifts a bottom-anchored native cue above the controls.
-      Chrome anchors negative line numbers at the cue bottom: line = -(renderedLines + extraLines).
-      Rendered line count is estimated from explicit newlines plus wrapped width. */
-  function cueLiftLine(o) {
+  /* ---- T-20261227-01: subtitle geometry + size/position helpers (pure; unit-tested). ---- */
+  function finiteOr(v, d) { v = Number(v); return isFinite(v) ? v : d; }
+  function hasValue(v) { return v !== null && v !== undefined && v !== '' && typeof v !== 'boolean'; }
+
+  /** Actual picture content rect inside the video stage (object-fit:contain, black bars removed).
+      Falls back to stageRect when natural size is unknown. */
+  function videoContentRect(stageRect, videoWidth, videoHeight) {
+    var s = stageRect || {};
+    var left = finiteOr(s.left, 0), top = finiteOr(s.top, 0);
+    var w = Math.max(0, finiteOr(s.width, 0)), h = Math.max(0, finiteOr(s.height, 0));
+    var vw = finiteOr(videoWidth, 0), vh = finiteOr(videoHeight, 0);
+    if (vw <= 0 || vh <= 0 || w <= 0 || h <= 0) return { left: left, top: top, width: w, height: h };
+    var scale = Math.min(w / vw, h / vh);
+    var cw = vw * scale, ch = vh * scale;
+    return { left: left + (w - cw) / 2, top: top + (h - ch) / 2, width: cw, height: ch };
+  }
+
+  /** Bottom-anchored subtitle geometry inside contentRect.
+      T-20261228-01: the bottom control bar no longer reserves space. B is always GAP (6px) above the
+      content bottom; 0% is literally "near the bottom of the picture". Only the top bar keeps a fixed T.
+      Layout rects only; visibility of the controls is never read here.
+      p is 0..100 (0 = content bottom - GAP, 100 = content top + T); blockH is the rendered cue block height. */
+  function subtitleGeometry(o) {
     var opt = o || {};
-    var vw = Number(opt.videoWidth) || 0, vh = Number(opt.videoHeight) || 0;
-    var lift = Number(opt.liftPx) || 0;
-    if (vw <= 0 || vh <= 0 || lift <= 0) return null;
-    var scale = Number(opt.fontScale) || 1;
-    /* Chrome sizes native cues from the shorter video side (5% of min(width,height)), so a tall portrait video uses its width. */
-    var fontPx = Math.min(vw, vh) * 0.05 * scale;
-    var stepPx = fontPx * 1.222;
-    var k = Math.max(1, Math.ceil(lift / stepPx));
-    var text = String(opt.text == null ? '' : opt.text);
-    var lines = text.split(/\r?\n/);
-    var maxW = vw * 0.9;
-    var measure = typeof opt.measure === 'function' ? opt.measure : null;
-    var n = 0;
-    for (var i = 0; i < lines.length; i++) {
-      var ln = lines[i];
-      var w = measure ? Number(measure(ln, fontPx)) : ln.length * fontPx * 0.6;
-      var wrapped = maxW > 0 ? Math.max(1, Math.ceil(w / maxW)) : 1;
-      n += wrapped;
-    }
-    if (n < 1) n = 1;
-    return -(n + k);
+    var c = opt.contentRect || { left: 0, top: 0, width: 0, height: 0 };
+    var cw = Math.max(0, finiteOr(c.width, 0)), ch = Math.max(0, finiteOr(c.height, 0));
+    var cTop = finiteOr(c.top, 0), cBottom = cTop + ch;
+    var gap = Math.max(0, finiteOr(opt.gap, SUB_POS_GAP));
+    var topOverlap = 0;
+    var topBar = opt.topBarRect;
+    if (topBar && finiteOr(topBar.height, 0) > 0) topOverlap = Math.max(0, finiteOr(topBar.bottom, cTop) - cTop);
+    var B = gap;
+    var T = topOverlap > 0 ? topOverlap + gap : 0;
+    var N = Math.max(0, ch - B - T);
+    var blockH = Math.max(0, finiteOr(opt.blockH, 0));
+    var travel = Math.max(0, N - blockH);
+    var p = normalizeSubPos(opt.p);
+    return { contentRect: c, B: B, T: T, N: N, travel: travel, blockH: blockH, bottomPx: B + travel * p / 100, maxWidth: cw * 0.9 };
+  }
+
+  /** Position percent: integer 0..100, multiple of 5; missing/invalid -> 0. */
+  function normalizeSubPos(v) {
+    if (!hasValue(v)) return SUB_POS_DEFAULT;
+    var n = Number(v);
+    if (!isFinite(n)) return SUB_POS_DEFAULT;
+    n = Math.round(n / SUB_POS_STEP) * SUB_POS_STEP;
+    return Math.max(SUB_POS_MIN, Math.min(SUB_POS_MAX, n));
+  }
+  function stepSubPos(p, d) {
+    var dir = Number(d) < 0 ? -1 : (Number(d) > 0 ? 1 : 0);
+    return Math.max(SUB_POS_MIN, Math.min(SUB_POS_MAX, normalizeSubPos(p) + dir * SUB_POS_STEP));
+  }
+
+  /** Font size percent: integer 50..300, multiple of 10; missing/invalid -> 100. */
+  function normalizeSubFont(v) {
+    if (!hasValue(v)) return SUB_FONT_DEFAULT;
+    var n = Number(v);
+    if (!isFinite(n)) return SUB_FONT_DEFAULT;
+    n = Math.round(n / SUB_FONT_STEP) * SUB_FONT_STEP;
+    return Math.max(SUB_FONT_MIN, Math.min(SUB_FONT_MAX, n));
+  }
+  function stepSubFont(x, d) {
+    var dir = Number(d) < 0 ? -1 : (Number(d) > 0 ? 1 : 0);
+    return Math.max(SUB_FONT_MIN, Math.min(SUB_FONT_MAX, normalizeSubFont(x) + dir * SUB_FONT_STEP));
+  }
+  /** Rendered font px for a font percent x: shorter stage side * 5% * (x / 100). */
+  function subtitleFontPx(stageW, stageH, x) {
+    var w = Math.max(0, finiteOr(stageW, 0)), h = Math.max(0, finiteOr(stageH, 0));
+    if (w <= 0 || h <= 0) return 0;
+    return Math.min(w, h) * 0.05 * (normalizeSubFont(x) / 100);
   }
 
   /** Whether the auto-hide timer may hide the controls in this snapshot. */
@@ -1194,6 +1241,15 @@ window.PlayerControls = (function () {
     if (s.paused || s.ended || s.menuOpen || s.dragging || s.focusWithin || s.pointerOver) return true;
     if (!s.playing) return true;
     return s.userVisible !== false;
+  }
+
+  /** Resolve fullscreen video stage state from a snapshot (pure).
+      Native :fullscreen and pseudo fullscreen share one geometry; only video content gets it.
+      The whole chrome (top bar, nav buttons, bottom bar, pointer) hides only in that mode. */
+  function resolveStage(st) {
+    var s = st || {};
+    var vfs = !!(s.fullscreen && s.video);
+    return { videoFullscreen: vfs, chromeHidden: vfs && !s.visible };
   }
 
   /* HEVC capability + silent no-video fallback (T-20261226-02).
@@ -1251,6 +1307,122 @@ window.PlayerControls = (function () {
     return true;
   }
 
+  /* T-20261226-04: playback modes, browser-local preference and shuffle bag.
+     Pure helpers: no DOM, no storage access unless a storage object is passed or exists. */
+  var MODE_IDS = ['stop', 'one', 'order', 'list', 'shuffle'];
+  var MODE_ICON = {
+    stop: '<svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true" focusable="false"><path d="M6 5.5v13l8.5-6.5L6 5.5z" fill="currentColor"/><path d="M17 5.5h2.2v13H17z" fill="currentColor"/></svg>',
+    one: '<svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true" focusable="false"><path d="M17 2l4 4-4 4M3 11V9a4 4 0 0 1 4-4h14M7 22l-4-4 4-4M21 13v2a4 4 0 0 1-4 4H3" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/><text x="12" y="15" text-anchor="middle" font-size="8.5" font-weight="700" font-family="Arial, sans-serif" fill="currentColor">1</text></svg>',
+    order: '<svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true" focusable="false"><path d="M4 6.5h11M4 12h7M4 17.5h7" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/><path d="M18.5 7.5v10m0 0l3-3m-3 3l-3-3" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>',
+    list: '<svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true" focusable="false"><path d="M17 2l4 4-4 4M3 11V9a4 4 0 0 1 4-4h14M7 22l-4-4 4-4M21 13v2a4 4 0 0 1-4 4H3" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>',
+    shuffle: '<svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true" focusable="false"><path d="M16 3h5v5M4 20L21 3M21 16v5h-5M15 15l6 6M4 4l5 5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>',
+  };
+  var MODE_LIST = [
+    { id: 'stop', name: '播完停止', icon: MODE_ICON.stop },
+    { id: 'one', name: '循环播放', icon: MODE_ICON.one },
+    { id: 'order', name: '顺序播放', icon: MODE_ICON.order },
+    { id: 'list', name: '列表循环', icon: MODE_ICON.list },
+    { id: 'shuffle', name: '随机播放', icon: MODE_ICON.shuffle },
+  ];
+  var MODE_KEY = 'fb-play-mode';
+
+  /** Normalize a stored value to a known mode id; anything invalid falls back to 'stop'. */
+  function normalizeMode(raw) {
+    if (typeof raw === 'string') {
+      var s = raw.trim();
+      if (MODE_IDS.indexOf(s) >= 0) return s;
+      try {
+        var j = JSON.parse(s);
+        if (typeof j === 'string' && MODE_IDS.indexOf(j) >= 0) return j;
+        if (j && typeof j === 'object' && typeof j.mode === 'string' && MODE_IDS.indexOf(j.mode) >= 0) return j.mode;
+      } catch (_) {}
+    }
+    if (raw && typeof raw === 'object' && typeof raw.mode === 'string' && MODE_IDS.indexOf(raw.mode) >= 0) return raw.mode;
+    return 'stop';
+  }
+  /** Read the mode preference; missing, invalid or throwing storage yields 'stop'. */
+  function readStoredMode(storage) {
+    try {
+      var st = storage || (typeof localStorage !== 'undefined' ? localStorage : null);
+      if (!st) return 'stop';
+      return normalizeMode(st.getItem(MODE_KEY));
+    } catch (_) { return 'stop'; }
+  }
+  /** Persist only the mode id; storage errors are swallowed. */
+  function writeStoredMode(mode, storage) {
+    try {
+      var st = storage || (typeof localStorage !== 'undefined' ? localStorage : null);
+      if (st) st.setItem(MODE_KEY, normalizeMode(mode));
+    } catch (_) {}
+  }
+  function randInt(rng, n) {
+    var r = Number((typeof rng === 'function' ? rng : Math.random)());
+    if (!isFinite(r) || r < 0) r = 0;
+    if (r >= 1) r = 0.999999999;
+    return Math.floor(r * n);
+  }
+  function shuffleCopy(arr, rng) {
+    var a = (arr || []).slice();
+    for (var i = a.length - 1; i > 0; i--) {
+      var j = randInt(rng, i + 1), t = a[i]; a[i] = a[j]; a[j] = t;
+    }
+    return a;
+  }
+  /** Start a fresh round: cur counts as already played, the rest is shuffled into the bag. */
+  function shuffleReset(queue, cur, rng) {
+    var q = Array.isArray(queue) ? queue : [];
+    var rest = q.filter(function (x) { return x !== cur; });
+    return { bag: shuffleCopy(rest, rng), cur: (cur === undefined ? null : cur) };
+  }
+  /** Draw the next item. Returns { next, state } without mutating the input state. */
+  function shuffleNext(state, queue, rng) {
+    var q = Array.isArray(queue) ? queue : [];
+    var s = state || { bag: [], cur: null };
+    var cur = s.cur;
+    if (!q.length) return { next: null, state: { bag: [], cur: cur } };
+    if (q.length === 1) return { next: q[0], state: { bag: [], cur: q[0] } };
+    var seen = {};
+    var bag = [];
+    var src = Array.isArray(s.bag) ? s.bag : [];
+    for (var i = 0; i < src.length; i++) {
+      var x = src[i];
+      if (x === cur || seen[x] || q.indexOf(x) < 0) continue;
+      seen[x] = true; bag.push(x);
+    }
+    if (bag.length) {
+      var next = bag.shift();
+      return { next: next, state: { bag: bag, cur: next } };
+    }
+    /* Round exhausted: reshuffle the whole queue; with more than one item the new first
+       item must differ from the item that just finished. */
+    var full = shuffleCopy(q, rng);
+    if (full.length > 1 && full[0] === cur) {
+      var j = 1 + randInt(rng, full.length - 1);
+      var tmp = full[0]; full[0] = full[j]; full[j] = tmp;
+    }
+    var first = full.shift();
+    return { next: first, state: { bag: full, cur: first } };
+  }
+  /** Indices of video entries in a viewer list snapshot, in display order. */
+  function videoQueueIndices(list) {
+    var out = [];
+    for (var i = 0; i < (list || []).length; i++) {
+      var e = list[i];
+      if (e && !e.dir && e.kind === 'video') out.push(i);
+    }
+    return out;
+  }
+  function modeMenuHtml() {
+    var h = '<div class="vmenu ov-modemenu" id="vCtlModeMenu" role="menu" aria-label="播放模式" hidden>';
+    for (var i = 0; i < MODE_LIST.length; i++) {
+      var m = MODE_LIST[i];
+      var on = m.id === 'stop';
+      h += '<button type="button" role="menuitemradio" aria-checked="' + (on ? 'true' : 'false') + '" data-mode="' + m.id + '" tabindex="' + (on ? '0' : '-1') + '">'
+        + '<span class="ov-mode-ico" aria-hidden="true">' + m.icon + '</span><span class="vtxt">' + m.name + '</span></button>';
+    }
+    return h + '</div>';
+  }
+
   /* ---------------------------------------------------------------- icons */
 
   var ICON = {
@@ -1269,12 +1441,17 @@ window.PlayerControls = (function () {
     var o = opts || {};
     var viewer = o.viewer;
     var root = null, bar = null, hud = null;
+    var bufSpin = null, topBar = null, navBtns = [];
     var prog, trackEl, bufEl, fillEl, knobEl, bubbleEl, timeEl, playBtn, muteBtn, fsBtn, hudDelta, hudTime;
     var video = null;
     var abort = null, mountAbort = null;
     var enabled = false, ready = false, error = false, ended = false, playing = false, paused = true, buffering = false;
     var visible = false, userVisible = true;
     var menuOpen = false, dragging = false, focusWithin = false, pointerOver = false;
+    var mode = 'stop', modeOpen = false, naturalEndCount = 0, seekEnded = false, autoAdvance = false;
+    var modeBtn = null, modeIco = null, modeLabel = null, modePanel = null, modeItems = [];
+    try { mode = readStoredMode(); } catch (_) { mode = 'stop'; }
+    var chromeHover = false, chromeHidden = false, mediaIsVideo = false;
     var hideTimer = 0, hudTimer = 0, hudHideTimer = 0, rafId = 0;
     var gesture = { phase: 'idle' };
     var suppressClickUntil = 0;
@@ -1308,10 +1485,16 @@ window.PlayerControls = (function () {
             '<span class="vctl-gap"></span>' +
             '<button type="button" class="vctl-btn" id="vCtlMute" aria-label="静音" aria-pressed="false" title="静音">' +
               '<span class="vctl-ico i-vol-on">' + ICON.volOn + '</span><span class="vctl-ico i-vol-off">' + ICON.volOff + '</span></button>' +
+            /* T-20261226-04: playback mode selector sits between mute and fullscreen. */
+            '<button type="button" class="vctl-mode" id="vCtlMode" aria-haspopup="menu" aria-expanded="false" aria-label="播放模式: 播完停止, 点击更改" title="播放模式: 播完停止, 点击更改">' +
+              '<span class="vctl-mode-ico" id="vCtlModeIco" aria-hidden="true"></span>' +
+              '<span class="vctl-mode-label" id="vCtlModeLabel">播完停止</span>' +
+              '<svg class="vcaret" id="vCtlModeCaret" viewBox="0 0 24 24" width="11" height="11" aria-hidden="true" focusable="false"><path d="M6 9l6 6 6-6" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>' +
+            '</button>' +
             '<button type="button" class="vctl-btn" id="vCtlFs" aria-label="全屏" title="全屏">' +
               '<span class="vctl-ico i-fs-on">' + ICON.fsEnter + '</span><span class="vctl-ico i-fs-off">' + ICON.fsExit + '</span></button>' +
           '</div>' +
-        '</div>';
+        '</div>' + modeMenuHtml();
       viewer.appendChild(root);
       /* HUD lives beside the bar, not inside it: when the bar auto-hides during playback a swipe
          must still show the seek HUD. */
@@ -1322,6 +1505,13 @@ window.PlayerControls = (function () {
       hud.hidden = true;
       hud.innerHTML = '<div class="vctl-hud-delta" id="vCtlHudDelta"></div><div class="vctl-hud-time" id="vCtlHudTime"></div>';
       viewer.appendChild(hud);
+      /* T-20261226-03: buffering indicator for a clean fullscreen stage (chrome already hidden).
+         Feedback only; it never wakes the control layer. */
+      bufSpin = document.createElement('div');
+      bufSpin.id = 'vCtlBufSpin';
+      bufSpin.className = 'vctl-bufspin';
+      bufSpin.setAttribute('aria-hidden', 'true');
+      viewer.appendChild(bufSpin);
       hudDelta = hud.querySelector('#vCtlHudDelta');
       hudTime = hud.querySelector('#vCtlHudTime');
       bar = root.querySelector('#vCtlBar');
@@ -1335,6 +1525,13 @@ window.PlayerControls = (function () {
       playBtn = root.querySelector('#vCtlPlay');
       muteBtn = root.querySelector('#vCtlMute');
       fsBtn = root.querySelector('#vCtlFs');
+      modeBtn = root.querySelector('#vCtlMode');
+      modeIco = root.querySelector('#vCtlModeIco');
+      modeLabel = root.querySelector('#vCtlModeLabel');
+      modePanel = root.querySelector('#vCtlModeMenu');
+      modeItems = modePanel ? Array.prototype.slice.call(modePanel.querySelectorAll('[data-mode]')) : [];
+      renderModeButton();
+      syncModePanelSelection();
     }
 
     /* ---- visibility ---- */
@@ -1342,22 +1539,64 @@ window.PlayerControls = (function () {
     function snapshot() {
       return {
         enabled: enabled, ready: ready, error: error, visible: visible, playing: playing, paused: paused,
-        ended: ended, buffering: buffering, menuOpen: menuOpen, dragging: dragging,
-        focusWithin: focusWithin, pointerOver: pointerOver, userVisible: userVisible, gesture: gesture.phase,
+        ended: ended, buffering: buffering, menuOpen: menuOpen || modeOpen, dragging: dragging,
+        focusWithin: focusWithin, pointerOver: pointerOver || (videoFsOn() && chromeHover),
+        userVisible: userVisible, gesture: gesture.phase,
+        videoFullscreen: videoFsOn(), chromeHidden: chromeHidden, chromeHover: chromeHover,
+        mode: mode, modeOpen: modeOpen, autoAdvance: autoAdvance,
       };
+    }
+    function inChromeFocus(target) {
+      if (!target || !target.closest) return false;
+      try {
+        return !!(target.closest('#vCtl') || target.closest('.ov-top button') || target.closest('.nav'));
+      } catch (_) { return false; }
+    }
+    function setInert(el, on) {
+      if (!el) return;
+      try { if (on) el.setAttribute('inert', ''); else el.removeAttribute('inert'); } catch (_) {}
+    }
+    function fullscreenActive() { return pseudoFs || (!!viewer && fsElement() === viewer); }
+    function videoFsOn() { return !!(viewer && mediaIsVideo && fullscreenActive()); }
+    function applyChrome() {
+      if (!viewer) return;
+      var stage = resolveStage({ fullscreen: fullscreenActive(), video: mediaIsVideo, visible: visible });
+      var vfs = stage.videoFullscreen;
+      var hide = stage.chromeHidden;
+      /* Native fullscreen state mirrored as a class so both native and pseudo share one geometry
+         contract (and the automated native-state shim exercises the same CSS path). */
+      var nativeOn = fsElement() === viewer;
+      chromeHidden = hide;
+      try {
+        if (viewer.classList.contains('vfs-native') !== nativeOn) viewer.classList.toggle('vfs-native', nativeOn);
+        if (viewer.classList.contains('vfs-video') !== vfs) viewer.classList.toggle('vfs-video', vfs);
+        if (viewer.classList.contains('vchrome-hidden') !== hide) viewer.classList.toggle('vchrome-hidden', hide);
+      } catch (_) {}
+      setInert(topBar, hide);
+      for (var i = 0; i < navBtns.length; i++) setInert(navBtns[i], hide);
+      if (bufSpin) bufSpin.classList.toggle('show', !!(vfs && buffering && !visible));
     }
     function syncVisible() {
       if (!mounted) return;
       var want = resolveVisible(snapshot());
+      /* T-20261226-03: in fullscreen video an error keeps the whole chrome available.
+         The windowed path keeps the T-01 rule (resolveVisible error -> hidden). */
+      if (error && videoFsOn()) want = true;
       if (want !== visible) {
         visible = want;
         if (root) {
           root.classList.toggle('show', visible);
           try { if (visible) root.removeAttribute('inert'); else root.setAttribute('inert', ''); } catch (_) {}
         }
-        if (!visible) hideHudNow();
-        if (typeof o.onVisibilityChange === 'function') { try { o.onVisibilityChange(visible); } catch (_) {} }
+        if (!visible) {
+          hideHudNow();
+          var ae = document.activeElement;
+          if (ae && inChromeFocus(ae)) { try { ae.blur(); } catch (_) {} }
+        }
+        applyChrome();
         if (visible) { scheduleHide(); startRaf(); } else { clearHideTimer(); stopRaf(); }
+      } else {
+        applyChrome();
       }
       if (visible) scheduleHide(); else clearHideTimer();
     }
@@ -1372,13 +1611,108 @@ window.PlayerControls = (function () {
         syncVisible();
       }, AUTO_HIDE_MS);
     }
-    function showControls() { userVisible = true; syncVisible(); scheduleHide(); }
+    /* T-20261226-04: any explicit user action ends the quiet auto-next load. */
+    function showControls() { autoAdvance = false; userVisible = true; syncVisible(); scheduleHide(); }
     function toggleControls() {
+      autoAdvance = false;
       userVisible = !visible;
       syncVisible();
       if (visible) scheduleHide();
     }
     function hideControls() { userVisible = false; syncVisible(); }
+
+    /* ---- playback mode selector ---- */
+
+    function modeMeta(id) {
+      for (var i = 0; i < MODE_LIST.length; i++) if (MODE_LIST[i].id === id) return MODE_LIST[i];
+      return MODE_LIST[0];
+    }
+    function renderModeButton() {
+      var meta = modeMeta(mode);
+      if (modeIco) modeIco.innerHTML = meta.icon;
+      if (modeLabel) modeLabel.textContent = meta.name;
+      if (modeBtn) {
+        modeBtn.classList.toggle('is-active', mode !== 'stop');
+        var lbl = '播放模式: ' + meta.name + ', 点击更改';
+        if (modeBtn.getAttribute('aria-label') !== lbl) modeBtn.setAttribute('aria-label', lbl);
+        if (modeBtn.title !== lbl) modeBtn.title = lbl;
+      }
+    }
+    function syncModePanelSelection() {
+      for (var i = 0; i < modeItems.length; i++) {
+        var b = modeItems[i];
+        var on = b.getAttribute('data-mode') === mode;
+        b.setAttribute('aria-checked', on ? 'true' : 'false');
+        b.setAttribute('tabindex', on ? '0' : '-1');
+      }
+    }
+    function applyMode(id) {
+      var next = normalizeMode(id);
+      if (next === mode) return false;
+      var prev = mode;
+      mode = next;
+      writeStoredMode(mode);
+      renderModeButton();
+      syncModePanelSelection();
+      if (typeof o.onModeChange === 'function') { try { o.onModeChange(mode, prev); } catch (_) {} }
+      return true;
+    }
+    function focusModeItem(el) {
+      if (!el) return;
+      try { el.focus({ preventScroll: true }); } catch (_) { try { el.focus(); } catch (__) {} }
+    }
+    function placeModeMenu() {
+      if (!modePanel || !modeBtn) return;
+      if (typeof window.placeMenu === 'function') {
+        try { window.placeMenu(modePanel, modeBtn); return; } catch (_) {}
+      }
+      var r = modeBtn.getBoundingClientRect();
+      var w = modePanel.offsetWidth, h = modePanel.offsetHeight;
+      var hEff = Math.min(h, window.innerHeight - 16);
+      var left = Math.max(8, Math.min(r.right - w, window.innerWidth - w - 8));
+      var hBelow = window.innerHeight - r.bottom - 12;
+      var top;
+      if (hBelow >= hEff) top = r.bottom + 6;
+      else if (r.top - 12 >= hEff) top = r.top - hEff - 6;
+      else top = Math.max(8, Math.min(r.bottom + 6, window.innerHeight - hEff - 8));
+      modePanel.style.left = Math.round(left) + 'px';
+      modePanel.style.top = Math.round(top) + 'px';
+      modePanel.style.maxHeight = Math.max(120, hEff) + 'px';
+    }
+    function openModeMenu(focusItem) {
+      if (modeOpen || !mounted || destroyed || !modePanel || !modeBtn) return;
+      modeOpen = true;
+      hideHudNow();
+      if (typeof o.onModeMenuOpen === 'function') { try { o.onModeMenuOpen(); } catch (_) {} }
+      syncModePanelSelection();
+      modePanel.hidden = false;
+      modeBtn.setAttribute('aria-expanded', 'true');
+      showControls();
+      placeModeMenu();
+      if (focusItem !== false) {
+        var cur = null;
+        for (var i = 0; i < modeItems.length; i++) {
+          if (modeItems[i].getAttribute('aria-checked') === 'true') { cur = modeItems[i]; break; }
+        }
+        focusModeItem(cur || modeItems[0] || null);
+      }
+    }
+    function closeModeMenu(focusBack) {
+      if (!modePanel || modePanel.hidden) {
+        modeOpen = false;
+        if (modeBtn) modeBtn.setAttribute('aria-expanded', 'false');
+        return;
+      }
+      modePanel.hidden = true;
+      if (modeBtn) modeBtn.setAttribute('aria-expanded', 'false');
+      modeOpen = false;
+      syncVisible();
+      if (focusBack && modeBtn) focusModeItem(modeBtn);
+    }
+    function toggleModeMenu() {
+      if (modeOpen) closeModeMenu(false); else openModeMenu(true);
+    }
+    function setAutoNext(on) { autoAdvance = !!on; }
 
     /* ---- HUD ---- */
 
@@ -1515,14 +1849,31 @@ window.PlayerControls = (function () {
 
     function onPlay() {
       playing = true; paused = false; ended = false; buffering = false; error = false;
-      userVisible = true; updatePlayUi(); syncVisible(); scheduleHide();
+      seekEnded = false;
+      /* T-20261226-04: a quiet auto-next load must not wake the chrome on play. */
+      if (!autoAdvance) userVisible = true;
+      updatePlayUi(); syncVisible(); scheduleHide();
     }
     function onPause() {
       playing = false; paused = true; buffering = false; updatePlayUi(); syncVisible();
     }
     function onEnded() {
+      if (ended) return;                       /* one natural end point -> one action */
+      if (!video || !video.ended) return;      /* ignore synthetic or late ended events */
+      if (error) return;
       ended = true; playing = false; paused = true; buffering = false;
-      userVisible = true; updatePlayUi(); updateProgress(); syncVisible();
+      /* T-20261226-04: ask the glue whether this end starts an automatic continuation
+         (loop replay or auto-next). If so keep the quiet flag so the following play stays hidden. */
+      if (!seekEnded && !autoAdvance && typeof o.willAutoContinue === 'function') {
+        try { if (o.willAutoContinue({ video: video })) autoAdvance = true; } catch (_) {}
+      }
+      if (!autoAdvance) userVisible = true;
+      updatePlayUi(); updateProgress(); syncVisible();
+      if (seekEnded) return;                   /* manual seek to the end: replay UI only */
+      if (typeof o.onNaturalEnded === 'function') {
+        naturalEndCount++;
+        try { o.onNaturalEnded({ video: video }); } catch (_) {}
+      }
     }
     function onPlaying() {
       buffering = false; playing = true; paused = false; ended = false; updatePlayUi(); syncVisible(); scheduleHide();
@@ -1530,7 +1881,7 @@ window.PlayerControls = (function () {
     function onWaiting() { buffering = true; root && root.classList.add('is-buffering'); syncVisible(); }
     function onReady() {
       ready = true; error = false;
-      if (enabled) { userVisible = true; }
+      if (enabled && !autoAdvance) { userVisible = true; }
       updatePlayUi(); updateMuteUi(); updateProgress(); syncVisible();
     }
     function onMeta() {
@@ -1539,17 +1890,32 @@ window.PlayerControls = (function () {
     }
     function onTime() { updateProgress(); if (video && video.ended && !ended) onEnded(); }
     function onProgress() { updateBuffer(); }
-    function onSeek() { updateProgress(); }
+    function onSeek() {
+      updateProgress();
+      if (!video) return;
+      var dur = Number(video.duration);
+      if (isFinite(dur) && dur > 0 && video.currentTime >= dur - 0.05) seekEnded = true;
+      else {
+        seekEnded = false;
+        if (ended && !video.ended) { ended = false; updatePlayUi(); }
+      }
+    }
     function onVolume() { updateMuteUi(); }
-    function onError() { error = true; ready = false; playing = false; paused = true; syncVisible(); }
+    function onError() {
+      error = true; ready = false; playing = false; paused = true;
+      if (modeOpen) closeModeMenu(false);
+      syncVisible();
+    }
     function onEmptied() {
       ready = false; error = false; ended = false; playing = false; paused = true; buffering = false;
-      userVisible = true; updatePlayUi(); syncVisible();
+      if (!autoAdvance) userVisible = true;
+      updatePlayUi(); syncVisible();
     }
 
     /* ---- commands ---- */
 
     function togglePlay() {
+      autoAdvance = false;
       if (!video) return;
       if (video.paused || video.ended) {
         try { var p = video.play(); if (p && p.catch) p.catch(function () {}); } catch (_) {}
@@ -1559,6 +1925,7 @@ window.PlayerControls = (function () {
       showControls();
     }
     function toggleMute() {
+      autoAdvance = false;
       if (!video) return;
       video.muted = !video.muted;
       updateMuteUi();
@@ -1587,16 +1954,22 @@ window.PlayerControls = (function () {
       if (!viewer) return;
       pseudoFs = true;
       viewer.classList.add('vfs-pseudo');
+      chromeHover = false;
       updateFsUi(); showControls(); refreshLayout();
+      applyChrome();
     }
     function exitPseudoFs() {
       pseudoFs = false;
+      chromeHover = false;
       if (viewer) viewer.classList.remove('vfs-pseudo');
       updateFsUi(); showControls(); refreshLayout();
+      applyChrome();
     }
     function onFsChange() {
       if (!fsElement() && pseudoFs) return;
+      chromeHover = false;
       updateFsUi(); showControls(); refreshLayout();
+      applyChrome();
     }
     function toggleFullscreen() {
       if (!video || !viewer) return;
@@ -1626,21 +1999,13 @@ window.PlayerControls = (function () {
       updateProgress();
       if (typeof o.onLayoutChange === 'function') { try { o.onLayoutChange(); } catch (_) {} }
     }
-    function getLiftPx() {
-      if (!visible || !bar || !video) return 0;
-      var br = bar.getBoundingClientRect(), vr = video.getBoundingClientRect();
-      if (br.height <= 0 || vr.height <= 0) return 0;
-      var overlap = vr.bottom - br.top;
-      if (overlap <= 0) return 0;
-      return Math.round(overlap + 6);
-    }
-
     /* ---- video gestures ---- */
 
     function rectOfVideo() { return video ? video.getBoundingClientRect() : { left: 0, top: 0, width: 0, height: 0 }; }
 
     function onVideoPointerDown(e) {
       if (!enabled || !ready || !video) return;
+      autoAdvance = false;
       lastPointerType = e.pointerType || 'mouse';
       if (lastPointerType === 'mouse') { showControls(); return; }
       if (e.isPrimary === false) {
@@ -1754,6 +2119,7 @@ window.PlayerControls = (function () {
     function onProgDown(e) {
       if (!enabled || !ready || !video) return;
       if (e.button !== undefined && e.button !== 0) return;
+      autoAdvance = false;
       e.preventDefault(); e.stopPropagation();
       var res = targetAt(e.clientX);
       if (!res) return;
@@ -1813,18 +2179,29 @@ window.PlayerControls = (function () {
 
     function resetState() {
       enabled = false; ready = false; error = false; ended = false; playing = false; paused = true; buffering = false;
-      visible = false; userVisible = true; dragging = false; dragState = null; gesture = { phase: 'idle' };
+      visible = false;
+      /* T-20261226-04: during a quiet auto-next load keep userVisible false so the new
+         video does not wake the chrome; explicit navigation keeps the visible default. */
+      userVisible = !autoAdvance;
+      dragging = false; dragState = null; gesture = { phase: 'idle' };
+      menuOpen = false; modeOpen = false; focusWithin = false; pointerOver = false; chromeHover = false;
+      seekEnded = false;
       pendingPreview = null;
       lastTimeText = ''; lastAria = '';
       if (root) { root.classList.remove('show', 'is-playing', 'is-ended', 'is-buffering'); try { root.setAttribute('inert', ''); } catch (_) {} }
+      if (modePanel) modePanel.hidden = true;
+      if (modeBtn) modeBtn.setAttribute('aria-expanded', 'false');
       if (hud) { hud.classList.remove('show'); hud.hidden = true; }
+      if (bufSpin) bufSpin.classList.remove('show');
       if (bubbleEl) bubbleEl.hidden = true;
+      applyChrome();
     }
 
     function bind(v) {
       unbind();
       if (!v || destroyed) return;
       video = v;
+      mediaIsVideo = true;
       resetState();
       abort = new AbortController();
       var sig = { signal: abort.signal };
@@ -1853,8 +2230,10 @@ window.PlayerControls = (function () {
       ready = v.readyState >= 2;
       error = !!v.error;
       paused = v.paused; ended = v.ended; playing = !v.paused && !ended;
+      seekEnded = false;
       updatePlayUi(); updateMuteUi(); updateFsUi(); updateProgress();
-      if (ready) { enabled = true; userVisible = true; syncVisible(); }
+      if (ready) { enabled = true; if (!autoAdvance) userVisible = true; syncVisible(); }
+      applyChrome();
     }
 
     function unbind() {
@@ -1867,12 +2246,17 @@ window.PlayerControls = (function () {
       video = null;
       resetState();
       if (mounted) syncVisible();
-      if (typeof o.onVisibilityChange === 'function') { try { o.onVisibilityChange(false); } catch (_) {} }
     }
 
     function setEnabled(on) {
       enabled = !!on;
-      if (enabled) userVisible = true;
+      /* loadeddata calls setEnabled(true) for every video, including a quiet auto-next load.
+         Only an explicit load may wake the chrome here; real user actions clear autoAdvance
+         through showControls/wake/togglePlay/toggleMute/pointermove/onProgDown. */
+      /* T-20261226-04 review N2: disabling the player (conversion chooser, failure/cancel
+         screen) closes the playback mode panel so it cannot reappear after recovery. */
+      if (!enabled && modeOpen) closeModeMenu(false);
+      if (enabled && !autoAdvance) userVisible = true;
       syncVisible();
     }
 
@@ -1882,30 +2266,105 @@ window.PlayerControls = (function () {
       if (mounted || destroyed || !viewer) return;
       mounted = true;
       buildDom();
+      topBar = viewer.querySelector('.ov-top');
+      navBtns = Array.prototype.slice.call(viewer.querySelectorAll('.nav'));
       viewer.classList.add('pc-custom');
       mountAbort = new AbortController();
       var sig = { signal: mountAbort.signal };
       playBtn.addEventListener('click', function (e) { e.stopPropagation(); togglePlay(); }, sig);
       muteBtn.addEventListener('click', function (e) { e.stopPropagation(); toggleMute(); }, sig);
       fsBtn.addEventListener('click', function (e) { e.stopPropagation(); toggleFullscreen(); }, sig);
+      if (modeBtn) modeBtn.addEventListener('click', function (e) { e.stopPropagation(); toggleModeMenu(); }, sig);
+      if (modePanel) {
+        modePanel.addEventListener('click', function (e) {
+          var b = e.target && e.target.closest ? e.target.closest('[data-mode]') : null;
+          if (!b || !modePanel.contains(b)) return;
+          e.stopPropagation();
+          var id = b.getAttribute('data-mode');
+          if (id !== mode) applyMode(id);
+          closeModeMenu(true);
+        }, sig);
+        modePanel.addEventListener('keydown', function (e) {
+          var k = e.key;
+          if (k === 'Escape' || k === 'Tab') { e.preventDefault(); e.stopPropagation(); closeModeMenu(true); return; }
+          if (k === 'Enter' || k === ' ' || k === 'Spacebar') { e.stopPropagation(); return; }
+          var n = modeItems.length, idx = modeItems.indexOf(document.activeElement);
+          if (k === 'ArrowDown' || k === 'ArrowUp') {
+            e.preventDefault(); e.stopPropagation();
+            if (!n) return;
+            if (idx < 0) {
+              for (var i = 0; i < n; i++) if (modeItems[i].getAttribute('aria-checked') === 'true') { idx = i; break; }
+            }
+            if (idx < 0) idx = k === 'ArrowDown' ? -1 : 0;
+            var next = (idx + (k === 'ArrowDown' ? 1 : -1) + n) % n;
+            focusModeItem(modeItems[next]);
+            return;
+          }
+          if (k === 'Home' || k === 'End') {
+            e.preventDefault(); e.stopPropagation();
+            if (n) focusModeItem(modeItems[k === 'Home' ? 0 : n - 1]);
+            return;
+          }
+          if (k === 'ArrowLeft' || k === 'ArrowRight') { e.preventDefault(); e.stopPropagation(); }
+        }, sig);
+      }
+      document.addEventListener('pointerdown', function (e) {
+        if (!modeOpen || !modePanel || !modeBtn) return;
+        var t = e.target;
+        if (modePanel.contains(t) || modeBtn.contains(t)) return;
+        closeModeMenu(false);
+        if (t && t.closest && (t.closest('#vStage') || t.closest('video'))) suppressClickUntil = now() + 400;
+      }, sig);
       prog.addEventListener('pointerdown', onProgDown, sig);
       prog.addEventListener('pointermove', onProgMove, sig);
       prog.addEventListener('pointerup', onProgUp, sig);
       prog.addEventListener('pointercancel', onProgCancel, sig);
       prog.addEventListener('lostpointercapture', onProgCancel, sig);
       prog.addEventListener('keydown', onProgKey, sig);
-      root.addEventListener('focusin', function (e) {
+      /* T-20261226-03: focus anywhere in the control layer (bottom bar, interactive top-bar
+         buttons, nav buttons) keeps the whole chrome visible; only :focus-visible counts so a
+         mouse click on a button does not pin the chrome. */
+      viewer.addEventListener('focusin', function (e) {
+        if (!inChromeFocus(e.target)) return;
         try { focusWithin = !!(e.target && e.target.matches && e.target.matches(':focus-visible')); } catch (_) { focusWithin = true; }
         syncVisible();
       }, sig);
-      root.addEventListener('focusout', function () { focusWithin = false; syncVisible(); }, sig);
+      viewer.addEventListener('focusout', function (e) {
+        if (inChromeFocus(e.relatedTarget)) return;
+        focusWithin = false; syncVisible();
+      }, sig);
       bar.addEventListener('pointerenter', function (e) { if (e.pointerType === 'mouse') { pointerOver = true; showControls(); } }, sig);
       bar.addEventListener('pointerleave', function (e) { if (e.pointerType === 'mouse') { pointerOver = false; syncVisible(); } }, sig);
+      /* T3: only interactive chrome controls hold the chrome on hover (fullscreen video only);
+         blank top-bar space just resets the timer through the viewer pointermove below. */
+      var hoverOn = function (e) {
+        if (e && e.pointerType && e.pointerType !== 'mouse') return;
+        if (!videoFsOn()) return;
+        chromeHover = true; showControls();
+      };
+      var hoverOff = function (e) {
+        if (e && e.pointerType && e.pointerType !== 'mouse') return;
+        if (!chromeHover) return;
+        chromeHover = false; syncVisible();
+      };
+      if (topBar) {
+        var hb = topBar.querySelectorAll('button');
+        for (var hi = 0; hi < hb.length; hi++) {
+          hb[hi].addEventListener('pointerenter', hoverOn, sig);
+          hb[hi].addEventListener('pointerleave', hoverOff, sig);
+        }
+      }
+      for (var ni = 0; ni < navBtns.length; ni++) {
+        navBtns[ni].addEventListener('pointerenter', hoverOn, sig);
+        navBtns[ni].addEventListener('pointerleave', hoverOff, sig);
+      }
       viewer.addEventListener('pointermove', function (e) {
-        if (e.pointerType === 'mouse') { if (!visible) showControls(); else scheduleHide(); }
+        if (e.pointerType === 'mouse') { autoAdvance = false; if (!visible) showControls(); else scheduleHide(); }
       }, sig);
-      viewer.addEventListener('pointerleave', function () { pointerOver = false; syncVisible(); }, sig);
-      viewer.addEventListener('pointerdown', function (e) { if (e.pointerType === 'mouse') { focusWithin = false; } }, sig);
+      viewer.addEventListener('pointerleave', function () { pointerOver = false; chromeHover = false; syncVisible(); }, sig);
+      /* T-20261226-04 review N3: any pointer press inside the viewer (video, chooser buttons,
+         retry buttons, top bar) is a user action and ends the quiet auto-next load. */
+      viewer.addEventListener('pointerdown', function (e) { autoAdvance = false; if (e.pointerType === 'mouse') { focusWithin = false; } }, sig);
       document.addEventListener('fullscreenchange', onFsChange, sig);
       document.addEventListener('webkitfullscreenchange', onFsChange, sig);
       window.addEventListener('resize', refreshLayout, sig);
@@ -1926,38 +2385,78 @@ window.PlayerControls = (function () {
       if (mountAbort) { try { mountAbort.abort(); } catch (_) {} mountAbort = null; }
       if (root && root.parentNode) root.parentNode.removeChild(root);
       if (hud && hud.parentNode) hud.parentNode.removeChild(hud);
-      root = null; hud = null; mounted = false;
-      if (viewer) viewer.classList.remove('pc-custom', 'vfs-pseudo');
+      if (bufSpin && bufSpin.parentNode) bufSpin.parentNode.removeChild(bufSpin);
+      setInert(topBar, false);
+      for (var i = 0; i < navBtns.length; i++) setInert(navBtns[i], false);
+      root = null; hud = null; bufSpin = null; topBar = null; navBtns = []; mounted = false;
+      modeBtn = null; modeIco = null; modeLabel = null; modePanel = null; modeItems = []; modeOpen = false; autoAdvance = false;
+      if (viewer) viewer.classList.remove('pc-custom', 'vfs-pseudo', 'vfs-native', 'vfs-video', 'vchrome-hidden');
     }
 
     function reset() { unbind(); }
 
+    /* T-20261226-03: tell the controller whether the current lightbox item is a video.
+       Non-video content drops the fullscreen video stage classes and leaves fullscreen (pseudo or
+       native), so an image is never trapped in a video-only fullscreen stage. */
+    function setVideoKind(on) {
+      mediaIsVideo = !!on;
+      if (!mediaIsVideo) chromeHover = false;
+      if (!mediaIsVideo) {
+        if (pseudoFs) {
+          pseudoFs = false;
+          if (viewer) viewer.classList.remove('vfs-pseudo');
+          updateFsUi();
+        }
+        if (viewer && fsElement() === viewer) {
+          var ex = document.exitFullscreen || document.webkitExitFullscreen;
+          try { var r = ex && ex.call(document); if (r && r.catch) r.catch(function () {}); } catch (_) {}
+        }
+      }
+      applyChrome();
+    }
+
     function onViewerClose() {
+      autoAdvance = false;
       unbind();
+      mediaIsVideo = false; chromeHover = false;
       if (pseudoFs) { pseudoFs = false; if (viewer) viewer.classList.remove('vfs-pseudo'); }
       if (fsElement() === viewer) {
         var ex = document.exitFullscreen || document.webkitExitFullscreen;
         try { var r = ex && ex.call(document); if (r && r.catch) r.catch(function () {}); } catch (_) {}
       }
       updateFsUi();
+      applyChrome();
     }
 
     return {
       mount: mount, destroy: destroy, bind: bind, unbind: unbind, reset: reset, onViewerClose: onViewerClose,
+      setVideoKind: setVideoKind,
       setEnabled: setEnabled, setMenuOpen: function (on) { menuOpen = !!on; if (menuOpen) showControls(); else syncVisible(); },
+      getMode: function () { return mode; },
+      setMode: function (id) { return applyMode(id); },
+      openModeMenu: openModeMenu, closeModeMenu: closeModeMenu, toggleModeMenu: toggleModeMenu,
+      isModeMenuOpen: function () { return modeOpen; },
+      setModeOpen: function (on) { if (on) openModeMenu(true); else closeModeMenu(false); },
+      setAutoNext: setAutoNext,
       isControlsVisible: function () { return visible; },
       isFullscreenLike: isFullscreenLike,
+      isVideoFullscreen: videoFsOn,
+      wake: showControls,
       exitPseudoFs: exitPseudoFs,
       ownsKeyboardTarget: function () {
         var ae = document.activeElement;
         return !!(root && ae && root.contains(ae));
       },
       ownsTouch: function (target) { return !!(target && target.closest && target.closest('video')); },
-      getLiftPx: getLiftPx,
-      refreshLift: function () { if (typeof o.onLayoutChange === 'function') { try { o.onLayoutChange(); } catch (_) {} } },
       refreshLayout: refreshLayout,
       /* exposed for tests */
-      _debug: function () { return snapshot(); },
+      _debug: function () {
+        var d = snapshot();
+        d.overlayHold = menuOpen;
+        d.naturalEndCount = naturalEndCount;
+        d.seekEnded = seekEnded;
+        return d;
+      },
     };
   }
 
@@ -1969,14 +2468,31 @@ window.PlayerControls = (function () {
     clampSeekTarget: clampSeekTarget,
     gestureStep: gestureStep,
     detectPlayerMode: detectPlayerMode,
-    cueLiftLine: cueLiftLine,
     shouldAutoHide: shouldAutoHide,
     resolveVisible: resolveVisible,
+    resolveStage: resolveStage,
     isHevcCodec: isHevcCodec,
     probeHevcDecode: probeHevcDecode,
     silentVideoFailure: silentVideoFailure,
+    videoContentRect: videoContentRect,
+    subtitleGeometry: subtitleGeometry,
+    normalizeSubPos: normalizeSubPos,
+    stepSubPos: stepSubPos,
+    normalizeSubFont: normalizeSubFont,
+    stepSubFont: stepSubFont,
+    subtitleFontPx: subtitleFontPx,
+    MODE_IDS: MODE_IDS,
+    MODE_LIST: MODE_LIST,
+    MODE_ICON: MODE_ICON,
+    normalizeMode: normalizeMode,
+    readStoredMode: readStoredMode,
+    writeStoredMode: writeStoredMode,
+    shuffleCopy: shuffleCopy,
+    shuffleReset: shuffleReset,
+    shuffleNext: shuffleNext,
+    videoQueueIndices: videoQueueIndices,
     createController: createController,
-    _const: { SWIPE_MAX_SEC: SWIPE_MAX_SEC, SWIPE_START_PX: SWIPE_START_PX, SWIPE_SLOPE: SWIPE_SLOPE, EDGE_GUARD_PX: EDGE_GUARD_PX, AUTO_HIDE_MS: AUTO_HIDE_MS, HUD_FADE_MS: HUD_FADE_MS, SEEK_STEP_SEC: SEEK_STEP_SEC, SEEK_PAGE_SEC: SEEK_PAGE_SEC },
+    _const: { SWIPE_MAX_SEC: SWIPE_MAX_SEC, SWIPE_START_PX: SWIPE_START_PX, SWIPE_SLOPE: SWIPE_SLOPE, EDGE_GUARD_PX: EDGE_GUARD_PX, AUTO_HIDE_MS: AUTO_HIDE_MS, HUD_FADE_MS: HUD_FADE_MS, SEEK_STEP_SEC: SEEK_STEP_SEC, SEEK_PAGE_SEC: SEEK_PAGE_SEC, SUB_POS_DEFAULT: SUB_POS_DEFAULT, SUB_POS_MIN: SUB_POS_MIN, SUB_POS_MAX: SUB_POS_MAX, SUB_POS_STEP: SUB_POS_STEP, SUB_POS_GAP: SUB_POS_GAP, SUB_FONT_DEFAULT: SUB_FONT_DEFAULT, SUB_FONT_MIN: SUB_FONT_MIN, SUB_FONT_MAX: SUB_FONT_MAX, SUB_FONT_STEP: SUB_FONT_STEP },
   };
 })();
 </script>
@@ -4738,6 +5254,9 @@ async function checkPlayDone() {
    退出: [使用...] / [用播放器打开] / 返回键-Esc(后两者会把灯箱一起关掉, 见 closeViewer). */
 let vChooseUse = null, vChooseOpen = null, vChoosePick = null;   // 这一屏挂的三个动作(换卡片时被覆盖)
 function showChooseDialog(info, handlers) {
+  /* T-20261226-04: the conversion/audio chooser is mutually exclusive with the mode panel. */
+  if (window.__playerCtl && window.__playerCtl.closeModeMenu) window.__playerCtl.closeModeMenu(false);
+  try { if (typeof playerGlue !== 'undefined' && playerGlue && playerGlue.hideSubOverlay) playerGlue.hideSubOverlay(); } catch (_) {}
   const i = info || {};
   const h = handlers || {};
   vChooseUse = typeof h.onUse === 'function' ? h.onUse : null;
@@ -4757,7 +5276,11 @@ function showChooseDialog(info, handlers) {
       + '<div class="vc-btns"><button type="button" id="vcOpen">外部播放器</button>'
       + '<button type="button" class="primary" id="vcUse"></button></div>'
       + '</div>';
-    o.querySelector('#vcUse').addEventListener('click', () => { if (typeof vChooseUse === 'function') vChooseUse(); });
+    o.querySelector('#vcUse').addEventListener('click', () => {
+      /* T-20261226-04: a user-confirmed conversion wakes the chrome and ends the quiet auto-next load. */
+      if (window.__playerCtl && window.__playerCtl.wake) window.__playerCtl.wake();
+      if (typeof vChooseUse === 'function') vChooseUse();
+    });
     o.querySelector('#vcOpen').addEventListener('click', () => { if (typeof vChooseOpen === 'function') vChooseOpen(); });
     // 音轨行: **事件委托**挂一次就够 -- 每次重画都是 innerHTML 重建, 逐行 addEventListener 会重复绑定.
     // 只上报"点了第几条", 业务(重取 plan / 刷新原因 / 改选中态)全在 planThenMaybeAsk 的 onPick 里.
@@ -4847,6 +5370,7 @@ function hideChooseDialog() {
   const o = document.getElementById('vChoose');
   if (o) o.classList.remove('show');
   vChooseUse = null; vChooseOpen = null; vChoosePick = null;
+  try { if (typeof playerGlue !== 'undefined' && playerGlue && playerGlue.refreshSubOverlay) playerGlue.refreshSubOverlay(); } catch (_) {}
 }
 
 /** "已取消"那一屏:盖在播放区上的一层,一句话 + 三颗按钮(主 / [回到选择] / [返回列表]).
@@ -4941,6 +5465,9 @@ function showViewerCard(o) {
   sub('#vCanDone', opt.done);
   const foot = el.querySelector('#vCanFoot');
   if (foot) foot.style.display = (opt.alt || opt.done) ? '' : 'none';
+  /* T-20261227-01: an error/cancel/refused card covers the playback area; the custom subtitle
+     overlay must not stay visible behind the card with stale cue text (review D1). */
+  try { if (typeof playerGlue !== 'undefined' && playerGlue && playerGlue.hideSubOverlay) playerGlue.hideSubOverlay(); } catch (_) {}
   el.classList.add('show');
 }
 
@@ -5562,6 +6089,7 @@ function jumpOpen(rel) {
 
 function hideOpenLink() {
   if (vLink) vLink.hidden = true;
+  syncPlayerOverlayHold();
 }
 
 /** 面板警告里的文件名:去扩展名 + 截断.那种 40+ 字符的长名字本身就能把面板撑爆
@@ -5611,6 +6139,7 @@ function fillOpenLink(rel, info) {
     vLinkHint.innerHTML = '<div style="color:#ffd489">⚠️ ' + why + '</div>' + extra;
   }
   vLink.hidden = false;
+  syncPlayerOverlayHold();
 }
 
 /** 打开"使用外部播放器打开"面板.
@@ -5618,12 +6147,15 @@ function fillOpenLink(rel, info) {
  *              从"播放方式选择"进来时传 false -- 那时还没开始转, 面板只能给原文件的直链. */
 function showOpenLink(rel, hasProduct) {
   if (!vLink) return;
+  /* T-20261226-04: the external-player panel and the playback mode panel are mutually exclusive. */
+  if (window.__playerCtl && window.__playerCtl.closeModeMenu) window.__playerCtl.closeModeMenu(false);
   vLinkHasProduct = hasProduct !== false;
   // 已经问过服务端了:直接用那份信息
-  if (vOpenInfo.rel === rel && vOpenInfo.info) { fillOpenLink(rel, vOpenInfo.info); return; }
+  if (vOpenInfo.rel === rel && vOpenInfo.info) { fillOpenLink(rel, vOpenInfo.info); syncPlayerOverlayHold(); return; }
   // 还没问到:先把面板亮出来(接口不通时至少还有 [复制链接] 这条退路), 问到了由 applyOpenInfo 补全
   if (vLinkHint) vLinkHint.textContent = '正在取直链...';
   vLink.hidden = false;
+  syncPlayerOverlayHold();
   loadOpenInfo(rel, vAudioIdx, true);      // 问到了由 applyOpenInfo 补全(信息到得晚也会自动填)
 }
 
@@ -5712,6 +6244,8 @@ function openViewer(list, i) {
   viewer.i = viewer.list.indexOf(target);
   if (viewer.i < 0) return;
   viewer.open = true;
+  /* T-20261226-04: a fresh lightbox snapshot starts a fresh shuffle bag. */
+  playerGlue.resetBag();
   // 打开时还没有方向信息:默认按"往后翻"暖(绝大多数人是往后翻)
   vpreDir = 1;
   // 列表那套缩略图预取先停下,别和灯箱抢服务端那 3 个生成槽;队列清掉,关浮层时不用补跑一堆旧活儿
@@ -5730,6 +6264,8 @@ function openViewer(list, i) {
 
 function showCurrent(opts) {
   const keepAudio = !!(opts && opts.keepAudio);     // 只有 switchAudio 会传(见它那里的注释)
+  /* T-20261226-04: an automatic next-video load keeps the chrome quiet until the user interacts. */
+  if (window.__playerCtl && window.__playerCtl.setAutoNext) window.__playerCtl.setAutoNext(!!(opts && opts.reason === 'auto'));
   stopTsPlayer();          // 切上一张/下一张时先把上一张的 .ts 拉流停掉
   // ★ 2026-10-17: 切卡片**不再取消**上一张的转封装/转码(用户规则: 任务不随页面动作消失).
   //   这里只做"与这一张卡片绑定的引用要清掉 + blob URL 放掉", 任务本身继续在服务端跑,
@@ -5777,7 +6313,7 @@ function showCurrent(opts) {
   if (!e.dir) loadOpenInfo(e.rel, vAudioIdx);      // 带上当前音轨(切轨后 showCurrent 会重问)
   hideOpenLink();            // 切片子时把上一条直链收起来(不然会留着上一部的地址)
   const url = fileUrl(e.rel);
-  if (window.__playerCtl) window.__playerCtl.reset();
+  if (window.__playerCtl) { window.__playerCtl.reset(); window.__playerCtl.setVideoKind(e.kind === 'video'); }
   // stop whatever was playing before swapping the stage out
   vStage.querySelectorAll('video,audio').forEach((m) => { try { m.pause(); m.removeAttribute('src'); m.load(); } catch (_) {} });
   clearTimeout(vSpinTimer);
@@ -5940,6 +6476,10 @@ function showCurrent(opts) {
     const isCurrent = () => v.parentNode === vStage && viewer.list[viewer.i] === e;
     const showPhase = (phase, o) => {
       const opt = o || {};
+      /* T-20261227-01: converting / cancelled / refused cards and the pre-play phase hide any
+         custom subtitle overlay. loaders that recover call showPhase('off') then loadeddata
+         refreshes the overlay again. */
+      try { if (typeof playerGlue !== 'undefined' && playerGlue && playerGlue.hideSubOverlay) playerGlue.hideSubOverlay(); } catch (_) {}
       // ★ 这一组状态(正在转 / 已取消 / 失败 / 正要开始播)一律**没有**原生控制条:
       //   唯一会把它放回来的地方是 loadeddata("真的有第一帧了"). 见 hideViewerHint 那段注释 --
       //   这个开关以前长在 hideViewerHint 里, 取消屏上因此会冒出一条播放控件(用户报的).
@@ -6688,7 +7228,7 @@ function showCurrent(opts) {
 
     // ★ 真的有第一帧了 = 这才是"该播了":把原生控制条放回来(转封装那条路在下面把它关掉了,
     //   见 showPhase). ⚠ 顺序要紧: showPhase('off') 会把它关掉, 所以放回必须写在它**后面**.
-    v.addEventListener('loadeddata', () => { showPhase('off'); setViewerControls(true); vpreKick(); });
+    v.addEventListener('loadeddata', () => { showPhase('off'); setViewerControls(true); try { if (typeof playerGlue !== 'undefined' && playerGlue && playerGlue.refreshSubOverlay) playerGlue.refreshSubOverlay(); } catch (_) {} vpreKick(); });
     // ★ 切音轨后的"接着看":进度用 loadedmetadata 恢复(转封装产物带 +faststart, 能直接 seek).
     //   ⚠ 不设"8 秒后不等了"的兜底:新音轨要现转(分钟级), 8 秒必然放弃 -> 进度和字幕一起丢;
     //     转封装失败时这个监听器就是空挂着, 无害(v 被换掉时一起回收).
@@ -6831,62 +7371,48 @@ function subCacheSet(key, url) {
   }
 }
 
-/* ---------------------------------------------- 字幕延迟 / 位置 / 字号
-   这三项是**纯浏览器渲染**的设置(和托盘,服务端无关), 只存 localStorage.
-   2026-10-21 定案(**按片隔离**): 延迟 / 位置 / 上次选的轨 按视频各存一条, 字号仍全局 --
-     fb-vsub:<视频rel>  一条 JSON { t: 轨选择, o: 延迟秒, n: 位置档 }  (见 loadVideoSubPrefs)
-     fb-sub-font        字号预设 s/m/l(**全局**: 字号是眼睛的属性, 不是片的属性,
-                        按片隔离的"换一部片字号变回中号"没有道理, 用户裁定保留全局)
-   ⚠ t 的编码: '' = 关闭字幕 / '<内嵌轨号>' = 内嵌 / 'ext:<文件名>' = 外挂 -- 和 subInfo.current
-     同一套写法(String() 一转就能存), 恢复时走 tryRestoreSubTrack 还原.
-   ⚠ 旧的全局键 fb-sub-offset / fb-sub-nudge **直接弃用不迁移**: 项目未上线,无存量用户,
-     和当年弃 fb-sub-line 是同一个口径, 别为不存在的数据写迁移代码.
-   ⚠ 位置默认取**"不干预"**而不是某个具体百分比: 不干预 = 完全不碰 cue.line, 交给浏览器原生渲染,
-     天然就是贴底观感; 一旦默认写成 96 这种具体值, 就等于替所有片子做了决定(v4.1 A-4).
-   ⚠ 延迟/位置都要**遍历 cue**改属性, 所以必须记基线(见 cueBaseline):不然"改一次叠一次",
-     而且"从下面某档改到上面某档"会因为 cue.line 已经不是 'auto' 而失效(v4.1 复A-3). */
-/* v4.5(2026-10-20 用户定的): 位置从"下/中/上/默认 四档"改成**三格步进器** [↓ | ↺ | ↑].
-   为什么删那三档: 正常字幕就该在底部, 中/上 是多余产物; 真正要解决的只是"偶尔被片源自带的
-   字幕挡住, 往上挪一点", 那是个**连续微调**的动作, 不是"从三个位置里挑一个".
-   于是 down/middle/up 连同它们的绝对值一起删了, 只留下面这条**基线**. */
-/* 基线: 贴底. line 是"距顶百分比"(要求 snapToLines=false), 越大越低, 所以 96 已经贴着下沿
-   (再大字幕块底边就出画了). lineAlign='end' = 字幕块**底边**落在这条线上, 往上长.
-   ⚠ 为什么基线不能取旧 down 的 85: 浏览器原生渲染本来就贴着底边(约 96 以上), 从 85 起算的话,
-     用户第一次按 ↓ 字幕会**往上跳** -- 按"下"反而升高, 这条不能上线.
-   ⚠ **读不到原生字幕的真实位置**: ::cue 没有 getBoundingClientRect, text track 也没有任何布局
-     查询 API. 所以只能自定一条数值基线, 做不出"以原生位置为零点"的相对偏移. 这也是
-     "默认态按 ↓ 无动作"的根因 -- 不是懒得处理, 是下面已经没有空间了(见 nudgeSubLine). */
-const SUB_LINE_BASE = 96;
-const SUB_LINE_STEP = 5;         // 每档 5% 画面高: 1080 高的片子约 54px, 一档看得出来又不跨半屏
-const SUB_LINE_MIN = 20;         // 最高只能到 20%: 再往上会压到画面上沿的顶栏
-const SUB_LINE_MAX_N = Math.floor((SUB_LINE_BASE - SUB_LINE_MIN) / SUB_LINE_STEP);   // 15 档
-const SUB_FONT_PRESETS = { s: 85, m: 100, l: 130 };
-const SUB_FONT_NAME = { s: '小', m: '中', l: '大' };
+/* ---------------------------------------------- 字幕延迟 / 位置 / 大小 (T-20261227-01)
+   这三项是纯浏览器渲染的设置(和托盘, 服务端无关), 只存 localStorage.
+   按片隔离: 延迟 / 位置 / 上次选的轨 按视频各存一条; 大小全局(眼睛的属性).
+     fb-vsub:<视频rel>  一条 JSON { t: 轨选择, o: 延迟秒, p: 位置百分比 0-100 }  (见 loadVideoSubPrefs)
+     fb-sub-font-size   字号百分比 50-300(全局, 默认 100); 旧 fb-sub-font(s/m/l) 不再读取.
+   t 的编码: '' = 关闭字幕 / '<内嵌轨号>' = 内嵌 / 'ext:<文件名>' = 外挂 -- 和 subInfo.current
+     同一套写法, 恢复时走 tryRestoreSubTrack 还原.
+   旧字段 n 与旧键 fb-sub-font 不读不迁移: 项目仍处内部开发阶段, 尚无基础版/旧版本用户.
+   位置/大小只改自绘浮层(见 playerGlue 的 #vSubLayer), 不再写 cue.line/lineAlign/snapToLines;
+   原生回退模式按 S7 隐藏位置行, 保留延迟与大小行.
+   cueBaseline 仍记录 start/end 用于字幕延迟. */
 const SUB_DELAY_STEP = 0.5;
 const SUB_DELAY_MAX = 30;
+/* T-20261227-01: subtitle position = percent of the safe area inside the picture content rect (bottom = 0%);
+   subtitle size = percent of the standard cue font (100% = Chrome's default cue size). Both live in PlayerControls. */
 
-/* ---- 三行标题的读数文案(2026-10-21) ----
-   当前值一律写在 .vhead 里(延迟 0.0s / 位置 上移 1 档 / 字号 中号), 面板里不再有第二种"当前"标记.
-   三处必须同源, 所以抽成函数: 标题渲染(renderSubMenu)和就地更新(syncSubMenu)都调它们,
-   否则改一处忘一处, 会出现"点完之后字幕动了但标题还写默认". */
-function subNudgeText() { return subNudge ? ('上移 ' + subNudge + ' 档') : '默认'; }
-function subFontText() { return (SUB_FONT_NAME[subFont] || SUB_FONT_NAME.m) + '号'; }
-/* 字号默认档是 m(中). 读数"偏离默认才变强调色"这条规则对三行一致, 所以中号不标色. */
-function subFontChanged() { return subFont !== 'm'; }
+/* ---- 标题读数(2026-12-27 T-20261227-01 重设计) ----
+   三行标题都直接报数值: 字幕延迟 0.0s / 字幕位置 0% / 字幕大小 100%; 偏离默认时标题里的值用强调色.
+   renderSubMenu 与 syncSubMenu 共用这里的输出, 避免"按钮动了但标题还写旧值". */
+function subNudgeText() { return subPos + '%'; }
+function subFontText() { return subFontSize + '%'; }
+function subFontChanged() { return subFontSize !== 100; }
+function subPosChanged() { return subPos !== 0; }
 
-function subPref(key, dflt) { try { return localStorage.getItem(key) || dflt; } catch (_) { return dflt; } }
 /* 延迟秒数: 不再从 localStorage 读初始值 -- 2026-10-21 起它**按片存**(fb-vsub:<rel> 的 o 字段),
    灯箱打开某部片时由 beginVideoSubPrefs 装进这里; 全局初始 0 只是"还没打开任何视频"的兜底. */
 let subOffset = 0;
-/* 位置档位: null = **不干预**(完全不碰 cue.line, 由浏览器原生渲染, 也在底部);
-   正整数 = 往上挪了几档.
-   为什么只存档位不存百分比: 步长/基线以后要调时, 老记录会跟着一起变, 不会停在旧坐标上错位.
-   ⚠ 初始 null 同上, 真值按片由 beginVideoSubPrefs 装入. */
-let subNudge = null;
-let subFont = SUB_FONT_PRESETS[subPref('fb-sub-font', 'm')] ? subPref('fb-sub-font', 'm') : 'm';
+/* 位置百分比 0-100 (默认 0) 与字号百分比 50-300 (默认 100).
+   ⚠ 位置初始 0, 真值按片由 beginVideoSubPrefs 装入; 字号全局, 初始从 fb-sub-font-size 读入. */
+let subPos = 0;
+let subFontSize = 100;
+try {
+  const rawFont = localStorage.getItem('fb-sub-font-size');
+  if (rawFont !== null && rawFont !== '') subFontSize = window.PlayerControls.normalizeSubFont(rawFont);
+} catch (_) { subFontSize = 100; }
+/* 位置/字号都由 PlayerControls 的纯函数净化与步进; 这里只做薄包装, 保证模块尚未初始化时也不抛错. */
+function normalizeSubPos(v) { return (window.PlayerControls && window.PlayerControls.normalizeSubPos) ? window.PlayerControls.normalizeSubPos(v) : 0; }
+function normalizeSubFont(v) { return (window.PlayerControls && window.PlayerControls.normalizeSubFont) ? window.PlayerControls.normalizeSubFont(v) : 100; }
 
-/* ---- 按片记忆(2026-10-21 定案): 键 fb-vsub:<rel>, 值 { t, o, n } ----
-   t = 上次选的轨('' 关闭 / 内嵌轨号 / 'ext:文件名'), o = 延迟秒, n = 位置档(null = 不干预).
+/* ---- 按片记忆(2026-12-27 重设计): 键 fb-vsub:<rel>, 值 { t, o, p } ----
+   t = 上次选的轨('' 关闭 / 内嵌轨号 / 'ext:文件名'), o = 延迟秒, p = 字幕位置百分比 0-100.
+   项目仍处内部开发阶段, 尚无基础版/旧版本用户: 旧字段 n 不读取, 不换算, 不写回.
    存取时机: **每个改动入口立即落盘**(setSubOffset / nudgeSubLine / resetSubLine / 挂轨成功 /
    关闭字幕), 没有退出时 flush -- 灯箱直接叉掉也不丢. 读的时机只有一处: 换到一部新视频时
    (beginVideoSubPrefs, showCurrent 里调), 一次把三个变量装好, 后面挂轨 / 菜单全走现行变量. */
@@ -6901,12 +7427,10 @@ function loadVideoSubPrefs(rel) {
   try { d = JSON.parse(localStorage.getItem(vSubKey(rel)) || 'null'); } catch (_) {}
   const p = (d && typeof d === 'object') ? d : {};
   const o = Number(p.o);
-  const n = Number(p.n);
   return {
     t: typeof p.t === 'string' ? p.t : '',
     o: Number.isFinite(o) ? Math.max(-SUB_DELAY_MAX, Math.min(SUB_DELAY_MAX, o)) : 0,
-    n: (p.n === null || p.n === undefined) ? null
-      : (Number.isInteger(n) && n > 0 ? Math.min(n, SUB_LINE_MAX_N) : null),   // 0 档 = 不干预, 不存等价状态
+    p: normalizeSubPos(p.p),
   };
 }
 
@@ -6916,7 +7440,7 @@ function loadVideoSubPrefs(rel) {
 function saveVideoSubPrefs() {
   if (!vSubRel) return;
   const t = (subActive && subInfo && subInfo.current !== undefined) ? String(subInfo.current) : '';
-  try { localStorage.setItem(vSubKey(vSubRel), JSON.stringify({ t, o: subOffset, n: subNudge })); } catch (_) {}
+  try { localStorage.setItem(vSubKey(vSubRel), JSON.stringify({ t, o: subOffset, p: subPos })); } catch (_) {}
 }
 
 /** 换到一部"新"视频时装入它的记忆. 同一部片重复调(切音轨 showCurrent(keepAudio) 会再来一遍)
@@ -6924,14 +7448,14 @@ function saveVideoSubPrefs() {
  *  非视频(图片/音频)清空上下文: 字幕那一摊对它们无意义, 变量也别留着串味. */
 function beginVideoSubPrefs(e) {
   if (!(e && e.kind === 'video')) {
-    vSubRel = ''; vSubPending = null; subOffset = 0; subNudge = null;
+    vSubRel = ''; vSubPending = null; subOffset = 0; subPos = 0;
     return;
   }
   if (e.rel === vSubRel) return;
   vSubRel = e.rel;
   const p = loadVideoSubPrefs(e.rel);
   subOffset = p.o;
-  subNudge = p.n;
+  subPos = p.p;
   vSubPending = p.t;         // 轨的恢复要等轨清单(/api/fileinfo)到了才做, 见 applySubsInfo
 }
 
@@ -6953,7 +7477,7 @@ function tryRestoreSubTrack(t) {
   const s = list.find((x) => x.index === i);
   if (s && !s.image) loadSubtitle(i, { keepDelay: true });   // 位图轨不恢复(挂不上, 见 data-img 分支)
 }
-// VTTCue -> 原始属性快照(每次 load 都是新 cue 对象, 换字幕/换音轨重建后互不影响)
+// VTTCue -> 原始时间快照(每次 load 都是新 cue 对象, 换字幕/换音轨重建后互不影响)
 const cueBaseline = new WeakMap();
 
 function snapshotCueBaseline(track) {
@@ -6962,7 +7486,6 @@ function snapshotCueBaseline(track) {
     if (cueBaseline.has(cue)) continue;
     cueBaseline.set(cue, {
       start: cue.startTime, end: cue.endTime,
-      line: cue.line, lineAlign: cue.lineAlign, snapToLines: cue.snapToLines,
     });
   }
 }
@@ -6985,116 +7508,112 @@ function applySubOffset(track, offsetSec) {
   }
 }
 
-/** 应用位置档位.null / 认不出 = 什么都不做(恢复默认走 resetCuePosition).
- *  返回**实际移动了几条 cue** -- 一条都动不了时要能说清为什么(见 nudgeSubLine),
- *  否则用户按 ↑ 看到的是"完全没反应", 而原因(这条字幕作者自己写了位置)藏在代码里.
- *  ⚠ 守门必须看**基线**:v4.1 的 v3 稿写成"看 cue.line 当前值", 于是第二次点(下->上)被跳过.
- *  ⚠ 必须按**基线重算**(line = 基线 - 档位 × 步长), 不能在 cue.line 上累加:
- *    一旦某一档在边界被夹住, 累加法会永久丢掉档位; 而且从 15 档连按 ↓ 时每一下都得重新算,
- *    否则夹取过的值会被当成"又低了一档"继续往下推. */
-function applySubStyle(track, nudge) {
-  if (nudge === null || nudge === undefined || !track || !track.cues) return 0;
-  const line = Math.max(SUB_LINE_MIN, Math.min(SUB_LINE_BASE, SUB_LINE_BASE - nudge * SUB_LINE_STEP));
-  let moved = 0;
-  for (const cue of track.cues) {
-    const base = cueBaseline.get(cue);
-    if (!base) continue;
-    if (base.line !== 'auto') continue;             // 作者显式写了位置的 cue 一律不碰
-    try { cue.snapToLines = false; } catch (_) {}   // 必须紧贴 cue.line 之前:否则 90 是"第 90 行"
-    try { cue.line = line; } catch (_) {}
-    try { cue.lineAlign = 'end'; } catch (_) {}     // 底边落在线上:字幕从这条线往上长, 不会越挪越偏
-    moved++;
-  }
-  if (window.__playerCtl) window.__playerCtl.refreshLift();
-  return moved;
+/** 通知自绘字幕层重新取文本并测量布局(若已就绪). 位置/字号/延迟变化都走这一个出口. */
+function refreshSubtitleLayer() {
+  try { if (typeof playerGlue !== 'undefined' && playerGlue && typeof playerGlue.refreshSubOverlay === 'function') playerGlue.refreshSubOverlay(); } catch (_) {}
 }
 
-/** 恢复默认位置:按基线把位置相关的三个属性写回 VTT 作者的原值 */
-function resetCuePosition(track) {
-  if (!track || !track.cues) return;
-  for (const cue of track.cues) {
-    const base = cueBaseline.get(cue);
-    if (!base) continue;
-    try { cue.snapToLines = base.snapToLines; } catch (_) {}
-    try { cue.line = base.line; } catch (_) {}
-    try { cue.lineAlign = base.lineAlign; } catch (_) {}
-  }
-  if (window.__playerCtl) window.__playerCtl.refreshLift();
-}
-
-/** 字号是 CSS 变量:改了就生效, 不用重挂 track(见样式表里 #viewer video::cue) */
+/** 字号: 既写原生回退用的 --cue-font-size, 也触发自绘层重算(2026-12-27 重设计: 50%-300% 整数百分比, 默认 100%). */
 function applySubFont() {
-  try { vEl.style.setProperty('--cue-font-size', SUB_FONT_PRESETS[subFont] + '%'); } catch (_) {}
+  try { vEl.style.setProperty('--cue-font-size', subFontSize + '%'); } catch (_) {}
+  refreshSubtitleLayer();
 }
 
 function setSubOffset(sec) {
   subOffset = Math.max(-SUB_DELAY_MAX, Math.min(SUB_DELAY_MAX, Number(sec) || 0));
   saveVideoSubPrefs();      // 2026-10-21 起按片存(原来写全局 fb-sub-offset, 已弃用)
   if (trackEl && trackEl.track) applySubOffset(trackEl.track, subOffset);
+  refreshSubtitleLayer();
   renderSubMenu();
 }
 
-/** 位置: 往上/往下挪一档.d = +1 上移, -1 下移.
- *  ⚠ 默认态(不干预)按 ↓ 是**无动作**: 原生渲染已经在最底下, 没有更低的位置可去.
- *    这里不静默吞掉点击 -- 播一句"字幕已在最底部", 否则用户只会以为按钮坏了.
- *  ⚠ 从第 1 档再按 ↓ 直接回到**不干预**(null), 不存"0 档": 0 档和不干预在画面上是同一个位置,
- *    多存一个等价状态只会让 ↺ 那个"当前态"判断变得没有意义.
- *  ⚠ 改完**不重画菜单**(和延迟那行不同): 标题现在要读数(2026-10-21 改), 但刷新只走 syncSubMenu --
- *    它就地改 span 文案(上移 N 档 / 默认)和 ↺ 的 aria-pressed, 不重建 DOM.
- *    好处是焦点留在刚按下的那一格上, 可以连着点 ↑; 一旦改成 renderSubMenu, 每按一下焦点都会掉到 body. */
+/** 位置: 往上/往下挪一档 (每档 5%, 0%-100%). d = +1 上移, -1 下移.
+ *  ⚠ 只改自绘层的百分比, 不碰 cue.line/lineAlign/snapToLines; 底栏显隐不再影响位置.
+ *  ⚠ 改完不重画菜单: 由 syncSubMenu 就地更新读数与 aria-pressed, 焦点留在按钮上可连点. */
 function nudgeSubLine(d) {
-  const cur = subNudge;
-  if (d < 0) {
-    if (cur === null) { subHint('字幕已在最底部', 1600); return; }
-    subNudge = cur - 1 > 0 ? cur - 1 : null;
-  } else {
-    if (cur !== null && cur >= SUB_LINE_MAX_N) { subHint('字幕已到最高位置', 1600); return; }
-    subNudge = (cur === null ? 0 : cur) + 1;
+  if (playerMode !== 'custom') return;        /* S7: native fallback has no position control and never rewrites p */
+  const next = window.PlayerControls.stepSubPos(subPos, d);
+  if (next === subPos) {
+    subHint(d < 0 ? '字幕已在最底部' : '字幕已到最高位置', 1600);
+    return;
   }
+  subPos = next;
   saveVideoSubPrefs();
-  const tr = trackEl && trackEl.track;
-  if (subNudge === null) { if (tr) resetCuePosition(tr); }
-  else if (tr && applySubStyle(tr, subNudge) === 0) {
-    /* 作者写了 line 的片子:一条都动不了. 不解释的话这里就是"点了完全没反应". */
-    subHint('该字幕自带位置, 不跟随此设置', 2400);
-  }
+  refreshSubtitleLayer();
   syncSubMenu();
 }
 
-/** ↺: 清空干预, 回到默认(不干预). 和"连按 ↓ 退到第 0 档"是同一个终点, 只是不用点那么多下. */
+/** ↺: 字幕位置回到 0% (安全区底部). */
 function resetSubLine() {
-  subNudge = null;
+  if (playerMode !== 'custom') return;        /* S7: native fallback never rewrites p */
+  subPos = 0;
   saveVideoSubPrefs();
-  if (trackEl && trackEl.track) resetCuePosition(trackEl.track);
+  refreshSubtitleLayer();
   syncSubMenu();
 }
 
-/** vSub 菜单里这几行的当前态. 就地改属性, **不重画菜单** -- innerHTML 重写会把焦点打回 body,
- *  连点 ↑ 的键盘用户每按一下就得重新找按钮(延迟那行现存的老毛病, 这次不扩大).
- *  ⚠ 2026-10-21 起还包括**标题里的读数**(位置 / 字号两行): 它们点完不重画菜单, 所以文案只能在这里补.
- *    延迟那行仍走 renderSubMenu 重画(它本来就要重建), 不在这个函数里管. */
+function saveSubFontSize() {
+  try { localStorage.setItem('fb-sub-font-size', String(subFontSize)); } catch (_) {}
+}
+
+/** 字幕大小: 步进一档 (每档 10%, 50%-300%). 不重画菜单, 由 syncSubMenu 就地更新读数. */
+function stepSubFont(d) {
+  const next = window.PlayerControls.stepSubFont(subFontSize, d);
+  if (next === subFontSize) {
+    subHint(d < 0 ? '字幕大小已到最小值' : '字幕大小已到最大值', 1600);
+    return;
+  }
+  subFontSize = next;
+  saveSubFontSize();
+  applySubFont();
+  syncSubMenu();
+}
+
+/** 字幕大小绝对值 (50-300 整数百分比). 非法值归 100; 不读取旧 fb-sub-font. */
+function setSubFont(x) {
+  subFontSize = normalizeSubFont(x);
+  saveSubFontSize();
+  applySubFont();
+  syncSubMenu();
+}
+
+/** 字幕大小回到标准 100%. */
+function resetSubFont() {
+  subFontSize = 100;
+  saveSubFontSize();
+  applySubFont();
+  syncSubMenu();
+}
+
+/** vSub 菜单里这几行的当前态. 就地改属性, **不重画菜单** -- innerHTML 重写会把焦点打回 body.
+ *  位置/大小两行是动作按钮: 只有 ↺ 带 aria-pressed (为读屏保留; 视觉上无面, 状态由标题读数表达).
+ *  标题读数用 data-nudgetxt / data-fonttxt 锚点就地改. */
 function syncSubMenu() {
   if (!vSubMenu) return;
   vSubMenu.querySelectorAll('[data-subnudge]').forEach((b) => {
-    // 只有 ↺ 有"当前态":三格都是动作, 不像字号那样能勾一个. 这个属性只为读屏保留, 视觉上没有面
-    if (b.dataset.subnudge === 'reset') b.setAttribute('aria-pressed', subNudge === null ? 'true' : 'false');
+    const k = b.dataset.subnudge;
+    let txt = '';
+    if (k === 'reset') {
+      b.setAttribute('aria-pressed', subPos === 0 ? 'true' : 'false');
+      txt = '字幕回到默认位置 0%';
+    } else if (k === '1') txt = '字幕往上挪一档, 当前 ' + subPos + '%';
+    else txt = '字幕往下挪一档, 当前 ' + subPos + '%';
+    b.title = txt; b.setAttribute('aria-label', txt);
   });
   vSubMenu.querySelectorAll('[data-subf]').forEach((b) => {
-    b.setAttribute('aria-checked', b.dataset.subf === subFont ? 'true' : 'false');
+    const k = b.dataset.subf;
+    let txt = '';
+    if (k === 'reset') {
+      b.setAttribute('aria-pressed', subFontSize === 100 ? 'true' : 'false');
+      txt = '字幕大小恢复标准 100%';
+    } else if (k === 'inc') txt = '字幕大小增大一档, 当前 ' + subFontSize + '%';
+    else txt = '字幕大小减小一档, 当前 ' + subFontSize + '%';
+    b.title = txt; b.setAttribute('aria-label', txt);
   });
-  /* 标题读数: 用 data-* 锚点找那个 span, 只改 textContent 与 k 类, 不碰兄弟节点(焦点在按钮上) */
   const nt = vSubMenu.querySelector('[data-nudgetxt]');
-  if (nt) { nt.textContent = subNudgeText(); nt.classList.toggle('k', !!subNudge); }
+  if (nt) { nt.textContent = subNudgeText(); nt.classList.toggle('k', subPosChanged()); }
   const ft = vSubMenu.querySelector('[data-fonttxt]');
   if (ft) { ft.textContent = subFontText(); ft.classList.toggle('k', subFontChanged()); }
-}
-
-function setSubFont(size) {
-  subFont = SUB_FONT_PRESETS[size] ? size : 'm';
-  try { localStorage.setItem('fb-sub-font', subFont); } catch (_) {}
-  applySubFont();
-  if (window.__playerCtl) window.__playerCtl.refreshLift();
-  syncSubMenu();
 }
 
 
@@ -7121,12 +7640,18 @@ function hideSubHint() {
 }
 
 function subOpen() { return vSubMenu && !vSubMenu.hidden; }
+/* T-20261226-03: subtitle menu and external-player panel both hold the whole fullscreen chrome
+   visible. One place computes the hold so closing the subtitle menu never clears the other. */
+const syncPlayerOverlayHold = () => {
+  if (!window.__playerCtl) return;
+  window.__playerCtl.setMenuOpen(!!(subOpen() || (vLink && !vLink.hidden)));
+};
 function closeSubMenu(focusBack) {
   if (!subOpen()) return;
   vSubMenu.hidden = true;
   vSubMenu.classList.remove('ov-t', 'ov-b');   // 渐隐是"这一刻还能不能滚"的状态, 关掉就清(见 syncSubScroll)
   if (vSubBtn) vSubBtn.setAttribute('aria-expanded', 'false');
-  if (window.__playerCtl) window.__playerCtl.setMenuOpen(false);
+  syncPlayerOverlayHold();
   if (focusBack && vSubBtn) vSubBtn.focus();
 }
 
@@ -7158,6 +7683,8 @@ function clearSubTrack() {
   }
   subActive = false;
   if (vSubBtn) vSubBtn.classList.remove('on');
+  /* T-20261227-01: 字幕关闭/切轨/关灯箱时, 自绘浮层立即隐藏并清空, 不留旧句 */
+  try { if (typeof playerGlue !== 'undefined' && playerGlue && typeof playerGlue.hideSubOverlay === 'function') playerGlue.hideSubOverlay(); } catch (_) {}
 }
 
 /** 服务端报的字幕信息到了(applyOpenInfo 里调;图片和没字幕的文件也会调一次,传 null) */
@@ -7370,43 +7897,39 @@ function renderSubMenu() {
     }
     parts.push('</div>');
 
-    /* ---- 字幕位置(2026-10-20 从列表页 [设置] 搬过来的) ----
-       为什么搬: 这是"播放中的字幕观感", 摆在一堆列表页设置里错位; 而且它只对灯箱里这个 <video> 生效.
-       为什么去掉 下/中/上 三档: 正常字幕就该在底部, 那两档是多余产物; 真正要的只是"被片源自带的
-       字幕挡住时往上挪一点", 那是个连续微调的动作. 于是换成三格 [↓ | ↺ | ↑].
-       ⚠ 标题**现在要读数**了(2026-10-21 用户改的, 推翻 2026-10-20 的"刻意不读数"):
-         写 `默认` 或 `上移 N 档`, 与延迟那行的 `0.0s` / 字号那行的 `中号` 同一套语法.
-         代价 = 点完得改标题文案, 但**仍然不重画菜单**(理由见 nudgeSubLine: 焦点要留在格子上,
-         否则连点 ↑ 三下要重新找按钮). 所以文案由 syncSubMenu 就地改 span(data-nudgetxt).
-       ⚠ 三格是**动作**, 不是三选一, 所以 role 是 menuitem 而不是 menuitemradio;
-         ↺ 的 aria-pressed 只为读屏保留, 视觉上没有面 -- 状态由标题读数表达. */
-    parts.push('<div class="vhead">字幕位置<span class="vv' + (subNudge ? ' k' : '') + '" data-nudgetxt>' + esc(subNudgeText()) + '</span></div>');
-    parts.push('<div class="vseg" role="group" aria-label="字幕位置">');
-    const SUB_LINE_SEG = [
-      [-1, '↓', '字幕往下挪一档'],
-      [0, '↺', '字幕回到默认位置'],
-      [1, '↑', '字幕往上挪一档'],
-    ];
-    for (const [d, glyph, say] of SUB_LINE_SEG) {
-      const isReset = d === 0;
-      parts.push(`<button type="button" role="menuitem" data-subnudge="${isReset ? 'reset' : d}"`
-        + (isReset ? ` aria-pressed="${subNudge === null ? 'true' : 'false'}"` : '')
-        + ` title="${esc(say)}" aria-label="${esc(say)}">${glyph}</button>`);
+    /* ---- 字幕位置 (T-20261227-01): 只在自建播放模式显示 (S7 原生回退隐藏整行, 不输出标题/三格/占位).
+       读数为 0%-100%, 每档 5%, 0% = 安全区底部, 100% = 安全区顶部; ↺ 的 aria-pressed 只在 0% 为 true.
+       三格都是动作 (role=menuitem); 当前值由标题读数表达, 格内无视觉面. */
+    if (playerMode === 'custom') {
+      parts.push('<div class="vhead">字幕位置<span class="vv' + (subPosChanged() ? ' k' : '') + '" data-nudgetxt>' + esc(subNudgeText()) + '</span></div>');
+      parts.push('<div class="vseg" role="group" aria-label="字幕位置">');
+      const SUB_LINE_SEG = [
+        [-1, '↓', '字幕往下挪一档, 当前 ' + subPos + '%'],
+        [0, '↺', '字幕回到默认位置 0%'],
+        [1, '↑', '字幕往上挪一档, 当前 ' + subPos + '%'],
+      ];
+      for (const [d, glyph, say] of SUB_LINE_SEG) {
+        const isReset = d === 0;
+        parts.push(`<button type="button" role="menuitem" data-subnudge="${isReset ? 'reset' : d}"`
+          + (isReset ? ` aria-pressed="${subPos === 0 ? 'true' : 'false'}"` : '')
+          + ` title="${esc(say)}" aria-label="${esc(say)}">${glyph}</button>`);
+      }
+      parts.push('</div>');
     }
-    parts.push('</div>');
-    /* ---- 字幕字号: 这一组才是真正的三选一, 所以三格是 menuitemradio(带 aria-checked) ----
-       顺序 小|中|大 是**刻意**的: 同一面板里 延迟 是 [-0.5s|↺|+0.5s], 位置 是 [↓|↺|↑], 两行都是
-       "左小右大"; 字号反过来写成 大|中|小 的话, 三行里有一行方向相反, 手指会记错.
-       ⚠ 格子里**没有任何选中视觉**(2026-10-21 定案): 当前值由标题读数"字幕字号 中号"表达,
-         以前那块"底色面 + inset 描边"和行左侧的 2px 竖条是两种形状, 并存就显得不是一套东西;
-         在暗房里它几乎看不见, 换白底立刻显出一块灰板. aria-checked 仍要写(读屏靠它),
-         但样式表里那条 `::before{display:none}` 必须留着压掉全局竖条. */
-    parts.push('<div class="vhead">字幕字号<span class="vv' + (subFontChanged() ? ' k' : '') + '" data-fonttxt>' + esc(subFontText()) + '</span></div>');
-    parts.push('<div class="vseg" role="group" aria-label="字幕字号">');
-    for (const [k, name] of Object.entries(SUB_FONT_NAME)) {
-      const say = '字幕字号 ' + name;
-      parts.push(`<button type="button" role="menuitemradio" aria-checked="${k === subFont ? 'true' : 'false'}"`
-        + ` data-subf="${k}" title="${esc(name)}" aria-label="${esc(say)}">${name}</button>`);
+    /* ---- 字幕大小 (T-20261227-01): 标题"字幕大小", 读数 50%-300%, 每档 10%, 默认 100%.
+       三格是动作 [ - | ↺ | + ]; 读数非 100% 时用强调色, 格内无选中面. */
+    parts.push('<div class="vhead">字幕大小<span class="vv' + (subFontChanged() ? ' k' : '') + '" data-fonttxt>' + esc(subFontText()) + '</span></div>');
+    parts.push('<div class="vseg" role="group" aria-label="字幕大小">');
+    const SUB_FONT_SEG = [
+      ['dec', '-', '字幕大小减小一档, 当前 ' + subFontSize + '%'],
+      ['reset', '↺', '字幕大小恢复标准 100%'],
+      ['inc', '+', '字幕大小增大一档, 当前 ' + subFontSize + '%'],
+    ];
+    for (const [act, glyph, say] of SUB_FONT_SEG) {
+      const isReset = act === 'reset';
+      parts.push(`<button type="button" role="menuitem" data-subf="${act}"`
+        + (isReset ? ` aria-pressed="${subFontSize === 100 ? 'true' : 'false'}"` : '')
+        + ` title="${esc(say)}" aria-label="${esc(say)}">${glyph}</button>`);
     }
     parts.push('</div>');
   }
@@ -7433,21 +7956,23 @@ function attachSubTrack(v, url, opts) {
   v.appendChild(el);
   // ★ 不加 {once:true}: 转封装完成时 v.src 会换成 blob(同一个 <video>), 媒体元素重载会把
   //   text track 重置(cues 变成新对象)并**再发一次 load**, 一次性 handler 早被消费掉了 ->
-  //   字幕会变成"0 延迟 / 未定位".每次 load 都重应用;基线法 + 幂等的 applySubStyle 保证无害.
+  //   字幕会变成"0 延迟 / 未定位".每次 load 都重应用; 快照 + 重算延迟基线; 重绘交自绘字幕层.
   el.addEventListener('load', () => {
     if (!el.track) return;
-    /* WebView 124 needs the track showing first, then the lift applied in a later task to repaint cues. */
-    try { el.track.mode = 'showing'; } catch (_) {}
+    /* T-20261227-01: 自建模式原生绘制停用(TCS hidden) + CSS 隐藏原生字幕容器(S11 兜底), 视觉由自绘层负责;
+       原生回退模式保持 showing, 由浏览器绘制. */
+    try { el.track.mode = (playerMode === 'custom') ? 'hidden' : 'showing'; } catch (_) {}
     snapshotCueBaseline(el.track);
     applySubOffset(el.track, subOffset);
-    window.__playerLiftSuspend = true;
-    try { applySubStyle(el.track, subNudge); } finally { window.__playerLiftSuspend = false; }
-    setTimeout(function () { if (window.__playerCtl) window.__playerCtl.refreshLift(); }, 60);
+    /* 自绘字幕层: 绑定 cuechange/视频事件并刷新(原生回退下 rebind 内部早退) */
+    try { if (playerMode === 'custom' && playerGlue && playerGlue.rebindSubTrack) playerGlue.rebindSubTrack(); } catch (_) {}
+    refreshSubtitleLayer();
+    setTimeout(refreshSubtitleLayer, 60);
   });
   trackEl = el;
   trackUrl = url;
-  // 默认轨道要等 <track> 真正加载完才会自动显示;这里再兜一手,免得"点了没反应"
-  try { el.track.mode = 'showing'; } catch (_) {}
+  // 自建模式用 hidden(仅解析, 不绘制), 原生回退用 showing
+  try { el.track.mode = (playerMode === 'custom') ? 'hidden' : 'showing'; } catch (_) {}
   subActive = true;
   if (vSubBtn) vSubBtn.classList.add('on');
 }
@@ -7644,6 +8169,8 @@ if (vSubBtn && vSubMenu) {
   vSubBtn.onclick = (ev) => {
     ev.stopPropagation();
     if (subOpen()) { closeSubMenu(false); return; }
+    /* T-20261226-04: the subtitle menu and the playback mode panel are mutually exclusive. */
+    if (window.__playerCtl && window.__playerCtl.closeModeMenu) window.__playerCtl.closeModeMenu(false);
     renderSubMenu();
     vSubMenu.hidden = false;
     // 每次打开都从顶上开始: 封顶可滚之后, 上一次的滚动位置会被浏览器记住, 不然"重开一次"会停在半山腰
@@ -7660,7 +8187,7 @@ if (vSubBtn && vSubMenu) {
       if (first) { try { first.focus({ preventScroll: true }); } catch (_) { try { first.focus(); } catch (__) {} } }
     }
     vSubBtn.setAttribute('aria-expanded', 'true');
-    if (window.__playerCtl) window.__playerCtl.setMenuOpen(true);
+    syncPlayerOverlayHold();
   };
   // 滚动监听只挂一次(和 ☰ 的 syncMoreScroll 一个套路)
   if (!vSubMenu.dataset.scrollWired) {
@@ -7684,15 +8211,17 @@ if (vSubBtn && vSubMenu) {
       setSubOffset(d === 0 ? 0 : subOffset + d);
       return;
     }
-    /* 字幕位置(2026-10-20): 'reset' = 回默认, '1' / '-1' = 档位增量. 和延迟一样**不关菜单**
-       (要能连着点几下往上挪), 而且它连菜单都不重画 -- 焦点留在刚按下的那一格(见 nudgeSubLine). */
+    /* 字幕位置(T-20261227-01): 'reset' = 回 0%, '1' / '-1' = 5% 增量. 不关菜单, 不重画 DOM. */
     if (b.dataset.subnudge !== undefined) {
       if (b.dataset.subnudge === 'reset') resetSubLine(); else nudgeSubLine(Number(b.dataset.subnudge));
       return;
     }
-    // 字幕字号:三选一, 就地换 aria-checked(见 syncSubMenu), 不重画也不关菜单
+    // 字幕大小(T-20261227-01): 三格动作 dec/reset/inc, 不关菜单不重画 DOM, 由 syncSubMenu 就地更新读数
     if (b.dataset.subf !== undefined) {
-      setSubFont(b.dataset.subf || 'm');
+      const act = b.dataset.subf;
+      if (act === 'reset') resetSubFont();
+      else if (act === 'dec') stepSubFont(-1);
+      else if (act === 'inc') stepSubFont(1);
       return;
     }
     /* 挂不上的那一条(外挂 .sup / .idx ...): 只弹一句原因, **不关菜单** -- 和字幕延迟同理,
@@ -7771,11 +8300,15 @@ function step(d) {
   if (n < 0 || n >= viewer.list.length) return;
   viewer.i = n;
   vpreDir = d > 0 ? 1 : -1;      // 记住方向:接下来暖邻居按这个方向排优先级
+  /* T-20261226-04: manual navigation stays in list order and rebuilds the shuffle bag. */
+  playerGlue.onManualNav();
   showCurrent();
 }
 function closeViewer(fromHistory) {
   const wasOpen = viewer.open;
   viewer.open = false;
+  /* T-20261226-04: closing the lightbox clears the in-memory shuffle bag. */
+  playerGlue.onViewerCloseGlue();
   stopTsPlayer();          // 关浮层:停拉流,revokeObjectURL,endOfStream,断开监听
   // ★ 2026-10-17: 关浮层**不再取消转封装/转码**(这里原来发 POST /api/play/cancel from=nav).
   //   用户的规则: 任务一旦由他点了[使用转封装/转码]开始, 就不该因为"关灯箱/后退/切页"而消失 --
@@ -7809,6 +8342,9 @@ function closeViewer(fromHistory) {
   // 关浮层是最终态,这里藏了就一直藏着,直到下次打开视频时 loadOpenInfo 把它判回来.
   clearSubTrack();
   closeSubMenu();
+  hideSubHint();
+  try { if (typeof playerGlue !== 'undefined' && playerGlue && playerGlue.hideSubOverlay) playerGlue.hideSubOverlay(); } catch (_) {}
+  hideOpenLink();
   hideSubHint();
   applySubsInfo(null);
   vpreReset();             // 作废在飞的预加载 + 清掉解码池(池里每张位图几十 MB)
@@ -7856,6 +8392,7 @@ function focusablesIn(root) {
   return Array.prototype.filter.call(
     root.querySelectorAll('a[href], button, input, select, textarea, [tabindex]'),
     (el) => !el.disabled && el.tabIndex >= 0 && el.getClientRects().length > 0
+      && !(el.closest && el.closest('[inert]'))
       && !(el.closest && el.closest('.vctl') && !el.closest('.vctl').classList.contains('show'))
   );
 }
@@ -7977,6 +8514,8 @@ $('vNext').onclick = () => { if (state.lbNavMode === 'off') return; step(1); };
 let wheelLockUntil = 0;
 vEl.addEventListener('wheel', (ev) => {
   if (!viewer.open) return;
+  /* T-20261226-04: wheel over the playback mode panel belongs to the panel, never pages. */
+  if (ev.target && ev.target.closest && ev.target.closest('#vCtlModeMenu')) return;
   /* ★ 滚轮落在字幕菜单里, 而且菜单自己滚得动 -> 交给菜单, 别翻页(2026-10-18 菜单封顶可滚之后).
      ⚠ 这里必须**连 preventDefault 都不做**: 下面那条 preventDefault 会把菜单自己的滚动一起杀掉,
      结果就是"鼠标在菜单上滚 -> 菜单一动不动, 翻到下一部片"(用户报的变形就是这个的前置场景).
@@ -23775,6 +24314,8 @@ function closeAllMenus(focusBack) {
   // 灯箱里的字幕菜单(3.3)也是"一份菜单",跟 entryMenu 一样**不带 return**:
   // 它经常和别的东西同时开着(比如手机上开着 ☰ 又点了字幕),带了 return 就会留一份悬在半空.
   if (subOpen()) closeSubMenu(focusBack);
+  /* T-20261226-04: the playback mode panel is a lightbox menu too; close it without returning. */
+  if (window.__playerCtl && window.__playerCtl.isModeMenuOpen && window.__playerCtl.isModeMenuOpen()) window.__playerCtl.closeModeMenu(focusBack);
   if (sortOpen()) { closeSortMenu(focusBack); return; }
   if (viewOpen()) { closeViewMenu(focusBack); return; }
   if (setOpen()) { closeSetMenu(focusBack); return; }
@@ -24164,6 +24705,8 @@ if ($('findFile')) $('findFile').onclick = () => { const v = ($('q').value || ''
 document.addEventListener('keydown', (ev) => {
   if (HOST === 'settings') return;   // Q-07: 设置页不挂主页快捷键; F5 走浏览器原生刷新
   if (viewer.open) {
+    /* T-20261226-03: any key/remote action wakes the whole fullscreen chrome and restarts the timer. */
+    if (playerMode === 'custom' && window.__playerCtl && window.__playerCtl.isVideoFullscreen && window.__playerCtl.isVideoFullscreen()) window.__playerCtl.wake();
     const k = ev.key;
     if (playerMode === 'custom' && window.__playerCtl && k === 'Escape' && window.__playerCtl.isFullscreenLike() && vEl.classList.contains('vfs-pseudo')) {
       ev.preventDefault();
@@ -24194,7 +24737,13 @@ document.addEventListener('keydown', (ev) => {
     }
     else if (k === ' ') {
       const v = vStage.querySelector('video');
-      if (v) { ev.preventDefault(); v.paused ? v.play() : v.pause(); }
+      if (v) {
+        ev.preventDefault();
+        /* T-20261226-04 review N1: Space is a user action; wake the custom chrome so a quiet
+           auto-next flag cannot swallow the fresh 3000ms window after resuming. */
+        if (playerMode === 'custom' && window.__playerCtl && window.__playerCtl.wake) window.__playerCtl.wake();
+        v.paused ? v.play() : v.pause();
+      }
     }
     // ',' / '.' = 字幕延迟 -0.5 / +0.5 秒(VLC 的手感).< / > 是同一对键的上档.
     // 只在灯箱里生效;改的是全局设置(存 localStorage),所以下一个片子也带着走.
@@ -24306,81 +24855,348 @@ function adoptThemePref() {
 }
 
 /* T-20261226-01: glue between the custom player module and the viewer state.
-   Native cue positioning stays the resting state; while the custom bar is visible and
-   overlaps the video bottom, native cues are lifted with negative snapToLines. */
+   T-20261227-01: custom mode draws subtitles in its own DOM layer inside the viewer.
+   The native <track> still parses VTT into cues; the overlay owns position, size and rich text.
+   Native fallback (iOS/Safari/Firefox/?player=native) keeps browser cue rendering untouched. */
 const playerGlue = (function () {
   'use strict';
-  var measureCtx = null;
-  function measureText(text, fontPx) {
-    try {
-      if (!measureCtx) measureCtx = document.createElement('canvas').getContext('2d');
-      measureCtx.font = fontPx + 'px sans-serif';
-      return measureCtx.measureText(String(text || '')).width;
-    } catch (_) { return String(text || '').length * fontPx * 0.6; }
+  /* ---------------- T-20261227-01: custom subtitle overlay ---------------- */
+  var subLayer = null;      /* #vSubLayer element (inside #viewer, sibling of #vStage) */
+  var subBlock = null;      /* .vsub-block inside the layer */
+  var subRo = null;         /* ResizeObserver on the video element */
+  var subObserved = null;   /* element currently observed */
+  var subTextSig = '';      /* last rendered cue content signature (avoid DOM churn) */
+  var subVis = false;
+  var subEventsBound = false;
+  var subTimers = [];
+
+  function subModeOn() { return playerMode === 'custom'; }
+
+  function ensureSubLayer() {
+    if (subLayer && subLayer.parentNode === vEl) return subLayer;
+    subLayer = document.getElementById('vSubLayer');
+    if (!subLayer) {
+      subLayer = document.createElement('div');
+      subLayer.id = 'vSubLayer';
+      subLayer.className = 'vsub-layer';
+      subLayer.setAttribute('aria-hidden', 'true');
+      vEl.appendChild(subLayer);
+    }
+    subBlock = subLayer.querySelector('.vsub-block');
+    if (!subBlock) {
+      subBlock = document.createElement('div');
+      subBlock.className = 'vsub-block';
+      subLayer.appendChild(subBlock);
+    }
+    return subLayer;
   }
-  function applyRestingCue(cue, base) {
-    if (subNudge === null || subNudge === undefined) {
-      try { cue.snapToLines = base.snapToLines; } catch (_) {}
-      try { cue.line = base.line; } catch (_) {}
-      try { cue.lineAlign = base.lineAlign; } catch (_) {}
+
+  function hideSubOverlay() {
+    subTextSig = '';
+    if (subBlock) { try { subBlock.innerHTML = ''; } catch (_) {} }
+    if (subLayer) subLayer.classList.remove('show');
+    subVis = false;
+  }
+
+  /** Hide on non-video / chooser / error screens without destroying the cached layer node. */
+  function subOverlayAllowed(v) {
+    if (!subModeOn() || !v || !viewer.open) return false;
+    if (playerGlueBlocked()) return false;
+    try {
+      var ctl = window.__playerCtl;
+      if (ctl && typeof ctl._debug === 'function' && ctl._debug().error) return false;
+    } catch (_) {}
+    var cur = viewer.list[viewer.i];
+    if (!cur || cur.dir || cur.kind !== 'video') return false;
+    return true;
+  }
+  function playerGlueBlocked() {
+    try {
+      if (document.getElementById('vChoose') && document.getElementById('vChoose').classList.contains('show')) return true;
+      var card = document.getElementById('vCancelled');
+      if (card && card.classList.contains('show')) return true;
+    } catch (_) {}
+    return false;
+  }
+
+  /** Render one cue's restricted rich text via getCueAsHTML() (S8). No innerHTML of raw cue.text. */
+  function appendCueRich(target, cue) {
+    var frag = null;
+    try { if (cue && typeof cue.getCueAsHTML === 'function') frag = cue.getCueAsHTML(); } catch (_) { frag = null; }
+    if (frag && frag.childNodes && frag.childNodes.length) {
+      target.appendChild(frag);
+    } else if (frag && frag.textContent) {
+      target.appendChild(frag);
+    } else {
+      target.textContent = String((cue && cue.text) || '');
+    }
+  }
+
+  function renderSubContent(active) {
+    ensureSubLayer();
+    var sig = '';
+    for (var i = 0; i < active.length; i++) sig += (i ? '\u001f' : '') + String((active[i] && active[i].text) || '');
+    if (sig === subTextSig) return;
+    subTextSig = sig;
+    try { subBlock.innerHTML = ''; } catch (_) {}
+    for (var j = 0; j < active.length; j++) {
+      var cue = active[j];
+      if (!cue) continue;
+      var line = document.createElement('div');
+      line.className = 'vsub-cue';
+      appendCueRich(line, cue);
+      if (!line.textContent || !line.textContent.trim()) continue;
+      subBlock.appendChild(line);
+    }
+    if (!subBlock.childNodes.length) {
+      subLayer.classList.remove('show');
+      subVis = false;
+    }
+  }
+
+  /** Position + size the overlay from the video's rendered box and natural size.
+      Purely layout-driven: never reads control visibility. */
+  function layoutSubOverlay() {
+    if (!subModeOn()) return null;
+    var v = vStage && vStage.querySelector('video');
+    if (!v || !subOverlayAllowed(v)) { if (subLayer) subLayer.classList.remove('show'); subVis = false; return null; }
+    ensureSubLayer();
+    var vr = v.getBoundingClientRect();
+    var viewerRect = vEl.getBoundingClientRect();
+    if (vr.width <= 0 || vr.height <= 0) return null;
+    var PC = window.PlayerControls;
+    var stageRect = { left: vr.left - viewerRect.left, top: vr.top - viewerRect.top, width: vr.width, height: vr.height };
+    var contentRect = PC.videoContentRect({ left: 0, top: 0, width: vr.width, height: vr.height }, v.videoWidth, v.videoHeight);
+    var topBar = vEl.querySelector('.ov-top');
+    var topRect = topBar ? (function () { var r = topBar.getBoundingClientRect(); return { top: r.top - viewerRect.top, bottom: r.bottom - viewerRect.top, height: r.height }; })() : null;
+    /* contentRect is stage-local; shift it to viewer-local coordinates to match the top bar rect.
+       T-20261228-01: bottom bar geometry is intentionally not read; the bottom band is gone. */
+    contentRect.left += stageRect.left;
+    contentRect.top += stageRect.top;
+    var fontPx = PC.subtitleFontPx(vr.width, vr.height, subFontSize);
+    subBlock.style.fontSize = fontPx + 'px';
+    subBlock.style.lineHeight = '1.222';
+    subBlock.style.maxWidth = Math.round(contentRect.width * 0.9) + 'px';
+    var blockH = subBlock.getBoundingClientRect().height || 0;
+    var g = PC.subtitleGeometry({ contentRect: contentRect, topBarRect: topRect, blockH: blockH, p: subPos });
+    subLayer.style.left = contentRect.left + 'px';
+    subLayer.style.top = contentRect.top + 'px';
+    subLayer.style.width = contentRect.width + 'px';
+    subLayer.style.height = contentRect.height + 'px';
+    subBlock.style.bottom = g.bottomPx + 'px';
+    subBlock.style.left = '50%';
+    subBlock.style.transform = 'translateX(-50%)';
+    return { contentRect: contentRect, stageRect: stageRect, fontPx: fontPx, blockH: blockH, bottomPx: g.bottomPx, B: g.B, T: g.T, N: g.N, travel: g.travel, p: subPos, x: subFontSize };
+  }
+
+  function refreshSubOverlay() {
+    if (!subModeOn()) return;
+    var dbgErr = false;
+    try { var c0 = window.__playerCtl; if (c0 && typeof c0._debug === 'function') dbgErr = !!c0._debug().error; } catch (_) {}
+    if (dbgErr) { ensureSubLayer(); subLayer.classList.remove('show'); subVis = false; return; }
+    var v = vStage && vStage.querySelector('video');
+    if (v && subVideoBound !== v) { subVideoBound = v; bindSubVideo(v); }
+    if (!v || !subOverlayAllowed(v)) {
+      ensureSubLayer();
+      subLayer.classList.remove('show');
+      subVis = false;
       return;
     }
-    var line = Math.max(SUB_LINE_MIN, Math.min(SUB_LINE_BASE, SUB_LINE_BASE - subNudge * SUB_LINE_STEP));
-    try { cue.snapToLines = false; } catch (_) {}
-    try { cue.line = line; } catch (_) {}
-    try { cue.lineAlign = 'end'; } catch (_) {}
-  }
-  function refreshLift() {
-    if (window.__playerLiftSuspend) return;
-    var ctl = window.__playerCtl;
-    if (playerMode !== 'custom' || !ctl) return;
     var tr = trackEl && trackEl.track;
-    if (!tr || !tr.cues) return;
-    var v = vStage.querySelector('video');
-    if (!v) return;
-    var lift = ctl.isControlsVisible() ? ctl.getLiftPx() : 0;
-    var vw = Number(v.videoWidth) || 0, vh = Number(v.videoHeight) || 0;
-    var fontScale = (SUB_FONT_PRESETS[subFont] || 100) / 100;
-    var changed = false;
-    for (var i = 0; i < tr.cues.length; i++) {
-      var cue = tr.cues[i];
-      var base = cueBaseline.get(cue);
-      if (!base) continue;
-      if (base.line !== 'auto') continue;
-      var bLine = cue.line, bSnap = cue.snapToLines, bAlign = cue.lineAlign;
-      /* A manual position chosen in the subtitle menu takes precedence over the auto lift. */
-      if (subNudge !== null && subNudge !== undefined) {
-        applyRestingCue(cue, base);
-      } else if (lift > 0 && vw > 0 && vh > 0) {
-        var ln = window.PlayerControls.cueLiftLine({ text: cue.text, videoWidth: vw, videoHeight: vh, fontScale: fontScale, liftPx: lift, measure: measureText });
-        if (ln !== null) {
-          try { cue.snapToLines = true; } catch (_) {}
-          try { cue.line = ln; } catch (_) {}
-        } else {
-          applyRestingCue(cue, base);
-        }
-      } else {
-        applyRestingCue(cue, base);
+    var active = [];
+    if (tr) {
+      try { if (tr.activeCues && tr.activeCues.length) active = Array.prototype.slice.call(tr.activeCues); } catch (_) {}
+    }
+    ensureSubLayer();
+    if (!active.length) {
+      subTextSig = '';
+      try { subBlock.innerHTML = ''; } catch (_) {}
+      subLayer.classList.remove('show');
+      subVis = false;
+      return;
+    }
+    renderSubContent(active);
+    if (!subBlock.childNodes.length) { subLayer.classList.remove('show'); subVis = false; return; }
+    subLayer.classList.add('show');
+    subVis = true;
+    layoutSubOverlay();
+  }
+
+  function onSubTrackCueChange() {
+    refreshSubOverlay();
+    setTimeout(layoutSubOverlay, 0);
+  }
+  function onSubVideoTime() { refreshSubOverlay(); }
+  function onSubVideoSeek() { refreshSubOverlay(); }
+  function onSubVideoMeta() { refreshSubOverlay(); layoutSubOverlay(); }
+  function onSubVideoEmptied() { hideSubOverlay(); }
+  /* T-20261227-01 review D1: a media error switches the card to the failure screen; never leave
+     stale cue text behind the card. Recovery (loadeddata) calls refreshSubOverlay again. */
+  function onSubVideoError() { hideSubOverlay(); }
+
+  function bindSubEventsOnce() {
+    if (subEventsBound) return;
+    subEventsBound = true;
+    try {
+      window.addEventListener('resize', layoutSubOverlay);
+      window.addEventListener('orientationchange', function () { setTimeout(layoutSubOverlay, 120); });
+      document.addEventListener('fullscreenchange', function () { setTimeout(layoutSubOverlay, 60); });
+      document.addEventListener('webkitfullscreenchange', function () { setTimeout(layoutSubOverlay, 60); });
+    } catch (_) {}
+  }
+
+  function bindSubVideo(v) {
+    try { v.addEventListener('timeupdate', onSubVideoTime); } catch (_) {}
+    try { v.addEventListener('seeking', onSubVideoSeek); } catch (_) {}
+    try { v.addEventListener('seeked', onSubVideoSeek); } catch (_) {}
+    try { v.addEventListener('loadedmetadata', onSubVideoMeta); } catch (_) {}
+    try { v.addEventListener('resize', onSubVideoMeta); } catch (_) {}
+    try { v.addEventListener('emptied', onSubVideoEmptied); } catch (_) {}
+    try { v.addEventListener('error', onSubVideoError); } catch (_) {}
+    try {
+      if (typeof ResizeObserver === 'function') {
+        if (subRo) { try { subRo.disconnect(); } catch (_) {} }
+        subRo = new ResizeObserver(function () { layoutSubOverlay(); });
+        subRo.observe(v);
       }
-      if (cue.line !== bLine || cue.snapToLines !== bSnap || cue.lineAlign !== bAlign) changed = true;
+    } catch (_) {}
+  }
+
+  /* Called from attachSubTrack's load handler (via refreshSubtitleLayer) and from lifecycle hooks. */
+  function rebindSubTrack() {
+    var tr = trackEl && trackEl.track;
+    if (tr) {
+      try { tr.removeEventListener('cuechange', onSubTrackCueChange); } catch (_) {}
+      try { tr.addEventListener('cuechange', onSubTrackCueChange); } catch (_) {}
     }
-    /* Android WebView 124 keeps painting the old cue box after cue.line changes until the track
-       re-lays out; a same-frame mode toggle forces the repaint (desktop Chromium does not need it). */
-    if (changed && /Android/.test(navigator.userAgent || '')) {
-      try { var tm = tr.mode; tr.mode = 'hidden'; tr.mode = 'showing'; } catch (_) {}
+    refreshSubOverlay();
+  }
+  var subVideoBound = null;
+  function ensureSubLayerReady() {
+    bindSubEventsOnce();
+    var v = vStage && vStage.querySelector('video');
+    if (v && subVideoBound !== v) { subVideoBound = v; bindSubVideo(v); }
+  }
+  /* T-20261226-04: playback mode glue. The queue is the video subset of the current
+     viewer.list snapshot; the shuffle bag lives only in memory and resets on the
+     documented events. */
+  var modeBag = { bag: [], cur: null };
+  function modeOf() {
+    var c = window.__playerCtl;
+    return (c && typeof c.getMode === 'function') ? c.getMode() : 'stop';
+  }
+  function videoQueue() {
+    var PC = window.PlayerControls;
+    return (PC && typeof PC.videoQueueIndices === 'function') ? PC.videoQueueIndices(viewer.list) : [];
+  }
+  function resetBag() {
+    var PC = window.PlayerControls;
+    if (!viewer.open || !PC || typeof PC.shuffleReset !== 'function') { modeBag = { bag: [], cur: null }; return; }
+    var q = videoQueue();
+    var curE = viewer.list[viewer.i];
+    var cur = (curE && !curE.dir && curE.kind === 'video') ? viewer.i : null;
+    modeBag = PC.shuffleReset(q, cur, Math.random);
+  }
+  function onModeChange(mode) {
+    if (mode === 'shuffle') resetBag();
+    else modeBag = { bag: [], cur: null };
+  }
+  function onManualNav() {
+    if (modeOf() === 'shuffle') resetBag();
+  }
+  function onViewerCloseGlue() {
+    modeBag = { bag: [], cur: null };
+    hideSubOverlay();
+  }
+  /* Opening the mode panel closes the other lightbox panels and transient hints.
+     The conversion progress line is deliberately left alone. */
+  function dismissTransientForMode() {
+    hideSubHint();
+    clearTimeout(vOpenToastT);
+    vOpenToastT = 0;
+    var h = document.getElementById('vHint');
+    if (h) h.classList.remove('show');
+    vEl.style.removeProperty('--hintH');
+    closeSubMenu(false);
+    hideOpenLink();
+  }
+  function replayCurrent(v) {
+    try {
+      v.currentTime = 0;
+      var p = v.play();
+      if (p && p.catch) p.catch(function () {});
+    } catch (_) {}
+  }
+  function currentVideoEntry(info) {
+    var v = info && info.video;
+    if (!viewer.open || !v || v !== vStage.querySelector('video')) return null;
+    var cur = viewer.list[viewer.i];
+    if (!cur || cur.dir || cur.kind !== 'video') return null;
+    return cur;
+  }
+  /* Controller query: will a natural end of this video start an automatic continuation?
+     Used only to keep the chrome quiet across the ended-to-play handover. */
+  function willAutoContinue(info) {
+    if (!currentVideoEntry(info)) return false;
+    var mode = modeOf();
+    if (mode === 'stop') return false;
+    if (mode === 'one') return true;
+    var q = videoQueue();
+    var pos = q.indexOf(viewer.i);
+    if (pos < 0) return false;
+    if (q.length <= 1) return mode !== 'order';
+    if (mode === 'order') return pos < q.length - 1;
+    return true;
+  }
+  /* Controller callback for a single natural end point. stop does nothing; one replays the same
+     element; order/list/shuffle reuse showCurrent with reason 'auto'. */
+  function onNaturalEnded(info) {
+    var v = info && info.video;
+    if (!currentVideoEntry(info)) return;
+    var mode = modeOf();
+    if (mode === 'stop') return;
+    if (mode === 'one') { replayCurrent(v); return; }
+    var q = videoQueue();
+    var pos = q.indexOf(viewer.i);
+    if (pos < 0) return;
+    if (q.length <= 1) {
+      if (mode === 'order') return;
+      replayCurrent(v);
+      return;
     }
+    var old = viewer.i, target = -1;
+    if (mode === 'order') {
+      if (pos >= q.length - 1) return;
+      target = q[pos + 1];
+    } else if (mode === 'list') {
+      target = q[(pos + 1) % q.length];
+    } else if (mode === 'shuffle') {
+      var res = window.PlayerControls.shuffleNext(modeBag, q, Math.random);
+      modeBag = res.state;
+      target = res.next;
+      if (target == null) return;
+    }
+    if (target < 0 || target >= viewer.list.length || target === old) return;
+    viewer.i = target;
+    vpreDir = target > old ? 1 : -1;
+    showCurrent({ reason: 'auto' });
+    if (viewer.open) subHint('即将播放下一部', 1500);
   }
   function init() {
     if (playerMode !== 'custom' || !window.PlayerControls) return;
     try {
       var ctl = window.PlayerControls.createController({
         viewer: vEl,
-        onVisibilityChange: function () { refreshLift(); },
-        onLayoutChange: function () { refreshLift(); },
+        onLayoutChange: function () { layoutSubOverlay(); },
+        onNaturalEnded: onNaturalEnded,
+        willAutoContinue: willAutoContinue,
+        onModeChange: onModeChange,
+        onModeMenuOpen: dismissTransientForMode,
       });
       ctl.mount();
       window.__playerCtl = ctl;
-      ctl.setMenuOpen(subOpen());
+      syncPlayerOverlayHold();
+      ensureSubLayerReady();
     } catch (err) {
       window.__playerCtl = null;
       playerMode = 'native';
@@ -24389,7 +25205,18 @@ const playerGlue = (function () {
       if (vv) vv.controls = true;
     }
   }
-  return { init: init, refreshLift: refreshLift };
+  return {
+    init: init,
+    refreshSubOverlay: refreshSubOverlay,
+    layoutSubOverlay: layoutSubOverlay,
+    hideSubOverlay: hideSubOverlay,
+    rebindSubTrack: rebindSubTrack,
+    bindSubVideo: bindSubVideo,
+    _subDebug: function () { return { visible: subVis, text: subBlock ? subBlock.textContent : '', fontPx: subBlock ? (parseFloat(subBlock.style.fontSize) || 0) : 0, bottom: subBlock ? (parseFloat(subBlock.style.bottom) || 0) : 0 }; },
+    resetBag: resetBag, onManualNav: onManualNav, onViewerCloseGlue: onViewerCloseGlue,
+    onModeChange: onModeChange, onNaturalEnded: onNaturalEnded, willAutoContinue: willAutoContinue,
+    dismissTransientForMode: dismissTransientForMode,
+  };
 })();
 playerGlue.init();
 

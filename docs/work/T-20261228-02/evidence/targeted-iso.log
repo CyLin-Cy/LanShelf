@@ -1,0 +1,50 @@
+回归开始  2026/12/28 11:53:14
+档位      default (显式 --only 优先)
+实例      http://127.0.0.1:8790/
+套件      selftest > playercontrols > subtitlepos
+日志      C:\Users\CyLin\AppData\Local\Temp\lanshelf-check\check-2026-12-28T03-53-14.log
+端口预检  全部空闲 (7 个)
+隔离实例  http://127.0.0.1:8790/ (临时目录 C:\Users\CyLin\AppData\Local\Temp\lanshelf-iso-H9duX5)
+隔离 e2e 实例  http://127.0.0.1:8791/ (带共享根夹具)
+
+--- selftest (缩略图版式 (自起服务)) --------------------------
+缩略图版式自检:288 PASS / 0 FAIL
+[ok] selftest    288 通过 / 0 失败         1m26s
+
+--- playercontrols (自建播放控制层: 纯函数/平台门控/控制条/横滑手势/字幕上移/全屏(自起实例 + Chrome)) ----
+=== A. pure helpers ===
+=== B. browser (real isolated server + headless Chrome) ===
+--- desktop custom mode ---
+--- mobile gestures (361x794 touch) ---
+--- subtitle overlay: custom DOM layer, position independent of bar visibility ---
+--- platform gate / native fallback ---
+RESULT playercontrols: 143 passed / 0 failed
+[ok] playercontrols完成                    1m17s
+
+--- subtitlepos (字幕位置/大小/自绘字幕层 (T-20261227-01): 三行菜单/百分比步进/内容区几何/底栏显隐不动/白名单富文本与 XSS/原生回退隐藏位置行/不迁移旧值(自起实例 + Chrome)) ----
+=== A. pure helpers ===
+=== B. browser (real isolated server + headless Chrome) ===
+--- custom mode: menu rows / position / size ---
+--- overlay geometry (pseudo fullscreen, 1000x600) ---
+--- rich text whitelist + XSS (S8) ---
+NESTED
+UNDER CLASS VOICE
+漢kan]
+window.__xss=1</div>]
+--- tall video in pseudo fullscreen: overlay follows contentRect (no pillarbox) ---
+--- storage: fb-sub-font-size / old keys ignored / no migration ---
+--- native fallback (S7): position row hidden, saved p untouched ---
+--- D1: error/cancel card hides stale subtitle overlay; recovery restores ---
+RESULT subtitlepos: 77 passed / 0 failed
+[ok] subtitlepos 完成                    1m00s
+
+================================================================
+[ok] selftest    288 通过 / 0 失败
+[ok] playercontrols完成
+[ok] subtitlepos 完成
+================================================================
+COUNTS selected=3 passed=3 failed=0 skipped=0
+SUMMARY 3/3 通过, 总耗时 3m43s
+日志 C:\Users\CyLin\AppData\Local\Temp\lanshelf-check\check-2026-12-28T03-53-14.log
+JSON C:\Users\CyLin\AppData\Local\Temp\lanshelf-check\check-2026-12-28T03-53-14.json
+临时目录已删除  C:\Users\CyLin\AppData\Local\Temp\lanshelf-iso-H9duX5

@@ -1,0 +1,60 @@
+回归开始  2026/12/27 20:19:28
+档位      default (显式 --only 优先)
+实例      http://127.0.0.1:8790/
+套件      selftest > playercontrols > playerstage > subtitlepos
+日志      C:\Users\CyLin\AppData\Local\Temp\lanshelf-check\check-2026-12-27T12-19-28.log
+端口预检  全部空闲 (9 个)
+隔离实例  http://127.0.0.1:8790/ (临时目录 C:\Users\CyLin\AppData\Local\Temp\lanshelf-iso-AQlSDC)
+隔离 e2e 实例  http://127.0.0.1:8791/ (带共享根夹具)
+
+--- selftest (缩略图版式 (自起服务)) --------------------------
+缩略图版式自检:288 PASS / 0 FAIL
+[ok] selftest    288 通过 / 0 失败         1m25s
+
+--- playercontrols (自建播放控制层: 纯函数/平台门控/控制条/横滑手势/字幕上移/全屏(自起实例 + Chrome)) ----
+=== A. pure helpers ===
+=== B. browser (real isolated server + headless Chrome) ===
+--- desktop custom mode ---
+--- mobile gestures (361x794 touch) ---
+--- subtitle overlay: custom DOM layer, position independent of bar visibility ---
+--- platform gate / native fallback ---
+RESULT playercontrols: 142 passed / 0 failed
+[ok] playercontrols完成                    1m17s
+
+--- playerstage (全屏舞台收尾: 原生/伪全屏同几何/整层控件显隐/悬停焦点菜单保持/缓冲/字幕避让(自起实例 + Chrome)) ----
+=== A. pure helpers ===
+=== B. browser (real isolated server + headless Chrome) ===
+--- B1. desktop windowed baseline + native fullscreen (1305x900) ---
+  INFO native fullscreen mode: shim (requestFullscreen rejected in this automated browser; native state shimmed via document.fullscreenElement + fullscreenchange; .vfs-native drives the same CSS geometry as :fullscreen)
+--- B2. pseudo fullscreen (mobile touch 794x361) ---
+RESULT playerstage: 191 passed / 0 failed
+[ok] playerstage 完成                    3m17s
+
+--- subtitlepos (字幕位置/大小/自绘字幕层 (T-20261227-01): 三行菜单/百分比步进/内容区几何/底栏显隐不动/白名单富文本与 XSS/原生回退隐藏位置行/不迁移旧值(自起实例 + Chrome)) ----
+=== A. pure helpers ===
+=== B. browser (real isolated server + headless Chrome) ===
+--- custom mode: menu rows / position / size ---
+--- overlay geometry (pseudo fullscreen, 1000x600) ---
+--- rich text whitelist + XSS (S8) ---
+NESTED
+UNDER CLASS VOICE
+漢kan]
+window.__xss=1</div>]
+--- tall video in pseudo fullscreen: overlay follows contentRect (no pillarbox) ---
+--- storage: fb-sub-font-size / old keys ignored / no migration ---
+--- native fallback (S7): position row hidden, saved p untouched ---
+--- D1: error/cancel card hides stale subtitle overlay; recovery restores ---
+RESULT subtitlepos: 76 passed / 0 failed
+[ok] subtitlepos 完成                    1m00s
+
+================================================================
+[ok] selftest    288 通过 / 0 失败
+[ok] playercontrols完成
+[ok] playerstage 完成
+[ok] subtitlepos 完成
+================================================================
+COUNTS selected=4 passed=4 failed=0 skipped=0
+SUMMARY 4/4 通过, 总耗时 6m60s
+日志 C:\Users\CyLin\AppData\Local\Temp\lanshelf-check\check-2026-12-27T12-19-28.log
+JSON C:\Users\CyLin\AppData\Local\Temp\lanshelf-check\check-2026-12-27T12-19-28.json
+临时目录已删除  C:\Users\CyLin\AppData\Local\Temp\lanshelf-iso-AQlSDC

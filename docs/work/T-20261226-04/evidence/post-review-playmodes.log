@@ -1,0 +1,346 @@
+=== A. pure helpers ===
+  OK  module exposes createController
+  OK  module exports T-20261226-04 helpers
+  OK  MODE_IDS order is stop/one/order/list/shuffle  [["stop","one","order","list","shuffle"]]
+  OK  MODE_LIST has five entries
+  OK  MODE_LIST order matches MODE_IDS
+  OK  MODE_LIST names are the exact four-character names  [["播完停止","循环播放","顺序播放","列表循环","随机播放"]]
+  OK  every mode name has exactly four characters
+  OK  five distinct mode icons
+  OK  all icons are 24-viewBox 20x20 aria-hidden decorative svgs
+  OK  stop icon is a filled play triangle plus a vertical bar (standard play-stop glyph)
+  OK  one icon is circular arrows with a 1
+  OK  list icon is plain circular arrows without a digit
+  OK  order icon is list lines plus a down arrow
+  OK  shuffle icon is crossing arrows
+  OK  normalizeMode handles ids, whitespace, JSON string/object and all invalid shapes  [21]
+  OK  writeStoredMode round-trips all five ids to key fb-play-mode
+  OK  readStoredMode: missing key -> stop
+  OK  readStoredMode: throwing getItem -> stop
+  OK  writeStoredMode: throwing setItem is swallowed
+  OK  readStoredMode/writeStoredMode tolerate absent storage
+  OK  readStoredMode accepts object JSON and rejects damaged JSON / unknown ids
+  OK  writeStoredMode normalizes invalid input to stop before storing  [stop]
+  OK  shuffleCopy returns a permutation and never mutates the input
+  OK  shuffleCopy handles empty and single-element arrays
+  OK  shuffleCopy is deterministic for a seeded rng
+  OK  shuffleReset does not mutate the queue
+  OK  shuffleReset excludes the current item and shuffles the rest  [{"bag":[2,3,1],"cur":0}]
+  OK  shuffleReset with no current video shuffles the whole queue
+  OK  shuffleReset on a single-video queue yields an empty bag
+  OK  shuffleReset removes every copy of the current item  [[2,1,1]]
+  OK  shuffleNext: 8 rounds each cover all four videos once, never mutate state, and never start a round with the previous last item  [["0231","2130","1032","0231","2103","2103","0231","0321"]]
+  OK  shuffleNext: no immediate repeat inside a round
+  OK  shuffleNext filters stale items, duplicates and the current item out of the bag  [{"next":1,"state":{"bag":[2],"cur":1}}]
+  OK  shuffleNext does not mutate the input bag array
+  OK  shuffleNext on an empty queue returns next=null
+  OK  shuffleNext on a single-video queue returns that video
+  OK  shuffleNext clamps rng values 0/1/NaN/Infinity and still avoids the just-finished item
+  OK  videoQueueIndices keeps only non-dir video entries in display order  [[1,3]]
+  OK  videoQueueIndices handles empty and null lists
+  OK  menuOpen still holds the chrome (existing pure rules)
+=== B. browser (real isolated server + headless Chrome) ===
+--- B1. mode button, panel, keyboard, hold (desktop 1305x900) ---
+  OK  app booted in custom mode with mode button
+  OK  open a.mp4 in custom mode
+  OK  custom player active and ready
+  OK  a.mp4 exposes the subtitle button (external srt)
+  OK  bottom row order is play, time, gap, mute, mode, fullscreen  [["vCtlPlay","vCtlTime","vctl-gap","vCtlMute","vCtlMode","vCtlFs"]]
+  OK  mode button sits between mute and fullscreen  [{"muteNext":"vCtlMode","modeNext":"vCtlFs"}]
+  OK  default mode text and ASCII aria-label/title are exact  [["播完停止","播放模式: 播完停止, 点击更改","播放模式: 播完停止, 点击更改"]]
+  OK  default stop is not active and panel is closed
+  OK  mode button has aria-haspopup=menu
+  OK  mode panel is a hidden role=menu labelled 播放模式 inside #vCtl  [{"role":"menu","aria":"播放模式","parent":"vCtl"}]
+  OK  panel has exactly five direct menuitemradio buttons  [["menuitemradio","menuitemradio","menuitemradio","menuitemradio","menuitemradio"]]
+  OK  panel item names are the five four-character names in fixed order  [["播完停止","循环播放","顺序播放","列表循环","随机播放"]]
+  OK  the icon digit 1 is aria-hidden and does not join the item name  [["播完停止","循环播放","顺序播放","列表循环","随机播放"]]
+  OK  each item has only an icon span and a text span (no description/check column)  [["ov-mode-ico","vtxt"]]
+  OK  panel has no visible title, subtitle, separator or check element
+  OK  only the current mode is aria-checked  [["stop"]]
+  OK  desktop mode button is 112x32, radius 8, gap 6, padding 0 6, 12.5px/500  [{"w":"112px","h":"32px","r":"8px","gap":"6px","pad":"6px","fs":"12.5px","fw":"500"}]
+  OK  default stop is transparent ghost with #f2f6fb text  [{"bg":"rgba(0, 0, 0, 0)","bd":"rgba(0, 0, 0, 0)","c":"rgb(242, 246, 251)"}]
+  OK  caret is the shared 11x11 24-viewBox chevron path with stroke 2 round  [{"vb":"0 0 24 24","w":"11","h":"11","d":"M6 9l6 6 6-6","fill":"none","stroke":"currentColor","sw":"2","lc":"round","lj":"round"}]
+  OK  closed caret points down at opacity .75  [{"op":"0.75","tf":"none"}]
+  OK  default mode icon renders 20x20  [{"w":20,"h":20,"sw":20,"sh":20,"html":"<svg viewBox=\"0 0 24 24\" width=\"20\" height=\"20\" aria-hidden="}]
+  OK  four-character label fits its fixed 4em box  [{"sw":50,"cw":50,"w":50}]
+  OK  hover on default stop: white .16 fill, transparent border, white text  [{"bg":"rgba(255, 255, 255, 0.16)","bd":"rgba(0, 0, 0, 0)","c":"rgb(255, 255, 255)"}]
+  OK  moving away restores the transparent ghost
+  OK  click mode button
+  OK  panel opens, aria-expanded=true, modeOpen/menuOpen true  [{"hidden":false,"exp":"true","dbg":{"m":true,"mo":true}}]
+  OK  panel uses .vmenu dark surface: bg2/line/radius 10/padding 4/gap 1/menu shadow  [{"bg":"rgb(21, 26, 33)","bd":"rgb(42, 51, 63)","r":"10px","pad":"4px","gap":"1px","sh":"rgba(0, 0, 0, 0.55) 0px 12px 30px 0px"}]
+  OK  desktop panel is 116x174 with vertical scroll allowed  [{"w":"116px","h":"174px"}]
+  OK  panel opens above the bottom button with 6px gap and right edges aligned  [{"panel":{"l":1135,"t":680,"r":1251,"b":854,"w":116,"h":174},"btn":{"l":1139,"t":860,"r":1251,"b":892,"w":112,"h":32}}]
+  OK  panel stays inside the viewport  [{"l":1135,"t":680,"r":1251,"b":854,"w":116,"h":174}]
+  OK  desktop item is 32px high, radius 7, 13px, padding 0 12, gap 10  [{"h":"32px","r":"7px","fs":"13px","pad":"12px","gap":"10px"}]
+  OK  selected item: weight 600, fg color, no row background  [{"fw":"600","c":"rgb(230, 235, 242)","bg":"rgba(0, 0, 0, 0)"}]
+  OK  selected item has the 2px accent bar inset 6px  [{"display":"block","height":"20px","width":"2px","borderRadius":"2px","borderTopWidth":"0px","borderTopColor":"rgb(230, 235, 242)","borderTopStyle":"none","borderBottomColor":"rgb(230, 235, 242)","top":"6px","bottom":"6px","background":"rgb(76, 154, 255)","color":"rgb(230, 235, 242)","fontSize":"13px","fontWeight":"600","padL":"0px","padR":"0px","gap":"normal","rowGap":"normal","align":"normal","justify":"normal","textShadow":"none","opacity":"1","transform":"none","boxShadow":"none","overflowY":"visible","maxWidth":"none"}]
+  OK  unselected item: weight 400, fg2 color, no row background  [{"fw":"400","c":"rgb(154, 167, 184)","bg":"rgba(0, 0, 0, 0)"}]
+  OK  unselected item has no accent bar  [none]
+  OK  default mode expanded: white .16 fill, accent border, fg text  [{"bg":"rgba(255, 255, 255, 0.16)","bd":"rgb(76, 154, 255)","c":"rgb(230, 235, 242)"}]
+  OK  expanded caret rotates 180 degrees and reaches opacity 1  [{"op":"1","tf":"matrix(-1, 0, 0, -1, 0, 0)"}]
+  OK  opening focuses the currently checked item  [stop]
+  OK  ArrowDown moves stop -> one  [one]
+  OK  End moves to the last item  [shuffle]
+  OK  ArrowDown wraps from the last item to the first  [stop]
+  OK  ArrowUp wraps from the first item to the last  [shuffle]
+  OK  Home moves to the first item  [stop]
+  OK  Escape closes the panel without changing the mode  [{"hidden":true,"mode":"播完停止","dbg":false}]
+  OK  Escape keeps stop and returns focus to the mode button  [{"label":"播完停止","active":"vCtlMode"}]
+  OK  keyboard navigation inside the panel never toggled playback
+  OK  opening/closing the panel never moves mute or fullscreen
+  OK  Enter on the mode button opens the panel on the checked item  [{"hidden":false,"active":"stop"}]
+  OK  ArrowDown + Enter applies 循环播放, updates text/aria/active state and closes  [{"label":"循环播放","aria":"播放模式: 循环播放, 点击更改","active":true}]
+  OK  confirming returns focus to the button and keeps the current video/index
+  OK  Enter inside the panel did not pause the video
+  OK  active mode: blue .19 fill, blue .4 border, #eef6ff text  [{"bg":"rgba(76, 154, 255, 0.19)","bd":"rgba(126, 184, 255, 0.4)","c":"rgb(238, 246, 255)"}]
+  OK  active mode icon is #8fc4ff  [rgb(143, 196, 255)]
+  OK  active hover: blue .27 fill, accent-line border, white text  [{"bg":"rgba(76, 154, 255, 0.27)","bd":"rgba(126, 184, 255, 0.5)","c":"rgb(255, 255, 255)"}]
+  OK  click active mode button to open panel
+  OK  active mode expanded: blue .22 fill, accent border, #eef6ff  [{"bg":"rgba(76, 154, 255, 0.22)","bd":"rgb(76, 154, 255)","c":"rgb(238, 246, 255)"}]
+  OK  hover does not override the expanded active appearance  [{"bg":"rgba(76, 154, 255, 0.22)","bd":"rgb(76, 154, 255)"}]
+  OK  panel reflects the newly applied mode as checked  [["one"]]
+  OK  all five modes render their own distinct icon  [["stop:209","one:417","order:354","list:282","shuffle:255"]]
+  OK  setMode back to stop
+  OK  switching back to stop restores the transparent ghost  [{"bg":"rgba(0, 0, 0, 0)","bd":"rgba(0, 0, 0, 0)"}]
+  OK  click 顺序播放 item
+  OK  clicking an item applies it, updates button/aria and closes with focus back  [{"label":"顺序播放","active":"vCtlMode"}]
+  OK  switching mode shows no toast, hint or HUD  [{"box":0,"toast":null,"hint":null,"hud":"vctl-hud"}]
+  OK  no visible 播放模式 heading exists after switching
+  OK  reopen panel to click the already-selected mode
+  OK  clicking the current mode only closes the panel (same video element, same mode)  [{"label":"顺序播放","tag":1}]
+  OK  clicking outside (on the video) closes the panel and does not toggle pause  [{"hidden":true,"paused":true,"mode":"顺序播放"}]
+  OK  clicking the mode button again closes the panel without changing the mode
+  OK  open subtitle menu
+  OK  subtitle menu is open
+  OK  click mode button while subtitle menu open
+  OK  opening the mode panel closes the subtitle menu and keeps the hold  [{"sub":false,"dbg":{"m":true,"mo":true}}]
+  OK  click subtitle button while mode panel open
+  OK  opening the subtitle menu closes the mode panel and holds via the subtitle menu  [{"sub":true,"dbg":{"m":true,"mo":false}}]
+  OK  transient toast and hint are showing before opening the panel
+  OK  opening the mode panel hides #vToast and #vHint but leaves #vPct progress visible  [{"toast":"","hint":"","pct":true}]
+--- B2. five playback modes with real natural endings ---
+  OK  stop: open a.mp4
+  OK  stop: a.mp4 reaches a real natural ended state (full playback)
+  OK  stop: stays on a.mp4, same video element, naturalEndCount +1  [{"idx":0,"tag":2,"count":2}]
+  OK  stop: ended replay state with 重播 label  [{"ended":true,"paused":true,"label":"重播"}]
+  OK  stop: no next video loads after the end  [{"idx":0,"count":2}]
+  OK  repeated ended events at the same end point do not fire again  [{"count":2,"idx":0}]
+  OK  one: open a.mp4
+  OK  one: first natural end replays and plays again
+  OK  one: same element replays in place (no reload, index unchanged)  [{"idx":0,"tag":3,"count":3}]
+  OK  one: second natural end replays again
+  OK  one: two consecutive rounds keep the same video element and increment once per round  [{"tag":3,"count":4}]
+  OK  one: loop replay shows no auto-next toast  []
+  OK  order: open a.mp4
+  OK  order: a ends -> b auto-opens and plays
+  OK  order: index 0 -> 1, new element, one increment  [{"idx":1,"tag":5,"count":5}]
+  OK  auto-next shows the brief 即将播放下一部 hint  [{"cls":"show","txt":"即将播放下一部"}]
+  OK  late ended events from the old element cannot skip another video  [{"idx":1,"count":5}]
+  OK  order: b ends -> c auto-opens and plays
+  OK  order: c ends -> d auto-opens and plays
+  OK  order: last video d ends and stops
+  OK  order: stops at d with replay state, exactly four increments for four ends  [{"idx":3,"count":8}]
+  OK  order: does not wrap back to a after the last video  [{"idx":3,"count":8}]
+  OK  list: open c.mp4
+  OK  list: c ends -> d
+  OK  list: last video d wraps to the first video a (not an image/audio)
+  OK  list: wraps to index 0 and keeps playing video  [{"idx":0,"count":10}]
+  OK  list: a ends -> b, continuous playback
+  OK  list: open wrap/v2.mp4 (directory starts with an image)
+  OK  wrap directory queue contains only the two videos  [["browse/wrap/v1.mp4","browse/wrap/v2.mp4"]]
+  OK  list: last video wraps to the first VIDEO, skipping the leading image
+  OK  list: wrap lands on v1.mp4, not the image at index 0  [{"idx":1,"kind":"video"}]
+  OK  shuffle: open a.mp4
+  OK  root queue contains the four videos only (no pic/audio/subdirs)  [["browse/a.mp4","browse/b.mp4","browse/c.mp4","browse/d.mp4"]]
+  OK  shuffle: recorded 9 visits across three rounds  [a-d-b-c-b-c-a-d-c]
+  OK  shuffle: round 1 starts at a and covers each of the four videos exactly once  [["browse/a.mp4","browse/d.mp4","browse/b.mp4","browse/c.mp4"]]
+  OK  shuffle: round 2 covers each of the four videos exactly once  [["browse/b.mp4","browse/c.mp4","browse/a.mp4","browse/d.mp4"]]
+  OK  shuffle: a new round never starts with the video that just finished  [{"r1Last":"browse/c.mp4","r2First":"browse/b.mp4","r3First":"browse/c.mp4"}]
+  OK  shuffle: no video plays twice in a row
+  OK  shuffle: only videos from the current snapshot play
+  OK  shuffle: eight natural ends increment the count exactly eight times  [8]
+  OK  single: order opens the only video in sub/
+  OK  single: queue has one video and no recursion into parent/sibling files  [["browse/sub/child.mp4"]]
+  OK  single order: the only video ends and stops
+  OK  single order: no replay, no advance, replay UI kept  [{"tag":23,"ended":true}]
+  OK  single order: stays stopped without looping
+  OK  single one: open the only video
+  OK  single one: replays the same element in place  [{"tag":24,"count":1}]
+  OK  single list: open the only video
+  OK  single list: replays the same element in place  [{"tag":25,"count":1}]
+  OK  single shuffle: open the only video
+  OK  single shuffle: replays the same element in place  [{"tag":26,"count":1}]
+--- B3. mid-play switch, manual navigation, mixed queue, reopened snapshot ---
+  OK  switch: open a.mp4 in stop
+  OK  mid-play switch to order keeps the same element, playing, without resetting progress  [{"t1":0.1552,"t2":0.8125,"tag":27,"mode":"order"}]
+  OK  mid-play switch: the next natural end follows the newly selected order mode
+  OK  switch back to stop while b plays
+  OK  switch back to stop: b ends in place
+  OK  stop after switch: no auto-next for the new mode  [{"idx":1,"count":26}]
+  OK  manual shuffle: open a.mp4
+  OK  manual next in shuffle follows list order a -> b
+  OK  manual next lands on index 1 (not a random jump)  [1]
+  OK  manual shuffle: next natural end auto-advances
+  OK  manual shuffle: the rebuilt bag does not replay the newly entered video first  [{"idx":3,"rel":"browse/d.mp4"}]
+  OK  manual shuffle: open d.mp4 (last video)
+  OK  manual next after the last video still traverses into the image (manual semantics unchanged)  [{"idx":4,"rel":"browse/pic.png"}]
+  OK  manual next continues to the audio item  [{"idx":5,"kind":"audio"}]
+  OK  manual next at the last list item is a no-op even in shuffle/list modes  [{"idx":5}]
+  OK  manual previous returns through the image to d.mp4 (list order)
+  OK  manual previous in shuffle goes to c.mp4 (list order, not random)
+  OK  manual next in shuffle returns to d.mp4 (list order)
+  OK  desc sort: open d.mp4 from the sorted display list
+  OK  reopened lightbox queue follows the descending display order  [["browse/d.mp4","browse/c.mp4","browse/b.mp4","browse/a.mp4"]]
+  OK  desc sort: order mode goes d -> c, not by filename ascending
+  OK  snapshot: open a two-entry custom list [a.mp4, sub/child.mp4]
+  OK  snapshot: queue is exactly the two passed videos, no scanning of other files  [["browse/a.mp4","browse/sub/child.mp4"]]
+  OK  snapshot: a ends -> the passed child.mp4 plays
+  OK  snapshot: last entry ends and stops (does not extend to root files)
+  OK  snapshot: only the two snapshot videos played  [{"idx":1,"count":30}]
+--- B4. close, conversion chooser, failure, current error, manual seek to end ---
+  OK  close: open a.mp4 in list mode
+  OK  close: lightbox closes immediately
+  OK  close: no auto-next, no toast and no count increment after closing near the end  [{"open":false,"count":30,"toast":""}]
+  OK  chooser: open tr/a.mp4 (queue a, b-needs.mkv, c)
+  OK  chooser: tr queue has a, b-needs.mkv, c  [["browse/tr/a.mp4","browse/tr/b-needs.mkv","browse/tr/c.mp4"]]
+  OK  chooser: a ends -> b-needs.mkv opens the conversion chooser
+  OK  chooser: #vChoose is shown with a 使用... action; no auto confirmation  [{"show":true,"use":"使用转封装","idx":1}]
+  OK  chooser: still waiting after 1.6s, index unchanged, no extra natural end  [{"show":true,"idx":1}]
+  OK  chooser: server log shows no remux job started before the user confirms
+  OK  chooser: user confirmation starts the existing flow and b-needs.mkv plays
+  OK  chooser: after confirmation the video plays and the chooser is closed  [{"idx":1,"rel":"browse/tr/b-needs.mkv"}]
+  OK  chooser: after user confirmation the chrome is visible again  [{"vis":true}]
+  OK  chooser: after user-confirmed playback, the next natural end advances to c.mp4
+  OK  failure: open fail/x1.mp4
+  OK  failure: missing x2 lands on the failure card
+  OK  failure: stays on the failed item with the fail card  [{"idx":1,"what":"这次没能转好"}]
+  OK  failure: no automatic skip to x3 and no extra end action  [{"count":33,"idx":1}]
+  OK  error: open a.mp4
+  OK  error: broken current video shows the failure card
+  OK  error: current video error never acts as a natural end and never advances  [{"idx":0,"count":33,"err":true}]
+  OK  seekEnded: open a.mp4
+  OK  seekEnded: seeking to the end reaches ended state
+  OK  seekEnded: manual seek to the end does not auto-advance; replay UI shown  [{"idx":0,"count":33,"label":"重播"}]
+  OK  seekEnded: still on a.mp4 after a further wait
+--- B5. preference persistence and fault tolerance ---
+  OK  prefs: open a.mp4 for the UI selection
+  OK  prefs: open panel
+  OK  prefs: choose 顺序播放 through the UI
+  OK  prefs: only fb-play-mode is stored with the mode id  [{"v":"order","keys":["fb-play-mode"]}]
+  OK  prefs: reload boots custom controls
+  OK  prefs: order mode survives reload (button text/aria/active)  [{"label":"顺序播放","mode":"order"}]
+  OK  prefs: open another video after reload
+  OK  prefs: mode still order when opening a different video
+  OK  prefs: stored value "{bad" falls back to stop  [{"label":"播完停止","mode":"stop"}]
+  OK  prefs: stored value "nope" falls back to stop  [{"label":"播完停止","mode":"stop"}]
+  OK  prefs: stored value "" falls back to stop  [{"label":"播完停止","mode":"stop"}]
+  OK  prefs: stored value "{\"mode\":\"nope\"}" falls back to stop  [{"label":"播完停止","mode":"stop"}]
+  OK  prefs: stored value "123" falls back to stop  [{"label":"播完停止","mode":"stop"}]
+  OK  prefs: invalid stored values produce no uncaught page exceptions  [[]]
+  OK  throw-storage: app still boots and mode button exists
+  OK  throw-storage: defaults to stop without throwing
+  OK  throw-storage: video still opens and plays
+  OK  throw-storage: selecting a mode still updates the button in memory  [{"label":"顺序播放","mode":"order"}]
+  OK  throw-storage: the injected storage failure is active
+  OK  throw-storage: the blocked write did not persist (reload falls back to stop)
+  OK  prefs: shuffle stores only the mode id, never the bag  [{"v":"shuffle","keys":["fb-play-mode"]}]
+  OK  prefs: shuffle mode survives reload
+  OK  prefs: open a.mp4 after shuffle reload
+  OK  prefs: shuffle after reload rebuilds its queue from the current snapshot  [["browse/a.mp4","browse/b.mp4","browse/c.mp4","browse/d.mp4"]]
+  OK  prefs: switching back to stop stores the default id
+  OK  prefs: stop persists after reload
+--- B6. quiet auto-next (windowed + pseudo fullscreen) ---
+  OK  quiet windowed: open hold/l1.mp4
+  OK  quiet windowed: controls visible right after opening
+  OK  quiet windowed: bottom bar auto-hides after 3s of playback  [{"vis":false,"cls":"vctl is-playing"}]
+  OK  quiet windowed: l1 ends -> l2 auto-opens and plays
+  OK  quiet windowed: auto-next is playing under the quiet flag  [{"auto":true,"count":1}]
+  OK  quiet windowed: auto-next does not force the bottom bar back on  [{"vis":false,"cls":"vctl is-playing"}]
+  OK  quiet windowed: brief auto-next hint is shown  [{"cls":"show","txt":"即将播放下一部"}]
+  OK  quiet windowed: hint fades after 1.5s, l2 keeps playing, bar stays hidden  [{"toast":"","vis":false,"paused":false}]
+  OK  quiet windowed: mouse move restores the bottom bar and clears the quiet flag  [{"vis":true,"auto":false}]
+  OK  quiet pseudo: open hold/l1.mp4 on mobile
+  OK  quiet pseudo: pseudo fullscreen active with vfs-video  [{"pseudo":true,"cls":"overlay pc-custom show media vfs-pseudo vfs-video"}]
+  OK  quiet pseudo: l1 is playing
+  OK  quiet pseudo: playing idle hides the whole chrome and makes it inert  [{"hidden":true,"vis":false,"inert":true}]
+  OK  quiet pseudo: hidden chrome controls are not in the focus order  [[]]
+  OK  quiet pseudo: l1 ends -> l2 auto-opens and plays
+  OK  quiet pseudo: l2 is playing under the quiet flag  [{"idx":1,"paused":false,"auto":true}]
+  OK  quiet pseudo: chrome stays hidden (vchrome-hidden, no show, inert) after auto-next  [{"hidden":true,"vis":false,"cls":"vctl is-fs is-playing","inert":true}]
+  OK  quiet pseudo: brief auto-next hint shown  [{"cls":"show","txt":"即将播放下一部"}]
+  OK  quiet pseudo: hint gone after 1.5s, l2 still playing, chrome still hidden  [{"toast":"","hidden":true,"paused":false}]
+  OK  quiet pseudo: a user touch tap restores the whole chrome and clears the quiet flag  [{"vis":true,"hidden":false,"auto":false}]
+  OK  quiet pseudo: panel opens while l2 is playing  [{"hidden":false,"mode":"order"}]
+  OK  quiet pseudo: open panel holds the whole chrome past 3000ms  [{"vis":true,"hidden":false,"menu":true}]
+  OK  quiet pseudo: Escape closes the panel and keeps chrome visible  [{"hidden":true,"active":"vCtlMode","vis":true}]
+  OK  quiet pseudo: closing the panel restarts the hide timer and the chrome hides again  [{"hidden":true,"paused":false}]
+--- B7. top-bar download/subtitle final visual (desktop dark/light/on/expanded) ---
+  OK  topbar: open hold/l1.mp4 (20s clip with external subtitle)
+  OK  topbar: subtitle button visible
+  OK  topbar: video ready
+  OK  #vDownload default: solid home-.btn surface (bg2/line/radius 9/height 29/padding 11/gap 6/13px 400)  [{"display":"flex","height":"29px","width":"72px","borderRadius":"9px","borderTopWidth":"1px","borderTopColor":"rgb(42, 51, 63)","borderTopStyle":"solid","borderBottomColor":"rgb(42, 51, 63)","top":"auto","bottom":"auto","background":"rgb(21, 26, 33)","color":"rgb(154, 167, 184)","fontSize":"13px","fontWeight":"400","padL":"11px","padR":"11px","gap":"6px","rowGap":"6px","align":"center","justify":"center","textShadow":"none","opacity":"1","transform":"none","boxShadow":"none","overflowY":"visible","maxWidth":"none"}]
+  OK  #vSub default: solid home-.btn surface (bg2/line/radius 9/height 29/padding 11/gap 6/13px 400)  [{"display":"flex","height":"29px","width":"72px","borderRadius":"9px","borderTopWidth":"1px","borderTopColor":"rgb(42, 51, 63)","borderTopStyle":"solid","borderBottomColor":"rgb(42, 51, 63)","top":"auto","bottom":"auto","background":"rgb(21, 26, 33)","color":"rgb(154, 167, 184)","fontSize":"13px","fontWeight":"400","padL":"11px","padR":"11px","gap":"6px","rowGap":"6px","align":"center","justify":"center","textShadow":"none","opacity":"1","transform":"none","boxShadow":"none","overflowY":"visible","maxWidth":"none"}]
+  OK  download/subtitle text spans read 下载 / 字幕  [{"sf":"字幕","ss":"字幕","df":"下载","ds":"下载"}]
+  OK  download icon is a 16px linear arrow-into-tray (stroke 2, round, currentColor)  [{"w":16,"h":16,"sw":"16","sh":"16","vb":"0 0 24 24","d":"M12 4v11m0 0l-4.2-4.2M12 15l4.2-4.2M5 19h14","fill":"none","stroke":"currentColor","stw":"2","lc":"round","lj":"round","color":"rgb(154, 167, 184)"}]
+  OK  subtitle icon is a 16px linear rounded frame plus two short lines  [{"w":16,"h":16,"vb":"0 0 24 24","rx":"3","rs":"currentColor","rsw":"2","rf":"none","pd":"M7 14.5h4.2M13.2 14.5H17","ps":"currentColor","psw":"2","plc":"round","color":"rgb(154, 167, 184)"}]
+  OK  download hover (dark): bg3/line-hover/fg  [{"bg":"rgb(28, 35, 44)","bd":"rgb(58, 71, 87)","c":"rgb(230, 235, 242)"}]
+  OK  download never takes an active .on class
+  OK  light theme: download/subtitle default surface is white/light border/fg2  [{"bg":"rgb(255, 255, 255)","bd":"rgb(215, 222, 232)","c":"rgb(90, 102, 117)"}]
+  OK  light theme: subtitle off matches download surface
+  OK  light theme hover: bg3/line-hover/fg  [{"bg":"rgb(234, 238, 245)","bd":"rgb(185, 195, 209)","c":"rgb(27, 36, 48)"}]
+  OK  subtitle off: menu opens with aria-expanded=true and no .on
+  OK  subtitle off + expanded: home pressed state (bg3/line-hover/fg)  [{"bg":"rgb(28, 35, 44)","bd":"rgb(58, 71, 87)","c":"rgb(230, 235, 242)"}]
+  OK  subtitle menu lists the external subtitle item
+  OK  activate the external subtitle item
+  OK  clicking the external subtitle mounts it and adds .on
+  OK  subtitle on: blue .19 fill, blue .4 border, #eef6ff text  [{"bg":"rgba(76, 154, 255, 0.19)","bd":"rgba(126, 184, 255, 0.4)","c":"rgb(238, 246, 255)"}]
+  OK  subtitle on: icon is #8fc4ff  [rgb(143, 196, 255)]
+  OK  subtitle on hover: blue .27 fill, accent-line border, white text  [{"bg":"rgba(76, 154, 255, 0.27)","bd":"rgba(126, 184, 255, 0.5)","c":"rgb(255, 255, 255)"}]
+  OK  subtitle on + expanded: blue .22 fill, accent border, #eef6ff  [{"bg":"rgba(76, 154, 255, 0.22)","bd":"rgb(76, 154, 255)","c":"rgb(238, 246, 255)"}]
+  OK  subtitle on + expanded + hover keeps the deep blue state  [{"bg":"rgba(76, 154, 255, 0.22)","bd":"rgb(76, 154, 255)"}]
+  OK  applySubsInfo keeps the icon and writes the text spans normally  [{"ico":true,"full":"字幕","short":"字幕"}]
+  OK  applySubsInfo rewriting 字幕/音轨 never clears the icon (spans are siblings)  [{"ico":true,"full":"字幕/音轨","short":"字幕/音轨"}]
+  OK  #vOpen keeps its original capsule style and has no ov-act class  [{"r":"999px","bg":"rgba(255, 255, 255, 0.1)","fw":"600","cls":"ov-open"}]
+--- B8. mobile 361 and 320 layout (top bar, bottom bar, panel) ---
+  OK  mobile: open hold/l1.mp4
+  OK  mobile: subtitle button visible (external srt on l1)
+  OK  361px topbar: download and subtitle buttons are visible, 29px high  [{"dl":{"l":207,"t":10,"r":274,"b":39,"w":67,"h":29},"sub":{"l":282,"t":10,"r":349,"b":39,"w":67,"h":29}}]
+  OK  361px topbar: info -> download -> subtitle, no overlap, right edge within 12px safe inset  [{"info":{"l":161.125,"t":15.5,"r":199,"b":33.5,"w":37.875,"h":18},"dl":{"l":207,"t":10,"r":274,"b":39,"w":67,"h":29},"sub":{"l":282,"t":10,"r":349,"b":39,"w":67,"h":29},"vw":361}]
+  OK  361px topbar: buttons are compact (~67px) with icon+text kept  [{"dlw":67,"subw":67}]
+  OK  361px topbar: no horizontal overflow, button icon+text complete  [{"top":{"sw":361,"cw":361},"title":{"sw":141,"cw":141},"dl":{"sw":65,"cw":65},"sub":{"sw":65,"cw":65},"fullDisp":"none","shortDisp":"block","ico":true}]
+  OK  361px topbar: <=560px hides the full span and keeps the short text span visible (same word)  [{"full":"none","short":"block"}]
+  OK  361px topbar: the title is fully visible without ellipsis  [{"sw":141,"cw":141}]
+  OK  361px bottom: mode button is 44x44  [{"l":255,"t":744,"r":299,"b":788,"w":44,"h":44}]
+  OK  361px bottom: mobile mode button shows only a ~20px icon (label/caret hidden)  [{"labelDisp":"none","caretDisp":"none","icoW":22,"icoH":22,"svgW":20,"svgH":20,"bg":"rgba(0, 0, 0, 0)","bd":"rgba(0, 0, 0, 0)","color":"rgb(242, 246, 251)","aria":"播放模式: 播完停止, 点击更改","title":"播放模式: 播完停止, 点击更改"}]
+  OK  361px bottom: default mode is transparent ghost with full aria/title  [{"bg":"rgba(0, 0, 0, 0)","bd":"rgba(0, 0, 0, 0)","aria":"播放模式: 播完停止, 点击更改"}]
+  OK  361px bottom: play, time, mute, mode, fullscreen never overlap and stay inside the safe inset  [{"play":{"l":12,"t":744,"r":56,"b":788,"w":44,"h":44},"time":{"l":62,"t":757,"r":117.265625,"b":775,"w":55.265625,"h":18},"mute":{"l":205,"t":744,"r":249,"b":788,"w":44,"h":44},"mode":{"l":255,"t":744,"r":299,"b":788,"w":44,"h":44},"fs":{"l":305,"t":744,"r":349,"b":788,"w":44,"h":44},"vw":361}]
+  OK  361px bottom: time text is not truncated  [{"sw":55,"cw":55,"txt":"0:00 / 0:20"}]
+  OK  361px bottom: active non-default mode is the blue capsule with blue icon and full aria  [{"bg":"rgba(76, 154, 255, 0.19)","bd":"rgba(126, 184, 255, 0.4)","ico":"rgb(143, 196, 255)","aria":"播放模式: 顺序播放, 点击更改"}]
+  OK  361px panel: 5 x 44px rows -> about 234px high and 116px wide  [{"w":"116px","h":"234px"}]
+  OK  361px panel: fully inside the viewport without clipping  [{"l":183,"t":504,"r":299,"b":738,"w":116,"h":234}]
+  OK  361px panel: bottom is 6px above the button, right edges aligned  [{"panel":{"l":183,"t":504,"r":299,"b":738,"w":116,"h":234},"btn":{"l":255,"t":744,"r":299,"b":788,"w":44,"h":44}}]
+  OK  361px panel: five rows of 44px with complete four-character names  [["播完停止:44","循环播放:44","顺序播放:44","列表循环:44","随机播放:44"]]
+  OK  361px panel: item text is not truncated  [[[52,52],[52,52],[52,52],[52,52],[52,52]]]
+  OK  361px panel: selected row is bold with no row background; unselected regular  [{"sel":"600","un":"400","bg":"rgba(0, 0, 0, 0)"}]
+  OK  361px panel: selected row keeps the 2px accent bar  [{"display":"block","height":"32px","width":"2px","borderRadius":"2px","borderTopWidth":"0px","borderTopColor":"rgb(230, 235, 242)","borderTopStyle":"none","borderBottomColor":"rgb(230, 235, 242)","top":"6px","bottom":"6px","background":"rgb(76, 154, 255)","color":"rgb(230, 235, 242)","fontSize":"13px","fontWeight":"600","padL":"0px","padR":"0px","gap":"normal","rowGap":"normal","align":"normal","justify":"normal","textShadow":"none","opacity":"1","transform":"none","boxShadow":"none","overflowY":"visible","maxWidth":"none"}]
+  OK  320px topbar: download and subtitle buttons are visible, 29px high  [{"dl":{"l":166,"t":10,"r":233,"b":39,"w":67,"h":29},"sub":{"l":241,"t":10,"r":308,"b":39,"w":67,"h":29}}]
+  OK  320px topbar: info -> download -> subtitle, no overlap, right edge within 12px safe inset  [{"info":{"l":120.125,"t":15.5,"r":158,"b":33.5,"w":37.875,"h":18},"dl":{"l":166,"t":10,"r":233,"b":39,"w":67,"h":29},"sub":{"l":241,"t":10,"r":308,"b":39,"w":67,"h":29},"vw":320}]
+  OK  320px topbar: buttons are compact (~67px) with icon+text kept  [{"dlw":67,"subw":67}]
+  OK  320px topbar: no horizontal overflow, button icon+text complete  [{"top":{"sw":320,"cw":320},"title":{"sw":100,"cw":100},"dl":{"sw":65,"cw":65},"sub":{"sw":65,"cw":65},"fullDisp":"none","shortDisp":"block","ico":true}]
+  OK  320px topbar: <=560px hides the full span and keeps the short text span visible (same word)  [{"full":"none","short":"block"}]
+  OK  320px bottom: mode button is 44x44  [{"l":214,"t":518,"r":258,"b":562,"w":44,"h":44}]
+  OK  320px bottom: mobile mode button shows only a ~20px icon (label/caret hidden)  [{"labelDisp":"none","caretDisp":"none","icoW":22,"icoH":22,"svgW":20,"svgH":20,"bg":"rgba(0, 0, 0, 0)","bd":"rgba(0, 0, 0, 0)","color":"rgb(242, 246, 251)","aria":"播放模式: 播完停止, 点击更改","title":"播放模式: 播完停止, 点击更改"}]
+  OK  320px bottom: default mode is transparent ghost with full aria/title  [{"bg":"rgba(0, 0, 0, 0)","bd":"rgba(0, 0, 0, 0)","aria":"播放模式: 播完停止, 点击更改"}]
+  OK  320px bottom: play, time, mute, mode, fullscreen never overlap and stay inside the safe inset  [{"play":{"l":12,"t":518,"r":56,"b":562,"w":44,"h":44},"time":{"l":62,"t":531,"r":117.265625,"b":549,"w":55.265625,"h":18},"mute":{"l":164,"t":518,"r":208,"b":562,"w":44,"h":44},"mode":{"l":214,"t":518,"r":258,"b":562,"w":44,"h":44},"fs":{"l":264,"t":518,"r":308,"b":562,"w":44,"h":44},"vw":320}]
+  OK  320px bottom: time text is not truncated  [{"sw":55,"cw":55,"txt":"0:02 / 0:20"}]
+  OK  320px bottom: active non-default mode is the blue capsule with blue icon and full aria  [{"bg":"rgba(76, 154, 255, 0.19)","bd":"rgba(126, 184, 255, 0.4)","ico":"rgb(143, 196, 255)","aria":"播放模式: 顺序播放, 点击更改"}]
+  OK  320px panel: 5 x 44px rows -> about 234px high and 116px wide  [{"w":"116px","h":"234px"}]
+  OK  320px panel: fully inside the viewport without clipping  [{"l":142,"t":278,"r":258,"b":512,"w":116,"h":234}]
+  OK  320px panel: bottom is 6px above the button, right edges aligned  [{"panel":{"l":142,"t":278,"r":258,"b":512,"w":116,"h":234},"btn":{"l":214,"t":518,"r":258,"b":562,"w":44,"h":44}}]
+  OK  320px panel: five rows of 44px with complete four-character names  [["播完停止:44","循环播放:44","顺序播放:44","列表循环:44","随机播放:44"]]
+  OK  320px panel: item text is not truncated  [[[52,52],[52,52],[52,52],[52,52],[52,52]]]
+  OK  320px panel: selected row is bold with no row background; unselected regular  [{"sel":"600","un":"400","bg":"rgba(0, 0, 0, 0)"}]
+  OK  320px panel: selected row keeps the 2px accent bar  [{"display":"block","height":"32px","width":"2px","borderRadius":"2px","borderTopWidth":"0px","borderTopColor":"rgb(230, 235, 242)","borderTopStyle":"none","borderBottomColor":"rgb(230, 235, 242)","top":"6px","bottom":"6px","background":"rgb(76, 154, 255)","color":"rgb(230, 235, 242)","fontSize":"13px","fontWeight":"600","padL":"0px","padR":"0px","gap":"normal","rowGap":"normal","align":"normal","justify":"normal","textShadow":"none","opacity":"1","transform":"none","boxShadow":"none","overflowY":"visible","maxWidth":"none"}]
+  OK  no uncaught page exceptions during the whole run  [[]]
+
+RESULT playmodes: 334 passed / 0 failed

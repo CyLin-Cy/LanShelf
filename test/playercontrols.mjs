@@ -123,15 +123,42 @@ ok(PC.detectPlayerMode({ userAgent: UA_IPHONE, platform: 'iPhone', search: '?pla
 ok(PC.detectPlayerMode({ userAgent: UA_ANDROID, platform: 'Linux', search: '?player=native', ...caps }) === 'native', 'gate: Android ?player=native forces native');
 ok(PC.detectPlayerMode({ userAgent: UA_CHROME, platform: 'Win32', search: '', ...caps, hasPointerEvent: false }) === 'native', 'gate: no PointerEvent -> native');
 
-ok(PC.cueLiftLine({ videoWidth: 640, videoHeight: 360, fontScale: 1, liftPx: 50, text: 'ONE' }) === -4, 'cueLiftLine: 1 line, lift 50px -> line -4', PC.cueLiftLine({ videoWidth: 640, videoHeight: 360, fontScale: 1, liftPx: 50, text: 'ONE' }));
-ok(PC.cueLiftLine({ videoWidth: 640, videoHeight: 360, fontScale: 1, liftPx: 50, text: 'A\nB' }) === -5, 'cueLiftLine: 2 lines -> line -5');
-ok(PC.cueLiftLine({ videoWidth: 640, videoHeight: 360, fontScale: 1, liftPx: 50, text: 'A\nB\nC' }) === -6, 'cueLiftLine: 3 lines -> line -6');
-ok(PC.cueLiftLine({ videoWidth: 640, videoHeight: 360, fontScale: 1.3, liftPx: 50, text: 'A' }) === -3, 'cueLiftLine: 130% font lifts fewer lines', PC.cueLiftLine({ videoWidth: 640, videoHeight: 360, fontScale: 1.3, liftPx: 50, text: 'A' }));
-ok(PC.cueLiftLine({ videoWidth: 360, videoHeight: 640, fontScale: 1, liftPx: 35, text: 'A\nB' }) === -4, 'cueLiftLine: tall portrait video uses the shorter side (width) for font step', PC.cueLiftLine({ videoWidth: 360, videoHeight: 640, fontScale: 1, liftPx: 35, text: 'A\nB' }));
-ok(PC.cueLiftLine({ videoWidth: 640, videoHeight: 360, fontScale: 1, liftPx: 50, text: 'LONG', measure: () => 700 }) === -5, 'cueLiftLine: wrapped line counted via measure');
-ok(PC.cueLiftLine({ videoWidth: 640, videoHeight: 360, fontScale: 1, liftPx: 0, text: 'A' }) === null
-  && PC.cueLiftLine({ videoWidth: 0, videoHeight: 360, fontScale: 1, liftPx: 50, text: 'A' }) === null,
-  'cueLiftLine: no lift or no video size -> null');
+ok(PC.cueLiftLine === undefined, 'cueLiftLine removed: no native cue lift model');
+ok(typeof PC.videoContentRect === 'function' && typeof PC.subtitleGeometry === 'function'
+  && typeof PC.normalizeSubPos === 'function' && typeof PC.stepSubPos === 'function'
+  && typeof PC.normalizeSubFont === 'function' && typeof PC.stepSubFont === 'function'
+  && typeof PC.subtitleFontPx === 'function',
+  'T-20261227-01 subtitle pure helpers exported');
+{
+  const r1 = PC.videoContentRect({ left: 0, top: 0, width: 1280, height: 720 }, 1280, 720);
+  ok(r1.left === 0 && r1.top === 0 && r1.width === 1280 && r1.height === 720, 'videoContentRect: 16:9 in 16:9 stage -> identical', JSON.stringify(r1));
+  const r2 = PC.videoContentRect({ left: 0, top: 0, width: 1280, height: 720 }, 640, 480);
+  ok(Math.abs(r2.width - 960) < 0.01 && Math.abs(r2.height - 720) < 0.01 && Math.abs(r2.left - 160) < 0.01 && r2.top === 0, 'videoContentRect: 4:3 in 16:9 stage -> centered pillarbox removed', JSON.stringify(r2));
+  const r3 = PC.videoContentRect({ left: 10, top: 20, width: 1000, height: 1000 }, 360, 640);
+  ok(Math.abs(r3.width - 562.5) < 0.01 && Math.abs(r3.height - 1000) < 0.01 && Math.abs(r3.left - (10 + (1000 - 562.5) / 2)) < 0.01 && r3.top === 20, 'videoContentRect: portrait in square stage -> centered content rect', JSON.stringify(r3));
+  const r4 = PC.videoContentRect({ left: 5, top: 6, width: 300, height: 200 }, 0, 0);
+  ok(r4.left === 5 && r4.top === 6 && r4.width === 300 && r4.height === 200, 'videoContentRect: unknown natural size falls back to stage', JSON.stringify(r4));
+  const r5 = PC.videoContentRect({ left: 0, top: 0, width: 1200, height: 500 }, 2100, 900);
+  ok(Math.abs(r5.width - 1166.6667) < 0.01 && Math.abs(r5.height - 500) < 0.01 && r5.top === 0 && r5.left > 16, 'videoContentRect: 21:9 in wide-short stage keeps full height', JSON.stringify(r5));
+}
+{
+  const g0 = PC.subtitleGeometry({ contentRect: { left: 0, top: 0, width: 1280, height: 720 }, barRect: { top: 630, height: 90 }, topBarRect: { top: 0, bottom: 60, height: 60 }, blockH: 36, p: 0 });
+  ok(g0.B === 6 && g0.T === 66 && g0.N === 648 && g0.travel === 612 && g0.bottomPx === 6, 'subtitleGeometry: T-20261228-01 p=0 bottom = GAP only (bottom bar overlap ignored)', JSON.stringify(g0));
+  const gNoBottomBar = PC.subtitleGeometry({ contentRect: { left: 0, top: 0, width: 1280, height: 720 }, topBarRect: { top: 0, bottom: 60, height: 60 }, blockH: 36, p: 0 });
+  ok(gNoBottomBar.B === g0.B && gNoBottomBar.bottomPx === g0.bottomPx && gNoBottomBar.travel === g0.travel, 'subtitleGeometry: bottom bar rect has no effect on B or bottomPx', JSON.stringify({ withBar: g0, withoutBar: gNoBottomBar }));
+  const g100 = PC.subtitleGeometry({ contentRect: { left: 0, top: 0, width: 1280, height: 720 }, barRect: { top: 630, height: 90 }, topBarRect: { top: 0, bottom: 60, height: 60 }, blockH: 36, p: 100 });
+  ok(Math.abs(g100.bottomPx - (720 - 66 - 36)) < 0.01, 'subtitleGeometry: p=100 top = T below content top', JSON.stringify(g100));
+  const g50 = PC.subtitleGeometry({ contentRect: { left: 0, top: 0, width: 1280, height: 720 }, barRect: { top: 700, height: 90 }, topBarRect: { top: 0, bottom: 20, height: 20 }, blockH: 60, p: 50 });
+  ok(Math.abs(g50.bottomPx - (g50.B + g50.travel * 0.5)) < 0.01 && g50.maxWidth === 1280 * 0.9, 'subtitleGeometry: p=50 halfway of travel; maxWidth 90% of content', JSON.stringify(g50));
+  const gTiny = PC.subtitleGeometry({ contentRect: { left: 0, top: 0, width: 400, height: 120 }, barRect: { top: 60, height: 60 }, topBarRect: null, blockH: 200, p: 80 });
+  ok(gTiny.travel === 0 && gTiny.bottomPx === gTiny.B, 'subtitleGeometry: block taller than safe area -> travel 0, bottom = B', JSON.stringify(gTiny));
+  ok(PC.normalizeSubPos(null) === 0 && PC.normalizeSubPos(undefined) === 0 && PC.normalizeSubPos('abc') === 0 && PC.normalizeSubPos(-5) === 0 && PC.normalizeSubPos(999) === 100 && PC.normalizeSubPos(47) === 45 && PC.normalizeSubPos(48) === 50 && PC.normalizeSubPos('25') === 25, 'normalizeSubPos: invalid/clamp/round to multiple of 5');
+  ok(PC.stepSubPos(0, 1) === 5 && PC.stepSubPos(100, 1) === 100 && PC.stepSubPos(0, -1) === 0 && PC.stepSubPos(5, -1) === 0, 'stepSubPos: +-5 with bounds');
+  ok(PC.normalizeSubFont(null) === 100 && PC.normalizeSubFont('abc') === 100 && PC.normalizeSubFont(-1) === 50 && PC.normalizeSubFont(999) === 300 && PC.normalizeSubFont(113) === 110 && PC.normalizeSubFont(115) === 120 && PC.normalizeSubFont('150') === 150, 'normalizeSubFont: invalid -> 100, clamp 50..300, round to multiple of 10');
+  ok(PC.stepSubFont(100, 1) === 110 && PC.stepSubFont(300, 1) === 300 && PC.stepSubFont(50, -1) === 50 && PC.stepSubFont(100, -1) === 90, 'stepSubFont: +-10 with bounds');
+  ok(PC.subtitleFontPx(1280, 720, 100) === 36 && PC.subtitleFontPx(1280, 720, 200) === 72 && PC.subtitleFontPx(1280, 720, 300) === 108
+    && Math.abs(PC.subtitleFontPx(361, 794, 100) - 18.05) < 0.01 && PC.subtitleFontPx(0, 720, 100) === 0, 'subtitleFontPx: shorter side * 5% * x/100');
+}
 
 const baseSt = { enabled: true, visible: true, playing: true, paused: false, ended: false, error: false, buffering: false, menuOpen: false, dragging: false, focusWithin: false, pointerOver: false };
 ok(PC.shouldAutoHide(baseSt) === true, 'auto-hide: playing idle allows hide');
@@ -540,8 +567,8 @@ try {
   st = await state();
   ok(st.idx === beforeIdx + 1, 'non-video area left swipe still pages to next item', JSON.stringify({ before: beforeIdx, after: st.idx }));
 
-  /* ---- B3. subtitle lift in landscape (bar overlaps video bottom) ---- */
-  console.log('--- subtitle lift (landscape 794x361) ---');
+  /* ---- B3. T-20261227-01: custom subtitle overlay in landscape (bar overlaps video bottom) ---- */
+  console.log('--- subtitle overlay: custom DOM layer, position independent of bar visibility ---');
   await EV('(function(){step(-1); return true;})()');
   await sleep(1800);
   st = await state();
@@ -561,35 +588,34 @@ try {
   }
   await waitFor(`!!(trackEl && trackEl.track && trackEl.track.cues && trackEl.track.cues.length === 1)`, 8000);
   await sleep(500);
-  let cue = await J(`(function(){var c=trackEl.track.cues[0]; var ctl=window.__playerCtl; return JSON.stringify({line:c.line,snap:c.snapToLines,n:trackEl.track.cues.length,vis:ctl.isControlsVisible(),lift:ctl.getLiftPx(),font:subFont});})()`);
-  ok(cue.n === 1 && cue.vis === true && cue.lift > 0, 'landscape: bar visible and lift computed', JSON.stringify(cue));
-  ok(cue.snap === true && typeof cue.line === 'number' && cue.line <= -3, 'bar visible: 2-line cue lifted with negative snapToLines', JSON.stringify({ line: cue.line, snap: cue.snap }));
-  const lineM = cue.line;
-  const liftPx = cue.lift;
-  /* hide bar by tapping while playing -> cue restored to auto */
+  const overlayState = () => J(`(function(){var l=document.getElementById('vSubLayer'); var b=l?l.querySelector('.vsub-block'):null; var r=b?b.getBoundingClientRect():null; var lr=l?l.getBoundingClientRect():null; var c=trackEl&&trackEl.track&&trackEl.track.cues&&trackEl.track.cues[0]; var ctl=window.__playerCtl; return JSON.stringify({shown:!!(l&&l.classList.contains('show')), font:subFontSize, pos:subPos, text:b?b.textContent:'', rect:r?{l:r.left,t:r.top,w:r.width,h:r.height,b:r.bottom}:null, layer:lr?{l:lr.left,t:lr.top,w:lr.width,h:lr.height}:null, vis:ctl?ctl.isControlsVisible():null, cueSnap:c?c.snapToLines:null, cueLine:c?c.line:null});})()`);
+  let ov = await overlayState();
+  ok(ov.shown === true && ov.vis === true && ov.text.length > 0, 'landscape: custom overlay visible with bar visible', JSON.stringify({ shown: ov.shown, vis: ov.vis, text: ov.text }));
+  ok(ov.cueSnap === true && ov.cueLine === 'auto', 'native cue left untouched (line auto, snapToLines true) in custom mode', JSON.stringify({ snap: ov.cueSnap, line: ov.cueLine }));
+  const beforeHide = ov;
+  /* hide bar by tapping while playing -> overlay must NOT move */
   await EV(`(function(){var v=document.querySelector('#vStage video'); v.muted=true; v.play(); return true;})()`); await sleep(400);
   const vr3 = (await state()).videoRect;
   await tapAt(vr3.left + vr3.width / 2, vr3.top + vr3.height / 2);
   await sleep(400);
-  cue = await J(`(function(){var c=trackEl.track.cues[0]; return JSON.stringify({line:c.line,snap:c.snapToLines,vis:window.__playerCtl.isControlsVisible()});})()`);
-  ok(cue.vis === false && cue.line === 'auto' && cue.snap === true, 'bar hidden: cue restored to line=auto', JSON.stringify(cue));
-  /* show again -> lifted again; large font lifts more lines */
+  ov = await overlayState();
+  ok(ov.vis === false && ov.shown === true && ov.rect && beforeHide.rect && Math.abs(ov.rect.t - beforeHide.rect.t) < 0.01 && Math.abs(ov.rect.b - beforeHide.rect.b) < 0.01 && Math.abs(ov.rect.l - beforeHide.rect.l) < 0.01, 'bar hidden: overlay rectangle unchanged (0px jump)', JSON.stringify({ before: beforeHide.rect, after: ov.rect, vis: ov.vis }));
+  /* show again -> still same; size steps change font px immediately */
   await tapAt(vr3.left + vr3.width / 2, vr3.top + vr3.height / 2);
   await sleep(300);
-  await EV(`setSubFont('l')`); await sleep(300);
-  const cueL = await J(`(function(){var c=trackEl.track.cues[0]; return JSON.stringify({line:c.line,snap:c.snapToLines,vis:window.__playerCtl.isControlsVisible(),font:subFont});})()`);
-  /* Larger font = taller line step, so fewer extra lines are needed to clear the same bar: line number is less negative, but the lifted height still covers liftPx. */
-  const kLarge = -cueL.line - 2;
-  const stepLarge = 360 * 0.05 * 1.3 * 1.222;
-  ok(cueL.vis === true && cueL.snap === true && typeof cueL.line === 'number' && cueL.line < 0 && cueL.line >= lineM && kLarge * stepLarge >= liftPx, 'larger subtitle font needs fewer extra lines but still clears the bar', JSON.stringify({ medium: lineM, large: cueL.line, kLarge: kLarge, liftedPx: Math.round(kLarge * stepLarge), lift: liftPx }));
-  await EV(`setSubFont('m')`); await sleep(200);
-  /* manual nudge takes precedence over auto lift */
+  ov = await overlayState();
+  ok(ov.vis === true && Math.abs(ov.rect.t - beforeHide.rect.t) < 0.01, 'bar woken: overlay rectangle still unchanged', JSON.stringify({ rect: ov.rect }));
+  await EV(`stepSubFont(1); stepSubFont(1); stepSubFont(1)`); await sleep(300);
+  const fontBig = await overlayState();
+  ok(fontBig.font === 130 && Math.abs(fontBig.rect.h - beforeHide.rect.h) > 0.5 && fontBig.rect.b <= beforeHide.rect.b + 0.01, 'size +30% (100->130): overlay font grows and block grows upward from same bottom', JSON.stringify({ from: beforeHide.rect, to: fontBig.rect, font: fontBig.font }));
+  await EV(`resetSubFont()`); await sleep(200);
+  /* position: manual nudge moves overlay up, reset returns */
   await EV(`nudgeSubLine(1)`); await sleep(300);
-  const cueN = await J(`(function(){var c=trackEl.track.cues[0]; return JSON.stringify({line:c.line,snap:c.snapToLines,nudge:subNudge});})()`);
-  ok(cueN.nudge === 1 && cueN.snap === false && cueN.line === 91, 'manual subtitle position takes precedence over auto lift', JSON.stringify(cueN));
+  const ovN = await overlayState();
+  ok(ovN.pos === 5 && ovN.rect.b < beforeHide.rect.b - 5, 'position +1 step (5%): overlay bottom moves up', JSON.stringify({ pos: ovN.pos, before: beforeHide.rect.b, after: ovN.rect.b }));
   await EV(`resetSubLine()`); await sleep(300);
-  const cueR = await J(`(function(){var c=trackEl.track.cues[0]; return JSON.stringify({line:c.line,snap:c.snapToLines,nudge:subNudge});})()`);
-  ok(cueR.nudge === null && cueR.snap === true && typeof cueR.line === 'number' && cueR.line <= -3, 'reset position returns to auto lift when bar visible', JSON.stringify(cueR));
+  ov = await overlayState();
+  ok(ov.pos === 0 && Math.abs(ov.rect.b - beforeHide.rect.b) < 0.01, 'position reset 0%: overlay back to original bottom', JSON.stringify({ pos: ov.pos, rect: ov.rect }));
 
   /* ---- B4. platform gate: native fallback ---- */
   console.log('--- platform gate / native fallback ---');

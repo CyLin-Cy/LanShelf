@@ -30,6 +30,8 @@
     /* 2026-11-02 侧栏磁贴 / 页头登录胶囊用: 选中态的淡底与描边, 以及副标题的专用灰
        (--fg3 在 10.8px 下糊成一片, 但不该和标题同亮) */
     --acc-soft:rgba(76,154,255,.14); --acc-line:rgba(76,154,255,.42); --muted:#95a2b3;
+    /* T-20261226-04: accent border for hovered active mode/subtitle buttons. */
+    --accent-line:rgba(126,184,255,.5);
     --r:12px; --shadow:0 8px 28px rgba(0,0,0,.45);
     /* 下面这组是"必须跟着主题变"的颜色.以前它们散在各条规则里写死,
        白天主题没法覆盖,所以提到这里统一管.默认值 = 暗色. */
@@ -67,6 +69,7 @@
     --fg:#1b2430; --fg2:#5a6675; --fg3:#8b97a6;
     --acc:#2f7ae5; --acc2:#2568cc; --warn:#b26a00;
     --acc-soft:rgba(47,122,229,.105); --acc-line:rgba(47,122,229,.5); --muted:#7d8a9b;
+    --accent-line:rgba(47,122,229,.5);
     --shadow:0 8px 28px rgba(20,30,45,.14);
     --head-bg:rgba(255,255,255,.92);
     --line-hover:#b9c3d1;
@@ -350,15 +353,14 @@
   .vmenu .vseg>button+button{border-left:1px solid var(--line)}
   /* 手机上没有 hover, 只有按住; 不给 :active 的话点了没有任何视觉反馈 */
   .vmenu .vseg>button:active{background:var(--bg3)}
-  /* 字幕字号那三格是**三选一**(menuitemradio + aria-checked), 但**格子里不再有任何视觉**(2026-10-21 定案):
-     当前值是哪一档, 由标题"字幕字号 中号"报. 以前那套"底色面 + inset 描边"删掉了 --
-     它和行左侧的 2px 竖条是两种形状, 同一个面板里并存就显得不是一套东西; 而且暗房里
-     --bg3 压在 --bg2 上几乎看不见, 换到白底立刻显出一块灰板(用户原话"为什么中会有一个暗板的效果").
-     三组 seg 从此同构: 标题报值, 格子只负责点.
-     ⚠ 下面这条压竖条的规则**必须留着**: 格子仍是 aria-checked="true", 全局那条
-       `.vmenu button[aria-checked="true"]::before` 照常命中, 竖条会压在格间 1px 分隔线上
-       (2026-10-20 报过"像渲染坏了", 那不是错觉). */
+  /* 字幕延迟 / 字幕位置 / 字幕大小 三行都是**动作**分段控件, 格内没有任何选中视觉 (2026-10-21 定案,
+     T-20261227-01 起字号行也改为动作按钮 [- ↺ +], 不再有 menuitemradio/aria-checked).
+     当前值由每行标题读数报(字幕延迟 0.0s / 字幕位置 0% / 字幕大小 100%), 复位格只保留 aria-pressed
+     供读屏, 视觉上无面.
+     ⚠ 保留压 ::before 规则: 旧菜单项 aria-checked="true" 的全局左缘 2px 竖条不能出现在三格里;
+       aria-pressed="true" 的复位格同样压掉竖条, 避免出现格内选中视觉. */
   .vmenu .vseg>button[aria-checked="true"]::before{display:none}
+  .vmenu .vseg>button[aria-pressed="true"]::before{display:none}
   /* ⚠ 还要中和全局那条的**字色 + 字重**(`.vmenu button[aria-checked="true"]` 的
      `color:var(--fg);font-weight:600`):只删底色面不删这条,当前档那一格仍是 600 加粗 + 最亮字色,
      和"格内无任何视觉"的定案(2026-10-21)矛盾 -- 用户一眼就能看出"中"和其他两格不一样.
@@ -870,10 +872,23 @@
      肉眼看不出异常, 只有退出设置页进灯箱才发现"怎么和我调的不一样". */
   #viewer video::cue,#spPrev::cue{font-size:var(--cue-font-size);color:var(--cue-color);
     background:var(--cue-bg);font-weight:var(--cue-weight);text-shadow:var(--cue-shadow)}
+  /* T-20261228-02: chrome scrims are viewer-level backdrop layers above the stage video
+     (z-index:0 implicit) and below the subtitle overlay (.vsub-layer, z-index:2), so
+     bright-frame subtitles are never dimmed by the top/bottom gradient. They ignore
+     pointer events and only paint while their own chrome row is visible. */
+  #viewer::before,#viewer::after{content:"";position:absolute;left:0;right:0;pointer-events:none;z-index:1}
+  #viewer::before{top:0;height:calc(104px + env(safe-area-inset-top, 0px));
+    background:linear-gradient(to bottom,rgba(0,0,0,.80) 0%,rgba(0,0,0,.64) 32%,rgba(0,0,0,.42) 55%,rgba(0,0,0,.18) 78%,rgba(0,0,0,0) 100%);
+    transition:opacity .18s ease,visibility .18s ease}
+  #viewer::after{bottom:0;height:132px;
+    background:linear-gradient(to top,rgba(0,0,0,.84) 0%,rgba(0,0,0,.68) 35%,rgba(0,0,0,.28) 64%,rgba(0,0,0,.10) 80%,rgba(0,0,0,0) 100%);
+    opacity:0;visibility:hidden;transition:opacity .18s ease,visibility .18s ease}
+  #viewer:has(.vctl.show)::after{opacity:1;visibility:visible}
+  #viewer.vfs-video.vchrome-hidden::before{opacity:0;visibility:hidden}
   .ov-top{position:absolute;top:0;left:0;right:0;display:flex;align-items:center;gap:12px;
     /* 顶到刘海/状态栏下面去(viewport-fit=cover 之后 inset 才生效) */
     padding:calc(12px + env(safe-area-inset-top, 0px)) calc(16px + env(safe-area-inset-right, 0px)) 12px calc(16px + env(safe-area-inset-left, 0px));
-    background:linear-gradient(rgba(0,0,0,.82),rgba(0,0,0,.4) 64%,transparent);z-index:2}
+    z-index:3}
   /* 顶栏两行字:颜色写死成亮色(理由见上面 overlays 那段),两档主题下完全一致.
      最坏情况(纯白图透过 .94 的浮层底)顶栏底下也只是 #151719 一档:
        - 标题 #eef3f9 对比度约 16:1;
@@ -956,10 +971,10 @@
      挂在 #viewer 上,**不进 #vStage**(理由同上面 .ov-open:会被 innerHTML='' 清掉).
      三个必须:
        - pointer-events 得是 auto(#vHint 那层是 none,不能拿它做长按/右键菜单);
-       - z-index 要高过 .ov-top(2)和 .nav(3),否则那条链接会被左右翻页条压住,点不到;
+       - z-index 要高过 .ov-top(3)和 .nav(4),否则那条链接会被左右翻页条压住,点不到;
        - 颜色照旧写死(var() 在白色主题下会糊成一片,见上面 overlays 那段). */
   .ov-link{position:absolute;left:50%;top:calc(52px + env(safe-area-inset-top,0px));
-    transform:translateX(-50%);z-index:5;width:min(92vw,480px);box-sizing:border-box;
+    transform:translateX(-50%);z-index:6;width:min(92vw,480px);box-sizing:border-box;
     padding:12px 14px 11px;border-radius:12px;text-align:left;
     background:rgba(16,20,27,.96);border:1px solid rgba(255,255,255,.18);
     box-shadow:0 18px 50px rgba(0,0,0,.75);
@@ -1018,7 +1033,7 @@
   .stage video{max-width:calc(100vw - 130px);max-height:calc(100vh - 90px);max-height:calc(100dvh - 90px);border-radius:8px;background:#000;box-shadow:0 20px 60px rgba(0,0,0,.7)}
   .nav{position:absolute;top:50%;transform:translateY(-50%);width:52px;height:78px;display:flex;align-items:center;
     justify-content:center;font-size:26px;color:#fff;background:rgba(255,255,255,.07);border-radius:12px;
-    transition:.15s;z-index:3;user-select:none;-webkit-tap-highlight-color:transparent}
+    transition:.15s;z-index:4;user-select:none;-webkit-tap-highlight-color:transparent}
   .nav:hover,.nav:focus-visible{background:rgba(255,255,255,.2)}
   .nav.prev{left:16px}.nav.next{right:16px}
   .nav[disabled]{opacity:.18;pointer-events:none}
@@ -1065,7 +1080,7 @@
   body.lbrv .nav.prev{left:auto;right:16px}
   body.lbrv .nav.next{right:auto;left:16px}
   /* "大"那一档的长条是从屏幕顶一直拉到屏幕底的,而顶栏(.ov-top)的左右内边距只有 16px
-     (手机 12px),标题前几个字会被长条压住(z-index:3 > 顶栏的 2).所以"大"这一档让开一条:
+     (手机 12px),标题前几个字会被长条压住(z-index:4 > 顶栏的 3).所以"大"这一档让开一条:
      左边 = 原内边距 + 条宽(桌面 16+52,手机 12+34,手机那条在 @media 里另给).
      **只改左右**:上下的内边距仍走原来那两条(桌面 12px / 手机 10px + 安全区). */
   body.lbnb .ov-top{padding-left:calc(68px + env(safe-area-inset-left, 0px));
@@ -1161,7 +1176,7 @@
      位置默认在说明文字下面一行(50%+66px);但"取消"按钮现在也站在那条竖线上,
      两个一起出现时由 placeViewerToast() 把它挪到按钮下面(见那里的注释).
      JS 没插手的场合(按钮没显示/手机端)就用这个默认值. */
-  #vToast{position:absolute;left:50%;top:calc(50% + 66px);transform:translateX(-50%);display:none;
+  #vToast{position:absolute;left:50%;top:calc(50% + 66px);transform:translateX(-50%);display:none;z-index:7;
     color:#cfd8e6;background:rgba(28,34,44,.86);border:1px solid rgba(255,255,255,.18);border-radius:8px;
     padding:6px 12px;font-size:12.5px;line-height:1.6;text-align:center;max-width:82%;pointer-events:none;
     text-shadow:0 1px 3px rgba(0,0,0,.6)}
@@ -1754,6 +1769,8 @@
     .ov-top{padding:calc(10px + env(safe-area-inset-top, 0px))
       calc(12px + env(safe-area-inset-right, 0px)) 10px calc(12px + env(safe-area-inset-left, 0px));
       gap:8px}
+    #viewer::before{height:calc(92px + env(safe-area-inset-top, 0px))}
+    #viewer::after{height:140px;background-image:linear-gradient(to top,rgba(0,0,0,.84) 0%,rgba(0,0,0,.72) 35%,rgba(0,0,0,.56) 55%,rgba(0,0,0,.24) 78%,rgba(0,0,0,0) 100%)}
     /* 设置里选了"大":手机上那两条长条宽 34px 且贴在 0 位(见上面 .nav.prev/.nav.next),
        顶栏的左右让位就得按 12+34 算,不能沿用桌面那条 68px(那会把标题挤到中间去).
        特异性 (0,2,1) 天然压过上面那条 .ov-top,和桌面那条也是按媒体查询分开的. */
@@ -5153,16 +5170,15 @@
 #viewer.pc-custom .stage video{touch-action:none;-webkit-user-select:none;user-select:none;-webkit-touch-callout:none}
 #viewer.vfs-pseudo{position:fixed;inset:0;width:100vw;height:100dvh;z-index:100;background:#000;padding:0}
 #viewer:fullscreen{background:#000}
-.vctl{position:absolute;inset:0;z-index:4;pointer-events:none;color:#fff;--vpos:0%;--vbuf:0%;
+.vctl{position:absolute;inset:0;z-index:5;pointer-events:none;color:#fff;--vpos:0%;--vbuf:0%;
   -webkit-tap-highlight-color:transparent;opacity:0;visibility:hidden;transition:opacity .18s ease,visibility .18s ease}
 .vctl.show{opacity:1;visibility:visible}
 .vctl .vctl-bar{position:absolute;left:0;right:0;bottom:0;pointer-events:auto;
-  padding:14px calc(14px + env(safe-area-inset-right, 0px)) calc(8px + env(safe-area-inset-bottom, 0px)) calc(14px + env(safe-area-inset-left, 0px));
-  background:linear-gradient(to top,rgba(0,0,0,.82) 0%,rgba(0,0,0,.55) 55%,rgba(0,0,0,0) 100%)}
+  padding:14px calc(14px + env(safe-area-inset-right, 0px)) calc(8px + env(safe-area-inset-bottom, 0px)) calc(14px + env(safe-area-inset-left, 0px))}
 .vctl .vctl-prog{position:relative;display:flex;align-items:center;height:28px;cursor:pointer;touch-action:none;outline:none}
 .vctl .vctl-prog:focus-visible{outline:2px solid #8ec5ff;outline-offset:2px;border-radius:6px}
-.vctl .vctl-track{position:relative;width:100%;height:4px;border-radius:2px;background:rgba(255,255,255,.24)}
-.vctl .vctl-buf{position:absolute;left:0;top:0;bottom:0;width:var(--vbuf,0%);background:rgba(255,255,255,.36);border-radius:2px}
+.vctl .vctl-track{position:relative;width:100%;height:4px;border-radius:2px;background:rgba(255,255,255,.32);box-shadow:0 0 0 1px rgba(0,0,0,.30)}
+.vctl .vctl-buf{position:absolute;left:0;top:0;bottom:0;width:var(--vbuf,0%);background:rgba(255,255,255,.46);border-radius:2px}
 .vctl .vctl-fill{position:absolute;left:0;top:0;bottom:0;width:var(--vpos,0%);background:#4c9aff;border-radius:2px}
 .vctl .vctl-knob{position:absolute;top:50%;left:var(--vpos,0%);width:12px;height:12px;margin:-6px 0 0 -6px;border-radius:50%;
   background:#fff;box-shadow:0 1px 4px rgba(0,0,0,.5);pointer-events:none}
@@ -5207,4 +5223,145 @@
 }
 @media (prefers-reduced-motion: reduce){
   .vctl,.vctl-hud{transition:none}
+  #viewer.vfs-video .ov-top,#viewer.vfs-video .nav.prev,#viewer.vfs-video .nav.next{transition:none}
+  #viewer::before,#viewer::after{transition:none}
+}
+
+/* ==========================================================================
+   T-20261226-03: fullscreen video stage + unified chrome visibility.
+   Geometry applies only when the controller marks fullscreen video content
+   (#viewer.vfs-video with native .vfs-native / :fullscreen or pseudo .vfs-pseudo).
+   The controller mirrors document.fullscreenElement === viewer as .vfs-native,
+   so native and pseudo share one rule set. Windowed video/image lightboxes keep
+   their existing composition.
+   ========================================================================== */
+#viewer.vfs-video.vfs-pseudo,
+#viewer.vfs-video.vfs-native,
+#viewer.vfs-video:fullscreen{padding:0;background:#000;-webkit-backdrop-filter:none;backdrop-filter:none}
+#viewer.vfs-video.vfs-native::backdrop,
+#viewer.vfs-video:fullscreen::backdrop{background:#000}
+#viewer.vfs-video.vfs-pseudo .stage,
+#viewer.vfs-video.vfs-native .stage,
+#viewer.vfs-video:fullscreen .stage{width:100%;height:100%;max-width:none;max-height:none;padding:0;margin:0}
+#viewer.vfs-video.vfs-pseudo .stage video,
+#viewer.vfs-video.vfs-native .stage video,
+#viewer.vfs-video:fullscreen .stage video{display:block;width:100%;height:100%;max-width:none;max-height:none;object-fit:contain;border-radius:0;box-shadow:none;background:#000}
+
+/* Whole chrome: top bar, bottom bar and nav share the 180ms opacity/visibility transition. */
+#viewer.vfs-video .ov-top,
+#viewer.vfs-video .nav.prev,
+#viewer.vfs-video .nav.next{transition:opacity .18s ease,visibility .18s ease}
+#viewer.vfs-video .nav.prev,
+#viewer.vfs-video .nav.next{transition:opacity .18s ease,visibility .18s ease,background .15s ease}
+/* Hidden state wins over every nav setting rule (hidden/off/big/reversed/seeking) and disables hit testing. */
+#viewer.vfs-video.vchrome-hidden .ov-top,
+#viewer.vfs-video.vchrome-hidden .nav.prev,
+#viewer.vfs-video.vchrome-hidden .nav.next{opacity:0;visibility:hidden;pointer-events:none}
+#viewer.vfs-video.vchrome-hidden,
+#viewer.vfs-video.vchrome-hidden .stage,
+#viewer.vfs-video.vchrome-hidden .stage video{cursor:none}
+
+/* T4: buffering feedback on an already clean fullscreen stage; never wakes the chrome. */
+.vctl-bufspin{display:none;position:absolute;left:50%;top:50%;width:34px;height:34px;margin:-17px 0 0 -17px;
+  border:3px solid rgba(255,255,255,.2);border-top-color:var(--acc);border-radius:50%;
+  animation:sp .8s linear infinite;pointer-events:none;z-index:3}
+.vctl-bufspin.show{display:block}
+
+/* ==========================================================================
+   T-20261226-04: playback mode selector, five-item panel and top-bar action buttons.
+   ========================================================================== */
+/* Top-bar download/subtitle: solid surface button language shared with the home .btn.
+   Only .ov-open.ov-act (download/subtitle) is styled; #vOpen keeps its original capsule. */
+.ov-open.ov-act{flex:0 0 auto;align-items:center;justify-content:center;gap:6px;height:29px;padding:0 11px;
+  border:1px solid var(--line);border-radius:9px;background:var(--bg2);color:var(--fg2);
+  font-size:13px;font-weight:400;line-height:1;white-space:nowrap;text-shadow:none;cursor:pointer;
+  -webkit-tap-highlight-color:transparent;transition:background .15s,border-color .15s,color .15s}
+.ov-open.ov-act:not([hidden]){display:inline-flex}
+.ov-open.ov-act[hidden]{display:none}
+.ov-open.ov-act .ov-ico{flex:0 0 auto;width:16px;height:16px;display:inline-flex;align-items:center;justify-content:center;color:inherit}
+.ov-open.ov-act .ov-ico svg{display:block}
+.ov-open.ov-act:hover,.ov-open.ov-act:focus-visible{background:var(--bg3);border-color:var(--line-hover);color:var(--fg)}
+.ov-open.ov-act.on{background:rgba(76,154,255,.19);border-color:rgba(126,184,255,.4);color:#eef6ff}
+.ov-open.ov-act.on .ov-ico{color:#8fc4ff}
+.ov-open.ov-act.on:hover,.ov-open.ov-act.on:focus-visible{background:rgba(76,154,255,.27);border-color:var(--accent-line);color:#fff}
+.ov-open.ov-act[aria-expanded="true"]{background:var(--bg3);border-color:var(--line-hover);color:var(--fg)}
+.ov-open.ov-act[aria-expanded="true"]:hover,.ov-open.ov-act[aria-expanded="true"]:focus-visible{background:var(--bg3);border-color:var(--line-hover);color:var(--fg)}
+.ov-open.ov-act.on[aria-expanded="true"]{background:rgba(76,154,255,.22);border-color:var(--acc);color:#eef6ff}
+.ov-open.ov-act.on[aria-expanded="true"]:hover,.ov-open.ov-act.on[aria-expanded="true"]:focus-visible{background:rgba(76,154,255,.22);border-color:var(--acc);color:#eef6ff}
+@media (max-width:720px){
+  .ov-open.ov-act{padding:0 9px;gap:5px}
+}
+
+/* Bottom-bar playback mode button: ghost by default, blue capsule only for non-default modes. */
+.vctl .vctl-mode{display:inline-flex;align-items:center;justify-content:center;gap:6px;flex:0 0 auto;
+  width:112px;height:32px;padding:0 6px;border:1px solid transparent;border-radius:8px;
+  background:transparent;color:#f2f6fb;font-family:inherit;font-size:12.5px;font-weight:500;line-height:1;
+  white-space:nowrap;cursor:pointer;text-shadow:0 1px 2px rgba(0,0,0,.6);
+  -webkit-tap-highlight-color:transparent;transition:background .15s,border-color .15s,color .15s}
+.vctl .vctl-mode .vctl-mode-ico{display:inline-flex;align-items:center;justify-content:center;flex:0 0 auto;width:20px;height:20px;color:inherit}
+.vctl .vctl-mode .vctl-mode-ico svg{display:block}
+.vctl .vctl-mode .vctl-mode-label{flex:0 0 auto;width:4em;text-align:left;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.vctl .vctl-mode .vcaret{flex:0 0 auto;width:11px;height:11px;opacity:.75;transform:none;color:currentColor;transition:transform .16s ease,opacity .16s ease}
+.vctl .vctl-mode:hover,.vctl .vctl-mode:focus-visible{background:rgba(255,255,255,.16);border-color:transparent;color:#fff}
+.vctl .vctl-mode:focus-visible{outline:2px solid #8ec5ff;outline-offset:-2px}
+.vctl .vctl-mode:active{background:rgba(255,255,255,.26)}
+.vctl .vctl-mode.is-active{background:rgba(76,154,255,.19);border-color:rgba(126,184,255,.4);color:#eef6ff}
+.vctl .vctl-mode.is-active .vctl-mode-ico{color:#8fc4ff}
+.vctl .vctl-mode.is-active:hover,.vctl .vctl-mode.is-active:focus-visible{background:rgba(76,154,255,.27);border-color:var(--accent-line);color:#fff}
+.vctl .vctl-mode[aria-expanded="true"]{background:rgba(255,255,255,.16);border-color:var(--acc);color:#e6ebf2}
+.vctl .vctl-mode[aria-expanded="true"]:hover,.vctl .vctl-mode[aria-expanded="true"]:focus-visible{background:rgba(255,255,255,.16);border-color:var(--acc);color:#e6ebf2}
+.vctl .vctl-mode.is-active[aria-expanded="true"]{background:rgba(76,154,255,.22);border-color:var(--acc);color:#eef6ff}
+.vctl .vctl-mode.is-active[aria-expanded="true"]:hover,.vctl .vctl-mode.is-active[aria-expanded="true"]:focus-visible{background:rgba(76,154,255,.22);border-color:var(--acc);color:#eef6ff}
+.vctl .vctl-mode[aria-expanded="true"] .vcaret{transform:rotate(180deg);opacity:1}
+
+/* Playback mode panel: reuses .vmenu look and placeMenu positioning; no visible title. */
+.vctl .ov-modemenu{pointer-events:auto}
+.vmenu.ov-modemenu{width:max-content;max-width:min(260px,calc(100vw - 24px));overflow-y:auto;overflow-x:hidden;
+  overscroll-behavior:contain;-webkit-overflow-scrolling:touch;touch-action:pan-y}
+.vmenu.ov-modemenu > *{flex:0 0 auto}
+.vmenu.ov-modemenu .ov-mode-ico{flex:0 0 auto;display:inline-flex;align-items:center;justify-content:center;width:20px;height:20px;color:inherit}
+.vmenu.ov-modemenu .ov-mode-ico svg{display:block}
+.vmenu.ov-modemenu button[aria-checked="true"] .ov-mode-ico{color:inherit}
+@media (max-width:720px){
+  .vctl .vctl-mode{width:44px;height:44px;padding:0;gap:0}
+  .vctl .vctl-mode .vctl-mode-label,.vctl .vctl-mode .vcaret{display:none}
+  .vctl .vctl-mode .vctl-mode-ico{width:22px;height:22px}
+  .vctl .vctl-row{gap:6px}
+  .vctl .vctl-time{margin-left:0}
+  .vmenu.ov-modemenu button{height:44px}
+}
+@media (hover:none){
+  .vctl .vctl-mode:hover:not(:active):not(.is-active):not([aria-expanded="true"]){background:transparent;border-color:transparent;color:#f2f6fb}
+  .vctl .vctl-mode.is-active:hover:not(:active):not([aria-expanded="true"]){background:rgba(76,154,255,.19);border-color:rgba(126,184,255,.4);color:#eef6ff}
+}
+@media (prefers-reduced-motion: reduce){
+  .vctl .vctl-mode,.vctl .vctl-mode .vcaret{transition:none}
+}
+
+/* ==========================================================================
+   T-20261227-01: custom subtitle overlay (DOM layer) + native caption container hide (S11).
+   The overlay lives inside #viewer as a sibling of #vStage. JS writes left/top/width/height
+   from the video content rect and the block bottom in px; CSS only paints it.
+   No transitions on bottom/position: changing position/size must be immediate, never animated.
+   ========================================================================== */
+.vsub-layer{position:absolute;display:none;pointer-events:none;overflow:hidden;z-index:2}
+.vsub-layer.show{display:block}
+.vsub-block{position:absolute;left:50%;bottom:0;width:max-content;max-width:90%;transform:translateX(-50%);
+  text-align:center;white-space:pre-wrap;word-break:break-word;overflow-wrap:anywhere;
+  font-family:sans-serif;font-size:36px;line-height:1.222;font-weight:var(--cue-weight,400);
+  color:var(--cue-color,#ffffff);background:var(--cue-bg,rgba(0,0,0,0));text-shadow:var(--cue-shadow,none);
+  pointer-events:none}
+.vsub-block .vsub-cue{display:block}
+.vsub-block .vsub-cue + .vsub-cue{margin-top:.08em}
+.vsub-block b,.vsub-block strong{font-weight:700}
+.vsub-block i,.vsub-block em{font-style:italic}
+.vsub-block u{text-decoration:underline}
+
+/* S11: in custom mode hide the browser's native caption container as a second line of defence.
+   Scoped to #viewer.pc-custom so native fallback and the settings preview keep native cues. */
+#viewer.pc-custom video::-webkit-media-text-track-container{display:none !important}
+#viewer.pc-custom video::-webkit-media-text-track-display{display:none !important}
+
+@media (prefers-reduced-motion: reduce){
+  .vsub-block,.vsub-layer{transition:none !important}
 }

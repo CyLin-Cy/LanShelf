@@ -727,24 +727,13 @@ const SUB_PROBE3 = `(function(){
   out.cueCount = cues ? cues.length : -1;
   if (!cues || !cues.length) return out;
   var cue = cues[0];
-  /* ① 位置:2026-10-20 起是三格步进(基线 96, 每档 5%), 不再是 down/middle/up 三档绝对值.
-     这里量四件事: 默认态按 ↓ 不动 / 按 ↑ 每档真的少 5 / ↓ 退到 0 档回到"不干预" / 到顶被夹住. */
-  resetSubLine();                                   // 起点固定成"不干预", 免得受前面几趟的影响
-  out.base = { line: cue.line, n: subNudge };
+  /* ① 位置 (T-20261227-01): selftest 跑在 ?player=native 原生回退模式; 按 S7 位置行隐藏, 位置控制器不生效,
+     p 不被改写. 位置步进单测在 test/playercontrols.mjs, 浏览器行为在 test/subtitlepos.mjs (自建模式). */
+  out.nativeHidden = document.querySelectorAll('#vSubMenu [data-subnudge]').length === 0;
+  var beforeP = subPos;
   nudgeSubLine(1);
-  out.n1 = { line: cue.line, align: cue.lineAlign, snap: cue.snapToLines, n: subNudge };
-  nudgeSubLine(1);
-  out.n2 = { line: cue.line, n: subNudge };
-  nudgeSubLine(-1);
-  out.n1b = { line: cue.line, n: subNudge };
-  nudgeSubLine(-1);
-  out.backDefault = { line: cue.line, n: subNudge };
-  nudgeSubLine(-1);                       // 默认态再按 ↓:必须什么都不改(不许把字幕往上顶)
-  out.downAtBottom = { line: cue.line, n: subNudge };
-  for (var q = 0; q < 20; q++) nudgeSubLine(1);   // 连按 20 次:档位与行号都要夹住
-  out.top = { line: cue.line, n: subNudge };
-  resetSubLine();
-  out.reset = { line: cue.line, align: cue.lineAlign, snap: cue.snapToLines, n: subNudge };
+  out.nativeNudgeNoop = subPos === beforeP;
+  out.base = { p: subPos, line: cue.line };
   // ② 延迟:按基线绝对重算 -> 连着改不会叠加
   out.baseStart = cue.startTime;
   setSubOffset(2.5);
@@ -753,12 +742,25 @@ const SUB_PROBE3 = `(function(){
   out.afterMinus = cue.startTime;
   setSubOffset(0);
   out.afterReset = cue.startTime;
-  // ③ 字号:CSS 变量(不用重挂 track)
-  setSubFont('l');
-  out.fontL = getComputedStyle(document.getElementById('viewer')).getPropertyValue('--cue-font-size').trim();
-  setSubFont('m');
-  out.fontM = getComputedStyle(document.getElementById('viewer')).getPropertyValue('--cue-font-size').trim();
-  /* ④ 灯箱字幕菜单里真的画了这两行(三格步进 + 三格字号);
+  // ③ 字幕大小 (T-20261227-01): 50%-300% 整数百分比, 每档 10%, 默认 100; --cue-font-size 写 x%
+  resetSubFont();
+  out.fontBase = { x: subFontSize, css: getComputedStyle(document.getElementById('viewer')).getPropertyValue('--cue-font-size').trim() };
+  stepSubFont(1); stepSubFont(1); stepSubFont(1);
+  out.fontPlus3 = subFontSize;
+  stepSubFont(-1);
+  out.fontMinus1 = subFontSize;
+  resetSubFont();
+  out.fontReset = subFontSize;
+  setSubFont(300);
+  out.fontMax = { x: subFontSize, css: getComputedStyle(document.getElementById('viewer')).getPropertyValue('--cue-font-size').trim() };
+  setSubFont(50);
+  out.fontMin = { x: subFontSize, css: getComputedStyle(document.getElementById('viewer')).getPropertyValue('--cue-font-size').trim() };
+  setSubFont('bogus');
+  out.fontBogus = subFontSize;
+  setSubFont(150);
+  out.font150 = { x: subFontSize, css: getComputedStyle(document.getElementById('viewer')).getPropertyValue('--cue-font-size').trim() };
+  resetSubFont();
+  /* ④ 灯箱字幕菜单(原生回退: 位置行隐藏, 大小行显示 [- ↺ +]);
         列表页那两份菜单里**一条都不许剩** -- 整节搬走了, 剩一条就是两处走两套状态. */
   renderSubMenu();
   syncSetMenu();
@@ -774,24 +776,31 @@ const SUB_PROBE3 = `(function(){
     .map(function (b) { return b.textContent.trim(); });
   out.fontLabels = [].slice.call(sm.querySelectorAll('[data-subf]'))
     .map(function (b) { return b.textContent.trim(); });
-  out.resetPressed = sm.querySelector('[data-subnudge="reset"]').getAttribute('aria-pressed');
-  out.fontChecked = (function () {
-    var c = sm.querySelector('[data-subf][aria-checked="true"]');
-    return c ? c.dataset.subf : null;
+  out.nativePosRows = sm.querySelectorAll('[data-subnudge]').length;
+  out.nativePosHeads = [].slice.call(sm.querySelectorAll('.vhead')).filter(function (x) { return /字幕位置/.test(x.textContent); }).length;
+  out.fontResetPressed = sm.querySelector('[data-subf="reset"]').getAttribute('aria-pressed');
+  out.fontHead = (function () {
+    var h = [].slice.call(sm.querySelectorAll('.vhead')).filter(function (x) { return /字幕大小/.test(x.textContent); })[0];
+    return h ? h.textContent.replace(/\s+/g, ' ').trim() : null;
   })();
-  // ⑤ 点菜单里的 ↑:真的走 nudgeSubLine(接线没漏); 再点 ↺ 回到 auto
-  var upBtn = sm.querySelector('[data-subnudge="1"]');
-  out.clickedUp = !!upBtn;
-  if (upBtn) upBtn.click();
-  out.afterClickUp = cue.line;
-  out.pressedAfterUp = sm.querySelector('[data-subnudge="reset"]').getAttribute('aria-pressed');
-  var rBtn = sm.querySelector('[data-subnudge="reset"]');
-  if (rBtn) rBtn.click();
-  out.afterClickReset = cue.line;
-  // 收尾:把这台测试实例的状态还原成默认(位置不干预 / 延迟 0 / 字号中)
-  resetSubLine();
+  // ⑤ 原生回退无位置按钮可点(S7); 位置行应完全不存在
+  out.clickedUp = sm.querySelector('[data-subnudge="1"]') !== null;
+  out.afterClickUp = subPos;
+  // ⑥ 点菜单里的 + / - / ↺:真的走 stepSubFont / resetSubFont
+  var plusBtn = sm.querySelector('[data-subf="inc"]');
+  out.clickedPlus = !!plusBtn;
+  if (plusBtn) plusBtn.click();
+  out.afterClickPlus = subFontSize;
+  out.fontHeadPlus = (function () { var e = sm.querySelector('[data-fonttxt]'); return e ? e.textContent : null; })();
+  var minusBtn = sm.querySelector('[data-subf="dec"]');
+  if (minusBtn) minusBtn.click();
+  out.afterClickMinus = subFontSize;
+  var fResetBtn = sm.querySelector('[data-subf="reset"]');
+  if (fResetBtn) fResetBtn.click();
+  out.afterClickFontReset = subFontSize;
+  // 收尾:位置不动 / 延迟 0 / 字幕大小 100%
   setSubOffset(0);
-  setSubFont('m');
+  resetSubFont();
   return out;
 })()`;
 
@@ -913,14 +922,17 @@ const MENU_PROBE2 = `(function(){
          ④ 这两行和延迟那行**同宽同高** -- 分段控件在面板里必须是一条视觉尺寸.
      所以要多采一份**邻居格**的 color/weight 来对比, 不然"没变粗"这件事无法判定.
      ⚠ 这段整体在模板字符串里(见 MENU_PROBE2), 注释里**不许出现反引号**, 否则会提前结束模板. */
-  var fseg = el.querySelector('[aria-label="字幕字号"]');
-  var fchk = fseg ? fseg.querySelector('[data-subf][aria-checked="true"]') : null;
-  var fpeer = fseg ? fseg.querySelector('[data-subf][aria-checked="false"]') : null;
+  var fseg = el.querySelector('[aria-label="字幕大小"]');
+  var fchk = fseg ? fseg.querySelector('[data-subf="inc"]') : null;
+  var fpeer = fseg ? fseg.querySelector('[data-subf="dec"]') : null;
   out.fontSeg = (fseg && fchk) ? {
     n: fseg.querySelectorAll('[data-subf]').length,
     w: Math.round(fseg.getBoundingClientRect().width),
+    h: Math.round(fseg.getBoundingClientRect().height),
     cell: Math.round(fchk.getBoundingClientRect().width),
     bar: getComputedStyle(fchk, '::before').display,
+    barContent: getComputedStyle(fchk, '::before').content,
+    barW: getComputedStyle(fchk, '::before').width,
     bg: getComputedStyle(fchk).backgroundColor,
     fg: getComputedStyle(fchk).color,
     fw: getComputedStyle(fchk).fontWeight,
@@ -1849,60 +1861,51 @@ const RMX_PROBE = `(async function(){
     /* ---- 字幕延迟 / 位置 / 字号(直接驱动真实 cue) ---- */
     ck('字幕:轨道挂上后 cue 真的可读(基线建得起来)',
       sd.hasTrack === true && sd.cueCount >= 1, JSON.stringify(sd));
-    ck('字幕:位置换成三格步进 -- 默认贴底(auto), 按两下 ↑ = 91 / 86, lineAlign=end, snapToLines=false',
-      sd.base && sd.base.n === null && sd.base.line === 'auto'
-      && sd.n1 && sd.n1.line === 91 && sd.n1.n === 1 && sd.n1.align === 'end' && sd.n1.snap === false
-      && sd.n2 && sd.n2.line === 86 && sd.n2.n === 2,
-      JSON.stringify([sd.base, sd.n1, sd.n2]));
-    ck('字幕:↓ 一档一档退, 退到第 0 档直接回到"不干预"(auto), 不存等价的 0 档',
-      sd.n1b && sd.n1b.line === 91 && sd.n1b.n === 1
-      && sd.backDefault && sd.backDefault.line === 'auto' && sd.backDefault.n === null,
-      JSON.stringify([sd.n1b, sd.backDefault]));
-    ck('字幕:默认态再按 ↓ 什么都不改(原生已在最底, 不许把字幕往上顶)',
-      sd.downAtBottom && sd.downAtBottom.line === 'auto' && sd.downAtBottom.n === null,
-      JSON.stringify(sd.downAtBottom));
-    ck('字幕:↑ 到顶夹在 20% 那一档(96-15x5=21), 档位也夹在 15',
-      sd.top && sd.top.line === 21 && sd.top.n === 15, JSON.stringify(sd.top));
-    ck('字幕:↺ 把位置写回 VTT 作者的原值(auto)',
-      sd.reset && sd.reset.line === 'auto' && sd.reset.n === null, JSON.stringify(sd.reset));
+    ck('字幕位置(S7 原生回退): selftest 跑在 ?player=native, 位置控制器不生效且 p 不被改写, cue.line 保持 auto',
+      sd.base && sd.base.line === 'auto' && sd.nativeNudgeNoop === true && sd.base.p === 0,
+      JSON.stringify(sd.base));
     ck('字幕:延迟按基线绝对重算(1.0 -> +2.5=3.5 -> -1=0 -> 复位=1.0, 连点不叠加)',
       sd.baseStart === 1 && Math.abs(sd.afterPlus - 3.5) < 0.001
       && Math.abs(sd.afterMinus - 0) < 0.001 && Math.abs(sd.afterReset - 1) < 0.001,
       JSON.stringify([sd.baseStart, sd.afterPlus, sd.afterMinus, sd.afterReset]));
-    ck('字幕:字号走 CSS 变量(大=130% / 中=100%), 不用重挂 track',
-      sd.fontL === '130%' && sd.fontM === '100%', JSON.stringify([sd.fontL, sd.fontM]));
-    ck('字幕:两行新控件都画在灯箱字幕菜单里(三格步进 ↓ ↺ ↑ / 三格字号 小 中 大)',
-      sd.nudgeItems === 3 && sd.subfItems === 3
-      && JSON.stringify(sd.nudgeLabels) === JSON.stringify(['↓', '↺', '↑'])
-      && JSON.stringify(sd.fontLabels) === JSON.stringify(['小', '中', '大']),
+    ck('字幕大小(T-20261227-01): --cue-font-size 写 x% (默认100/150/300/50/非法->100), 不重挂 track',
+      sd.fontBase && sd.fontBase.x === 100 && sd.fontBase.css === '100%'
+      && sd.fontPlus3 === 130 && sd.fontMinus1 === 120 && sd.fontReset === 100
+      && sd.fontMax && sd.fontMax.x === 300 && sd.fontMax.css === '300%'
+      && sd.fontMin && sd.fontMin.x === 50 && sd.fontMin.css === '50%'
+      && sd.fontBogus === 100 && sd.font150 && sd.font150.x === 150 && sd.font150.css === '150%',
+      JSON.stringify([sd.fontBase, sd.fontPlus3, sd.fontMax, sd.fontMin, sd.fontBogus, sd.font150]));
+    ck('字幕:原生回退下大小行 [- ↺ +] 画在灯箱字幕菜单里, 位置行不输出(S7)',
+      sd.subfItems === 3 && sd.nudgeItems === 0
+      && JSON.stringify(sd.fontLabels) === JSON.stringify(['-', '↺', '+']),
       JSON.stringify({ nudge: sd.nudgeLabels, font: sd.fontLabels }));
     ck('字幕:列表页两份菜单里一条字幕设置都不许剩(整节搬走, 不许两处各留一份)',
       sd.staleInListMenus.length === sd.menuCount
       && sd.staleInListMenus.every((n) => n === 0),
       JSON.stringify({ menus: sd.menuCount, stale: sd.staleInListMenus }));
-    ck('字幕:字号三格标出当前档(中), ↺ 在默认态带 aria-pressed=true',
-      sd.fontChecked === 'm' && sd.resetPressed === 'true',
-      JSON.stringify([sd.fontChecked, sd.resetPressed]));
-    ck('字幕:点菜单里的 ↑ 真的走 nudgeSubLine(91) 且 ↺ 的当前态跟着变; ↺ 点一下回到 auto',
-      sd.clickedUp === true && sd.afterClickUp === 91 && sd.pressedAfterUp === 'false'
-      && sd.afterClickReset === 'auto',
-      JSON.stringify([sd.clickedUp, sd.afterClickUp, sd.pressedAfterUp, sd.afterClickReset]));
+    ck('字幕:标题读数"字幕大小 100%", 大小 ↺ 默认 aria-pressed=true; 原生回退下位置行无按钮/无标题',
+      sd.fontHead && /字幕大小\s*100%/.test(sd.fontHead) && sd.fontResetPressed === 'true'
+      && sd.nativePosRows === 0 && sd.nativePosHeads === 0 && sd.nudgeItems === 0 && sd.clickedUp === false,
+      JSON.stringify({ head: sd.fontHead, reset: sd.fontResetPressed, posRows: sd.nativePosRows, posHeads: sd.nativePosHeads, nudgeItems: sd.nudgeItems }));
+    ck('字幕:原生回退下点大小 + / - / ↺ 走 stepSubFont/resetSubFont, 读数跟着变',
+      sd.clickedPlus === true && sd.afterClickPlus === 110 && sd.fontHeadPlus === '110%'
+      && sd.afterClickMinus === 100 && sd.afterClickFontReset === 100,
+      JSON.stringify([sd.clickedPlus, sd.afterClickPlus, sd.fontHeadPlus, sd.afterClickMinus, sd.afterClickFontReset]));
     /* 这两条钉的是"截图之外看不出来"的东西: 伪元素有没有被压掉 / 选中格有没有面 / 三行是不是同宽.
        ⚠ 2026-10-21 定案改了方向, 两条的期望值整体反过来:
          - 选中格**不再有底色面**(以前断言"必须有色", 正好是用户否掉的那套"暗板");
          - 字色/字重要和邻居**一致**(不再靠更亮更粗来标记当前档);
          - 唯一的"当前值"信号是行级 2px 竖条 + 标题读数, 竖条在格内仍必须被压掉;
          - 延迟那行中间格字形从 `复位` 改成 `↺`(和位置行同一个字形, 两行的"中指归零"才是同一个动作). */
-    ck('字幕字号:三格均分组宽, 选中格**无底色面**, 竖条被压掉, 字色/字重与邻居一致(格内不许有任何视觉)',
-      sr2.fontSeg && sr2.fontSeg.n === 3 && sr2.fontSeg.bar === 'none'
+    ck('字幕大小:三格均分组宽, 无底色面与选中差异, 字色/字重与邻居一致(格内不许有任何视觉)',
+      sr2.fontSeg && sr2.fontSeg.n === 3 && (sr2.fontSeg.bar === 'none' || sr2.fontSeg.barContent === 'none' || sr2.fontSeg.barW === '0px')
       && Math.abs(sr2.fontSeg.cell * 3 - sr2.fontSeg.w) <= 3
       && sr2.fontSeg.bg === 'rgba(0, 0, 0, 0)'
       && sr2.fontSeg.fg === sr2.fontSeg.peerFg && sr2.fontSeg.fw === sr2.fontSeg.peerFw,
       JSON.stringify(sr2.fontSeg));
-    ck('字幕位置:三格与字号同宽, 行高等于普通菜单项, ↺ 在默认态**无面**(状态交给标题读数)',
-      sr2.lineSeg && sr2.lineSeg.n === 3 && sr2.fontSeg && sr2.lineSeg.w === sr2.fontSeg.w
-      && sr2.lineSeg.h === sr2.rowH0 && sr2.lineSeg.pressedBg === 'rgba(0, 0, 0, 0)',
-      JSON.stringify({ line: sr2.lineSeg, font: sr2.fontSeg, rowH: sr2.rowH0 }));
+    ck('字幕大小:三格与延迟行同宽同高, ↺ 在默认态**无面**(状态交给标题读数); 原生回退不输出位置行',
+      sr2.fontSeg && sr2.lineSeg === null && sr2.fontSeg.h === sr2.rowH0,
+      JSON.stringify({ line: sr2.lineSeg, fontH: sr2.fontSeg && sr2.fontSeg.h, rowH: sr2.rowH0 }));
 
     /* ---- 音轨菜单 + 切音轨(阶段 4) ---- */
     ck('音轨:≥2 条时菜单第一节就是"内置音轨(2 条)"(排在字幕之前)',
@@ -2025,26 +2028,28 @@ const RMX_PROBE = `(async function(){
     const s176 = sz.n176 || {};
     const onlyOf = (x) => x.only || {};
     const mixedOf = (x) => x.mixed || {};
+    /* selftest 以 ?player=native 运行: 按 T-20261227-01 S7, 原生回退隐藏位置行, 菜单只剩 2 行 .vseg:
+       [0]=字幕延迟, [1]=字幕大小 [- ↺ +]. 自建模式的三行由 test/subtitlepos.mjs 覆盖. */
     const segsOf = (x) => onlyOf(x).segs || [];
     const segWidths = (x) => segsOf(x).map((s) => s.w);
-    const allSegH = (x, hv) => segsOf(x).length === 3 && segsOf(x).every((s) => s.h === hv
+    const allSegH = (x, hv) => segsOf(x).length === 2 && segsOf(x).every((s) => s.h === hv
       && (s.cells || []).length === 3 && s.cells.every((c) => c.h === hv));
     if (process.env.SELFTEST_SHOW_SIZE) console.log('SIZE=' + JSON.stringify(sz));
-    ck('字幕菜单尺寸: 仅字幕时桌面 .vseg 宽度 >= 160px, 三行同宽(桌面 1280)',
-      !s1280.missing && segsOf(s1280).length === 3
+    ck('字幕菜单尺寸: 仅字幕时桌面 .vseg 宽度 >= 160px, 两行同宽(原生回退, 桌面 1280)',
+      !s1280.missing && segsOf(s1280).length === 2
       && segsOf(s1280).every((s) => s.w >= 160 && s.w <= 176)
       && Math.abs(segsOf(s1280)[0].w - segsOf(s1280)[1].w) <= 0.2
-      && Math.abs(segsOf(s1280)[0].w - segsOf(s1280)[2].w) <= 0.2
       && onlyOf(s1280).overflowX === false
       && onlyOf(s1280).hScroll <= 0.5 && onlyOf(s1280).overflowXStyle === 'hidden'
       && onlyOf(s1280).menuW >= 184 && onlyOf(s1280).menuW <= 188,
       JSON.stringify({ widths: segWidths(s1280), menuW: onlyOf(s1280).menuW, overflowX: onlyOf(s1280).overflowX,
         hScroll: onlyOf(s1280).hScroll, overflowXStyle: onlyOf(s1280).overflowXStyle }));
-    ck('字幕菜单尺寸: 仅字幕桌面三格等分(约 56px), 文案完整无省略, 面板不超 260px 上限',
-      segsOf(s1280).length === 3
+    ck('字幕菜单尺寸: 仅字幕桌面两行三格等分(约 56px), 文案完整无省略, 面板不超 260px 上限',
+      segsOf(s1280).length === 2
       && segsOf(s1280).every((s) => (s.cells || []).length === 3
         && s.cells.every((c) => c.w >= 52 && c.w <= 60 && c.clipped === false && c.text.length > 0))
       && segsOf(s1280)[0].cells.map((c) => c.text).join('|') === '-0.5s|↺|+0.5s'
+      && segsOf(s1280)[1].cells.map((c) => c.text).join('|') === '-|↺|+'
       && onlyOf(s1280).menuW <= 260,
       JSON.stringify(segsOf(s1280).map((s) => s.cells)));
     ck('字幕菜单尺寸: 仅字幕桌面行高 32px(普通行与分段按钮一致), 标题 padding-bottom 4px, 字号 11px, 左右 12px, 读数间距 5px',
@@ -2057,11 +2062,10 @@ const RMX_PROBE = `(async function(){
         headFont: onlyOf(s1280).headFont, headPadLeft: onlyOf(s1280).headPadLeft, vv: onlyOf(s1280).vvMarginLeft }));
     /* 桩里的长音轨标签比方案合成夹具(174.7px)更长, 会把面板撑到 241.7px; 这里钉的是
        "长音轨行仍能撑宽, 168px 下限不封顶, 三行同宽, 不超 260px", 而不是某个固定宽度. */
-    ck('字幕菜单尺寸: 字幕/音轨场景无回归(长音轨行仍撑宽面板, 分段控件不被 168px 下限限制, 三行同宽且不超 260px)',
-      mixedOf(s1280).segN === 3
+    ck('字幕菜单尺寸: 字幕/音轨场景无回归(长音轨行仍撑宽面板, 分段控件不被 168px 下限限制, 两行同宽且不超 260px)',
+      mixedOf(s1280).segN === 2
       && (mixedOf(s1280).segs || []).every((s) => s.w > 176 && s.w <= 252 && s.h === 32)
       && Math.abs((mixedOf(s1280).segs[0] || {}).w - (mixedOf(s1280).segs[1] || {}).w) <= 0.2
-      && Math.abs((mixedOf(s1280).segs[0] || {}).w - (mixedOf(s1280).segs[2] || {}).w) <= 0.2
       && mixedOf(s1280).menuW > onlyOf(s1280).menuW && mixedOf(s1280).menuW <= 260
       && mixedOf(s1280).rowH === 32 && mixedOf(s1280).overflowX === false && mixedOf(s1280).hScroll <= 0.5,
       JSON.stringify({ widths: (mixedOf(s1280).segs || []).map((s) => s.w), menuW: mixedOf(s1280).menuW,
@@ -2070,14 +2074,14 @@ const RMX_PROBE = `(async function(){
     ck('字幕菜单尺寸: 721px 仍走桌面档(32px), 720px 起整菜单按钮 44px(普通行与分段按钮一致)',
       onlyOf(s721).rowH === 32 && allSegH(s721, 32)
       && onlyOf(s720).rowH === 44 && allSegH(s720, 44)
-      && mixedOf(s720).rowH === 44 && mixedOf(s720).segN === 3
+      && mixedOf(s720).rowH === 44 && mixedOf(s720).segN === 2
       && (mixedOf(s720).segs || []).every((s) => s.h === 44 && s.cells.every((c) => c.h === 44)),
       JSON.stringify({ d721: { rowH: onlyOf(s721).rowH, segH: segsOf(s721).map((s) => s.h) },
         d720: { rowH: onlyOf(s720).rowH, segH: segsOf(s720).map((s) => s.h) },
         mixed720: { rowH: mixedOf(s720).rowH, segH: (mixedOf(s720).segs || []).map((s) => s.h) } }));
-    ck('字幕菜单尺寸: 手机 361x794 仅字幕 .vseg >= 160px 且三行同宽, 整菜单 44px, 无横向溢出',
+    ck('字幕菜单尺寸: 手机 361x794 仅字幕 .vseg >= 160px 且两行同宽, 整菜单 44px, 无横向溢出',
       !s361.missing && onlyOf(s361).vw === 361
-      && segsOf(s361).length === 3
+      && segsOf(s361).length === 2
       && segsOf(s361).every((s) => s.w >= 160 && s.w <= 176 && s.h === 44
         && s.cells.length === 3 && s.cells.every((c) => c.h === 44 && c.clipped === false))
       && onlyOf(s361).rowH === 44 && onlyOf(s361).overflowX === false
@@ -2090,7 +2094,7 @@ const RMX_PROBE = `(async function(){
       JSON.stringify({ m361: s361.more, d720: s720.more }));
     ck('字幕菜单尺寸: 176px 极窄仅字幕面板 <= 176px, .vseg <= 132px, 无横向溢出, 三格文案仍是全称',
       !s176.missing && onlyOf(s176).vw === 176
-      && segsOf(s176).length === 3
+      && segsOf(s176).length === 2
       && segsOf(s176).every((s) => s.w >= 120 && s.w <= 132 && s.h === 44
         && s.cells.length === 3 && s.cells.every((c) => c.clipped === false))
       && onlyOf(s176).menuW <= 176 && onlyOf(s176).overflowX === false

@@ -1,0 +1,150 @@
+{
+  "source": "C:\\Users\\CyLin\\Desktop\\12.26",
+  "archivedAt": "2026-12-27",
+  "files": [
+    {
+      "name": "T-20261226-03 视频全屏舞台收尾优化-计划文案.md",
+      "origBytes": 20477,
+      "archBytes": 20788,
+      "origSha": "51141E090BB305F666D002563931B4CC74B156CA2CBF3338D53327F1618845F7",
+      "archSha": "CEA3AEFEEAE4022EFA73BABAEE24E7735D681A1C55ED17DF84F34B3F08189FB5",
+      "mapped": 4
+    },
+    {
+      "name": "T-20261226-04 视频播放模式-计划文案.md",
+      "origBytes": 47572,
+      "archBytes": 47665,
+      "origSha": "013230CF68D0885E0154AF62D3F1D372EDD21307D1000A8365991A91BDCFED43",
+      "archSha": "2FF80E29F362B1CA243A7057C5913FBF60CF52CDB1C6F956A54B3DBBF486F8C6",
+      "mapped": 113
+    },
+    {
+      "name": "播放模式样板/播放模式样板.html",
+      "origBytes": 41356,
+      "archBytes": 41666,
+      "origSha": "0563FC8A1FCE24F34D1FF682FF6D49773EB8BDB36472DF4C7163BB07BA8480AC",
+      "archSha": "D7CBA895F254291499BFC9B0884BEB9DD2FE54CEDF9B164BF31FC07A4004DD82",
+      "mapped": 6
+    },
+    {
+      "name": "播放模式样板/样板说明.md",
+      "origBytes": 8044,
+      "archBytes": 8325,
+      "origSha": "546FF2E2160E69A3DED3B09133A657CA1AB8DC1C3E405E245A1DC3B85BEA2E6F",
+      "archSha": "079E4DF4E9C29C7BCEC7D9137AE3D65FD3F7B40381DABB7463D0F016861076CA",
+      "mapped": 19
+    },
+    {
+      "name": "播放模式样板/预览-01-播放模式面板.png",
+      "origBytes": 33298,
+      "archBytes": 33298,
+      "origSha": "5C4F6C90EC13056D63D3D78933B992FF50799414F01858368932C3A428C0B6D1",
+      "archSha": "5C4F6C90EC13056D63D3D78933B992FF50799414F01858368932C3A428C0B6D1",
+      "mapped": 0
+    },
+    {
+      "name": "播放模式样板/预览-02-切换为循环播放.png",
+      "origBytes": 21587,
+      "archBytes": 21587,
+      "origSha": "A647353E4624CA614AC2D8D81EFDABFEA1E260E2F63BBDF59E56072ED5EA3656",
+      "archSha": "A647353E4624CA614AC2D8D81EFDABFEA1E260E2F63BBDF59E56072ED5EA3656",
+      "mapped": 0
+    },
+    {
+      "name": "播放模式样板/预览-03-干净舞台.png",
+      "origBytes": 10129,
+      "archBytes": 10129,
+      "origSha": "3CD5E8B182511BA85085FC4E5430B762BA95DB71260100F80AF3B0D15716D723",
+      "archSha": "3CD5E8B182511BA85085FC4E5430B762BA95DB71260100F80AF3B0D15716D723",
+      "mapped": 0
+    },
+    {
+      "name": "播放模式样板/预览-04-手机361.png",
+      "origBytes": 10573,
+      "archBytes": 10573,
+      "origSha": "69158260F0B71CB9550256D81AB3E2B67BBFB55F86A2DF79F00A82F13B474FE8",
+      "archSha": "69158260F0B71CB9550256D81AB3E2B67BBFB55F86A2DF79F00A82F13B474FE8",
+      "mapped": 0
+    },
+    {
+      "name": "播放模式样板/预览-05-手机361面板.png",
+      "origBytes": 18086,
+      "archBytes": 18086,
+      "origSha": "1CA13F8F9B69D837E2B7F8634ADF7D815D0BB9A500B6368F8F7C20FEFBFCA628",
+      "archSha": "1CA13F8F9B69D837E2B7F8634ADF7D815D0BB9A500B6368F8F7C20FEFBFCA628",
+      "mapped": 0
+    },
+    {
+      "name": "播放模式样板/预览-06-控件局部-默认.png",
+      "origBytes": 4906,
+      "archBytes": 4906,
+      "origSha": "9471DF8E2A3651E50633CDBF1924C265601B53C67C48BF9791AA2FC99D9B766A",
+      "archSha": "9471DF8E2A3651E50633CDBF1924C265601B53C67C48BF9791AA2FC99D9B766A",
+      "mapped": 0
+    },
+    {
+      "name": "播放模式样板/预览-07-控件局部-悬停.png",
+      "origBytes": 5542,
+      "archBytes": 5542,
+      "origSha": "D12C96B3D42D293975B11F3FE83303106400AF4AC2AB04F3E99FC8047F820A77",
+      "archSha": "D12C96B3D42D293975B11F3FE83303106400AF4AC2AB04F3E99FC8047F820A77",
+      "mapped": 0
+    },
+    {
+      "name": "播放模式样板/预览-08-控件局部-激活.png",
+      "origBytes": 7767,
+      "archBytes": 7767,
+      "origSha": "70D08EE74744DA2286496802F4B6D3BC87AF94C12F2D5317FE21F07F1794F0F2",
+      "archSha": "70D08EE74744DA2286496802F4B6D3BC87AF94C12F2D5317FE21F07F1794F0F2",
+      "mapped": 0
+    },
+    {
+      "name": "播放模式样板/预览-09-手机361默认.png",
+      "origBytes": 9950,
+      "archBytes": 9950,
+      "origSha": "4106D76BA752FA724C1A7E277F76556808ECD2E391A4B98AD1610F240A51373E",
+      "archSha": "4106D76BA752FA724C1A7E277F76556808ECD2E391A4B98AD1610F240A51373E",
+      "mapped": 0
+    },
+    {
+      "name": "播放模式样板/预览-10-激活面板打开.png",
+      "origBytes": 34448,
+      "archBytes": 34448,
+      "origSha": "68997CAB830ADA429EC640686F74AEFAF7D75A5CD54D5CDA557C06994D00566A",
+      "archSha": "68997CAB830ADA429EC640686F74AEFAF7D75A5CD54D5CDA557C06994D00566A",
+      "mapped": 0
+    },
+    {
+      "name": "播放模式样板/预览-11-顶部控件局部-默认.png",
+      "origBytes": 7819,
+      "archBytes": 7819,
+      "origSha": "89D8A532C1A036481763DEC37F97003F43E841974A319D085F48C2B7AA613716",
+      "archSha": "89D8A532C1A036481763DEC37F97003F43E841974A319D085F48C2B7AA613716",
+      "mapped": 0
+    },
+    {
+      "name": "播放模式样板/预览-12-顶部控件局部-悬停下载.png",
+      "origBytes": 8686,
+      "archBytes": 8686,
+      "origSha": "08962300AA8335C699E741F0746B17AA3405C90D7966B4D908911651919D235D",
+      "archSha": "08962300AA8335C699E741F0746B17AA3405C90D7966B4D908911651919D235D",
+      "mapped": 0
+    },
+    {
+      "name": "播放模式样板/预览-13-顶部控件局部-字幕激活展开.png",
+      "origBytes": 9045,
+      "archBytes": 9045,
+      "origSha": "1CCBDF687B8E2A28BD1C68AD5FF6A2999561F47BAB9A9CF362704230492836E3",
+      "archSha": "1CCBDF687B8E2A28BD1C68AD5FF6A2999561F47BAB9A9CF362704230492836E3",
+      "mapped": 0
+    },
+    {
+      "name": "播放模式样板/预览-14-顶部控件局部-字幕未开启展开.png",
+      "origBytes": 8742,
+      "archBytes": 8742,
+      "origSha": "28894DF0E008D1F936C5F6997246C8598E83553F0B40099097A84F42FA8D661E",
+      "archSha": "28894DF0E008D1F936C5F6997246C8598E83553F0B40099097A84F42FA8D661E",
+      "mapped": 0
+    }
+  ]
+}

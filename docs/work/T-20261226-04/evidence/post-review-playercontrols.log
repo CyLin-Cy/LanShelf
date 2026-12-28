@@ -1,0 +1,140 @@
+=== A. pure helpers ===
+  OK  module block exposes window.PlayerControls
+  OK  formatTime: m:ss / h:mm:ss / invalid -> 0:00  [0:00,1:00,1:02:03]
+  OK  formatAriaTime: spoken Chinese duration  [1 分 23 秒]
+  OK  mapDragToDelta: linear, right positive, full width = 60s  [30,-60]
+  OK  mapDragToDelta: sub-second drag keeps 1s minimum, zero width -> 0  [1,1]
+  OK  clampSeekTarget: +15 inside range  [{"target":20,"start":5,"delta":15,"moved":true,"clamped":false}]
+  OK  clampSeekTarget: near end reports actual +3s  [{"target":120,"start":117,"delta":3,"moved":true,"clamped":true}]
+  OK  clampSeekTarget: near start clamps to 0  [{"target":0,"start":2,"delta":-2,"moved":true,"clamped":true}]
+  OK  clampSeekTarget: non-finite duration or empty seekable -> null
+  OK  clampSeekTarget: gap snaps to nearest seekable edge  [{"target":20,"start":15,"delta":5,"moved":true,"clamped":true}]
+  OK  clampSeekTarget: before first range snaps to range start  [{"target":10,"start":5,"delta":5,"moved":true,"clamped":true}]
+  OK  gesture: down -> pressing
+  OK  gesture: tiny move below threshold stays pressing
+  OK  gesture: horizontal move locks seeking, right 100px of 400 = +15s  [{"delta":15,"target":25,"valid":true,"actualDelta":15}]
+  OK  gesture: up commits once  [{"target":25,"start":10,"delta":15,"moved":true,"clamped":false}]
+  OK  gesture: vertical drag cancels (no seek, no paging)
+  OK  gesture: up after cancel suppresses click
+  OK  gesture: second finger cancels
+  OK  gesture: pointercancel while seeking -> cancel-seek
+  OK  gesture: down+up without move -> tap
+  OK  gesture: left edge dead zone ignored
+  OK  gesture: right edge dead zone ignored
+  OK  gate: desktop Chrome -> custom
+  OK  gate: Android Chrome/Via -> custom
+  OK  gate: iPhone Safari -> native
+  OK  gate: iOS Chrome (CriOS) -> native
+  OK  gate: iPadOS desktop UA + touch -> native
+  OK  gate: desktop Safari -> native
+  OK  gate: desktop Firefox -> native
+  OK  gate: ?player=native forces native
+  OK  gate: ?player=custom forces custom (debug)
+  OK  gate: Android ?player=native forces native
+  OK  gate: no PointerEvent -> native
+  OK  cueLiftLine: 1 line, lift 50px -> line -4  [-4]
+  OK  cueLiftLine: 2 lines -> line -5
+  OK  cueLiftLine: 3 lines -> line -6
+  OK  cueLiftLine: 130% font lifts fewer lines  [-3]
+  OK  cueLiftLine: tall portrait video uses the shorter side (width) for font step  [-4]
+  OK  cueLiftLine: wrapped line counted via measure
+  OK  cueLiftLine: no lift or no video size -> null
+  OK  auto-hide: playing idle allows hide
+  OK  auto-hide: paused/ended/error/buffering never hide
+  OK  auto-hide: active swipe gesture never hides
+  OK  auto-hide: menu open / dragging / focus / pointer over never hide
+  OK  auto-hide: hidden or not playing -> false
+  OK  visible: paused keeps bar visible
+  OK  visible: playing + userHidden -> hidden
+  OK  visible: menu open forces visible
+  OK  visible: disabled / not ready / error -> hidden
+=== B. browser (real isolated server + headless Chrome) ===
+--- desktop custom mode ---
+  OK  open black.mp4 in custom mode
+  OK  custom mode: playerMode=custom, video.controls=false  [{"mode":"custom","controls":false}]
+  OK  bar visible once ready  [vctl is-playing show]
+  OK  play button has aria-label  [暂停]
+  OK  mute/fullscreen aria labels  [静音,false,全屏]
+  OK  slider aria-valuetext present  [当前 0 秒, 总长 2 分 0 秒]
+  OK  paused: label becomes 播放  [{"paused":true,"label":"播放"}]
+  OK  click play button starts playback  [{"paused":false,"label":"暂停"}]
+  OK  auto-hide after ~3s while playing  [{"visible":false,"root":"vctl is-playing"}]
+  OK  mousemove over viewer shows controls again
+  OK  desktop click on video pauses and keeps bar  [{"paused":true,"vis":true}]
+  OK  paused: bar stays visible beyond 3s
+  OK  subtitle menu open notifies controller
+  OK  menu open: bar not auto-hidden after 3s  [{"vis":true,"menu":true}]
+  OK  menu closed notifies controller
+  OK  mute button toggles muted state  [{"muted":true,"pressed":"true","label":"取消静音"}]
+  OK  mute button toggles back
+  OK  progress click at 50% seeks to ~60s  [60]
+  OK  drag shows target-time bubble  [{"bubble":"1:30","hidden":false}]
+  OK  dragging does not commit currentTime until release  [60]
+  OK  progress drag release seeks to ~90s  [90]
+  OK  bubble hidden after release
+  OK  slider ArrowRight: +5s and does not page  [{"t":35,"idx":0}]
+  OK  slider ArrowLeft: -5s  [30]
+  OK  slider PageUp: +30s  [60]
+  OK  slider PageDown: -30s  [30]
+  OK  slider End: jumps to duration  [120]
+  OK  slider Home: jumps to start  [0]
+  OK  focus inside controls: ArrowLeft does not page or seek  [{"idx":0,"t":0}]
+  OK  Space on focused play button toggles playback exactly once  [{"before":true,"after":false}]
+  OK  Tab from last viewer focusable wraps to first; custom controls in order  [{"first":"vDownload","active":"vDownload","hasCtl":true}]
+  OK  subtitle menu opens for attach test
+  OK  external subtitle attaches (2-line cue)  [{"line":"auto","snap":true,"n":1,"overlap":-186}]
+  OK  no overlap at 1305x900: native cue stays line=auto  [{"line":"auto","snap":true,"n":1,"overlap":-186}]
+  OK  fullscreen button enters container fullscreen (or pseudo fallback)  [{"fs":null,"pseudo":true,"label":"退出全屏","open":true}]
+  OK  fullscreen button exits and restores label  [{"fs":null,"pseudo":false,"label":"全屏","open":true}]
+  OK  requestFullscreen rejection falls back to pseudo fullscreen  [{"pseudo":true,"label":"退出全屏","open":true}]
+  OK  Escape exits pseudo fullscreen without closing viewer  [{"pseudo":false,"label":"全屏","open":true}]
+--- mobile gestures (361x794 touch) ---
+  OK  open black.mp4 on mobile emulation
+  OK  mobile: custom controls, native controls off, bar visible
+  OK  mobile: playing with bar visible
+  OK  mobile tap on video hides controls while playing  [{"vis":false,"root":"vctl is-playing is-muted"}]
+  OK  hidden custom controls excluded from focus order  [{"ctl":0}]
+  OK  mobile tap again shows controls
+  OK  touch drag progress bar 75%->25% seeks ~30s and does not page  [{"idx":0,"t":30}]
+  OK  touch drag progress bar 25%->75% seeks ~90s and does not page  [{"idx":0,"t":90}]
+  OK  auto-hide precondition: controls hidden while playing  [{"vis":false,"root":"vctl is-muted is-playing","opacity":"0"}]
+  OK  auto-hidden controls: swipe HUD is visible and shows +15s  [{"ctl":false,"hidden":false,"delta":"+15s","vis":"visible","op":"1"}]
+  OK  auto-hidden swipe commits target ~25s without paging  [{"t":26.5511,"idx":0}]
+  OK  HUD remains visible shortly after release (fade window)  [{"hidden":false,"cls":"vctl-hud show","vis":"visible","op":"1"}]
+  OK  HUD fades out after the fade window  [{"hidden":true,"cls":"vctl-hud","op":"0"}]
+  OK  swipe right: HUD shows +15s and target 0:25 / 2:00 during drag  [{"d":"+15s","t":"0:25 / 2:00"}]
+  OK  swipe right: currentTime unchanged during drag  [10]
+  OK  swipe right release commits target ~25s, no page flip  [{"t":25,"idx":0}]
+  OK  HUD fades out after release  [{"hidden":true,"cls":"vctl-hud"}]
+  OK  swipe left: HUD shows -15s and target 0:10 / 2:00  [{"d":"-15s","t":"0:10 / 2:00"}]
+  OK  swipe left release commits ~10s  [10]
+  OK  near end: right swipe shows actual +3s and target 2:00  [{"d":"+3s","t":"2:00 / 2:00"}]
+  OK  near end: commit clamps at duration  [120]
+  OK  near start: left swipe shows actual -2s and target 0:00  [{"d":"-2s","t":"0:00 / 2:00"}]
+  OK  near start: commit clamps at 0  [0]
+  OK  vertical drag: no seek, no page flip, no HUD  [{"t":30,"idx":0,"hud":"vctl-hud"}]
+  OK  left edge dead zone: drag does not seek or page  [{"t":30,"idx":0}]
+  OK  two-finger contact cancels seek without commit  [{"t":30,"idx":0}]
+  OK  non-video area left swipe still pages to next item  [{"before":0,"after":1}]
+--- subtitle lift (landscape 794x361) ---
+  OK  step back to black.mp4 for subtitle lift test  [{"idx":0}]
+  OK  landscape: control bar overlaps video bottom (lift needed)  [{"videoBottom":316,"barTop":277}]
+  OK  landscape: bar visible and lift computed  [{"line":-5,"snap":true,"n":1,"vis":true,"lift":45,"font":"m"}]
+  OK  bar visible: 2-line cue lifted with negative snapToLines  [{"line":-5,"snap":true}]
+  OK  bar hidden: cue restored to line=auto  [{"line":"auto","snap":true,"vis":false}]
+  OK  larger subtitle font needs fewer extra lines but still clears the bar  [{"medium":-5,"large":-4,"kLarge":2,"liftedPx":57,"lift":45}]
+  OK  manual subtitle position takes precedence over auto lift  [{"line":91,"snap":false,"nudge":1}]
+  OK  reset position returns to auto lift when bar visible  [{"line":-5,"snap":true,"nudge":null}]
+--- platform gate / native fallback ---
+  OK  open video in ?player=native
+  OK  ?player=native: native controls kept, no custom layer  [{"mode":"native","ctl":false,"root":false,"controls":true,"paused":false,"ready":4}]
+  OK  ?player=native: video still loads/plays  [{"mode":"native","ctl":false,"root":false,"controls":true,"paused":false,"ready":4}]
+  OK  iPhone UA: native path, no custom layer  [{"mode":"native","ctl":false,"root":false}]
+  OK  iPhone UA: video opens
+  OK  iPhone UA: video.controls=true  [{"controls":true,"ready":4}]
+  OK  desktop Firefox UA: native fallback  [{"mode":"native","ctl":false}]
+  OK  iPhone UA + ?player=custom: forced custom (debug)  [{"mode":"custom","ctl":true}]
+  OK  Android UA + ?player=native: native fallback  [{"mode":"native","ctl":false}]
+  OK  no uncaught page exceptions during the whole run  []
+
+RESULT playercontrols: 132 passed / 0 failed

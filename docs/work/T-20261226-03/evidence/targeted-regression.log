@@ -1,0 +1,149 @@
+回归开始  2026/12/27 01:48:01
+档位      default (显式 --only 优先)
+实例      http://127.0.0.1:8790/
+套件      selftest > playercontrols > playerstage > playdecode > cssvar > e2e
+日志      C:\Users\CyLin\AppData\Local\Temp\lanshelf-check\check-2026-12-26T17-48-01.log
+端口预检  全部空闲 (12 个)
+隔离实例  http://127.0.0.1:8790/ (临时目录 C:\Users\CyLin\AppData\Local\Temp\lanshelf-iso-yHABb0)
+隔离 e2e 实例  http://127.0.0.1:8791/ (带共享根夹具)
+
+--- selftest (缩略图版式 (自起服务)) --------------------------
+缩略图版式自检:292 PASS / 0 FAIL
+[ok] selftest    292 通过 / 0 失败         1m25s
+
+--- playercontrols (自建播放控制层: 纯函数/平台门控/控制条/横滑手势/字幕上移/全屏(自起实例 + Chrome)) ----
+=== A. pure helpers ===
+=== B. browser (real isolated server + headless Chrome) ===
+--- desktop custom mode ---
+--- mobile gestures (361x794 touch) ---
+--- subtitle lift (landscape 794x361) ---
+--- platform gate / native fallback ---
+RESULT playercontrols: 132 passed / 0 failed
+[ok] playercontrols完成                    1m17s
+
+--- playerstage (全屏舞台收尾: 原生/伪全屏同几何/整层控件显隐/悬停焦点菜单保持/缓冲/字幕避让(自起实例 + Chrome)) ----
+=== A. pure helpers ===
+=== B. browser (real isolated server + headless Chrome) ===
+--- B1. desktop windowed baseline + native fullscreen (1305x900) ---
+  INFO native fullscreen mode: shim (requestFullscreen rejected in this automated browser; native state shimmed via document.fullscreenElement + fullscreenchange; .vfs-native drives the same CSS geometry as :fullscreen)
+--- B2. pseudo fullscreen (mobile touch 794x361) ---
+RESULT playerstage: 191 passed / 0 failed
+[ok] playerstage 完成                    3m16s
+
+--- playdecode (HEVC 能力预检与静默无画面兜底: 纯函数/强制转码选择/运行时一次性回退/H.264 对照(自起实例 + Chrome)) ----
+=== A. pure helpers ===
+=== B. browser (real isolated server + headless Chrome) ===
+--- B1. preflight: unsupported HEVC MKV -> forced picker -> H.264 ---
+[2026-12-27 01:54:14] GET 200 /api/play/plan?rel=playdecode-media/hevc.mkv&audio=0 1ms
+[2026-12-27 01:54:14] GET 200 /api/play/plan?rel=playdecode-media/hevc.mkv&audio=0&force=1 2ms
+]
+--- B2. runtime watchdog: silent native HEVC -> single forced H.264 ---
+--- B3. H.264 native control ---
+[2026-12-27 01:54:27] GET 200 /api/play/plan?rel=playdecode-media/h264.mp4&audio=0 1ms
+[2026-12-27 01:54:27] GET 206 /file?rel=playdecode-media/h264.mp4 4ms
+]
+--- B4. real HEVC-capable Chrome control (conditional) ---
+--- B6. D1 cross-key: normal HEVC job running in another client + unsupported page ---
+RESULT playdecode: 35 passed / 0 failed
+[ok] playdecode  完成                    56.1s
+
+--- cssvar (CSS 变量必须有值: 静态交叉核对 + 两端主题读 computed) -----
+=== 1. 静态解析 app.css (已剥注释) ===
+  定义 66 个 / 使用 68 个 / 无兜底 41 个
+  [OK] 使用了但 CSS 没定义, 且不在 JS 注入白名单里 = 0  [0]
+    (白名单内的 JS 注入变量: --pctH, --chipH)
+  [OK] 没有"定义了但从未使用"的变量
+  无兜底清单(41): --acc --acc-bd --acc-bg --acc-line --acc-soft --acc2 --bg --bg2 --bg3 --card-hover-line --card-square --chip-bd --cue-bg --cue-color --cue-font-size --cue-shadow --cue-weight --danger-solid --danger-solid-line --fg --fg2 --fg3 --gbg --head-bg --letterbox --line --line-hover --menu-shadow --muted --onoff-cell --pv-card --r --scroll --scroll-hover --shadow --sp-selveil --undo --warn --warn-bd --warn-bg --warn-fg
+=== 2. 运行期: 两端主题下逐个读值 ===
+  无兜底 41 个 = 全局定义 33 + 局部定义 8 + JS 注入 0
+  局部作用域定义 (不在 <html> 上解析, 不参与判红):
+    --cue-bg  <- #viewer
+    --cue-color  <- #viewer
+    --cue-font-size  <- #viewer / .sp-prev video
+    --cue-shadow  <- #viewer
+    --cue-weight  <- #viewer
+    --onoff-cell  <- #spAdminBody
+    --pv-card  <- #spHomeGrid .hgc-prev.size-l .hgc-pv-grid / #spHomeGrid .hgc-prev.size-m .hgc-pv-grid / #spHomeGrid .hgc-prev.size-s .hgc-pv-grid
+    --undo  <- .sp-ovrow / html[data-theme="dark"] .sp-ovrow / .sp-ovrow, html[data-theme="dark"] .sp-ovrow
+  在 <html> 上检查 33 个变量 (全局无兜底 33 + 核心 12, 去重后)
+  [OK] 待检查的变量清单不是空的 (防解析器坏掉导致恒绿)  [33]
+  --- light (data-theme=light) ---
+  [OK] light: 33 个变量全部非空  [0 个空]
+  [OK] light: body 背景不透明  [rgb(244, 246, 250)]
+  [OK] light: 12 个核心变量全部非空  [0 个空]
+  --- dark (data-theme=dark) ---
+  [OK] dark: 33 个变量全部非空  [0 个空]
+  [OK] dark: body 背景不透明  [rgb(14, 17, 22)]
+  [OK] dark: 12 个核心变量全部非空  [0 个空]
+  合计: 8 通过 / 0 失败 / 0 警告
+=== 3. 2026-12-12 清理的两个废弃变量 ===
+  --err       已改成写死 #e05252. 它原本写 var(--err, #e05252) 但从未被写入,
+              兜底值一直在生效 -- 变量这层是纯误导.
+  --row-width 已改写成文字描述. 它只出现在一句注释里, 而且是 Nextcloud 的
+              变量名, 不是本项目的 -- 照抄写法容易让人以为有个同名变量.
+  两者都已从 JS_INJECTED 白名单移除: 白名单里躺着不需要豁免的名字,
+  会让下一个人以为它们还在用.
+[ok] cssvar      8 通过 / 0 失败           23.8s
+
+--- e2e (端到端走流程: 11 分区 / 折叠 / 全屏 / 主题 / 视口, 零 JS 异常) ----
+=== 1. 打开设置页 ===
+  [OK] 设置页首屏  (body 900 / 文档 900)
+=== 2. 依次点侧栏 11 个分区 ===
+  [OK] 分区 cue  (active, 793px, 3 个 section 子节点)
+  [OK] 分区 homegrid  (active, 704px, 5 个 section 子节点)
+  [OK] 分区 folders  (active, 740px, 2 个 body 子节点)
+  [OK] 分区 users  (active, 200px, 1 个 body 子节点)
+  [OK] 分区 thumb  (active, 805px, 5 个 body 子节点)
+  [OK] 分区 cache  (active, 999px, 4 个 body 子节点)
+  [OK] 分区 play  (active, 645px, 3 个 body 子节点)
+  [OK] 分区 search  (active, 1140px, 4 个 body 子节点)
+  [OK] 分区 status  (active, 587px, 4 个 body 子节点)
+  [OK] 分区 log  (active, 523px, 3 个 body 子节点)
+  [OK] 分区 admin  (active, 2434px, 4 个 body 子节点)
+=== 3. 折叠面板全收全展 ===
+  [OK] 折叠 thumb  (5 个面板: 收 -> 0 开, 展 -> 5 开)
+  [OK] 折叠 cache  (4 个面板: 收 -> 0 开, 展 -> 4 开)
+  [OK] 折叠 play  (3 个面板: 收 -> 0 开, 展 -> 3 开)
+  [OK] 折叠 search  (4 个面板: 收 -> 0 开, 展 -> 4 开)
+  [OK] 折叠 status  (4 个面板: 收 -> 0 开, 展 -> 4 开)
+  [OK] 折叠 admin  (4 个面板: 收 -> 0 开, 展 -> 4 开)
+=== 4. 运行日志全屏进出 ===
+  [OK] 全屏后文本区变高  [418 -> 855]
+  [OK] 全屏后仍能滚  [true]
+  [OK] 全屏后滚动生效  [48]
+  [OK] 退出全屏后高度复原  [418 vs 418]
+  [OK] 运行日志全屏进出后  (body 900 / 文档 900)
+=== 5. 切主题 ===
+  [OK] 切到 dark 生效且背景不透明  [dark / rgb(14, 17, 22)]
+  [OK] 切到 light 生效且背景不透明  [light / rgb(244, 246, 250)]
+=== 6. 切视口 ===
+  [OK] 桌面 1313  (iw=1313, body 900)
+  [OK] 中间 900  (iw=900, body 800)
+  [OK] 手机段 560  (iw=560, body 800)
+  [OK] 真机 361  (iw=361, body 645)
+=== 7. 回主页 ===
+  [OK] 主页有 <main id="main">  [true]
+  [OK] 主页有卡片  [1]
+  [OK] 主页文档高度正常  [900]
+=== 8. 全程 JS 异常与 console.error ===
+  Runtime.exceptionThrown: 0 条
+  Log.entryAdded(error):   0 条
+  Network.loadingFailed:   0 条
+  [OK] 全程无未捕获 JS 异常  [0]
+  [OK] 全程无 console.error  [0]
+  合计: 34 通过 / 0 失败
+[ok] e2e         34 通过 / 0 失败          50.9s
+
+================================================================
+[ok] selftest    292 通过 / 0 失败
+[ok] playercontrols完成
+[ok] playerstage 完成
+[ok] playdecode  完成
+[ok] cssvar      8 通过 / 0 失败
+[ok] e2e         34 通过 / 0 失败
+================================================================
+COUNTS selected=6 passed=6 failed=0 skipped=0
+SUMMARY 6/6 通过, 总耗时 8m10s
+日志 C:\Users\CyLin\AppData\Local\Temp\lanshelf-check\check-2026-12-26T17-48-01.log
+JSON C:\Users\CyLin\AppData\Local\Temp\lanshelf-check\check-2026-12-26T17-48-01.json
+临时目录已删除  C:\Users\CyLin\AppData\Local\Temp\lanshelf-iso-yHABb0
