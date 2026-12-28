@@ -1,5 +1,7 @@
 'use strict';
 
+const playOwner = require('../play-owner');
+
 /* T-20261218-12 (Q-06): /api/play (blocking video stream/remux/transcode entry).
    Migrated from the inline branch in server.js handle() (after the global method guard).
    Only GET/HEAD reach this handler; other methods fall through to that guard and get
@@ -60,6 +62,7 @@ const route = {
       // force=1 = 客户端说"这个编码我解不了,给我重编码":跳过"能直出"这一判,
       // 直接走强制重编码的那条独立键(见 playTarget 那段).
       const force = u.searchParams.get('force') === '1';
+      const owner = playOwner.ownerKey(user, u.searchParams.get('cid'));
       if (!force && c.rawPlayable(abs, st, audioIdx)) return c.serveRaw(req, res, abs, u.searchParams.get('download') === '1');
       // 阻塞式等待:**全程没有任何状态轮询**,所以这一路必须自己把"还有人要"说清楚 --
       // 2026-10-17 之前这里只"顺手刷一下已存在的记录",而这条路上**从来不会有人先建记录**
@@ -85,7 +88,7 @@ const route = {
       // 只有确实需要新转封装时才调用 admitPlay. 准入拒绝在下方 catch 中转换为 507/503.
       const ownJob = !c.playJobs.has(jt.key);
       const jrec = c.playJobs.get(jt.key)
-        || { startedAt: Date.now(), lastSeen: Date.now(), error: '', cancelled: '', rel, abs, audioIdx, force, blocking: true };
+        || { startedAt: Date.now(), lastSeen: Date.now(), error: '', cancelled: '', rel, abs, audioIdx, force, blocking: true, owner };
       jrec.lastSeen = Date.now();
       if (ownJob) c.playJobs.set(jt.key, jrec);
       const heartbeat = setInterval(() => { jrec.lastSeen = Date.now(); }, 30 * 1000);
@@ -101,7 +104,7 @@ const route = {
       res.on('close', onGone);
       let out;
       try {
-        out = await c.ensurePlayable(abs, st, { key: jt.key, job: jrec, audioIdx, force });
+        out = await c.ensurePlayable(abs, st, { key: jt.key, job: jrec, audioIdx, force, owner: jrec.owner || owner });
       } catch (e) {
         const msg = (e && e.message) || '';
         c.log('play 转封装失败:', rel, msg);

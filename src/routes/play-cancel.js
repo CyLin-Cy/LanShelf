@@ -1,5 +1,7 @@
 'use strict';
 
+const playOwner = require('../play-owner');
+
 /* T-20261218-12 (Q-06): POST /api/play/cancel (cancel one play conversion).
    Migrated from the inline branch in server.js handle().
    Behavior kept identical:
@@ -31,6 +33,20 @@ const route = {
     const audioIdx = c.clampAudioIdx(u.searchParams.get('audio'), await c.probeAudioInfo(abs, st));
     const from = u.searchParams.get('from') || 'sp';
     const fForce = u.searchParams.get('force') === '1';
+    const owner = playOwner.ownerKey(c.user, u.searchParams.get('cid'));
+    const found = typeof c.findPlayJob === 'function' ? c.findPlayJob(abs, st, audioIdx, fForce) : null;
+    const rec = found && found.rec;
+    let adminOk = false;
+    if (rec && !playOwner.owns(rec.owner, owner)
+        && typeof c.requireAdmin === 'function' && typeof c.admPerm === 'function') {
+      try {
+        const adm = c.requireAdmin(c.req);
+        adminOk = !!(adm && adm.ok && c.admPerm(c.req, 'play'));
+      } catch (_) { adminOk = false; }
+    }
+    if (rec && !playOwner.owns(rec.owner, owner) && !adminOk) {
+      return c.sendError(c.res, 403, '这条任务由其它客户端发起, 只能由发起客户端或管理员取消');
+    }
     const prog = c.playProg.get(c.playTarget(abs, st, audioIdx, fForce).key) || {};
     const word = ((typeof prog.tier === 'number' && prog.tier >= 2) || fForce) ? '转码' : '转封装';
     const why = (from === 'page' || from === 'chip') ? ('你在网页取消了这次的' + word)
@@ -38,7 +54,7 @@ const route = {
         : ('你在设置页取消了这次的' + word);
     const stopped = c.cancelPlayJob(abs, st, audioIdx, why, u.searchParams.get('force') === '1', from);
     return c.sendJson(c.res, 200, Object.assign({ rel, audioIdx, stopped, cancelled: stopped },
-      c.playStatus(abs, st, audioIdx, { start: false, force: u.searchParams.get('force') === '1' })));
+      c.playStatus(abs, st, audioIdx, { start: false, force: u.searchParams.get('force') === '1', owner })));
   },
 };
 

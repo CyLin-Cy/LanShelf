@@ -13,7 +13,7 @@ import path from 'node:path';
 const require = createRequire(import.meta.url);
 const ROOT = path.resolve(import.meta.dirname, '..');
 const mod = require(path.join(ROOT, 'src', 'task-registry.js'));
-const { createTaskRegistry, GEN_QUEUE_MAX, PLAY_QUEUE_MAX, PLAY_JOB_TTL_MS, PLAY_ERR_TTL_MS, PLAY_DONE_MAX } = mod;
+const { createTaskRegistry, GEN_QUEUE_MAX, PLAY_QUEUE_MAX, PLAY_JOB_TTL_MS, PLAY_ERR_TTL_MS, PLAY_DONE_MAX, PLAY_DONE_TTL_MS } = mod;
 let pass = 0, fail = 0;
 const ok = (c, label, extra) => {
   if (c) { pass++; console.log('  OK  ' + label); }
@@ -240,17 +240,44 @@ console.log('\n== playJobs / playProg / playLoss / playAbort ==');
 console.log('\n== notePlayDone ==');
 {
   const { reg } = make();
-  reg.notePlayDone('X:\\media\\sub\\Movie.MKV', 1, 'copy', 12345);
-  let snap = reg.playDoneSnapshot();
+  ok(PLAY_DONE_TTL_MS === 24 * 60 * 60 * 1000, '完成事件 TTL 24 小时');
+  reg.notePlayDone('X:\\media\\sub\\Movie.MKV', 1, 'copy', 12345, 'ownerA');
+  let snap = reg.playDoneSnapshot('ownerA');
   const e = snap[0];
   ok(e.rel === 'sub\\Movie.MKV' && e.name === 'Movie.MKV' && e.ext === '.mkv' && e.tier === 1 && e.stage === 'copy' && e.size === 12345 && typeof e.at === 'number', '事件字段 rel/name/ext/tier/stage/size/at 正确', JSON.stringify(e));
-  reg.notePlayDone('X:\\media\\b.mp4', 0, '', '999');
-  snap = reg.playDoneSnapshot();
+  reg.notePlayDone('X:\\media\\b.mp4', 0, '', '999', 'ownerA');
+  snap = reg.playDoneSnapshot('ownerA');
   ok(snap[1].size === 999 && snap[1].stage === '', 'size 转 Number, stage 空串回落');
-  for (let i = 0; i < 30; i++) reg.notePlayDone('X:\\media\\f' + i + '.mkv', i, 's', i);
-  snap = reg.playDoneSnapshot();
+  ok(reg.notePlayDone('X:\\media\\ignored.mkv', 0, '', 1) === false && reg.playDoneSnapshot('').length === 0, '无 owner 的任务不产生完成事件');
+  for (let i = 0; i < 30; i++) reg.notePlayDone('X:\\media\\f' + i + '.mkv', i, 's', i, 'ownerA');
+  snap = reg.playDoneSnapshot('ownerA');
   ok(snap.length === PLAY_DONE_MAX, '超过 20 条按 FIFO 淘汰', String(snap.length));
   ok(snap[snap.length - 1].name === 'f29.mkv' && snap[0].name === 'f10.mkv', '保留最近 20 条', snap[0].name + ' .. ' + snap[snap.length - 1].name);
+  reg.notePlayDone('X:\\media\\other.mkv', 2, 'video', 22, 'ownerB');
+  ok(reg.playDoneSnapshot('ownerB').length === 1 && reg.playDoneSnapshot('ownerB')[0].name === 'other.mkv', '完成事件按 owner 隔离');
+  ok(reg.playDone.forOwner('ownerA', 0).length === PLAY_DONE_MAX && reg.playDone.forOwner('ownerB', 0).length === 1, 'forOwner 只返回该归属事件');
+  const lastA = reg.playDone.forOwner('ownerA', 0).slice(-1)[0];
+  ok(reg.playDone.forOwner('ownerA', lastA.at).length === 0 && reg.playDone.forOwner('ownerA', 0).every((x) => x.at > 0), 'forOwner 按 since 严格过滤');
+  ok(reg.playDone.forOwner('', 0).length === 0, '无 owner 的查询返回空');
+  ok(reg.playDone.ack('ownerB', 'other.mkv') === 1 && reg.playDone.forOwner('ownerB', 0).length === 0, 'ack 按 owner + rel 清除待补播事件');
+  ok(reg.playDone.ack('ownerB', 'other.mkv') === 0 && reg.playDone.ack('', 'x') === 0, 'ack 无匹配或无 owner 返回 0');
+  ok(reg.playDone.forOwner('ownerA', 0).length === PLAY_DONE_MAX, 'ack 其它归属不影响 ownerA 的事件');
+  ok(reg.playDone.ack('ownerA', '') === 0 && reg.playDone.forOwner('ownerA', 0).length === PLAY_DONE_MAX,
+    'ack 空 rel 返回 0 且不清空本人任何事件');
+  const ackOne = reg.playDone.ack('ownerA', 'f29.mkv');
+  const afterAck = reg.playDone.forOwner('ownerA', 0);
+  ok(ackOne === 1 && afterAck.length === PLAY_DONE_MAX - 1 && !afterAck.some((x) => x.name === 'f29.mkv')
+    && afterAck.some((x) => x.name === 'f10.mkv'), 'ack 只清指定 rel, 其它事件保留');
+  const realNow = Date.now;
+  try {
+    const base = realNow();
+    Date.now = () => base + PLAY_DONE_TTL_MS + 1;
+    ok(reg.playDone.forOwner('ownerA', 0).length === 0, '完成事件超过 24h TTL 后过期清空');
+    ok(reg.playDone.filter(() => true).length === 0, 'TTL 过期对 filter 同样生效');
+  } finally {
+    Date.now = realNow;
+  }
+  ok(reg.playDone.forOwner('ownerA', 0).length === 0, '过期清理是永久删除, 恢复时间后不会复活');
 }
 
 /* ---------- 10. playJobsSnapshot ---------- */
@@ -263,8 +290,9 @@ console.log('\n== playJobsSnapshot ==');
   reg.playJobs.set('k2', { startedAt: now, lastSeen: now, error: '', cancelled: 'x', rel: 'b.mkv' });
   reg.playJobs.set('k3', { startedAt: now, lastSeen: now, error: 'bad', cancelled: '', rel: 'c.mkv' });
   reg.playJobs.set('k4', { startedAt: now - 100, lastSeen: now - 9000, error: '', cancelled: '', rel: 'd.mkv' });
+  reg.playJobs.set('k5', { startedAt: now, lastSeen: now, error: '', cancelled: '', rel: 'e.mkv', owner: 'ownerA' });
   const snap = reg.playJobsSnapshot();
-  ok(snap.jobs.length === 2, '只报未取消未失败的任务 (2 条)', JSON.stringify(snap.jobs.map((j) => j.rel)));
+  ok(snap.jobs.length === 3, '只报未取消未失败的任务 (3 条)', JSON.stringify(snap.jobs.map((j) => j.rel)));
   ok(snap.jobs[0].rel === 'a.mkv' && snap.jobs[0].forced === true && !('background' in snap.jobs[0]) && snap.jobs[0].audioIdx === 1, '字段 rel/forced/audioIdx 正确, 不再含 background');
   ok(snap.jobs[0].tier === 2 && snap.jobs[0].stage === 'encode' && snap.jobs[0].pct === 33 && snap.jobs[0].speed === '1.5x', '进度来自 playProg');
   ok(snap.jobs[0].watching === true && snap.jobs[0].idleSec === 2 && snap.jobs[0].seconds === 10, 'watching/idleSec/seconds 按时间换算', JSON.stringify({ w: snap.jobs[0].watching, i: snap.jobs[0].idleSec, s: snap.jobs[0].seconds }));
@@ -272,6 +300,8 @@ console.log('\n== playJobsSnapshot ==');
   ok(snap.jobs[1].watching === false && snap.jobs[1].idleSec === 9, '久未访问 watching false');
   ok(Object.keys(snap).join(',') === 'jobs,queue,active,max' && snap.queue === 0 && snap.active === 0 && snap.max === 20, '快照顶层 jobs/queue/active/max', Object.keys(snap).join(','));
   ok(Object.keys(snap.jobs[0]).join(',') === 'rel,forced,audioIdx,tier,stage,pct,speed,seconds,idleSec,watching', '任务条目字段顺序 (T-27 去掉 background)', Object.keys(snap.jobs[0]).join(','));
+  const mine = reg.playJobsSnapshot((rec) => rec.owner === 'ownerA');
+  ok(mine.jobs.length === 1 && mine.jobs[0].rel === 'e.mkv' && mine.queue === 0 && mine.active === 1 && mine.max === 20, '按 owner 过滤快照只返回自己的任务', JSON.stringify(mine));
 }
 
 /* ---------- 11. playQueueInfo / runningBlocking ---------- */

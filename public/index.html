@@ -4854,6 +4854,12 @@ function setConvertBar(state) {
   let bar = document.getElementById('vConvert');
   if (!state) { if (bar) bar.classList.remove('show'); return; }
   const kind = state.kind === 'transcode' ? 'transcode' : 'remux';
+  if (state.canCancel === false) {
+    convertKind = '';
+    if (bar) bar.classList.remove('show');
+    return;
+  }
+  convertKind = kind;
   if (!bar) {
     bar = document.createElement('div');
     bar.id = 'vConvert';
@@ -4869,7 +4875,6 @@ function setConvertBar(state) {
   const cl = '取消' + w;
   if (c.textContent !== cl) c.textContent = cl;
   c.title = '停止这次' + w + '(转出文件会删掉,不留残件)';
-  convertKind = kind;
   bar.classList.add('show');
   refreshConvertPos();
 }
@@ -5022,43 +5027,50 @@ function placeViewerToast() {
    用户点[使用转封装/转码]之后任务由服务端跑完, 与浮层是否打开无关 (2026-10-17 起服务端不再按
    "多久没人查看"停止任务; 没有"转后台"动作, 任务记录也不再带后台标志).
    这一节负责三件事:
-     ① 一个**全局轮询**:只要有任务就按 bgchip spec 的间隔问 /api/play/jobs(有任务在跑才轮询);
+     ① 一个**全局轮询**:只要有任务角标或自己的任务就按 bgchip spec 的间隔问 /api/play/jobs;
         一个任务都没有时, 连一个定时器都不留(页面完全不吵).
-     ② 页面右下角那条状态条(#bgChip):能"查看"(回到那片)/"取消", 关掉灯箱后找回任务的入口.
-     ③ "转好了"的提示条 div.toast(5 秒消失, 单行, 名字按用户要求截断但不丢后缀);
-        页面关着的时候转好的, 由服务端的完成事件在下次打开时补播(见 checkPlayDone). */
-const jobsByRel = new Map();     // rel -> { rel, tier, stage, pct, speed }
+     ② 页面右下角那条状态条(#bgChip):只显示本客户端发起且当前登录用户匹配的任务,
+        能"查看"(回到那片)/"取消"; B 机不显示 A 机的任务控制条.
+     ③ 文件卡片/列表上的进行中角标:全局只读可见(按当前用户可见文件夹过滤),
+        显示在 jobsByRel; 本机可控制的任务在 myJobsByRel.
+     T-20261228-05: 所有任务类提示改走通用 toast(), 不再使用 bgToast/#toastBox. */
+const jobsByRel = new Map();     // rel -> { rel, tier, stage, pct, speed, mine? } 全局只读角标
+const myJobsByRel = new Map();   // rel -> job 仅本客户端 (clientId + 当前登录用户) 的任务控制条
 let bgTotals = { queue: 0, active: 0, max: 0 };
 /** "刚起过任务"的保护窗口 (bgchip spec 的 gate 读 jobsExpectUntil): 点完[使用]那一刻到 /api/play/status 回来,
  *  服务端任务表里真的出现这条之间有几秒空档, 这段时间不许把轮询链停掉.
  *  ⚠ 调用点在 onUse(用户点下按钮那一刻), 不是等 status 回来 -- 用户可能紧接着按 ESC. */
 let jobsExpectUntil = 0;
+let bgPollOnce = false;           // 一次性放行: 启动/load/回前台/显式刷新时不受本地任务表门控, 拉到任务后由非空 map 续轮询
 const JOBS_EXPECT_MS = 15000;    // 15 秒足够覆盖 status 往返 + 服务端建任务; 到点没出现就照常收手
 function expectJobSoon() {
   jobsExpectUntil = Date.now() + JOBS_EXPECT_MS;
   spSyncKick('bgchip');
 }
 
-/** 右下角提示条(div.toast):5 秒自动消失, 单行不换行,不溢出(按用户要求).
- *  opt.rel → 点这条提示可以直接打开那个文件. */
-function bgToast(msg, opts) {
-  let box = document.getElementById('toastBox');
-  if (!box) { box = document.createElement('div'); box.id = 'toastBox'; document.body.appendChild(box); }
-  const el = document.createElement('div');
-  el.className = 'toast';
-  el.textContent = msg;
-  const opt = opts || {};
-  let gone = false;
-  const go = () => { if (gone) return; gone = true; el.classList.add('out'); setTimeout(() => el.remove(), 260); };
-  if (opt.rel) {
-    el.classList.add('act');
-    el.title = '点击打开';
-    el.onclick = () => { go(); openRel(opt.rel); };
+const PLAY_CLIENT_KEY = 'fb-play-client-id';
+let playClientIdCache = '';
+/** 浏览器配置文件级的随机客户端 ID (localStorage 持久化): 任务归属键 = clientId + 当前登录用户. */
+function playClientId() {
+  if (playClientIdCache) return playClientIdCache;
+  let id = '';
+  try { id = String(localStorage.getItem(PLAY_CLIENT_KEY) || ''); } catch (_) {}
+  if (!/^[a-f0-9]{16,64}$/i.test(id)) {
+    id = '';
+    try {
+      const a = new Uint8Array(16);
+      window.crypto.getRandomValues(a);
+      id = Array.prototype.map.call(a, (b) => ('0' + b.toString(16)).slice(-2)).join('');
+    } catch (_) {}
+    if (!id) {
+      id = (Date.now().toString(16) + Math.random().toString(16).slice(2) + Math.random().toString(16).slice(2))
+        .replace(/[^a-f0-9]/gi, '').slice(0, 32);
+      while (id.length < 16) id += '0';
+    }
+    try { localStorage.setItem(PLAY_CLIENT_KEY, id); } catch (_) {}
   }
-  box.appendChild(el);
-  while (box.children.length > 3) box.firstChild.remove();     // 最多同时 3 条, 别糊满屏幕
-  setTimeout(go, opt.ms || 5000);
-  return el;
+  playClientIdCache = String(id).toLowerCase();
+  return playClientIdCache;
 }
 
 /** 打开某个 rel(状态条/提示条都用它):在当前目录就直接开;不在就先跳到它所在目录再开. */
@@ -5070,7 +5082,7 @@ async function openRel(rel) {
     try { await load(dir, { fromHistory: false }); } catch (_) { return; }
     i = (state.items || []).findIndex((x) => x.rel === rel);
   }
-  if (i < 0) { bgToast('这个文件不在可见的文件夹里:' + truncMid(rel, 30)); return; }
+  if (i < 0) { toast('这个文件不在可见的文件夹里:' + truncMid(rel, 30), 5000); return; }
   openViewer(state.items, i);
 }
 
@@ -5079,7 +5091,7 @@ async function openRel(rel) {
  *  唯一常驻入口(灯箱关掉之后也还看得见). */
 function bgNow() {
   let best = null;
-  for (const j of jobsByRel.values()) {
+  for (const j of myJobsByRel.values()) {
     if (!best) { best = j; continue; }
     const a = typeof best.idleSec === 'number' ? best.idleSec : 1e9;
     const b = typeof j.idleSec === 'number' ? j.idleSec : 1e9;
@@ -5097,7 +5109,7 @@ function convertWord(kind) { return kind === 'transcode' ? '转码' : '转封装
  *  2026-10-17 起没有后台概念, 显示全部在跑的任务 -- 关掉灯箱之后还能看见/取消任务的唯一入口. */
 function renderBgChip() {
   let chip = document.getElementById('bgChip');
-  const all = [...jobsByRel.values()];
+  const all = [...myJobsByRel.values()];
   const bg = all;
   const show = bg.length > 0;
   if (!chip && show) {
@@ -5126,20 +5138,17 @@ function renderBgChip() {
       if (!j) return;
       // 取消是**服务端**动作:这里只发一条请求, 真正的收尾由服务端自己做
       // ⚠ 本地先把它从任务表里摘掉:否则"点了取消, 状态条还挂着到下一轮轮询"(实测观感问题)
+      myJobsByRel.delete(j.rel);
       jobsByRel.delete(j.rel);
       renderBgChip();
-      try { await fetch('/api/play/cancel?rel=' + enc(j.rel) + '&audio=' + (j.audioIdx || 0) + '&from=chip', { method: 'POST' }); } catch (_) {}
-      bgToast('已取消这个后台' + (jobKindWord(j) === 'transcode' ? '转码' : '转封装'));
+      patchJobBadges();
+      try { await fetch('/api/play/cancel?rel=' + enc(j.rel) + '&audio=' + (j.audioIdx || 0) + '&from=chip&cid=' + enc(playClientId()), { method: 'POST' }); } catch (_) {}
+      toast('已取消这个后台' + (jobKindWord(j) === 'transcode' ? '转码' : '转封装'), 5000);
       pollBgJobs();
     };
   }
   if (!chip) return;
   chip.classList.toggle('show', show);
-  // 状态条占了右下角:提示条(#toastBox)要往上让 -- 把实测高度写进 CSS 变量
-  const hv = show ? (Math.ceil(chip.getBoundingClientRect().height) + 8) + 'px' : '0px';
-  if (document.documentElement.style.getPropertyValue('--chipH') !== hv) {
-    document.documentElement.style.setProperty('--chipH', hv);
-  }
   if (!show) return;
   const j = bgNow();
   const word = jobKindWord(j) === 'transcode' ? '转码' : '转封装';
@@ -5153,11 +5162,15 @@ function renderBgChip() {
 }
 
 async function pollBgJobs() {
-  return spSyncKick('bgchip');
+  bgPollOnce = true;
+  try { return await spSyncKick('bgchip'); }
+  finally { bgPollOnce = false; }
 }
 
 function refreshJobsNow() {
-  return spSyncRestart('bgchip');
+  bgPollOnce = true;
+  try { return spSyncRestart('bgchip'); }
+  finally { bgPollOnce = false; }
 }
 
 /** /api/list 搭车的任务快照: 只把数据交给 bgchip 的 pick/apply, 不再自建轮询链. */
@@ -5229,15 +5242,31 @@ function jobFor(rel) {
 
 /** 页面重新打开/切回前台时, 补播"页面关着的时候转好了"的那几条(用户选的 (a) 方案). */
 const DONE_SEEN_KEY = 'fb-play-done-seen';
+function ackPlayDone(rel) {
+  try {
+    fetch('/api/play/done?ack=1&rel=' + enc(rel || '') + '&cid=' + enc(playClientId()), { method: 'POST' }).catch(() => {});
+  } catch (_) { /* 静默消费失败时下次补播仍受 seen 时间戳约束 */ }
+}
 async function checkPlayDone() {
   let since = 0;
   try { since = Number(localStorage.getItem(DONE_SEEN_KEY)) || 0; } catch (_) { since = 0; }
   try {
-    const r = await fetch('/api/play/done?since=' + since, { cache: 'no-store' });
+    const r = await fetch('/api/play/done?since=' + since + '&cid=' + enc(playClientId()), { cache: 'no-store' });
     if (!r.ok) return;
     const d = await r.json();
-    for (const ev of (d.events || []).slice(-3)) {
-      bgToast(truncMid(prettyName(ev.name), 24) + ' 已转好', { rel: ev.rel, ms: 5000 });
+    const cur = (viewer.open && viewer.list && viewer.list[viewer.i]) ? viewer.list[viewer.i] : null;
+    const allEvs = d.events || [];
+    const evs = cur ? allEvs.filter((ev) => {
+      if (ev && ev.rel === cur.rel) { ackPlayDone(ev.rel); return false; }
+      return true;
+    }) : allEvs;
+    if (evs.length === 1) {
+      const ev = evs[0];
+      toast(truncMid(prettyName(ev.name), 24) + ' 已转好', 5000, { onClick: () => openRel(ev.rel) });
+    } else if (evs.length > 1) {
+      const names = evs.slice(0, 3).map((ev) => truncMid(prettyName(ev.name), 24)).join(', ')
+        + (evs.length > 3 ? ' 等' : '');
+      toast(evs.length + ' 个视频已转好: ' + names, 5000);
     }
     if (d.now) { try { localStorage.setItem(DONE_SEEN_KEY, String(d.now)); } catch (_) {} }
   } catch (_) { /* 拿不到就算了, 下次再补 */ }
@@ -6448,7 +6477,7 @@ function showCurrent(opts) {
     // ★ 这个地址必须**用的时候现拼**(2026-10-18): 选择屏能点选音轨之后, vAudioIdx 会在
     //   卡片已经建好之后才变(用户点第 3 条, 或打开时预选了默认轨). 以前它是个常量 --
     //   那就会出现"轮询按 ai=2 转, 播的时候地址还是 ai=0"(选了第 3 条播出第 1 条, 还多起一个任务).
-    const remuxSrc = () => '/api/play?rel=' + enc(e.rel) + '&audio=' + vAudioIdx;
+    const remuxSrc = () => '/api/play?rel=' + enc(e.rel) + '&audio=' + vAudioIdx + '&cid=' + enc(playClientId());
     const canRemux = Boolean(state.cfg && state.cfg.remux);
     const canMse = isTs(e) && !!tsMime();          // 只对这三种扩展名启用,mkv/avi/wmv 永远不走 MSE
     // 列表不再带 native: 有 ffmpeg 时打开任何视频都先只读问一次 plan, 由 plan.native 决定直出还是转封装;
@@ -6494,7 +6523,7 @@ function showCurrent(opts) {
         //   #vConvert 会在 paintStatusCard 里被补搬进卡片, 中间不出现"先按包围盒摆一遍"的过渡帧.
         //   CARD_LAYOUT=false 时这一行反而是"搬回 #viewer", 走老路线 A(量包围盒画卡).
         adoptStatusCard(CARD_LAYOUT);
-        setConvertBar({ kind: opt.kind });
+        setConvertBar({ kind: opt.kind, canCancel: opt.canCancel });
         paintStatusCard();                     // 卡显形(adoptStatusCard 只管搬家, 不碰显隐)
         return;
       }
@@ -6548,6 +6577,7 @@ function showCurrent(opts) {
      *  出错由 <video> 的 error 回调兜底(见下面 v.addEventListener('error') -> finalFail). */
     const startRemux = () => {
       triedRemux = true;
+      ackPlayDone(e.rel);
       showPhase('off');                // 产物好了(或要交给 MSE 了):四件套全收(取消屏也收)
       // forceRemux 的那一次必须把 force=1 带在地址上:服务端要用**独立键**的那份重编码产物,
       // 不带就是从普通键里取回"还是原来那路编码"的拷贝(客户端继续黑屏).
@@ -6577,6 +6607,7 @@ function showCurrent(opts) {
     //   2026-10-17 整段删了:重开必须是**显式**的(打开该片 / 点[重新转封装] / 从后台切回前台
     //   都会带 retry=1),服务端也只认那一种(见 server.js 的 cancelled 分支).
     let remuxKind = '';
+    let remuxOwned = false;          // 当前这次转换是否由本客户端发起 (非 owner 只跟随进度, 不能取消)
     // ★ "显式重开"的预算(见 waitRemux 的 cancelled 分支): 打开该片 / [重新转封装] / 从后台切回前台
     //   都会把它充满, 用光就照实停在取消屏上. ⚠ 1.5 秒那条普通轮询链**不许**动它(那是 P0-4 的底线).
     let retryLeft = 3;
@@ -6584,6 +6615,15 @@ function showCurrent(opts) {
     // 不带参数 = 关灯箱/换片那种自动收尾 -- 已经转后台的任务**不**该被这种路径取消.
     const cancelThisRemux = (explicit) => {
       if (remuxCancelled) return;
+      if (!remuxOwned) {
+        // 非发起客户端: 只停止本卡片轮询, 不向服务端发取消, 也不显示"已取消"屏.
+        remuxCancelled = true;
+        stopPoll();
+        convertBarOff();
+        hideViewerPct();
+        hideViewerHint();
+        return;
+      }
       remuxCancelled = true;
       stopPoll();                      // 停掉 1.5 秒链式轮询,否则它下一步又会把视频要回来
       // 明确告诉服务端"这一次不要了":光撤 <video> 的 src 是不够的 --
@@ -6598,7 +6638,7 @@ function showCurrent(opts) {
       //   留了一整份该片的副本(2026-10-16 实测 3/3). 服务端已改成只读档, 这里再挡一道:
       //   取消/问状态本来就该是零成本, 不该为一个从没起过的任务去敲服务端.
       if (triedRemux) {
-        try { fetch('/api/play/cancel?rel=' + enc(e.rel) + '&audio=' + vAudioIdx + '&force=' + (forceRemux ? '1' : '0') + '&from=' + (explicit ? 'page' : 'nav'), { method: 'POST' }).catch(() => {}); } catch (_) {}
+        try { fetch('/api/play/cancel?rel=' + enc(e.rel) + '&audio=' + vAudioIdx + '&force=' + (forceRemux ? '1' : '0') + '&from=' + (explicit ? 'page' : 'nav') + '&cid=' + enc(playClientId()), { method: 'POST' }).catch(() => {}); } catch (_) {}
       }
       convertBarOff();                 // 取消:那条"取消/后台"按钮行也一起收掉
       hideViewerPct();
@@ -6625,6 +6665,7 @@ function showCurrent(opts) {
     const retryThisRemux = () => {
       if (!isCurrent()) return;
       remuxCancelled = false;
+      remuxOwned = true;                           // 显式重开由本客户端发起; 首个状态回包仍按 d.owned 校正
       retryLeft = 3;                               // 显式重开: 把预算充满(见 waitRemux 的 cancelled 分支)
       hideViewerCancelled();
       vSpin.classList.remove('show');   // 转封装态用卡片内的小圈, 不再放大圈(见 showPhase)
@@ -6659,7 +6700,7 @@ function showCurrent(opts) {
       }
       const again = await fetchPlan(vAudioIdx);
       if (again.stale || remuxCancelled || !isCurrent()) return;
-      if (again.failed || !again.plan) { bgToast('没拿到这部片的信息, 请再点一次', { ms: 2500 }); return; }
+      if (again.failed || !again.plan) { toast('没拿到这部片的信息, 请再点一次', 2500); return; }
       applyPlan(again.plan, { fromChoose: true });
     };
     chooseRemux = reopenChoose;
@@ -6746,6 +6787,7 @@ function showCurrent(opts) {
         existing forced H.264 cache path right away instead of showing a silent black video. */
     const startForcedHevc = () => {
       if (remuxCancelled || !isCurrent()) return;
+      remuxOwned = true;                           // 本页主动发起的兼容转码; 首个状态回包仍按 d.owned 校正
       forceRemux = true;
       triedRemux = true;
       remuxKind = 'transcode';
@@ -6827,6 +6869,7 @@ function showCurrent(opts) {
         onUse: () => {
           hideChooseDialog();
           remuxCancelled = false;
+          remuxOwned = true;                         // 本页点[使用]发起的任务; 首个状态回包仍按 d.owned 校正
           triedRemux = true;
           // ★ 2026-10-20(用户报的 1): 点下去这一刻就开保护窗口 -- 用户完全可能紧接着按 ESC/返回键,
           //   那时 status 还没回来,服务端任务表也还空着; 没有这个窗口的话, closeViewer 补拉到的
@@ -6855,7 +6898,7 @@ function showCurrent(opts) {
           if (n > 0) triedRemux = true;
           const pick = await fetchPlan(n);
           if (pick.stale || remuxCancelled || !isCurrent()) return;
-          if (pick.failed || !pick.plan) { bgToast('没拿到这条音轨的信息, 请再点一次', { ms: 2500 }); return; }
+          if (pick.failed || !pick.plan) { toast('没拿到这条音轨的信息, 请再点一次', 2500); return; }
           loadOpenInfo(e.rel, vAudioIdx, true);      // 面板/直链的措辞也要跟着这条轨
           // ⚠ 带 fromChoose: 换轨时 plan 也可能回 cancelled(那条轨以前被取消过),
           //   但那不该把正在选择的人弹回取消卡 -- 他只是换个音轨.
@@ -6924,7 +6967,7 @@ function showCurrent(opts) {
       /* Q-08: 只有显式意图 (首次/重试/强制重编码) 用 POST /api/play/start 启动任务;
          后续轮询一律 GET /api/play/status 纯读. */
       fetch('/api/play/' + (isRetry ? 'start' : 'status') + '?rel=' + enc(e.rel) + '&audio=' + vAudioIdx
-        + (isRetry ? '&retry=1' : '') + (forceRemux ? '&force=1' : ''),
+        + (isRetry ? '&retry=1' : '') + (forceRemux ? '&force=1' : '') + '&cid=' + enc(playClientId()),
         { method: isRetry ? 'POST' : 'GET', cache: 'no-store', signal: ctrl ? ctrl.signal : undefined })
         .then((r) => (r.ok ? r.json() : null))
         .then((d) => {
@@ -7039,7 +7082,8 @@ function showCurrent(opts) {
           const stageFallback = (kind === 'transcode') ? '视频重编码' : '转封装';
           // 任务由服务端按显式取消 / 超时 / 卡死兜底结束, 不随灯箱关闭而取消 (2026-10-17 起).
           // 显式点"取消"那颗按钮走 cancelRemux(true), 见 setConvertBar.
-          showPhase('converting', { kind });   // 取消屏收掉 + 按钮行亮起
+          remuxOwned = d.owned === true;
+          showPhase('converting', { kind, canCancel: remuxOwned });   // 取消屏收掉; 只有发起者显示取消按钮
           // ★ 2026-10-20(用户报的 1): 任务**刚起来这一刻**就把全局任务表补一次.
           //   以前 jobsByRel 只由 /api/play/jobs 填, 而那个轮询在"一条任务都没有"时是**一个定时器都不留**
           //   (现由 bgchip spec 轮询); 灯箱里起任务走的是 /api/play/status, 完全不动任务表 -->
@@ -7047,7 +7091,7 @@ function showCurrent(opts) {
           //   这里补一次轮询:任务表有了内容, 轮询链就会自己续着跑, 关灯箱后角标也立刻在.
           //   (只在表里还没有这条时补, 免得 1.5 秒一次的轮询链被重复打断/叠加.)
           expectJobSoon();                     // 先给个保护窗口:接下来的快照万一是空的, 也别把链停掉
-          if (e.rel && !jobsByRel.has(e.rel)) refreshJobsNow();
+          if (e.rel && !myJobsByRel.has(e.rel)) refreshJobsNow();
           // 说明白**到底哪儿不对**:以前一律说"这种容器浏览器不认",可 MKV/TrueHD 这种
           // 容器没毛病,坏的是音轨(服务端 playReason 会把容器/音轨/视频分清楚).
           // 容器坏的那一档报**后缀**(Beta.ts -> '无法播放 ts视频'),所以要带上文件名.
@@ -8142,7 +8186,7 @@ async function switchAudio(idx) {
   //   ⚠ 2026-10-17: 这里原来还有个 `if (remuxBackground)` 分支(把"后台任务"转成前台再取消 +
   //   一句 toast); 没有"后台"这个概念之后, 直接取消就行, 但仍然给一句说明别让用户莫名其妙.
   if (convertKind) {
-    bgToast('已取消这次的' + convertWord(convertKind) + ',正在按第 ' + (next + 1) + ' 条音轨重新' + convertWord(convertKind), { ms: 4000 });
+    toast('已取消这次的' + convertWord(convertKind) + ',正在按第 ' + (next + 1) + ' 条音轨重新' + convertWord(convertKind), 4000);
   }
   convertBarOff();
   // [2] 收掉旧任务(此刻 vAudioIdx 还是旧值 -> 取消打在对的那条音轨上)
@@ -8941,7 +8985,7 @@ function applyThumbLetterbox(el) {
  *  独立设置页文档由 server.js 组装; 老实例没重启时它可能没搬 #toast 容器,
  *  这里兜底建一个 -- 否则双击守卫第一击的提示会静默不显示, 用户只看到"按了没反应".
  *  样式来自页面里整段搬过去的 .toast 规则, 不需要额外 CSS. */
-let toastTimer = 0;function toast(msg, ms) {
+let toastTimer = 0;function toast(msg, ms, opt) {
   let el = $('toast');
   if (!el) {
     el = document.createElement('div');
@@ -8952,10 +8996,31 @@ let toastTimer = 0;function toast(msg, ms) {
     el.hidden = true;
     document.body.appendChild(el);
   }
+  const o = opt || {};
   el.textContent = msg;
+  el.classList.remove('act');
+  el.onclick = null;
+  el.title = '';
+  if (typeof o.onClick === 'function') {
+    el.classList.add('act');
+    el.title = o.title || '点击打开';
+    el.onclick = () => {
+      clearTimeout(toastTimer);
+      el.hidden = true;
+      el.onclick = null;
+      el.classList.remove('act');
+      el.title = '';
+      try { o.onClick(); } catch (_) { /* 目标已消失时不影响其它提示 */ }
+    };
+  }
   el.hidden = false;
   clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => { el.hidden = true; }, ms || 7000);
+  toastTimer = setTimeout(() => {
+    el.hidden = true;
+    el.onclick = null;
+    el.classList.remove('act');
+    el.title = '';
+  }, ms || 7000);
 }
 
 /* ============================ 主页卡片显示偏好 (T-20261224-02) ============================
@@ -11920,15 +11985,27 @@ function spIdxHtml() {
 
 function spBgChipApply(patch) {
   if (!patch) return;
+  const prevMine = new Set(myJobsByRel.keys());
   jobsByRel.clear();
-  for (const [k, v] of patch.map) jobsByRel.set(k, v);
+  myJobsByRel.clear();
+  for (const [k, v] of patch.map) {
+    jobsByRel.set(k, v);
+    if (v && v.mine !== false) myJobsByRel.set(k, v);
+  }
   bgTotals = patch.totals;
+  let dropped = false;
+  for (const k of prevMine) if (!myJobsByRel.has(k)) { dropped = true; break; }
+  if (dropped) checkPlayDone();
 }
 
 function spBgChipRender() {
   if (HOST === 'settings') return;
   renderBgChip();
   patchJobBadges();
+  /* 直接调用 syncJobs 的路径 (测试/旧搭车) 也把总线签名同步到已画出的状态;
+     否则下一次轮询回到与上次相同的快照时, 总线按 lastSig 判重跳过重画, 状态条会停在旧 DOM. */
+  const sp = (typeof SyncBus !== 'undefined' && SyncBus.specs) ? SyncBus.specs.bgchip : null;
+  if (sp && typeof sp.sig === 'function') { try { sp.lastSig = sp.sig(); } catch (_) {} }
 }
 
 function spEverythingDone(d) {
@@ -12188,11 +12265,11 @@ function spSyncRegisterSpecs() {
     spSyncReg('bgchip', 'global', {
       mode: 'snapshot', interval: 1500,
       url: '/api/play/jobs',
-      gate: () => jobsByRel.size > 0 || Date.now() < jobsExpectUntil,
-      fetch: () => spFetch('/api/play/jobs'),
+      gate: () => bgPollOnce || jobsByRel.size > 0 || myJobsByRel.size > 0 || Date.now() < jobsExpectUntil,
+      fetch: () => spFetch('/api/play/jobs?cid=' + enc(playClientId())),
       pick: spBgChipPick,
       apply: spBgChipApply,
-      state: () => ({ jobs: [...jobsByRel.entries()], totals: bgTotals }),
+      state: () => ({ jobs: [...jobsByRel.entries()], myJobs: [...myJobsByRel.entries()], totals: bgTotals }),
     });
   }
 }

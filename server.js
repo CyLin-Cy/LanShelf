@@ -4964,8 +4964,8 @@ const {
 
 /* 保留同名函数声明 (薄转发): dpcheck 的结构钉子按 server.js 文本匹配 function playJobsSnapshot() /
    function notePlayDone(, 且调用点与既有语义不变. */
-function notePlayDone(abs, tier, stage, size) {
-  return taskRegistry.notePlayDone(abs, tier, stage, size);
+function notePlayDone(abs, tier, stage, size, owner) {
+  return taskRegistry.notePlayDone(abs, tier, stage, size, owner);
 }
 function playJobsSnapshot() {
   return taskRegistry.playJobsSnapshot();

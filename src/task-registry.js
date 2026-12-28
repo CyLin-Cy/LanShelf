@@ -26,7 +26,8 @@ const PLAY_QUEUE_MAX = 20;
 const PLAY_JOB_TTL_MS = 5 * 60 * 1000;
 /** 失败记录当"负缓存"用多久(见 playStatus 的 error 分支). 轮询间隔 1.5 秒, 20 秒足够挡住轮询把 ffmpeg 反复拉起来. */
 const PLAY_ERR_TTL_MS = 20 * 1000;
-const PLAY_DONE_MAX = 20;          // 只留最近 20 条完成事件, 免得常驻服务里越攒越多
+const PLAY_DONE_MAX = 20;          // 每个归属只留最近 20 条完成事件, 免得常驻服务里越攒越多
+const PLAY_DONE_TTL_MS = 24 * 60 * 60 * 1000;  // 待补播完成事件只保留 24 小时 (内存态)
 
 /**
  * @param {object} deps
@@ -112,8 +113,9 @@ function createTaskRegistry(deps) {
   const playProg = new Map();
   // 转出来的产物路径 -> { tier, stage, lossy, lossKind }: 第 1 档 -c copy 无损, 第 2 档只有音频有损, 第 3 档视频也重编码.
   const playLoss = new Map();
-  // 最近的完成事件: 页面下次打开时补一条 toast (见 /api/play/done)
-  const playDone = [];
+  // 按归属保存的待补播完成事件: ownerKey -> [{ rel, name, ext, tier, stage, size, at }]
+  // 只有发起该任务的客户端 (clientId + 当前登录用户) 能通过 /api/play/done 取到自己的事件.
+  const playDoneByOwner = new Map();
   // key -> runChild 给的句柄 (见 ensurePlayable); 显式取消与关闭时靠它 abort 正在跑的那一次 ffmpeg.
   const playAbort = new Map();
   /* Q-05 B3: prevMove (上一个缓存位置搬运) 的单飞所有权.
@@ -152,23 +154,42 @@ function createTaskRegistry(deps) {
     return { reserved: prevMoveReserved, busy: prevMoveBusy(), job: prevMoveJob };
   }
 
-  /** 记一条"转好了"事件. 带 rel(页面据此知道是哪部片)与后缀(源文件的, 按用户要求). */
-  function notePlayDone(abs, tier, stage, size) {
-    playDone.push({
+  function prunePlayDone(now) {
+    const t = Number.isFinite(now) ? now : Date.now();
+    for (const [owner, arr] of playDoneByOwner) {
+      const keep = arr.filter((e) => e && (t - e.at) <= PLAY_DONE_TTL_MS);
+      if (keep.length) playDoneByOwner.set(owner, keep);
+      else playDoneByOwner.delete(owner);
+    }
+  }
+
+  /** 记一条"转好了"事件. 只有带 owner 的任务才产生补播事件; 无 owner 不广播. */
+  function notePlayDone(abs, tier, stage, size, owner) {
+    const key = typeof owner === 'string' ? owner : '';
+    if (!key) return false;
+    prunePlayDone();
+    const arr = playDoneByOwner.get(key) || [];
+    arr.push({
       rel: toRel(abs), name: path.basename(abs), ext: path.extname(abs).toLowerCase(),
       tier, stage: stage || '', size: Number(size) || 0, at: Date.now(),
     });
-    while (playDone.length > PLAY_DONE_MAX) playDone.shift();
+    while (arr.length > PLAY_DONE_MAX) arr.shift();
+    playDoneByOwner.set(key, arr);
+    return true;
   }
 
   /** 当前还在转的任务清单(列表角标 / 页面状态条 / 后端轮询都吃这一份).
    *  ⚠ 只报"还活着的": 转完/取消/失败的记录会在 playJobs 里留到 TTL, 但界面不该再看它们. */
-  function playJobsSnapshot() {
+  function playJobsSnapshot(filter) {
+    const match = typeof filter === 'function' ? filter : null;
     const q = playQueueInfo();
     const out = [];
+    const matched = [];
     for (const [key, rec] of playJobs) {
       if (rec.cancelled || rec.error) continue;
+      if (match && !match(rec)) continue;
       const pr = playProg.get(key) || {};
+      matched.push(key);
       out.push({
         rel: rec.rel || '', forced: !!rec.force,
         // audioIdx 一起给出去: 状态条那颗"取消"要按 (rel, audio) 找到同一个任务(键里含音轨, 见 playTarget)
@@ -184,7 +205,11 @@ function createTaskRegistry(deps) {
         watching: (Date.now() - (rec.lastSeen || 0)) < 5000,
       });
     }
-    return { jobs: out, queue: q.queue, active: q.active, max: q.max };
+    if (!match) return { jobs: out, queue: q.queue, active: q.active, max: q.max };
+    const queued = new Set(playQueue.map((x) => x && x.key));
+    const queue = matched.filter((k) => queued.has(k)).length;
+    const active = Math.max(0, matched.length - queue);
+    return { jobs: out, queue, active, max: q.max };
   }
 
   /** 队列/并发快照. 传 key 时额外回答"**这条**任务是不是还在排队". */
@@ -323,7 +348,16 @@ function createTaskRegistry(deps) {
     }
   }
   function deletePlayLoss(out) { playLoss.delete(out); }
-  function playDoneSnapshot() { return playDone.map((e) => Object.assign({}, e)); }
+  function playDoneSnapshot(owner) {
+    prunePlayDone();
+    if (owner !== undefined) {
+      const arr = playDoneByOwner.get(owner) || [];
+      return arr.map((e) => Object.assign({}, e));
+    }
+    const out = [];
+    for (const arr of playDoneByOwner.values()) for (const e of arr) out.push(Object.assign({}, e));
+    return out;
+  }
   function getPlayAbort(key) { return playAbort.get(key); }
   function setPlayAbort(key, tok) { playAbort.set(key, tok); }
   function deletePlayAbort(key) { playAbort.delete(key); }
@@ -373,7 +407,32 @@ function createTaskRegistry(deps) {
     get size() { return playLoss.size; },
   });
   const playDoneApi = Object.freeze({
-    filter(fn) { return playDone.filter(fn).map((e) => Object.assign({}, e)); },
+    filter(fn) {
+      prunePlayDone();
+      const out = [];
+      for (const arr of playDoneByOwner.values()) {
+        for (const e of arr) if (typeof fn !== 'function' || fn(e)) out.push(Object.assign({}, e));
+      }
+      return out;
+    },
+    forOwner(owner, since) {
+      prunePlayDone();
+      if (typeof owner !== 'string' || !owner) return [];
+      const min = Number(since) || 0;
+      const arr = playDoneByOwner.get(owner) || [];
+      return arr.filter((e) => e.at > min).map((e) => Object.assign({}, e));
+    },
+    ack(owner, rel) {
+      prunePlayDone();
+      if (typeof owner !== 'string' || !owner) return 0;
+      if (typeof rel !== 'string' || !rel) return 0;
+      const arr = playDoneByOwner.get(owner);
+      if (!arr || !arr.length) return 0;
+      const next = arr.filter((e) => e.rel !== rel);
+      if (next.length) playDoneByOwner.set(owner, next);
+      else playDoneByOwner.delete(owner);
+      return arr.length - next.length;
+    },
   });
   const playAbortApi = Object.freeze({
     get: getPlayAbort, set: setPlayAbort, delete: deletePlayAbort,
@@ -382,7 +441,7 @@ function createTaskRegistry(deps) {
   });
 
   return {
-    GEN_QUEUE_MAX, PLAY_QUEUE_MAX, PLAY_JOB_TTL_MS, PLAY_ERR_TTL_MS, PLAY_DONE_MAX, GEN_CONCURRENCY, PLAY_CONCURRENCY,
+    GEN_QUEUE_MAX, PLAY_QUEUE_MAX, PLAY_JOB_TTL_MS, PLAY_ERR_TTL_MS, PLAY_DONE_MAX, PLAY_DONE_TTL_MS, GEN_CONCURRENCY, PLAY_CONCURRENCY,
     withGenSlot, withPlaySlot, playQueueInfo, runningBlocking, findPlayJob, cancelPlayJob, notePlayDone,
     playJobsSnapshot, countActiveConversions, getGenActive, getGenWaiting, getPlayActive, getPlayWaiting, queueCounts,
     cancelGenToken, cancelGenJob,
@@ -399,4 +458,4 @@ function createTaskRegistry(deps) {
   };
 }
 
-module.exports = { createTaskRegistry, GEN_QUEUE_MAX, PLAY_QUEUE_MAX, PLAY_JOB_TTL_MS, PLAY_ERR_TTL_MS, PLAY_DONE_MAX };
+module.exports = { createTaskRegistry, GEN_QUEUE_MAX, PLAY_QUEUE_MAX, PLAY_JOB_TTL_MS, PLAY_ERR_TTL_MS, PLAY_DONE_MAX, PLAY_DONE_TTL_MS };

@@ -3,11 +3,12 @@
   "source": "public/index.html",
   "note": "Document ownership of top-level functions (architecture review 3.1+3.2 item B-1). Static reference-graph closure over function bodies only; top-level bootstrap code and IIFEs are not in the graph. See header of tools/dev/parts.mjs for limits.",
   "counts": {
-    "home": 90,
+    "home": 89,
     "set": 352,
-    "both": 291
+    "both": 293
   },
   "funcs": {
+    "ackPlayDone": "both",
     "adoptStatusCard": "both",
     "adoptThemePref": "home",
     "announce": "both",
@@ -26,7 +27,6 @@
     "attachSubTrack": "both",
     "beginVideoSubPrefs": "both",
     "bgNow": "both",
-    "bgToast": "both",
     "buildEntryMenu": "both",
     "cancelListMedia": "both",
     "cancelPrefetch": "both",
@@ -34,7 +34,7 @@
     "cardHtml": "both",
     "cardImageThumb": "both",
     "cardThumbSrc": "both",
-    "checkPlayDone": "home",
+    "checkPlayDone": "both",
     "clearCueRecent": "home",
     "clearSubTrack": "both",
     "clearTsCovers": "both",
@@ -165,6 +165,7 @@
     "patchJobBadges": "both",
     "placeMenu": "both",
     "placeViewerToast": "both",
+    "playClientId": "both",
     "pollBgJobs": "both",
     "pumpCovers": "both",
     "pumpDims": "both",

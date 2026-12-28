@@ -214,7 +214,8 @@ function req(method, pathname, extra) {
 const get = (p, extra) => req('GET', p, extra);
 const post = (p, extra) => req('POST', p, extra);
 /** Q-08: 显式启动/重试转封装任务; GET /api/play/status 只轮询, 不再起任务. */
-const startPlay = (rel, ai = 0, extra = '') => post('/api/play/start?rel=' + q(rel) + '&audio=' + ai + '&retry=1' + extra);
+const TEST_CID = '0123456789abcdef0123456789abcdef';
+const startPlay = (rel, ai = 0, extra = '') => post('/api/play/start?rel=' + q(rel) + '&audio=' + ai + '&retry=1&cid=' + TEST_CID + extra);
 /** 本机管理接口(POST /api/thumbcache)要 X-Local-Token;令牌落在临时 LOCALAPPDATA 里 */
 function postJson(pathname, obj) {
   const body = JSON.stringify(obj);
@@ -239,7 +240,7 @@ async function waitReady(rel, ms = 60000, ai = 0) {
   const t0 = Date.now();
   let last = null;
   while (Date.now() - t0 < ms) {
-    const r = await get('/api/play/status?rel=' + q(rel) + '&audio=' + ai);
+    const r = await get('/api/play/status?rel=' + q(rel) + '&audio=' + ai + '&cid=' + TEST_CID);
     last = r.json || {};
     if (last.ready || last.error) return last;
     await sleep(300);
@@ -392,9 +393,16 @@ try {
   const jobs2 = await get('/api/play/jobs');
   ok(jobs2.json && !(jobs2.json.jobs || []).some((j) => j.rel === REL('remux.mkv')),
     '转完之后任务从 /api/play/jobs 消失');
-  const done = await get('/api/play/done?since=0');
+  const done = await get('/api/play/done?since=0&cid=' + TEST_CID);
   ok(done.json && (done.json.events || []).some((e) => e.rel === REL('remux.mkv')),
-    '"转好了"事件进了 /api/play/done(页面关着时补 toast 靠它)');
+    '"转好了"事件进了 /api/play/done 且按 cid 定向 (页面关着时补 toast 靠它)');
+  const doneOther = await get('/api/play/done?since=0&cid=fedcba9876543210fedcba9876543210');
+  ok(doneOther.json && (doneOther.json.events || []).length === 0,
+    '其它 cid 读不到本任务的完成事件 (完成提示不再全局广播)');
+  const ack = await post('/api/play/done?ack=1&rel=' + q(REL('remux.mkv')) + '&cid=' + TEST_CID);
+  ok(ack.json && ack.json.ok === true && ack.json.removed >= 1, 'ack 清除指定文件的待补播完成事件', head(JSON.stringify(ack.json)));
+  const doneAfterAck = await get('/api/play/done?since=0&cid=' + TEST_CID);
+  ok(doneAfterAck.json && (doneAfterAck.json.events || []).length === 0, 'ack 后不再补播该完成事件');
   const rng = await get('/api/play?rel=' + q(REL('remux.mkv')), { headers: { Range: 'bytes=0-99' } });
   ok(rng.status === 206 && rng.bytes === 100 && /bytes 0-99\//.test(String(rng.headers['content-range'] || '')),
     '产物支持 Range(206 + 100 字节 + Content-Range)',
@@ -476,6 +484,21 @@ try {
   ok(sc.json && sc.json.converting === true, 'slow.mkv 起来转(第 3 档)',
     head(JSON.stringify(sc.json)));
   await sleep(900);
+  const OTHER_CID = 'fedcba9876543210fedcba9876543210';
+  const stOwn = await get('/api/play/status?rel=' + q(REL('slow.mkv')) + '&audio=0&cid=' + TEST_CID);
+  const stOther = await get('/api/play/status?rel=' + q(REL('slow.mkv')) + '&audio=0&cid=' + OTHER_CID);
+  ok(stOwn.json && stOwn.json.converting === true && stOwn.json.owned === true,
+    '发起客户端查询进度: converting 且 owned=true', head(JSON.stringify(stOwn.json)));
+  ok(stOther.json && stOther.json.converting === true && stOther.json.owned === false,
+    '其它客户端查询同一文件: 可看到等待状态但 owned=false', head(JSON.stringify(stOther.json)));
+  const jOwn = await get('/api/play/jobs?cid=' + TEST_CID);
+  const jOther = await get('/api/play/jobs?cid=' + OTHER_CID);
+  const ownSlow = (jOwn.json && jOwn.json.jobs || []).find((j) => j.rel === REL('slow.mkv'));
+  const otherSlow = (jOther.json && jOther.json.jobs || []).find((j) => j.rel === REL('slow.mkv'));
+  ok(ownSlow && ownSlow.mine === true && jOwn.json.active >= 1,
+    '发起客户端的任务快照: slow.mkv mine=true, 顶层计数为自己范围', head(JSON.stringify(jOwn.json)));
+  ok(otherSlow && otherSlow.mine === false && jOther.json.active === 0,
+    '其它客户端的任务快照: 只读角标可见 mine=false, 自己的任务计数为 0', head(JSON.stringify(jOther.json)));
   const cc = await post('/api/play/cancel?rel=' + q(REL('slow.mkv')) + '&audio=0&from=page');
   ok(cc.status === 200 && cc.json && cc.json.stopped === true, '取消打在正在跑的任务上(stopped=true)',
     head(JSON.stringify(cc.json)));

@@ -558,18 +558,89 @@ const ok = (cond, label, extra) => {
   const jr = playJobsRoute.handler({ res: {}, sendJson: (res, st, obj) => { jcalls.json.push([st, obj]); return 'json'; }, playJobsSnapshot: () => ({ jobs: [{ rel: 'a' }], queue: 0, active: 1, max: 20 }) });
   ok(jr === 'json' && jcalls.json[0][0] === 200 && jcalls.json[0][1].jobs.length === 1 && jcalls.json[0][1].active === 1 && typeof jcalls.json[0][1].now === 'number', 'play/jobs: 200 + playJobsSnapshot 展开 + now 数字', JSON.stringify(jcalls.json));
 
-  function runDone(query) {
-    const calls = { json: [] };
+  const CID = '0123456789abcdef0123456789abcdef';
+  const CID_B = 'fedcba9876543210fedcba9876543210';
+  function runJobs(opt) {
+    const o = opt || {};
+    const calls = { json: [], filters: [] };
+    const all = { jobs: o.jobs || [{ rel: 'a.mkv' }, { rel: 'b.mkv' }], queue: 1, active: 2, max: 4 };
+    const ctx = {
+      res: {}, u: new URL('http://x/api/play/jobs' + (o.query || '')), user: o.user === undefined ? null : o.user,
+      sendJson: (res, st, obj) => { calls.json.push([st, obj]); return 'json'; },
+      playJobsSnapshot: (filter) => {
+        calls.filters.push(typeof filter === 'function');
+        if (typeof filter !== 'function') return all;
+        const jobs = all.jobs.filter(filter);
+        return { jobs, queue: 0, active: jobs.length, max: all.max };
+      },
+    };
+    if (o.req) ctx.req = o.req;
+    if (o.requireAdmin) ctx.requireAdmin = o.requireAdmin;
+    if (o.canAccess) ctx.canAccess = o.canAccess;
+    if (o.taskRegistry) ctx.taskRegistry = o.taskRegistry;
+    return { calls, run: () => playJobsRoute.handler(ctx) };
+  }
+  let x = runJobs({ query: '', req: {}, requireAdmin: () => ({ ok: false }) });
+  let xo = (await x.run(), x.calls.json[0][1]);
+  ok(xo.jobs.length === 0 && xo.queue === 0 && xo.active === 0 && xo.max === 0 && x.calls.filters.length === 0, 'play/jobs: 无 cid 且非管理员 -> 空列表, 不泄露全局任务');
+  x = runJobs({ query: '', req: {}, requireAdmin: () => ({ ok: true }) });
+  xo = (await x.run(), x.calls.json[0][1]);
+  ok(xo.jobs.length === 2 && xo.active === 2 && xo.max === 4 && x.calls.filters.length === 1, 'play/jobs: 无 cid 且管理员 -> 全局任务快照 (设置页)');
+  const ownerA = JSON.stringify([CID, '']);
+  const recs = [
+    { rel: 'a.mkv', tier: 0, pct: 10, stage: '复制音轨', owner: ownerA },
+    { rel: 'b.mkv', tier: 1, pct: 20, stage: '音轨转 AAC', owner: 'other-owner' },
+  ];
+  const regStub = { playJobsSnapshot: (filter) => {
+    const list = recs.filter((r) => !filter || filter(r));
+    return { jobs: list.map((r) => ({ rel: r.rel, tier: r.tier, pct: r.pct, stage: r.stage })), queue: 0, active: list.length, max: 4 };
+  } };
+  x = runJobs({ query: '?cid=' + CID, taskRegistry: regStub, user: null });
+  xo = (await x.run(), x.calls.json[0][1]);
+  const mineA = xo.jobs.find((jj) => jj.rel === 'a.mkv'), mineB = xo.jobs.find((jj) => jj.rel === 'b.mkv');
+  ok(xo.jobs.length === 2 && mineA && mineA.mine === true && mineB && mineB.mine === false && xo.active === 1 && xo.max === 4 && !('owner' in mineA), 'play/jobs: 带 cid -> 全局可见任务标 mine, 顶层计数只算本人');
+  x = runJobs({ query: '?cid=' + CID, taskRegistry: regStub, user: 'alice' });
+  xo = (await x.run(), x.calls.json[0][1]);
+  ok(xo.jobs.every((jj) => jj.mine === false) && xo.active === 0, 'play/jobs: 同 cid 但登录用户不同 -> 不属于本人 (归属键含用户)');
+  x = runJobs({ query: '?cid=' + CID, taskRegistry: regStub, canAccess: (rel) => rel === 'a.mkv' });
+  xo = (await x.run(), x.calls.json[0][1]);
+  ok(xo.jobs.length === 1 && xo.jobs[0].rel === 'a.mkv' && xo.jobs[0].mine === true && xo.active === 1, 'play/jobs: jobs 按 canAccess 过滤, 无权文件夹的任务不下发');
+  x = runJobs({ query: '?cid=not-a-valid-cid', taskRegistry: regStub });
+  xo = (await x.run(), x.calls.json[0][1]);
+  ok(xo.jobs.length === 2 && xo.jobs.every((jj) => jj.mine === false) && xo.active === 0, 'play/jobs: 无效 cid -> 只读可见但无归属任务');
+
+  function runDone(query, user) {
+    const calls = { json: [], err: [], ack: [], forOwner: [] };
     const list = [{ rel: 'a', at: 50 }, { rel: 'b', at: 150 }, { rel: 'c', at: 100 }];
-    const r = playDoneRoute.handler({ res: {}, u: new URL('http://x/api/play/done' + query), sendJson: (res, st, obj) => { calls.json.push([st, obj]); return 'json'; }, playDone: list });
+    const facade = {
+      forOwner: (owner, since) => { calls.forOwner.push([owner, since]); return list.filter((e) => e.at > since).map((e) => Object.assign({}, e)); },
+      ack: (owner, rel) => { calls.ack.push([owner, rel]); const n = list.length; for (let i = list.length - 1; i >= 0; i--) if (list[i].rel === rel) list.splice(i, 1); return n - list.length; },
+    };
+    const r = playDoneRoute.handler({ res: {}, u: new URL('http://x/api/play/done' + query), user: user === undefined ? null : user,
+      sendError: (res, st, msg) => { calls.err.push([st, msg]); return 'err'; },
+      sendJson: (res, st, obj) => { calls.json.push([st, obj]); return 'json'; }, playDone: facade });
     return { r, calls, list };
   }
-  let d = runDone('?since=100');
+  let d = runDone('?since=100&cid=' + CID);
   ok(d.r === 'json' && d.calls.json[0][0] === 200 && d.calls.json[0][1].events.length === 1 && d.calls.json[0][1].events[0].rel === 'b' && typeof d.calls.json[0][1].now === 'number', 'play/done: since 严格大于过滤 (at>since), 回 events + now', JSON.stringify(d.calls.json));
-  d = runDone('?since=100');
+  d = runDone('?since=100&cid=' + CID);
   ok(d.calls.json[0][1].events[0] !== d.list[1], 'play/done: 事件对象是浅拷贝, 不暴露内部引用');
-  d = runDone('');
-  ok(d.calls.json[0][1].events.length === 3, 'play/done: 无 since -> since=0, 返回全部 at>0 事件');
+  d = runDone('?cid=' + CID);
+  ok(d.calls.json[0][1].events.length === 3 && d.calls.forOwner[0][0] === ownerA, 'play/done: 无 since -> since=0, 返回全部 at>0 事件; owner = [cid, user]');
+  d = runDone('?since=0');
+  ok(d.calls.json[0][1].events.length === 0 && d.calls.forOwner.length === 0, 'play/done: 无 cid 不返回任何完成事件');
+  d = runDone('?since=0&cid=' + CID, 'alice');
+  ok(d.calls.forOwner[0][0] === JSON.stringify([CID, 'alice']), 'play/done: 归属键带当前登录用户');
+  d = runDone('?ack=1&cid=' + CID);
+  ok(d.r === 'err' && d.calls.err[0][0] === 400 && d.calls.ack.length === 0 && d.list.length === 3 && d.calls.json.length === 0, 'play/done: ack=1 缺 rel -> 400, 不调用 ack, 事件保持');
+  d = runDone('?ack=1&rel=a&cid=' + CID);
+  ok(d.r === 'json' && d.calls.json[0][0] === 200 && d.calls.json[0][1].ok === true && d.calls.json[0][1].removed === 1 && d.calls.ack[0][0] === ownerA && d.calls.ack[0][1] === 'a' && d.list.length === 2 && d.calls.forOwner.length === 0, 'play/done: ack=1&rel -> 只清本人指定 rel 并回 removed');
+  d = runDone('?ack=1&rel=a');
+  ok(d.r === 'json' && d.calls.json[0][1].removed === 0 && d.calls.ack.length === 0 && d.list.length === 3, 'play/done: ack 无 cid -> removed 0, 不清任何事件');
+  d = runDone('?ack=1&rel=a&cid=' + CID, 'alice');
+  ok(d.calls.ack[0][0] === JSON.stringify([CID, 'alice']) && d.calls.json[0][1].removed === 1, 'play/done: ack 归属键带登录用户');
+  d = runDone('?ack=1&rel=a&cid=' + CID_B);
+  ok(d.calls.ack[0][0] === JSON.stringify([CID_B, '']) && d.calls.ack[0][0] !== ownerA, 'play/done: 另一 cid 的 ack 归属键不同');
 }
 
 /* ---------- 3i. /api/browseopts and /api/play/ack routes ---------- */
@@ -699,7 +770,7 @@ const ok = (cond, label, extra) => {
     const o = opt || {};
     const calls = { err: [], json: [], clamp: null, cancel: null, status: null, targetKeys: [] };
     const ctx = {
-      res: {}, u: new URL('http://x/api/play/cancel' + (o.query || '')),
+      req: {}, res: {}, u: new URL('http://x/api/play/cancel' + (o.query || '')),
       user: o.user === undefined ? null : o.user,
       resolvePath: (rel, user) => (o.abs === undefined ? 'X:\\media\\v.mp4' : o.abs),
       fsp: { stat: async () => { if (o.statErr) throw new Error('gone'); return o.st || { isFile: () => true }; } },
@@ -708,6 +779,9 @@ const ok = (cond, label, extra) => {
       probeAudioInfo: async () => o.audios || [{ idx: 0 }],
       playProg: new Map(o.progEntries || []),
       playTarget: (abs, st, audioIdx, force) => { const key = 'K' + (force ? 'f' : 'n'); calls.targetKeys.push(key); return { key }; },
+      findPlayJob: () => ({ rec: o.rec === undefined ? null : o.rec }),
+      requireAdmin: () => ({ ok: o.adminOk === true }),
+      admPerm: () => o.adminPerm !== false,
       cancelPlayJob: (abs, st, audioIdx, why, force, from) => { calls.cancel = [abs, st, audioIdx, why, force, from]; return o.stopped === undefined ? true : o.stopped; },
       playStatus: (abs, st, audioIdx, opts) => { calls.status = [audioIdx, opts]; return { ready: false, converting: false }; },
       sendError: (res, st, msg) => { calls.err.push([st, msg]); return 'err'; },
@@ -735,6 +809,17 @@ const ok = (cond, label, extra) => {
   ok(await x.run() === 'json' && x.calls.cancel[3] === '你在网页取消了这次的转封装', 'play/cancel: from=chip 无 tier/force 用 转封装 文案');
   x = mkCancel({ query: '', audioIdx: 0, stopped: false });
   ok(await x.run() === 'json' && x.calls.json[0][1].stopped === false && x.calls.json[0][1].cancelled === false, 'play/cancel: 无任务也回 200 stopped:false/cancelled:false');
+  const CID_A = '0123456789abcdef0123456789abcdef';
+  const CID_B = 'fedcba9876543210fedcba9876543210';
+  const ownerA = JSON.stringify([CID_A, '']);
+  x = mkCancel({ query: '?rel=a%2Fv.mp4&cid=' + CID_B, rec: { owner: ownerA }, adminOk: false });
+  ok(await x.run() === 'err' && x.calls.err[0][0] === 403 && x.calls.cancel === null, 'play/cancel: 非发起客户端且非管理员 -> 403 且不调用取消');
+  x = mkCancel({ query: '?rel=a%2Fv.mp4&cid=' + CID_A, rec: { owner: ownerA }, adminOk: false });
+  ok(await x.run() === 'json' && x.calls.json[0][1].stopped === true && x.calls.cancel !== null, 'play/cancel: 发起客户端可取消自己的任务');
+  x = mkCancel({ query: '?rel=a%2Fv.mp4&cid=' + CID_B, rec: { owner: ownerA }, adminOk: true, adminPerm: true });
+  ok(await x.run() === 'json' && x.calls.json[0][1].stopped === true && x.calls.cancel !== null, 'play/cancel: 有 play 权限的管理员可取消其它客户端的任务');
+  x = mkCancel({ query: '?rel=a%2Fv.mp4&cid=' + CID_B, rec: { owner: ownerA }, adminOk: true, adminPerm: false });
+  ok(await x.run() === 'err' && x.calls.err[0][0] === 403 && x.calls.cancel === null, 'play/cancel: 管理员无 play 权限仍被 403 拦住');
 }
 
 /* ---------- 3k. /api/login, /api/sync/events (pre-auth) and /api/play/plan routes ---------- */
@@ -2494,6 +2579,7 @@ const ok = (cond, label, extra) => {
       rootFor: (abs) => { calls.rootFor = abs; return o.owner === undefined ? null : (o.owner === 'EQ' ? { path: abs, name: 'sub' } : o.owner); },
       toRel: (p) => { calls.toRel.push(p); return o.relMap ? o.relMap[p] || ('REL:' + p) : ('rel:' + p); },
       path,
+      canAccess: o.canAccess,
       playJobsSnapshot: () => { calls.jobs++; return o.jobs || { jobs: [1], play: 'snap' }; },
     };
     const out = () => (calls.json.length ? calls.json[calls.json.length - 1][1] : null);
@@ -2567,6 +2653,21 @@ const ok = (cond, label, extra) => {
   ok(g.calls.cacheKeyArgs.join('|') === 'C:\\media\\sub|true|image' && g.calls.rec.length === 1 && g.calls.rec[0][0] === 'C:\\media\\sub' && g.calls.rec[0][1] === 'image' && g.calls.rec[0][3] === 'alice' && g.calls.rec[0][4] === 'movies/sub' && g.calls.idx.length === 0 && g.calls.put[0] === 'KEY|R:alice|c7|hs1', 'list: 缓存未命中递归 -> listRecursive(abs, mediaKind, mark, user, rel); 不调 idxNoteDir; 远程用户缓存键段 |R:alice');
   ok(j.recursive === true && j.limit === 2 && j.total === 2 && j.truncated === true && j.absPath === undefined && 'absPath' in j && j.entries.length === 2 && j.parent === 'rel:C:\\media', 'list: 递归恰好等于上限 -> truncated true; 远程用户 absPath undefined; parent 经 toRel(dirname(abs))');
   ok(g.calls.put[2].truncated === true && g.calls.put[2].absPath === undefined && g.calls.put[2].jobs === undefined && g.extra().etag === 'FRESH-ETAG', 'list: 递归 body 同样不含 jobs 且保留 truncated/absPath 语义, 响应带内容 etag');
+
+  const listJobSnap = { jobs: [{ rel: 'r1\\a.mkv' }, { rel: 'r2\\b.mkv' }], queue: 1, active: 2, max: 4 };
+  const onlyR1 = (rel) => rel.indexOf('r1\\') === 0;
+  g = mkList({ roots: ROOTS, rootEntries: [{ name: 'R' }], jobs: listJobSnap, canAccess: onlyR1 });
+  j = (await g.run(), g.out());
+  ok(j.jobs.length === 1 && j.jobs[0].rel === 'r1\\a.mkv' && g.calls.jobs === 1, 'list: 虚拟根 jobs 按 canAccess 过滤, 只下发当前用户可见的任务');
+  g = mkList({ query: '?dir=movies', cached: cachedRec, jobs: listJobSnap, canAccess: onlyR1 });
+  j = (await g.run(), g.out());
+  ok(j.jobs.length === 1 && j.jobs[0].rel === 'r1\\a.mkv' && g.calls.put === null, 'list: 缓存命中路径同样按 canAccess 过滤 jobs, 不污染缓存体');
+  g = mkList({ query: '?dir=movies', entries: exact, jobs: listJobSnap, canAccess: onlyR1 });
+  j = (await g.run(), g.out());
+  ok(j.jobs.length === 1 && j.jobs[0].rel === 'r1\\a.mkv' && g.calls.put[2].jobs === undefined, 'list: 未命中路径按 canAccess 过滤 jobs 且缓存体不含 jobs');
+  g = mkList({ roots: ROOTS, rootEntries: [{ name: 'R' }], jobs: listJobSnap });
+  j = (await g.run(), g.out());
+  ok(j.jobs.length === 2, 'list: 未注入 canAccess 时保持原样返回全部 jobs (旧调用兼容)');
 }
 
 /* ---------- 4b. /api/search route ---------- */
@@ -2801,6 +2902,13 @@ const ok = (cond, label, extra) => {
   await g.run();
   ok(g.calls.reason !== null && g.calls.status.length === 2 && g.calls.admit !== null, 'play/status: force=1 即使 rawPlayable 真也跳过 native 直出, 进入 reason/playStatus/admit 流程');
   ok(g.calls.status[0][3].start === false && g.calls.status[0][3].force === true && g.calls.admit[0] === path.join('C:\\cache', 'play') && g.calls.admit[1] === 1000, 'play/status: start:false 预读且 admitPlay 收 (cachedir/play, st.size)');
+  const CID_TEST = '0123456789abcdef0123456789abcdef';
+  g = mkPlay(false, { query: '?rel=v.mkv&cid=' + CID_TEST, raw: false, statusSeq: [{ ready: true }, { ready: true }], user: 'alice' });
+  await g.run();
+  ok(g.calls.status[0][3].owner === JSON.stringify([CID_TEST, 'alice']), 'play/status: 归属键按 cid + 当前登录用户传入 playStatus', JSON.stringify(g.calls.status[0][3]));
+  g = mkPlay(false, { query: '?rel=v.mkv', raw: false, statusSeq: [{ ready: true }, { ready: true }] });
+  await g.run();
+  ok(g.calls.status[0][3].owner === '', 'play/status: 无 cid 时 owner 为空串 (不产生完成提示)', JSON.stringify(g.calls.status[0][3]));
 
   const REASON = { videoBad: true, plan: 'transcode', lossy: true, lossKind: 'both', audioIdx: 9, audio: 'ac3' };
   const FINAL = { ready: true, converting: false, stage: 'done' };

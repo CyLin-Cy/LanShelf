@@ -88,6 +88,7 @@ export const RELEASE_FILES = [
   'src/stats-snapshot.js',
   'src/log-queue.js',
   'src/search-index.js',
+  'src/play-owner.js',
   'src/play-service.js',
   'src/subtitle-service.js',
   'src/thumb-service.js',

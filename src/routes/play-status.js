@@ -1,5 +1,7 @@
 'use strict';
 
+const playOwner = require('../play-owner');
+
 /* T-20261218-12 (Q-06): /api/play/status (GET/HEAD read-only snapshot) and
    /api/play/start (POST task start) - shared handler migrated from the inline branch in
    server.js handle() (after the global method guard; now dispatched by mainRouteTable
@@ -57,6 +59,7 @@ function makeHandler(startTask) {
     //   rawPlayable 前面:这类文件的特征恰恰是"白名单说能直出,而客户端解不了",
     //   再回一句 native:true 就等于让前端原地打转(以前的表现正是"转封装也失败了"的假话).
     const force = u.searchParams.get('force') === '1';
+    const owner = playOwner.ownerKey(user, u.searchParams.get('cid'));
     if (!force && c.rawPlayable(abs, st, audioIdx)) {
       return c.sendJson(res, 200, { ready: true, converting: false, native: true });
     }
@@ -79,7 +82,7 @@ function makeHandler(startTask) {
        ⚠ reason === 'trim' 表示"清了缓存就够", 这条**放行**:
          腾地方由 convertPlayable 里那一处 trimPlayCache 负责(它本来就做这件事).
          只有 'cap' / 'disk' 才是真拒绝. */
-    const ro = c.playStatus(abs, st, audioIdx, { start: false, retry: wantRetry, force });
+    const ro = c.playStatus(abs, st, audioIdx, { start: false, retry: wantRetry, force, owner });
     /* 已有结论(转好了 / 正在转 / 已取消 / 上次失败)就照原样回, 不做准入:
        这四种情况下这次请求都不会起新任务, 判准入没有意义. */
     const settled = ro.ready || ro.converting || ro.cancelled || ro.error;
@@ -125,7 +128,7 @@ function makeHandler(startTask) {
     return c.sendJson(res, 200, {
       rel, audioIdx, audios,
       ...reason,
-      ...c.playStatus(abs, st, audioIdx, { start: startTask, retry: wantRetry, force }),
+      ...c.playStatus(abs, st, audioIdx, { start: startTask, retry: wantRetry, force, owner }),
     });
   };
 }

@@ -449,7 +449,7 @@ async function convertPlayable(ff, abs, st, shard, out, onProgress, token, audio
     if (commitInfo) {
       const { t, tier, okSize, spd, lastSpeed } = commitInfo;
       // 记一条"转好了":页面下次打开时补一条 toast(用户要求:页面关着时转好的也要说一声)
-      notePlayDone(abs, tier, t.stage, okSize);
+      notePlayDone(abs, tier, t.stage, okSize, token && token.owner);
       log(`${path.basename(abs)}: 第 ${tier + 1} 档(${t.label})成功, 用时 ${((Date.now() - started) / 1000).toFixed(1)}s, 产物 ${fmtBytes(okSize)}${lastSpeed ? `, 速度 ${lastSpeed}` : ''}`);
       // 前两档是 -c:v copy:正常几十到几百倍速.掉到个位数倍速就是被音轨编码或磁盘拖住了,
       // 直接在日志里说一句, 免得下次又要从头查(用户报"转封装很慢"时这就是第一现场).
@@ -504,7 +504,7 @@ async function ensurePlayable(abs, st, tkey) {
   if (existing) return existing;
   /* Q-05: 在第一个 await 之前同步预占 inFlight 与取消 token.
      否则并发请求都能看到 inFlight 为空, 各自通过准入/探测后起多个写同一 out 的任务. */
-  const token = { cancelled: '', abort: null };
+  const token = { cancelled: '', abort: null, owner: (tkey && tkey.owner) || '' };
   playAbort.set(key, token);
   const cancelledError = () => new Error(token.cancelled || '已取消转封装');
   let task;
@@ -540,6 +540,8 @@ async function ensurePlayable(abs, st, tkey) {
 function playStatus(abs, st, audioIdx = 0, opts) {
   const mayStart = !(opts && opts.start === false);
   const force = Boolean(opts && opts.force);        // 客户端说"这个编码我解不了,请重编码"
+  const owner = (opts && typeof opts.owner === 'string') ? opts.owner : '';
+  const isOwned = (rec) => !!(owner && rec && rec.owner === owner);
   const t = playTarget(abs, st, audioIdx, force);
   const hit = playCacheHit(t);
   if (hit) {
@@ -564,6 +566,7 @@ function playStatus(abs, st, audioIdx = 0, opts) {
       return {
         ready: false, converting: false, cancelled: true,
         cancelledFrom: job.cancelFrom || '', error: job.cancelled,
+        owned: isOwned(job),
       };
     }
     playJobs.delete(t.key);
@@ -580,7 +583,7 @@ function playStatus(abs, st, audioIdx = 0, opts) {
     // 源文件被占,看门狗判死)之后,用户点"重新转封装"完全没反应,只能重启服务.
     const age = Date.now() - (job.failedAt || job.startedAt);
     if (!(opts && opts.retry) && age < PLAY_ERR_TTL_MS) {
-      return { ready: false, converting: false, error: job.error };
+      return { ready: false, converting: false, error: job.error, owned: isOwned(job) };
     }
     playJobs.delete(t.key);
     job = null;                       // ★ 同上:显式重试必须**这一次**就把新任务起起来
@@ -600,6 +603,7 @@ function playStatus(abs, st, audioIdx = 0, opts) {
       return {
         ready: false, converting: true,
         forced: !!oj.force,                       // 前端据此知道那一次是重编码(文案说"转码")
+        owned: isOwned(oj),
         seconds: Math.round((Date.now() - (oj.startedAt || Date.now())) / 1000),
         tier: (typeof pr2.tier === 'number' ? pr2.tier : null),
         stage: pr2.stage || '',
@@ -615,6 +619,7 @@ function playStatus(abs, st, audioIdx = 0, opts) {
     const pr = playProg.get(t.key) || {};
     return {
       ready: false, converting: true,
+      owned: isOwned(job),
       seconds: Math.round((Date.now() - job.startedAt) / 1000),
       tier: (typeof pr.tier === 'number' ? pr.tier : null),
       stage: pr.stage || '',
@@ -628,11 +633,11 @@ function playStatus(abs, st, audioIdx = 0, opts) {
   // ★ 只读档到这儿必须**掉头**:下面那三行就是"起一个新任务"(登记 + 打日志 + 排队转).
   //   取消/状态条那两条路只是来问状态, 问状态不该产生工作.
   if (!mayStart) return { ready: false, converting: false };
-  const rec = { startedAt: Date.now(), lastSeen: Date.now(), error: '', cancelled: '', rel: toRel(abs), abs, audioIdx, force };
+  const rec = { startedAt: Date.now(), lastSeen: Date.now(), error: '', cancelled: '', rel: toRel(abs), abs, audioIdx, force, owner };
   playJobs.set(t.key, rec);
   log(`开始后台转封装:${path.basename(abs)}(${fmtBytes(st.size)})`
     + `${force ? '(客户端报解不了,强制重编码)' : ''}${taskRegistry.getPlayWaiting() ? `,前面还有 ${taskRegistry.getPlayWaiting()} 个排队` : ''}`);
-  const task = ensurePlayable(abs, st, { key: t.key, job: rec, audioIdx, force });
+  const task = ensurePlayable(abs, st, { key: t.key, job: rec, audioIdx, force, owner });
   // 取消/判死时 task 会 reject:这里必须挂一个接收者,否则就是一条 unhandledRejection(会打日志吓人)
   task.then(
     () => { playJobs.delete(t.key); },
@@ -659,7 +664,7 @@ function playStatus(abs, st, audioIdx = 0, opts) {
     const bk = runningBlocking();
     if (bk) qi.blocking = bk;
   }
-  return { ready: false, converting: true, seconds: 0, tier: null, stage: "", pct: null, speed: "", ...qi };
+  return { ready: false, converting: true, owned: isOwned(rec), seconds: 0, tier: null, stage: "", pct: null, speed: "", ...qi };
 }
 
 /** 这个文件在网页里播,**选中的那条音轨**会损失什么 / 有什么编码.

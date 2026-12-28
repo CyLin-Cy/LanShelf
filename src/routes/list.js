@@ -16,6 +16,13 @@ function listEtagForBody(body) {
   return `W/"list2-${hash}"`;
 }
 
+/* 文件级进行中角标只读可见, 但按当前内容用户可见的根/覆盖权限过滤; 不向无权用户泄露任务文件名. */
+function visiblePlayJobs(c, user) {
+  const snap = c.playJobsSnapshot();
+  if (typeof c.canAccess !== 'function' || !snap || !Array.isArray(snap.jobs)) return snap;
+  return Object.assign({}, snap, { jobs: snap.jobs.filter((j) => j && c.canAccess(j.rel, user)) });
+}
+
 /* T-20261218-12 (Q-06): /api/list (main directory listing with caching and recursive media browse).
    Migrated from the inline branch in server.js handle() (after the global method guard).
    Only GET/HEAD reach this handler; other methods fall through to that guard and get
@@ -84,7 +91,7 @@ const route = {
           entries: all.slice(0, c.RECURSIVE_LIMIT),
           // ⚠ 这条早退分支也要带 jobs:以前只有普通目录那两条带, 于是"图片/视频"标签页一点
           //   就把前端的任务表清空 -> 页面右下角状态条和列表角标凭空消失(2026-10-16 实测 bug).
-          ...c.playJobsSnapshot(),
+          ...visiblePlayJobs(c, user),
         });
       }
       return c.sendJson(res, 200, {
@@ -92,7 +99,7 @@ const route = {
         truncated: false,
         entries: await c.listRoots(c.rootsFor(user), user === null),
         // 同上:首页(虚拟根)也要带 jobs, 否则一"返回首页"状态条就没了
-        ...c.playJobsSnapshot(),
+        ...visiblePlayJobs(c, user),
       });
     }
 
@@ -119,7 +126,7 @@ const route = {
       c.markPhase(res, 'cache-hit');
       // ⚠ jobs 必须在**发出去的时候**追加, 不能进缓存体:它每秒都在变,
       //   进了缓存就会给出一份"卡住的转封装进度"(而列表本身可以缓存几分钟).
-      return c.sendJson(res, 200, { ...cachedBody, ...c.playJobsSnapshot() }, { etag: cached.etag, req, cache: 'private, no-cache' });
+      return c.sendJson(res, 200, { ...cachedBody, ...visiblePlayJobs(c, user) }, { etag: cached.etag, req, cache: 'private, no-cache' });
     }
     // 分阶段计时:每段各记一次,最后跟总耗时一起打进日志(见 markPhase / finish 钩子)
     const mark = (name) => c.markPhase(res, name);
@@ -151,7 +158,7 @@ const route = {
     // 缓存这份结果:同一目录在 TTL 内再被打开就整段跳过(见 listCache 那段注释)
     const etag = c.listCachePut(ckey, dirMtimeMs, body);
     // 同上:缓存的是"目录内容", jobs 每次现取(见上面 cachedBody 那一段的注释)
-    return c.sendJson(res, 200, { ...body, ...c.playJobsSnapshot() }, { etag, req, cache: 'private, no-cache' });
+    return c.sendJson(res, 200, { ...body, ...visiblePlayJobs(c, user) }, { etag, req, cache: 'private, no-cache' });
   },
 };
 

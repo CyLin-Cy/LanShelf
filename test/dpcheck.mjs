@@ -799,9 +799,10 @@ ok('字幕-12 expiredCache: mtime 严格小于 cutoff 才算过期',
   /* Q-06: /api/list 已迁入 src/routes/list.js, 结构断言改为检查路由模块. */
   const listSrc = readFileSync(path.join(ROOT, 'src', 'routes', 'list.js'), 'utf8');
   ok('结构-18b /api/list 的 jobs 是**发出去时**追加的(缓存体里不许有, 否则进度会卡住)',
-    (listSrc.match(/\{ \.\.\.(cachedBody|body), \.\.\.c\.playJobsSnapshot\(\) \}/g) || []).length === 2
+    (listSrc.match(/\.\.\.visiblePlayJobs\(c, user\)/g) || []).length === 4
+    && listSrc.includes('function visiblePlayJobs(c, user)')
     && !/c\.listCachePut\(ckey, dirMtimeMs, \{ \.\.\.body/.test(listSrc),
-    '追加点=' + (listSrc.match(/\{ \.\.\.(cachedBody|body), \.\.\.c\.playJobsSnapshot\(\) \}/g) || []).length);
+    '追加点=' + (listSrc.match(/\.\.\.visiblePlayJobs\(c, user\)/g) || []).length);
 }
 
 console.log(`dpcheck:通过 ${pass} 条,失败 ${fails.length} 条`);

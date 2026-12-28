@@ -283,7 +283,7 @@ const STATE = `JSON.stringify((function(){
   var cur=viewer.list[viewer.i]||null;
   var q=(window.PlayerControls&&viewer.list)?window.PlayerControls.videoQueueIndices(viewer.list):[];
   var vids=q.map(function(i){return viewer.list[i].rel;});
-  var box=document.getElementById('toastBox');
+  var box=document.getElementById('toast');
   return {
     mode:playerMode, open:viewer.open, idx:viewer.i, listLen:(viewer.list||[]).length,
     curRel:cur?cur.rel:null, curKind:cur?cur.kind:null, videoQueue:vids,
@@ -312,7 +312,7 @@ const STATE = `JSON.stringify((function(){
     cancelWhat:document.getElementById('vCanWhat')?document.getElementById('vCanWhat').textContent:null,
     chooseShow:choose?choose.classList.contains('show'):false,
     chooseUse:document.getElementById('vcUse')?document.getElementById('vcUse').textContent:null,
-    toastBoxCount:box?box.querySelectorAll('.toast:not(.out)').length:0,
+    toastBoxCount:(box && !box.hidden) ? 1 : 0,
     activeId:document.activeElement?(document.activeElement.id||document.activeElement.getAttribute('data-mode')||document.activeElement.tagName):null,
     focusables:(typeof focusablesIn==='function')?focusablesIn(document.getElementById('viewer')).map(function(e){return e.id||e.className||e.tagName;}):[],
     playLabel:document.getElementById('vCtlPlay')?document.getElementById('vCtlPlay').getAttribute('aria-label'):null,

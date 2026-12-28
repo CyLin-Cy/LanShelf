@@ -493,6 +493,8 @@
     background:var(--bg2);border:1px solid var(--line);color:var(--fg);
     font-size:13px;line-height:1.5;box-shadow:var(--menu-shadow);
     white-space:pre-line}
+  .toast.act{cursor:pointer}
+  .toast.act:hover{border-color:var(--acc)}
   .toast[hidden]{display:none}
 
   /* ---------- main ---------- */
@@ -1122,17 +1124,7 @@
   #vConvert button{font:inherit;font-size:12.5px;color:#cfd8e6;background:rgba(28,34,44,.82);border:1px solid rgba(255,255,255,.22);
     border-radius:6px;padding:3px 11px;cursor:pointer;line-height:1.4;white-space:nowrap}
   #vConvert button:hover,#vConvert button:focus-visible{background:rgba(48,58,72,.92);color:#fff}
-  /* 右下角的提示条 + "后台任务"状态条(都在浮层之外, 列表里也看得见).
-     toast 单行不换行:名字在 JS 里已经截断(见 truncMid),这里再兜一道 max-width.
-     #toastBox 的 bottom 要避开可能出现的状态条:--chipH 由 JS 实测写入(见 renderBgChip). */
-  #toastBox{position:fixed;right:14px;z-index:80;display:flex;flex-direction:column;gap:8px;align-items:flex-end;
-    pointer-events:none;bottom:calc(14px + env(safe-area-inset-bottom, 0px) + var(--chipH, 0px))}
-  #toastBox .toast{pointer-events:auto;max-width:min(78vw, 420px);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;
-    background:var(--bg3);color:var(--fg);border:1px solid var(--line);border-radius:10px;padding:9px 13px;
-    font-size:13px;box-shadow:0 6px 20px rgba(0,0,0,.35);transition:opacity .24s, transform .24s}
-  #toastBox .toast.act{cursor:pointer}
-  #toastBox .toast.act:hover{border-color:var(--acc)}
-  #toastBox .toast.out{opacity:0;transform:translateY(6px)}
+  /* 右下角"后台任务"状态条(在浮层之外, 列表里也看得见). T-20261228-05 起任务提示统一走 .toast. */
   #bgChip{position:fixed;right:14px;bottom:calc(14px + env(safe-area-inset-bottom, 0px));z-index:79;display:none;
     background:var(--bg2);border:1px solid var(--line);border-radius:12px;padding:8px 10px;
     box-shadow:0 6px 22px rgba(0,0,0,.35);font-size:12.5px;color:var(--fg)}
