@@ -38,7 +38,7 @@ const zlib = require('zlib');
 const { spawn, execFileSync } = require('child_process');   // execFile 已无调用点 (readDriveVolumes 改走 runChild)
 const { createConfigStore } = require('./src/config-store');
 const { createConfigUpdater } = require('./src/config-update');
-const { createBackoffMap } = require('./src/rate-limit');
+const { createBackoffMap, createDenyLogGate } = require('./src/rate-limit');
 const { createSessionStore } = require('./src/session-store');
 const { createTaskRegistry } = require('./src/task-registry');
 const { createServerLifecycle } = require('./src/server-lifecycle');
@@ -1817,17 +1817,9 @@ function canAccess(rel, user) {
 
 // 越权 404 的日志按"用户 + 路径 60 秒一次"节流.
 // 不节流的话,局域网里一个扫目录的脚本能把日志刷到几十 MB,真正有用的事件全被冲掉.
-const denyLogAt = new Map();
-const DENY_LOG_GAP_MS = 60 * 1000;
+const denyLogGate = createDenyLogGate({ maxEntries: 4096, gapMs: 60 * 1000 });
 function logDenied(user, rel) {
-  const key = String(user == null ? '(本机)' : user) + '\u0000' + String(rel || '');
-  const now = Date.now();
-  const last = denyLogAt.get(key) || 0;
-  if (now - last < DENY_LOG_GAP_MS) return;
-  denyLogAt.set(key, now);
-  if (denyLogAt.size > 4096) {
-    for (const [k, t] of denyLogAt) if (now - t > DENY_LOG_GAP_MS) denyLogAt.delete(k);
-  }
+  if (!denyLogGate.shouldLog(user, rel)) return;
   log('权限过滤:用户 ' + (user == null ? '本机' : cleanLogText(user, 120)) + ' 访问 ' + cleanLogText(rel, 240) + ' 被拒');
 }
 

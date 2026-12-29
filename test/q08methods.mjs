@@ -19,7 +19,7 @@ import { createRequire } from 'node:module';
 
 const require = createRequire(import.meta.url);
 const ROOT = path.resolve(import.meta.dirname, '..');
-const { createBackoffMap } = require(path.join(ROOT, 'src/rate-limit.js'));
+const { createBackoffMap, createDenyLogGate } = require(path.join(ROOT, 'src/rate-limit.js'));
 const { createSessionStore } = require(path.join(ROOT, 'src/session-store.js'));
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 let pass = 0, fail = 0;
@@ -50,6 +50,64 @@ console.log('\n== 1. 有界退避表 ==');
   ok(m.size() <= 1000, '清理后仍不超过上限', m.size());
   m.clear('ip-new');
   ok(m.waitMs('ip-new') === 0, 'clear 只删指定 key');
+}
+
+console.log('\n== 1b. 越权日志节流门 ==');
+{
+  let now = 5000000;
+  const gate = createDenyLogGate({ maxEntries: 3, gapMs: 60000, now: () => now });
+  ok(gate.maxEntries === 3 && gate.size() === 0, '门初始为空且容量为传入值');
+  ok(gate.shouldLog('alice', 'root/a') === true, '同 key 窗口内首次允许');
+  ok(gate.shouldLog('alice', 'root/a') === false, '同 key 窗口内再次调用被抑制');
+  ok(gate.size() === 1, '被抑制的重复 key 不新增条目');
+  now += 60001;
+  ok(gate.shouldLog('alice', 'root/a') === true, '超过 gap 后同 key 再次允许');
+  ok(gate.shouldLog('bob', 'root/b') === true && gate.shouldLog('carol', 'root/c') === true, '填满 maxEntries');
+  ok(gate.size() === 3, '填满后大小等于 maxEntries', gate.size());
+  ok(gate.shouldLog('alice', 'root/a') === false, '窗口内命中未过期 key 被抑制');
+  ok(gate.shouldLog('dave', 'root/d') === true, '满容量插入新 key 仍允许记录');
+  ok(gate.size() === 3, '满容量插入后大小保持 maxEntries', gate.size());
+  ok(gate.shouldLog('bob', 'root/b') === true, '最旧 key 被淘汰后可再次记录');
+  ok(gate.size() === 3, '淘汰插入后大小仍保持 maxEntries', gate.size());
+  ok(gate.shouldLog('alice', 'root/a') === false, '最近触达的 key 按 LRU 保留在表中');
+  ok(gate.shouldLog('carol', 'root/c') === true, '再次被淘汰的旧 key 可重新记录');
+  ok(gate.size() === 3, '多次淘汰后大小仍保持 maxEntries', gate.size());
+}
+{
+  let t = 11000000;
+  const gate = createDenyLogGate({ maxEntries: 4, now: () => t });
+  ok(gate.shouldLog('a', 'b') === true, '默认 gap 首次记录');
+  t += 59999;
+  ok(gate.shouldLog('a', 'b') === false, '默认 gap 内不重复');
+  t += 1;
+  ok(gate.shouldLog('a', 'b') === true, '满 60000ms 后再次允许');
+}
+{
+  let t = 7000000;
+  const gate = createDenyLogGate({ gapMs: 60000, now: () => t });
+  ok(gate.maxEntries === 4096, '默认容量为 4096');
+  for (let i = 0; i < 5000; i++) gate.shouldLog('u' + i, 'root/f' + i);
+  ok(gate.size() === 4096, '连续 5000 个新 key 后大小保持 4096', gate.size());
+  ok(gate.size() <= gate.maxEntries, '大量新 key 后大小不超过上限');
+  ok(gate.shouldLog('u4999', 'root/f4999') === false, '最新插入的 key 仍在窗口内');
+  ok(gate.shouldLog('u0', 'root/f0') === true, '最旧的 key 已被淘汰');
+  ok(gate.size() === 4096, '淘汰重插后大小保持 4096', gate.size());
+}
+{
+  let t = 9000000;
+  const gate = createDenyLogGate({ maxEntries: 16, gapMs: 60000, now: () => t });
+  const longU = 'u'.repeat(100000);
+  const longR = 'r'.repeat(100000);
+  const k = gate.keyOf(longU, longR);
+  ok(k.length === 64 + 1 + 240, '超长 user/rel 的 key 长度固定为 64+1+240', k.length);
+  ok(k === longU.slice(0, 64) + '\u0000' + longR.slice(0, 240), 'key 由 user 前 64 字符与 rel 前 240 字符拼接');
+  ok(gate.shouldLog(longU, longR) === true, '超长 key 首次允许');
+  ok(gate.shouldLog(longU + 'suffix', longR + 'suffix') === false, '同前缀超长值共享节流');
+  ok(gate.size() === 1, '截断后同前缀只占一条', gate.size());
+  ok(gate.shouldLog('v'.repeat(100000), longR) === true, '不同前缀超长 user 不共享节流');
+  ok(gate.size() === 2, '不同前缀各占一条', gate.size());
+  ok(gate.keyOf(null, 'x') === gate.keyOf(undefined, 'x'), 'null 与 undefined user 归一为本机');
+  ok(gate.keyOf(null, '').length === '(本机)'.length + 1, 'rel 为空时 key 仍由 user 段与分隔符组成');
 }
 
 console.log('\n== 2. 挑战表硬上限 ==');

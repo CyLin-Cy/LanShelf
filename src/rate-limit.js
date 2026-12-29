@@ -1,7 +1,16 @@
 'use strict';
 
 /**
- * 登录失败退避表 (rate-limit).
+ * 限速辅助 (rate-limit).
+ *
+ * 只放无外部依赖, 无模块级可变状态的纯工厂, 便于用假时钟做单元测试.
+ *
+ * createDenyLogGate: 越权拒绝日志的固定容量节流门 (默认 4096 条, 60 秒窗口).
+ * 每条 key 只保存最近一次记录时间; 满容量插入新 key 时按 Map 插入序淘汰最旧项 (O(1)),
+ * 窗口内命中的 key 只触碰 LRU 顺序, 不做全表扫描. key 的 user 段截断 64 字符, rel 段截断
+ * 240 字符, 不保存任意长的原始值.
+ *
+ * createBackoffMap: 登录失败退避表 (原有 API 与语义保持不变).
  *
  * 有界 Map: 每个 key 记 { n, until, last }. 条目数到 maxEntries 后:
  *   1. 已存在的 key 原地更新, 不受上限影响;
@@ -10,6 +19,43 @@
  *
  * 时钟与退避公式由调用方注入, 便于用假时钟做溢出/恢复单元测试.
  */
+function createDenyLogGate(opts) {
+  const o = opts || {};
+  const maxEntries = Number.isFinite(Number(o.maxEntries)) && Number(o.maxEntries) >= 1
+    ? Math.floor(Number(o.maxEntries)) : 4096;
+  const gapMs = o.gapMs === undefined
+    ? 60 * 1000
+    : (Number.isFinite(Number(o.gapMs)) && Number(o.gapMs) >= 0 ? Number(o.gapMs) : 60 * 1000);
+  const clock = typeof o.now === 'function' ? o.now : Date.now;
+  const map = new Map();
+
+  function keyOf(user, rel) {
+    return String(user == null ? '(本机)' : user).slice(0, 64) + '\u0000' + String(rel || '').slice(0, 240);
+  }
+
+  /** 返回 true 表示本次应写拒绝日志; false 表示在节流窗口内被抑制. */
+  function shouldLog(user, rel) {
+    const key = keyOf(user, rel);
+    const now = clock();
+    if (map.has(key)) {
+      const last = map.get(key);
+      if (now - last < gapMs) {
+        map.delete(key);
+        map.set(key, last);
+        return false;
+      }
+      map.delete(key);
+      map.set(key, now);
+      return true;
+    }
+    if (map.size >= maxEntries) map.delete(map.keys().next().value);
+    map.set(key, now);
+    return true;
+  }
+
+  return { shouldLog, keyOf, size: () => map.size, maxEntries };
+}
+
 function createBackoffMap(opts) {
   const o = opts || {};
   const maxEntries = Math.max(1, Number(o.maxEntries) || 1000);
@@ -65,4 +111,4 @@ function createBackoffMap(opts) {
   return { note, waitMs, clear, prune, size: () => map.size, maxEntries };
 }
 
-module.exports = { createBackoffMap };
+module.exports = { createDenyLogGate, createBackoffMap };
