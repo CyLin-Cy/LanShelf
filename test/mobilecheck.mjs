@@ -486,7 +486,7 @@ try {
       ok(g.cancelRect.x >= 0 && g.cancelRect.r <= g.vw, '取消卡没超出视口', JSON.stringify(g.cancelRect));
       ok(g.cancelRect.w <= 340, '取消卡宽度受限(不铺满)', 'w=' + g.cancelRect.w);
     }
-    ok(/已取消本次/.test(g.cancelText), '取消卡标题', g.cancelText);
+    ok(/任务已取消/.test(g.cancelText), '取消卡标题', g.cancelText);
     ok(/你在网页取消|你在设置页取消/.test(g.cancelText), '取消卡原因(说清是谁取消的)', g.cancelText);
     ok(/已删除/.test(g.cancelText), '取消卡保证那句', g.cancelText);
     ok(/重新转封装|重新转码/.test(g.cancelText), '取消卡按钮文案', g.cancelText);

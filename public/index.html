@@ -5254,7 +5254,8 @@ async function bgcCancelJob(j, idx) {
   patchJobBadges();
   bgcFocusAfterCancel(idx);
   try { await fetch('/api/play/cancel?rel=' + enc(j.rel) + '&audio=' + (j.audioIdx || 0) + '&from=chip&cid=' + enc(playClientId()), { method: 'POST' }); } catch (_) {}
-  toast('已取消这个后台' + (jobKindWord(j) === 'transcode' ? '转码' : '转封装'), 5000);
+  const kw = jobKindWord(j);
+  toast(kw ? ('后台' + convertWord(kw) + '任务已取消') : '后台任务已取消', 5000);
   pollBgJobs();
 }
 
@@ -5970,14 +5971,14 @@ function showViewerCard(o) {
   el.classList.add('show');
 }
 
-/** 取消屏: 共享状态卡的一个实例(标题 = 已取消本次的转封装/转码, 按钮 = 重新转封装). */
+/** 取消屏: 共享状态卡的一个实例(标题 = 转封装任务已取消 / 转码任务已取消, 按钮 = 重新转封装). */
 function showViewerCancelled(kind, reason) {
   // ★ 取消屏一出现, 那条"取消"按钮行就必须收掉(2026-10-17 实测: 以前取消屏出现的那一帧它还在)
   convertBarOff();
   const w = convertWord(kind || convertKind);
   showViewerCard({
     tone: 'cancel',
-    what: '已取消本次的' + w,
+    what: w + '任务已取消',
     why: reason || '',
     note: '转出的文件已删除,不留残件',
     btn: '重新' + w,
@@ -8656,7 +8657,7 @@ async function switchAudio(idx) {
   //   ⚠ 2026-10-17: 这里原来还有个 `if (remuxBackground)` 分支(把"后台任务"转成前台再取消 +
   //   一句 toast); 没有"后台"这个概念之后, 直接取消就行, 但仍然给一句说明别让用户莫名其妙.
   if (convertKind) {
-    toast('已取消这次的' + convertWord(convertKind) + ',正在按第 ' + (next + 1) + ' 条音轨重新' + convertWord(convertKind), 4000);
+    toast(convertWord(convertKind) + '任务已取消,正在按第 ' + (next + 1) + ' 条音轨重新' + convertWord(convertKind), 4000);
   }
   convertBarOff();
   // [2] 收掉旧任务(此刻 vAudioIdx 还是旧值 -> 取消打在对的那条音轨上)

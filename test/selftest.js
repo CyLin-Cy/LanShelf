@@ -1391,7 +1391,7 @@ const ADV_PROBE = `(async function(){
   await checkPlayDone();                          // 再问一次:同一个 rel 只占一行
   out.d2rows = document.querySelectorAll('#doneDock .done-row, #doneDock .done-bar').length;
   out.d2evs = doneEvs.length;
-  /* 已读: 收进 doneAcked, 之后同一 rel 再拉回来也不许重新入栏 (事件按 at 比较, 不是按“看过没”). */
+  /* 已读: 收进 doneAcked, 之后同一 rel 再拉回来也不许重新入栏 (事件按 at 比较, 不是按"看过没"). */
   var ackBtn = document.querySelector('#doneDock button[data-done-act="ack"]');
   out.d3btn = !!ackBtn;
   if (ackBtn) ackBtn.click();
@@ -2233,7 +2233,7 @@ const RMX_PROBE = `(async function(){
       av.q3cancelCalled === 1 && av.q3audio === 1,
       JSON.stringify({ 取消调用: av.q3cancelCalled, 当前音轨: av.q3audio }));
     ck('切音轨:有一句说明(不是静默把用户的任务干掉)',
-      (av.q3toasts || []).some((t) => /已取消这次的转封装/.test(t) && /第 2 条音轨/.test(t)),
+      (av.q3toasts || []).some((t) => /转封装任务已取消/.test(t) && /第 2 条音轨/.test(t)),
       JSON.stringify(av.q3toasts));
     ck('切音轨 × 后台任务:本地任务表不闪断(状态条在服务端确认之前不该先没了)',
       av.q3jobsBefore === 1 && av.q3jobsAfter === 1 && av.q3chipBefore === true && av.q3chipAfter === true,
@@ -2343,7 +2343,7 @@ const RMX_PROBE = `(async function(){
       (rp.c || {}).cancelled === true && (rp.c || {}).convert === false && (rp.c || {}).hint === '',
       JSON.stringify(rp.c));
     ck('转封装:取消屏文案动态(本次=转封装)+ 带服务端给的原因 + 按钮"重新转封装"',
-      /已取消本次的转封装/.test((rp.c || {}).cancelledTxt || '')
+      /转封装任务已取消/.test((rp.c || {}).cancelledTxt || '')
       && /你在设置页取消了这次的转封装/.test((rp.c || {}).cancelledTxt || '')
       && /转出的文件已删除,\s*不留残件/.test((rp.c || {}).cancelledTxt || '')
       && rp.retryBtn === '重新转封装',
