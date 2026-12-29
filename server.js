@@ -1927,12 +1927,20 @@ async function resolvePathAsync(rel, user) {
   return mapped;
 }
 
-/** 磁盘绝对路径 -> "显示名/子路径" */
+/** 磁盘绝对路径 -> "显示名/子路径". 字面根失配时回退真实根映射 (根自身是 junction/映射盘). */
 function toRel(abs) {
   const r = rootFor(abs);
-  if (!r) return path.basename(abs);
-  if (abs === r.path) return r.name;
-  return r.name + '/' + path.relative(r.path, abs).split(path.sep).join('/');
+  if (r) {
+    if (abs === r.path) return r.name;
+    const sub = path.relative(r.path, abs).split(path.sep).join('/');
+    return sub ? r.name + '/' + sub : r.name;
+  }
+  const rr = rootForReal(abs);
+  if (rr) {
+    const rel = relFromReal(abs, rr);
+    if (rel) return rel;
+  }
+  return path.basename(abs);
 }
 
 // ------------------------------------------------------------ 登录 / 用户
@@ -3963,13 +3971,13 @@ function isNativeVideoExt(name) {
 }
 
 /* ==== 列表 ==== */
-async function makeEntry(abs, name, isDir) {
+async function makeEntry(abs, name, isDir, rel) {
   let st = null;
   try { st = await fsp.stat(abs); } catch { /* ignore */ }
   const kind = isDir ? 'dir' : kindOf(name);
   const entry = {
     name,
-    rel: toRel(abs),
+    rel: (typeof rel === 'string' && rel !== '') ? rel : toRel(abs),
     dir: isDir,
     kind,
     ext: path.extname(name).slice(1).toLowerCase(),
@@ -5611,10 +5619,10 @@ async function listSingle(absDir, mark, user, baseRel) {
     if (!k) continue;
     // junction 的 Dirent.isDirectory() 为 false, 必须先经 entryKindOf 判出目录再过滤.
     if (k === 'dir' && getBrowseOpts().hideSystem && isSysDirName(it.name)) continue;
-    kept.push({ it, abs, dir: k === 'dir' });
+    kept.push({ it, abs, dir: k === 'dir', childRel });
   }
   // stat 走并发上限:盘符根可能有几千个条目,Promise.all 一次性全发出去会 EMFILE
-  const entries = await mapLimit(kept, ENTRY_CONCURRENCY, (x) => makeEntry(x.abs, x.it.name, x.dir));
+  const entries = await mapLimit(kept, ENTRY_CONCURRENCY, (x) => makeEntry(x.abs, x.it.name, x.dir, x.childRel));
   if (mark) mark('stat');
   // 图片宽高不在列目录时预读(不再逐张读文件头): 由前端进入视口附近时按需调 /api/dims 补
   // (与视频时长角标同一套懒补; 进入目录只剩 readdir + stat).
@@ -5689,10 +5697,10 @@ async function listRecursive(absDir, kind, mark, user, baseRel) {
       }
       const kk = kindOf(it.name);
       if (kind && kk !== kind) continue;
-      batch.push({ abs, name: it.name });
+      batch.push({ abs, name: it.name, childRel });
     }
     if (batch.length) {
-      const made = await mapLimit(batch, ENTRY_CONCURRENCY, (x) => makeEntry(x.abs, x.name, false));
+      const made = await mapLimit(batch, ENTRY_CONCURRENCY, (x) => makeEntry(x.abs, x.name, false, x.childRel));
       for (const e of made) out.push(e);
     }
   }

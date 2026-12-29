@@ -217,8 +217,42 @@ try {
   ok(r.status === 200 && r.text.includes('secret.txt'), '本机可经 junction 列举', r.status);
   r = await asBob('/api/list?dir=' + q('LinkRoot'));
   ok(r.status === 200 && r.text.includes('sub'), '根目录本身是 junction 时 bob 仍可列举根', r.status + ' ' + r.text.slice(0, 160));
+  {
+    const body = r.json || {};
+    const subEntry = Array.isArray(body.entries) ? body.entries.find((e) => e && e.name === 'sub') : null;
+    ok(body.dir === 'LinkRoot' && body.parent === '' && subEntry && subEntry.rel === 'LinkRoot/sub',
+      'junction 根列举: body.dir=LinkRoot, parent="", sub.rel=LinkRoot/sub',
+      JSON.stringify({ dir: body.dir, parent: body.parent, subRel: subEntry && subEntry.rel }));
+  }
   r = await asBob('/api/list?dir=' + q('LinkRoot/sub'));
   ok(r.status === 200 && r.text.includes('a.txt'), '根为 junction 时 bob 可进入子目录', r.status + ' ' + r.text.slice(0, 160));
+  let linkSubFileRel = '';
+  {
+    const body = r.json || {};
+    const fileEntry = Array.isArray(body.entries) ? body.entries.find((e) => e && e.name === 'a.txt') : null;
+    linkSubFileRel = fileEntry && fileEntry.rel ? fileEntry.rel : '';
+    ok(body.dir === 'LinkRoot/sub' && body.parent === 'LinkRoot' && linkSubFileRel === 'LinkRoot/sub/a.txt',
+      'junction 根子目录列举: body.dir=LinkRoot/sub, parent=LinkRoot, a.txt.rel=LinkRoot/sub/a.txt',
+      JSON.stringify({ dir: body.dir, parent: body.parent, fileRel: linkSubFileRel }));
+  }
+  r = await asBob('/file?rel=' + q(linkSubFileRel));
+  ok(r.status === 200 && r.text.includes('LINKROOT-OK'), '用返回的 entry.rel 读取 junction 根内文件 200', r.status + ' ' + r.text.slice(0, 120));
+  r = await asBob('/api/list?dir=' + q('LinkRoot') + '&recursive=1');
+  {
+    const body = r.json || {};
+    const recFile = Array.isArray(body.entries) ? body.entries.find((e) => e && e.name === 'a.txt') : null;
+    ok(r.status === 200 && body.dir === 'LinkRoot' && body.parent === '' && recFile && recFile.rel === 'LinkRoot/sub/a.txt',
+      'junction 根递归列举: 条目 rel 带根名 LinkRoot/sub/a.txt',
+      JSON.stringify({ status: r.status, dir: body.dir, parent: body.parent, fileRel: recFile && recFile.rel }));
+  }
+  r = await asBob('/api/list?dir=' + q('linkroot') + '&recursive=1');
+  {
+    const body = r.json || {};
+    const recFile = Array.isArray(body.entries) ? body.entries.find((e) => e && e.name === 'a.txt') : null;
+    ok(r.status === 200 && body.dir === 'LinkRoot' && body.parent === '' && recFile && recFile.rel === 'LinkRoot/sub/a.txt',
+      'junction 根名小写请求: dir 与条目 rel 按配置根名规范化',
+      JSON.stringify({ status: r.status, dir: body.dir, parent: body.parent, fileRel: recFile && recFile.rel }));
+  }
   r = await asBob('/file?rel=' + q('LinkRoot/sub/a.txt'));
   ok(r.status === 200 && r.text.includes('LINKROOT-OK'), '根为 junction 时 bob 可读取文件', r.status + ' ' + r.text.slice(0, 120));
 

@@ -23,6 +23,24 @@ function visiblePlayJobs(c, user) {
   return Object.assign({}, snap, { jobs: snap.jobs.filter((j) => j && c.canAccess(j.rel, user)) });
 }
 
+/* D-01: 请求逻辑 rel 归一. 斜杠统一, 去首尾与空段, 根名按当前配置规范化,
+   根内别名子路径保持请求原样. 无 getRoots 的 mock 保持请求中的根名. */
+function logicalListRel(rel, getRoots) {
+  const segs = String(rel == null ? '' : rel).replace(/\\/g, '/').split('/').filter((s) => s !== '');
+  if (!segs.length) return '';
+  if (typeof getRoots === 'function') {
+    try {
+      const roots = getRoots();
+      if (Array.isArray(roots)) {
+        const head = segs[0].toLowerCase();
+        const hit = roots.find((r) => r && typeof r.name === 'string' && r.name.toLowerCase() === head);
+        if (hit) segs[0] = hit.name;
+      }
+    } catch (_) { /* 保持请求中的根名 */ }
+  }
+  return segs.join('/');
+}
+
 /* T-20261218-12 (Q-06): /api/list (main directory listing with caching and recursive media browse).
    Migrated from the inline branch in server.js handle() (after the global method guard).
    Only GET/HEAD reach this handler; other methods fall through to that guard and get
@@ -44,12 +62,13 @@ function visiblePlayJobs(c, user) {
        markPhase(res,'dirstat'); cachedBody = listCacheGet(ckey, dirMtimeMs);
        hit -> markPhase(res,'cache-hit') + 200 {...cachedBody.body, ...playJobsSnapshot()}
        with {etag: cachedBody.etag, req, cache:'private, no-cache'};
-     - miss: mark = (name)=>markPhase(res,name); entries = recursive ? await listRecursive(abs, mediaKind, mark, user, rel)
-        : await listSingle(abs, mark, user, rel); if (!recursive) await idxNoteDir(abs, entries);
-       owner = rootFor(abs); parentRel = (owner && abs === owner.path) ? '' : toRel(path.dirname(abs));
+     - miss: logicalRel = logicalListRel(rel, ctx.getRoots) (斜杠归一, 去首尾斜杠, 根名按配置规范化, 保留根内别名子路径);
+       mark = (name)=>markPhase(res,name); entries = recursive ? await listRecursive(abs, mediaKind, mark, user, logicalRel)
+        : await listSingle(abs, mark, user, logicalRel); if (!recursive) await idxNoteDir(abs, entries);
+       parentRel = logicalRel.includes('/') ? logicalRel.slice(0, logicalRel.lastIndexOf('/')) : '';
        limit = recursive ? RECURSIVE_LIMIT : LIST_LIMIT;
        shown = entries.length > limit ? entries.slice(0, limit) : entries;
-       body = {dir: toRel(abs), absPath: user===null ? abs : undefined, parent: parentRel,
+       body = {dir: logicalRel, absPath: user===null ? abs : undefined, parent: parentRel,
        recursive, kind, total: entries.length, limit, truncated: recursive ? entries.length >= limit :
        entries.length > limit, entries: shown}; etag = listCachePut(ckey, dirMtimeMs, body);
        200 {...body, ...playJobsSnapshot()} with {etag, req, cache:'private, no-cache'}.
@@ -103,6 +122,7 @@ const route = {
       });
     }
 
+    const logicalRel = logicalListRel(rel, c.getRoots);
     const abs = c.resolvePath(rel, user);
     if (!abs) return c.sendError(res, 404, '这个文件夹不在列表里,或路径越界');
     let st;
@@ -134,18 +154,17 @@ const route = {
     // 分阶段计时:每段各记一次,最后跟总耗时一起打进日志(见 markPhase / finish 钩子)
     const mark = (name) => c.markPhase(res, name);
     const entries = recursive
-      ? await c.listRecursive(abs, mediaKind, mark, user, rel)
-      : await c.listSingle(abs, mark, user, rel);
+      ? await c.listRecursive(abs, mediaKind, mark, user, logicalRel)
+      : await c.listSingle(abs, mark, user, logicalRel);
     // 顺手把这一层并进搜索索引(日常浏览就能把索引养热,不必等下一次全量扫描)
     if (!recursive) await c.idxNoteDir(abs, entries);
-    const owner = c.rootFor(abs);
-    const parentRel = (owner && abs === owner.path) ? '' : c.toRel(c.path.dirname(abs));
+    const parentRel = logicalRel.includes('/') ? logicalRel.slice(0, logicalRel.lastIndexOf('/')) : '';
     // 单个普通目录也设上限:盘符根上万个文件夹时,几十 MB 的 JSON 会让页面直接卡死.
     // 超出就截断,页面照旧显示"结果过多已截断".
     const limit = recursive ? c.RECURSIVE_LIMIT : c.LIST_LIMIT;
     const shown = entries.length > limit ? entries.slice(0, limit) : entries;
     const body = {
-      dir: c.toRel(abs),
+      dir: logicalRel,
       // 本机保留真实盘符路径(本机页面要用),局域网用户不给
       absPath: (user === null) ? abs : undefined,
       parent: parentRel,

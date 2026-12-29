@@ -2607,6 +2607,7 @@ const ok = (cond, label, extra) => {
       idxNoteDir: (...a) => { calls.idx.push(a); },
       rootFor: (abs) => { calls.rootFor = abs; return o.owner === undefined ? null : (o.owner === 'EQ' ? { path: abs, name: 'sub' } : o.owner); },
       toRel: (p) => { calls.toRel.push(p); return o.relMap ? o.relMap[p] || ('REL:' + p) : ('rel:' + p); },
+      getRoots: o.getRoots ? () => o.getRoots : undefined,
       path,
       canAccess: o.canAccess,
       playJobsSnapshot: () => { calls.jobs++; return o.jobs || { jobs: [1], play: 'snap' }; },
@@ -2668,20 +2669,26 @@ const ok = (cond, label, extra) => {
   ok(g.calls.phases.join(',') === 'dirstat' && g.calls.single[0] === 'C:\\media\\sub' && g.calls.single[2] === null && g.calls.single[3] === 'movies' && typeof g.calls.single[1] === 'function' && g.calls.idx.length === 1 && g.calls.idx[0][0] === 'C:\\media\\sub' && g.calls.idx[0][1] === entries, 'list: 缓存未命中非递归 -> markPhase dirstat, listSingle(abs, mark, user, rel), idxNoteDir(abs, entries)');
   g.calls.markFn('subphase');
   ok(g.calls.phases.join(',') === 'dirstat,subphase', 'list: listSingle 的 mark 回调转发到 markPhase(res, name)');
-  ok(j.dir === 'movies' && j.absPath === 'C:\\media\\sub' && j.parent === '' && j.recursive === false && j.kind === '' && j.total === 3 && j.limit === 2 && j.truncated === true && j.entries.length === 2 && j.entries[0].name === 'a' && j.fresh === true, 'list: 非递归超 LIST_LIMIT -> entries slice, total 保留原数, truncated true; 根路径 owner 匹配 -> parent:""; local absPath 给出; jobs 合并进响应');
+  ok(j.dir === 'movies' && j.absPath === 'C:\\media\\sub' && j.parent === '' && j.recursive === false && j.kind === '' && j.total === 3 && j.limit === 2 && j.truncated === true && j.entries.length === 2 && j.entries[0].name === 'a' && j.fresh === true, 'list: 非递归超 LIST_LIMIT -> entries slice, total 保留原数, truncated true; 顶层目录 parent:""; local absPath 给出; jobs 合并进响应');
     ok(g.calls.put[0] === 'KEY|L|c7|b:movies|hs1' && g.calls.put[1] === 1235 && g.calls.put[2] !== g.extra() && g.calls.put[2].dir === 'movies' && g.calls.put[2].total === 3 && g.calls.put[2].entries.length === 2 && g.calls.put[2].fresh === undefined && g.calls.put[2].absPath === 'C:\\media\\sub', 'list: listCachePut 写入不含 jobs 的 body (与响应合并前一致), 缓存键含请求 rel');
   ok(g.extra() && g.extra().etag === 'FRESH-ETAG' && g.extra().cache === 'private, no-cache' && g.extra().req === g.req, 'list: 未命中响应使用 listCachePut 按内容返回的 etag 与 req/cache 选项');
 
   const exact = [{ name: 'a' }, { name: 'b' }];
   g = mkList({ query: '?dir=movies', limit: 2, entries: exact });
   j = (await g.run(), g.out());
-  ok(j.total === 2 && j.truncated === false && j.entries.length === 2 && j.parent === 'rel:C:\\media' && g.calls.toRel.includes('C:\\media'), 'list: 非递归恰好等于上限 -> truncated false; owner 不匹配 -> parent=toRel(dirname(abs))');
+  ok(j.total === 2 && j.truncated === false && j.entries.length === 2 && j.dir === 'movies' && j.parent === '' && g.calls.toRel.length === 0, 'list: 非递归恰好等于上限 -> truncated false; 顶层目录 body.dir=逻辑 rel, parent="" 且不再调 toRel(dirname(abs))');
 
   g = mkList({ query: '?dir=movies%2Fsub&recursive=1&kind=image', user: 'alice', limit: 2, recLimit: 2, recResults: [exact], owner: null });
   j = (await g.run(), g.out());
     ok(g.calls.cacheKeyArgs.join('|') === 'C:\\media\\sub|true|image' && g.calls.rec.length === 1 && g.calls.rec[0][0] === 'C:\\media\\sub' && g.calls.rec[0][1] === 'image' && g.calls.rec[0][3] === 'alice' && g.calls.rec[0][4] === 'movies/sub' && g.calls.idx.length === 0 && g.calls.put[0] === 'KEY|R:alice|c7|b:movies/sub|hs1', 'list: 缓存未命中递归 -> listRecursive(abs, mediaKind, mark, user, rel); 不调 idxNoteDir; 远程用户缓存键段 |R:alice');
-  ok(j.recursive === true && j.limit === 2 && j.total === 2 && j.truncated === true && j.absPath === undefined && 'absPath' in j && j.entries.length === 2 && j.parent === 'rel:C:\\media', 'list: 递归恰好等于上限 -> truncated true; 远程用户 absPath undefined; parent 经 toRel(dirname(abs))');
+  ok(j.recursive === true && j.limit === 2 && j.total === 2 && j.truncated === true && j.absPath === undefined && 'absPath' in j && j.entries.length === 2 && j.dir === 'movies/sub' && j.parent === 'movies', 'list: 递归恰好等于上限 -> truncated true; 远程用户 absPath undefined; body.dir=逻辑 rel, parent=逻辑父路径');
   ok(g.calls.put[2].truncated === true && g.calls.put[2].absPath === undefined && g.calls.put[2].jobs === undefined && g.extra().etag === 'FRESH-ETAG', 'list: 递归 body 同样不含 jobs 且保留 truncated/absPath 语义, 响应带内容 etag');
+
+  g = mkList({ query: '?dir=linkroot%2FSub', getRoots: [{ name: 'LinkRoot', path: 'X:\\link' }], entries: exact });
+  j = (await g.run(), g.out());
+  ok(j.dir === 'LinkRoot/Sub' && j.parent === 'LinkRoot' && g.calls.single[3] === 'LinkRoot/Sub' && g.calls.get[0] === 'KEY|L|c7|b:linkroot/sub|hs1',
+    'list: 根名按 getRoots 规范化, 根内别名子路径大小写保留; listSingle 收到同一逻辑 rel; 缓存键沿用归一 rel 小写',
+    JSON.stringify({ dir: j.dir, parent: j.parent, baseRel: g.calls.single[3], key: g.calls.get[0] }));
 
   const listJobSnap = { jobs: [{ rel: 'r1\\a.mkv' }, { rel: 'r2\\b.mkv' }], queue: 1, active: 2, max: 4 };
   const onlyR1 = (rel) => rel.indexOf('r1\\') === 0;
