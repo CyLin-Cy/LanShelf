@@ -49,7 +49,7 @@ function makeDeps(over) {
     resolutionBucket: () => '1080p',
     rmRetry: async () => true,
     runChild: async () => '',
-    taskRegistry: { getPlayWaiting: () => 0, getPlayActive: () => 0 },
+    taskRegistry: { getPlayWaiting: () => 0, getPlayActive: () => 0, beginPlayCommit: () => {}, endPlayCommit: () => {} },
     trimPlayCache: () => ({ ok: true }),
     MP4_NATIVE_AUDIO: new Set(['mp4a', 'ac-3', 'ec-3', 'opus', 'flac']),
     mediaTracks: () => ({}),
@@ -77,6 +77,46 @@ function makeDeps(over) {
     logs,
   };
   return Object.assign(deps, over || {});
+}
+
+/* T-20261230-06 (M-01 + M-02): convertPlayable 纯服务级夹具.
+   用 fake runChild 捕获 args 与调用次数, fake hwEncoderPreflight 控制预检结果,
+   fake ffmpegEncoderAvailable 控制 libx264 / 硬件编码器是否存在. */
+const HW_ONE = [{ codec: 'h264_nvenc', label: 'NVIDIA NVENC', hw: 'cuda', opts: ['-preset', 'p4', '-rc', 'vbr'] }];
+const AUDIO_ONE = (codec, channels) => [{ index: 0, codec, channel_layout: '', lang: 'und', title: '', def: true, bitRate: 0, channels }];
+const TRACK_ENCODE = { video: 'ap4h', audio: 'ac-3', channels: 6, width: 1920, height: 1080, vprofile: '', subs: [], subCount: 0, audioCount: 1 };
+const argPair = (args, k, v) => args.some((x, i) => x === k && args[i + 1] === v);
+let convSeq = 0;
+function convHarness(over) {
+  const o = over || {};
+  const calls = [];
+  const deps = makeDeps({
+    HW_ENCODERS: o.hwEncoders || HW_ONE,
+    getThumbCfg: () => ({ transcoder: o.transcoder || 'auto', ffmpeg: '' }),
+    ffmpegEncoderAvailable: (ff, codec) => (codec === 'libx264' ? o.hasX264 !== false : true),
+    hwEncoderPreflight: async (ff, he) => (typeof o.preflight === 'function' ? o.preflight(he) : Boolean(o.preflight)),
+    mediaTracks: () => o.tracks || TRACK_ENCODE,
+    videoTrackOk: (v) => v === 'avc1',
+    planTrim: async () => ({ need: 0, limit: 0, total: 0, freeable: 0 }),
+    runChild: async (ff, args, label) => {
+      calls.push({ ff, args, label });
+      if (typeof o.runChild === 'function') return o.runChild({ ff, args, label, calls });
+      const outFile = args[args.length - 1];
+      fs.writeFileSync(outFile, 'converted');
+      return '';
+    },
+    taskRegistry: { getPlayWaiting: () => 0, getPlayActive: () => 0, beginPlayCommit: () => {}, endPlayCommit: () => {} },
+  });
+  const svc = createPlayService(deps);
+  const seq = ++convSeq;
+  const shard = path.join(cacheRoot, 'play', 'conv' + seq);
+  const out = path.join(shard, 'out' + seq + '.mp4');
+  const abs = path.join(tmp, 'src' + seq + '.mkv');
+  const st = { size: 1000 + seq, mtimeMs: 1700000000000 + seq };
+  return {
+    deps, calls, svc, out, abs, st,
+    run: (audioIdx = 0, audios, force = false) => svc.convertPlayable('ffmpeg', abs, st, shard, out, null, { cancelled: '', abort: null }, audioIdx, audios || AUDIO_ONE('truehd', 6), force),
+  };
 }
 
 async function main() {
@@ -208,6 +248,101 @@ async function main() {
   const pC3 = svcJ.playStatus(sC, stC, 0, { start: false });
   eq(pC3, { ready: false, converting: false }, 'playStatus 只读档无任务: 照实回没在转, 不产生新任务');
   eq(depsJ.playJobs.size, 0, 'playStatus 只读档不登记新任务');
+
+  /* 8. T-20261230-06 M-01: 转码器档位与硬件预检 (fake runChild + fake hwEncoderPreflight) */
+  {
+    const h = convHarness({ transcoder: 'hardware', hasX264: true, preflight: async () => false });
+    let err = null;
+    try { await h.run(); } catch (e) { err = e; }
+    ok(err && /硬件编码/.test(err.message) && /只用硬件/.test(err.message), 'M-01a hardware + 预检全失败: 抛明确错误 (硬件不可用/只用硬件)', err && err.message);
+    ok(h.calls.length === 0, 'M-01a 预检全失败不启动 ffmpeg (runChild 0 次)', h.calls.length);
+    ok(!h.calls.some((c) => c.args.includes('libx264')), 'M-01a 无 libx264 调用');
+  }
+  {
+    const h = convHarness({ transcoder: 'auto', hasX264: true, preflight: async () => false });
+    let err = null;
+    try { await h.run(); } catch (e) { err = e; }
+    ok(!err, 'M-01b auto + 预检全失败: 不抛错, 回退软件', err && err.message);
+    ok(h.calls.length === 1 && h.calls[0].args.includes('libx264'), 'M-01b auto 回退 x264 并调用 runChild', JSON.stringify(h.calls.map((c) => c.label)));
+    ok(h.svc.getLastTranscode().engine === 'software', 'M-01b auto 回退后 lastTranscode.engine=software', h.svc.getLastTranscode().engine);
+  }
+  {
+    const h = convHarness({ transcoder: 'hardware', hasX264: true, preflight: async () => true });
+    let err = null;
+    try { await h.run(); } catch (e) { err = e; }
+    ok(!err, 'M-01c hardware + 预检成功: 正常完成', err && err.message);
+    const a = (h.calls[0] && h.calls[0].args) || [];
+    ok(h.calls.length === 1 && argPair(a, '-c:v', 'h264_nvenc') && !a.includes('libx264'), 'M-01c 使用硬件编码器 args (无 libx264)', JSON.stringify(a));
+    ok(argPair(a, '-hwaccel', 'cuda') && a.indexOf('-hwaccel') < a.indexOf('-i'), 'M-01c -hwaccel cuda 插在 -i 之前');
+    ok(h.svc.getLastTranscode().engine === 'hardware' && h.svc.getLastTranscode().hw === 'NVIDIA NVENC', 'M-01c lastTranscode 记 hardware/NVENC', JSON.stringify(h.svc.getLastTranscode()));
+  }
+  {
+    const onlyAudio = { video: 'avc1', audio: 'truehd', channels: 6, width: 1920, height: 1080, vprofile: '', subs: [], subCount: 0, audioCount: 1 };
+    const h = convHarness({ transcoder: 'hardware', hasX264: true, preflight: async () => false, tracks: onlyAudio });
+    let err = null;
+    try { await h.run(); } catch (e) { err = e; }
+    const a = (h.calls[0] && h.calls[0].args) || [];
+    ok(!err, 'M-01d 仅音频坏 (needEncode=false) + hardware: 不抛错', err && err.message);
+    ok(h.calls.length === 1 && argPair(a, '-c:v', 'copy') && !a.includes('libx264') && a.includes('aac'), 'M-01d hardware 下仍完成音轨转码 (-c:v copy + AAC, 无 libx264)', JSON.stringify(a));
+  }
+  {
+    const h = convHarness({ transcoder: 'hardware', hasX264: true, preflight: async () => true, runChild: async () => {
+      throw new Error('Device setup failed');
+    } });
+    let err = null;
+    try { await h.run(); } catch (e) { err = e; }
+    ok(err && /硬件编码/.test(err.message) && /只用硬件/.test(err.message), 'M-01e hardware 运行时硬编失败: 抛明确错误', err && err.message);
+    ok(h.calls.length === 1 && !h.calls.some((c) => c.args.includes('libx264')), 'M-01e 运行时失败不回落 x264 (只调用 1 次硬编)', h.calls.length);
+  }
+  {
+    const h = convHarness({ transcoder: 'auto', hasX264: true, preflight: async () => true, runChild: async ({ args, calls }) => {
+      if (calls.length === 1) throw new Error('Device setup failed');
+      fs.writeFileSync(args[args.length - 1], 'converted');
+      return '';
+    } });
+    let err = null;
+    try { await h.run(); } catch (e) { err = e; }
+    ok(!err && h.calls.length === 2 && h.calls[1].args.includes('libx264'), 'M-01f auto 运行时硬编失败: 回退 x264 (第 2 次调用)', err && err.message);
+  }
+
+  /* 9. T-20261230-06 M-02: 选中音轨的声道数决定 -ac 与码率 */
+  {
+    const audios = [
+      { index: 0, codec: 'ac-3', channel_layout: '', lang: 'eng', title: '', def: true, bitRate: 0, channels: 2 },
+      { index: 1, codec: 'truehd', channel_layout: '', lang: 'jpn', title: '', def: false, bitRate: 0, channels: 6 },
+    ];
+    const nativeVideo = { video: 'avc1', audio: 'ac-3', channels: 2, width: 1920, height: 1080, vprofile: '', subs: [], subCount: 0, audioCount: 2 };
+    const h = convHarness({ transcoder: 'software', tracks: nativeVideo, audios });
+    let err = null;
+    try { await h.run(1, audios); } catch (e) { err = e; }
+    const a = (h.calls[0] && h.calls[0].args) || [];
+    ok(!err, 'M-02a 选中第 2 条 6 声道音轨: 正常完成', err && err.message);
+    ok(argPair(a, '-map', '0:a:1?'), 'M-02a 按选中音轨 -map 0:a:1?', JSON.stringify(a));
+    ok(argPair(a, '-ac', '6'), 'M-02a channels=6 生成 -ac 6', JSON.stringify(a));
+    ok(a.includes('640k'), 'M-02a channels=6 生成 640k');
+    ok(!argPair(a, '-ac', '2'), 'M-02a channels=6 不再 -ac 2');
+  }
+  {
+    const h = convHarness({ transcoder: 'software' });
+    let err = null;
+    try { await h.run(0, AUDIO_ONE('truehd', 2)); } catch (e) { err = e; }
+    const a = (h.calls[0] && h.calls[0].args) || [];
+    ok(!err && argPair(a, '-ac', '2') && a.includes('192k') && !a.includes('640k'), 'M-02b channels=2 -> 192k / -ac 2', JSON.stringify(a));
+  }
+  {
+    const h = convHarness({ transcoder: 'software' });
+    let err = null;
+    try { await h.run(0, AUDIO_ONE('truehd', 0)); } catch (e) { err = e; }
+    const a = (h.calls[0] && h.calls[0].args) || [];
+    ok(!err && argPair(a, '-ac', '2') && a.includes('192k') && !a.includes('640k'), 'M-02c channels 未知(0) -> 192k / -ac 2 (现有行为)', JSON.stringify(a));
+  }
+  {
+    const h = convHarness({ transcoder: 'software' });
+    let err = null;
+    try { await h.run(0, AUDIO_ONE('truehd', 8)); } catch (e) { err = e; }
+    const a = (h.calls[0] && h.calls[0].args) || [];
+    ok(!err && argPair(a, '-ac', '6') && a.includes('640k'), 'M-02d channels=8 -> 640k / -ac 6 (7.1 降到 5.1)', JSON.stringify(a));
+  }
 }
 
 main().catch((e) => { fail++; console.log('XX  unexpected: ' + (e && e.stack || e)); }).finally(() => {

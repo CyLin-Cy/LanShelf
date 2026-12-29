@@ -1253,7 +1253,7 @@ async function hwEncoderPreflight(ff, enc, input, key) {
     return true;
   } catch (e) {
     // 日志里只说编码器名,别把整条命令吐出来(runChild 的 e.message 是整段 stderr)
-    log(`硬编预检失败(${enc.codec}),这部片回落软件编码:`, String((e && e.message) || e).split(/\r?\n/).slice(0, 2).join(' | '));
+    log(`硬编预检失败(${enc.codec}):`, String((e && e.message) || e).split(/\r?\n/).slice(0, 2).join(' | '));
     hwProbe.set(key, false);
     return false;
   }
@@ -7966,7 +7966,8 @@ async function probeAudioInfo(abs, st) {
   const ext = path.extname(abs).toLowerCase();
   const needProbe = (ext === '.ts' || ext === '.m2ts' || ext === '.mts'
                   || ext === '.avi' || ext === '.wmv'
-                  || box.audioCount !== 1);          // 0 条 / 多条 / 读不出来 -> 问 ffprobe
+                  || box.audioCount !== 1           // 0 条 / 多条 / 读不出来 -> 问 ffprobe
+                  || (box.audioCount === 1 && !(box.channels > 0)));   // 单音轨但声道读不出 -> 复核, 不缓存 0 声道
   let out = box.audio
     ? [{ index: 0, codec: box.audio, channels: box.channels || 0,
          channel_layout: '', lang: 'und', title: '', def: true, bitRate: 0 }]

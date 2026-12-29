@@ -391,14 +391,15 @@ function mkvTracks(abs, st) {
   const key = `${abs}|${st.size}|${Math.round(st.mtimeMs)}`;
   const hit = mkvCache.get(key);
   if (hit) return hit;
-  const out = { video: null, audio: null, width: 0, height: 0, subs: [], subCount: 0, audioCount: 0 };
+  const out = { video: null, audio: null, width: 0, height: 0, channels: 0, subs: [], subCount: 0, audioCount: 0 };
   /* 把一份 mkvReadTracks 的结果累积进 out. 快速路径与旧的 8MB 路径共用这一份合并规则,
-     保证两条路输出的字段集合与取值完全一致 (旧路径从来不输出 channels 字段, 字幕编码去重). */
+     保证两条路输出的字段集合与取值完全一致 (channels 取第一个非 0, 字幕编码去重). */
   const merge = (got) => {
     if (!out.video && got.video) out.video = got.video;
     if (!out.audio && got.audio) out.audio = got.audio;
     if (got.audioCount > out.audioCount) out.audioCount = got.audioCount;   // 同上的"取最大值"
     if (!out.width && got.width) { out.width = got.width; out.height = got.height; }
+    if (!out.channels && got.channels) out.channels = got.channels;
     // 字幕:个数取最大值(同一个 Tracks 被两个 spot 各扫一遍的话别记成两倍),编码去重后合并
     if (got.subCount > out.subCount) out.subCount = got.subCount;
     for (const c of got.subs || []) if (!out.subs.includes(c) && out.subs.length < 4) out.subs.push(c);

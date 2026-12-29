@@ -138,7 +138,7 @@ function load() {
   return { mod, st, reset() { st.bytes = 0; st.calls = 0; st.log.length = 0; } };
 }
 const run = (fx) => { const p = writeFixture(fx.file); const st = fs.statSync(p); return { p, st }; };
-const EXPECT = { video: 'avc1', audio: 'ac-3', width: 1920, height: 1080, subs: [], subCount: 0, audioCount: 1 };
+const EXPECT = { video: 'avc1', audio: 'ac-3', width: 1920, height: 1080, channels: 6, subs: [], subCount: 0, audioCount: 1 };
 
 /* ---- 1. 快路径: 只读 64KB, 输出与期望逐字段一致 ---- */
 {
@@ -147,6 +147,7 @@ const EXPECT = { video: 'avc1', audio: 'ac-3', width: 1920, height: 1080, subs: 
   const { p, st: fst } = run(fx);
   const got = mod.mkvTracks(p, fst);
   ok('fast-1 输出逐字段一致', JSON.stringify(got) === JSON.stringify(EXPECT), JSON.stringify(got));
+  ok('fast-1b 快路径透传 Channels=6 -> channels=6', got.channels === 6, got.channels);
   ok('fast-2 只读一次, 字节数 = min(文件大小, 64KB)', st.calls === 1 && st.bytes === Math.min(fst.size, 65536) && st.log[0][0] === 0, JSON.stringify(st.log));
   ok('fast-3 第二次调用命中 mkvCache, 不再读盘', (() => { reset(); const again = mod.mkvTracks(p, fst); return again === got && st.calls === 0; })());
 }
@@ -184,6 +185,7 @@ for (const mode of ['none', 'end', 'bad']) {
   const { p, st: fst } = run(fx);
   const got = mod.mkvTracks(p, fst);
   ok('fallback-' + mode + '-1 输出与期望一致', JSON.stringify(got) === JSON.stringify(EXPECT), JSON.stringify(got));
+  ok('fallback-' + mode + '-3 旧 8MB 路径透传 channels=6', got.channels === 6, got.channels);
   ok('fallback-' + mode + '-2 走了旧路径: 有第二次从 0 开始的 min(大小, 8MB) 读取',
     st.calls === 2 && st.log[1][0] === 0 && st.log[1][1] === Math.min(fst.size, 8 * 1024 * 1024), JSON.stringify(st.log));
 }
@@ -215,7 +217,7 @@ for (const mode of ['none', 'end', 'bad']) {
   const fx2 = makeMkv({ tracks: onlyAudioSubs });
   const { p, st: fst } = run(fx2);
   const got = mod.mkvTracks(p, fst);
-  ok('audio-only-1 只有音频与字幕时快路径仍接受', got.audio === 'ac-3' && got.video === null && got.subCount === 2 && got.audioCount === 1 && st.calls === 1, JSON.stringify({ got, log: st.log }));
+  ok('audio-only-1 只有音频与字幕时快路径仍接受', got.audio === 'ac-3' && got.video === null && got.subCount === 2 && got.audioCount === 1 && got.channels === 6 && st.calls === 1, JSON.stringify({ got, log: st.log }));
 }
 
 /* ---- 7. 损坏 / 截断 / 不存在: 不抛异常 ---- */

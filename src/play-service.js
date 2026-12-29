@@ -283,16 +283,22 @@ async function convertPlayable(ff, abs, st, shard, out, onProgress, token, audio
       log(`${path.basename(abs)} 需要视频重编码,但当前 ffmpeg 没有 libx264(${ff});请在设置页的"视频播放"里指定一份完整版 ffmpeg`);
       throw new Error('当前 ffmpeg 未包含 libx264 编码器,无法把这种视频重编码成浏览器能播的 MP4.请在设置页的"视频播放"里指定一份完整版 ffmpeg(官方构建自带 libx264).');
     }
-    // 用不上的那档顺手摘掉:留着只会白写一遍临时文件再失败.
-    // ⚠ 用 splice 找 x264:不能用 tries.pop() -- 后面还会往表里插硬件那档,
-    //   pop 摘掉的可能就不是"第 3 档"了(表一变就是静默错档).
-    const xi = tries.findIndex((t) => t.x264);
-    if (xi >= 0) tries.splice(xi, 1);
     if (needEncode && xcoder === 'auto') {
       log(`注意:${ff} 没有 libx264,这部片要重编码,先试硬件编码器`);
     } else {
       log(`注意:${ff} 没有 libx264 编码器,已去掉"ffmpeg(转码)"这一档`);
     }
+  } else if (needEncode && xcoder === 'hardware') {
+    log(`${path.basename(abs)}:转码器档位只用硬件,已去掉"ffmpeg(转码)"软编档`);
+  }
+  // hardware 模式且需要视频重编码时, x264 档一律不留在 tries/queue: 预检全部失败或
+  // 运行时硬编失败都必须报错, 不能从队列里摸到 libx264 静默用软件编码.
+  if (!hasX264 || (needEncode && xcoder === 'hardware')) {
+    // 用不上的那档顺手摘掉:留着只会白写一遍临时文件再失败.
+    // ⚠ 用 splice 找 x264:不能用 tries.pop() -- 后面还会往表里插硬件那档,
+    //   pop 摘掉的可能就不是"第 3 档"了(表一变就是静默错档).
+    const xi = tries.findIndex((t) => t.x264);
+    if (xi >= 0) tries.splice(xi, 1);
   }
 
   // 硬件编码那一档:只在"这部片真的要重编码"时才有意义,而且**必须对这段输入预检**(见 hwEncoderPreflight):
@@ -300,6 +306,7 @@ async function convertPlayable(ff, abs, st, shard, out, onProgress, token, audio
   //   - 预检失败就静默回落软件(除非用户把档位钉死在 hardware).
   //   - 预检结论按(编码器 + 输入编码 + 像素格式 + 分辨率档)缓存,同一族文件只花一帧的代价.
   // ⚠ 只在 needEncode 时插:给"只换音轨"的片子白跑一帧探测没有任何意义.
+  let hwPicked = null;
   if (needEncode && xcoder !== 'software') {
     const vfmtRaw = String(tr.video || '').toLowerCase();
     const vfmt = vfmtRaw === 'hev1' ? 'hevc' : (vfmtRaw === 'avc1' || vfmtRaw === 'avc3' ? 'h264' : (vfmtRaw || '?'));
@@ -328,11 +335,18 @@ async function convertPlayable(ff, abs, st, shard, out, onProgress, token, audio
             timeoutMs: 6 * 60 * 60 * 1000, stallMs: 5 * 60 * 1000,   // 硬编比软件快,卡住更容易看出来
             hardware: he.label,
           });
+          hwPicked = he;
           log(`${path.basename(abs)}:硬件编码预检通过(${he.label})${he.hw ? `,解码也走 -hwaccel ${he.hw}` : ''},优先用它重编码`);
           break;
         }
       }
     }
+  }
+  // hardware 模式没有任何硬件档通过预检: 在起任何转码 ffmpeg 之前抛出明确原因.
+  if (needEncode && xcoder === 'hardware' && !hwPicked) {
+    const tried = HW_ENCODERS.map((he) => he.label).join(' / ') || '无候选编码器';
+    log(`${path.basename(abs)} 需要视频重编码,但硬件预检全部失败(${tried});转码器档位只用硬件,不回落 libx264`);
+    throw new Error(`这台机器上的硬件编码(${tried})预检全部失败,而转码器档位被设成了只用硬件.请在设置页的"视频播放"里改回"自动"或"软件".`);
   }
   // 档位名给进度条用(见 getter):tries 被换过/摘过之后,下标与名字可能对不上,
   // 一律以这一份为准(替换掉旧的写死 3 元素常量).

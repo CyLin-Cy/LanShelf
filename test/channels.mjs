@@ -91,6 +91,12 @@ const FIXTURES = [
     args: [...SIX.inputs, '-filter_complex', SIX.filter, '-map', '[a]', '-c:a', 'ac3', '-ac', '6', '-b:a', '384k'],
     expect: 6,
   },
+  {
+    // T-20261230-06 M-02: 单音轨 5.1 MKV 走 mkvTracks 的 Channels 透传 (不是 MP4 box 路径).
+    name: 'aac-51.mkv',
+    args: [...SIX.inputs, '-filter_complex', SIX.filter, '-map', '[a]', '-c:a', 'aac', '-ac', '6', '-b:a', '384k', '-f', 'matroska'],
+    expect: 6,
+  },
 ];
 
 /** ffprobe 的声道数. 用 default=nw=1:nk=1: csv=p=0 在部分版本会带尾逗号("6,"). */
