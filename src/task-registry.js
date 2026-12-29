@@ -163,20 +163,23 @@ function createTaskRegistry(deps) {
     }
   }
 
-  /** 记一条"转好了"事件. 只有带 owner 的任务才产生补播事件; 无 owner 不广播. */
-  function notePlayDone(abs, tier, stage, size, owner) {
-    const key = typeof owner === 'string' ? owner : '';
-    if (!key) return false;
-    prunePlayDone();
-    const arr = playDoneByOwner.get(key) || [];
-    arr.push({
-      rel: toRel(abs), name: path.basename(abs), ext: path.extname(abs).toLowerCase(),
-      tier, stage: stage || '', size: Number(size) || 0, at: Date.now(),
-    });
-    while (arr.length > PLAY_DONE_MAX) arr.shift();
-    playDoneByOwner.set(key, arr);
-    return true;
-  }
+/** 记一条"转好了"事件. 只有带 owner 的任务才产生补播事件; 无 owner 不广播.
+ *  taskKey 是任务的稳定身份 (与 playJobs 表的键一致), 完成通知按它去重与确认;
+ *  缺失时退回 rel (旧客户端兼容). */
+function notePlayDone(abs, tier, stage, size, owner, taskKey) {
+  const key = typeof owner === 'string' ? owner : '';
+  if (!key) return false;
+  prunePlayDone();
+  const arr = playDoneByOwner.get(key) || [];
+  arr.push({
+    rel: toRel(abs), name: path.basename(abs), ext: path.extname(abs).toLowerCase(),
+    tier, stage: stage || '', size: Number(size) || 0, at: Date.now(),
+    taskKey: typeof taskKey === 'string' ? taskKey : '',
+  });
+  while (arr.length > PLAY_DONE_MAX) arr.shift();
+  playDoneByOwner.set(key, arr);
+  return true;
+}
 
   /** 当前还在转的任务清单(列表角标 / 页面状态条 / 后端轮询都吃这一份).
    *  ⚠ 只报"还活着的": 转完/取消/失败的记录会在 playJobs 里留到 TTL, 但界面不该再看它们. */
@@ -200,7 +203,7 @@ function createTaskRegistry(deps) {
         : ((rec.kind === 'transcode' || rec.kind === 'remux') ? rec.kind : '');
       matched.push(key);
       out.push({
-        rel: rec.rel || '', forced: !!rec.force,
+        rel: rec.rel || '', taskKey: key, forced: !!rec.force,
         // audioIdx 一起给出去: 状态条那颗"取消"要按 (rel, audio) 找到同一个任务(键里含音轨, 见 playTarget)
         audioIdx: Number(rec.audioIdx) || 0,
         kind,
@@ -266,9 +269,16 @@ function createTaskRegistry(deps) {
   }
 
   /** 停掉一个正在转的任务. 返回 true 表示确实停了一个; false 表示它本来就不在转(已转完/已失败/没这个任务).
-   *  at 是给用户看的原因; from = 谁取消的(page / nav / chip / tray / gone / grace / auto). */
-  function cancelPlayJob(abs, st, audioIdx, at, force = false, from = 'auto') {
-    const { t, rec } = findPlayJob(abs, st, audioIdx, force);
+   *  at 是给用户看的原因; from = 谁取消的(page / nav / chip / tray / gone / grace / auto).
+   *  key (T-20261229-05): 显式任务键. 提供时直接按该键定位任务, 同文件的不同音轨/强制任务互不误伤. */
+  function cancelPlayJob(abs, st, audioIdx, at, force = false, from = 'auto', key = '') {
+    let t, rec;
+    if (typeof key === 'string' && key && playJobs.has(key)) {
+      t = { key };
+      rec = playJobs.get(key);
+    } else {
+      ({ t, rec } = findPlayJob(abs, st, audioIdx, force));
+    }
     if (!rec) return false;
     // 已经失败过的记录不许被"取消"改写: 否则真实原因被掩盖, cancelledAt 还会把记录多锁一段.
     if (rec.error) return false;
@@ -433,13 +443,16 @@ function createTaskRegistry(deps) {
       const arr = playDoneByOwner.get(owner) || [];
       return arr.filter((e) => e.at > min).map((e) => Object.assign({}, e));
     },
-    ack(owner, rel) {
+    ack(owner, rel, taskKey) {
       prunePlayDone();
       if (typeof owner !== 'string' || !owner) return 0;
-      if (typeof rel !== 'string' || !rel) return 0;
       const arr = playDoneByOwner.get(owner);
       if (!arr || !arr.length) return 0;
-      const next = arr.filter((e) => e.rel !== rel);
+      /* 优先按任务键精确确认: 同 rel 的不同音轨/强制任务互不影响.
+         没有 taskKey (旧客户端) 时退回按 rel 清除, 保持向后兼容. */
+      const next = (typeof taskKey === 'string' && taskKey)
+        ? arr.filter((e) => e.taskKey !== taskKey)
+        : ((typeof rel === 'string' && rel) ? arr.filter((e) => e.rel !== rel) : arr);
       if (next.length) playDoneByOwner.set(owner, next);
       else playDoneByOwner.delete(owner);
       return arr.length - next.length;

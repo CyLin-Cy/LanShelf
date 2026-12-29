@@ -1716,10 +1716,66 @@ function rootsFor(user) {
   });
 }
 
+/** 相对路径规范化: 反斜杠转 '/', 折叠空段, 拒绝 '.' 与 '..' 段.
+ *  返回规范 rel (虚拟根为 ''); 含点段时返回 null. 只拒绝完整段, 不误伤 file..name. */
+function normRelPath(rel) {
+  const raw = String(rel == null ? '' : rel).replace(/\\/g, '/');
+  const segs = raw.split('/').filter((s) => s !== '');
+  for (const s of segs) if (s === '.' || s === '..') return null;
+  return segs.join('/');
+}
+
+/** 真实路径 -> "显示名/子路径". 把 junction/符号链接的真实目标映射回根内 rel,
+ *  供真实目标权限判定使用. 映射失败(不在任何允许的根形式内)返回 null. */
+function relFromReal(real, r) {
+  if (!real || !r) return null;
+  let target = real;
+  let base = '';
+  if (underRoot(real, r.path)) base = r.path;
+  else if (underRoot(real, realRoot(r.path))) base = realRoot(r.path);
+  else {
+    try {
+      const mapped = rootRealpath.mapNativeRealToConfigured(real, r);
+      if (mapped && underRoot(mapped, r.path)) { target = mapped; base = r.path; }
+    } catch (_) { base = ''; }
+  }
+  if (!base) return null;
+  const suffix = target.slice(base.length).replace(/^[\\/]+/, '').replace(/\\/g, '/');
+  return suffix ? r.name + '/' + suffix : r.name;
+}
+
+/** 真实路径属于哪个配置根 (含根自身是 junction / 映射盘时按真实根匹配).
+ *  嵌套根按路径最长优先, 与 rootFor 的匹配顺序一致. */
+function rootForReal(real) {
+  if (!real) return null;
+  const list = rootsSorted.length ? rootsSorted : getRoots().slice().sort((a, b) => b.path.length - a.path.length);
+  for (const r of list) {
+    if (relFromReal(real, r)) return r;
+  }
+  return null;
+}
+
+/** 真实路径对某用户可不可见: 对每个包含该真实目标的配置根都映射回该根 rel,
+ *  全部通过 canAccess 才放行. 嵌套根时子根 users 限制不可经父根路径或根内链接绕过. */
+function canAccessReal(real, user) {
+  if (user === null) return true;
+  if (!real) return false;
+  let matched = 0;
+  for (const r of getRoots()) {
+    const rel = relFromReal(real, r);
+    if (!rel) continue;
+    matched++;
+    if (!canAccess(rel, user)) return false;
+  }
+  return matched > 0;
+}
+
 /** 这条路径上生效的覆盖项(从最具体的祖先往下找,找到第一个就用) */
 function overrideFor(rel) {
+  const clean = normRelPath(rel);
+  if (clean === null) return null;
   const ov = getOverrides();
-  const parts = String(rel == null ? '' : rel).replace(/\\/g, '/').split('/').filter((s) => s !== '');
+  const parts = clean.split('/').filter(Boolean);
   for (let i = parts.length; i >= 1; i--) {
     const hit = ov[parts.slice(0, i).join('/').toLowerCase()];
     if (hit) return hit;
@@ -1729,7 +1785,9 @@ function overrideFor(rel) {
 
 /** 单个前缀可不可见:先看有没有覆盖项,没有才用根自己的名单 */
 function canAccessOne(rel, user) {
-  const parts = String(rel == null ? '' : rel).replace(/\\/g, '/').split('/').filter((s) => s !== '');
+  const clean = normRelPath(rel);
+  if (clean === null) return false;
+  const parts = clean.split('/').filter(Boolean);
   if (!parts.length) return true;                               // 虚拟根
   const root = getRoots().find((r) => r.name.toLowerCase() === parts[0].toLowerCase());
   if (!root) return false;                                      // 不在配置里 -> 不可见(调用方按 404 处理)
@@ -1742,13 +1800,15 @@ function canAccessOne(rel, user) {
 
 /** 逐层检查(含祖先可见):任何一层不可见,整条路径就不可见.
  *  注意 user 的判据是 **=== null** 才算本机:undefined / '' 一律拒绝,
- *  否则"省略了用户参数"会变成超级用户,局域网匿名请求直接拿到全量. */
+ *  否则"省略了用户参数"会变成超级用户,局域网匿名请求直接拿到全量.
+ *  含 '.' 或 '..' 段的非规范路径一律拒绝, 避免绕过覆盖规则. */
 function canAccess(rel, user) {
   if (user === null) return true;                               // 本机
   if (typeof user !== 'string' || user === '') return false;    // 匿名 / 参数漏传
-  const clean = String(rel == null ? '' : rel).replace(/\\/g, '/').replace(/^\/+|\/+$/g, '');
+  const clean = normRelPath(rel);
+  if (clean === null) return false;
   if (clean === '') return true;                                // 虚拟根
-  const parts = clean.split('/').filter(Boolean);
+  const parts = clean.split('/');
   for (let i = 1; i <= parts.length; i++) {
     if (!canAccessOne(parts.slice(0, i).join('/'), user)) return false;
   }
@@ -1775,8 +1835,8 @@ function logDenied(user, rel) {
  *  **不做权限过滤**:给"内部数据 / 已经判过权限的链路"用.
  *  请求路径上一律走下面的 resolvePath(rel, user). */
 function resolveCandidate(rel) {
-  const clean = String(rel == null ? '' : rel).replace(/\\/g, '/').replace(/^\/+/, '');
-  if (clean === '' || clean === '.') return null; // 虚拟根没有对应磁盘路径
+  const clean = normRelPath(rel);
+  if (clean === null || clean === '') return null; // 点段非法 / 虚拟根没有对应磁盘路径
   const slash = clean.indexOf('/');
   const head = slash === -1 ? clean : clean.slice(0, slash);
   const rest = slash === -1 ? '' : clean.slice(slash + 1);
@@ -1825,14 +1885,46 @@ async function resolvePathUnfilteredAsync(rel) {
  *  少了第二参数就是 undefined:那既不是本机也不匹配任何账号,连本机访问私有文件夹都会 404,
  *  所以内部调用请显式写 resolvePathUnfiltered(rel) 或 resolvePath(rel, null). */
 function resolvePath(rel, user) {
-  if (!canAccess(rel, user)) { logDenied(user, rel); return null; }
-  return resolvePathUnfiltered(rel);
+  const clean = normRelPath(rel);
+  if (clean === null) { logDenied(user, rel); return null; }
+  if (!canAccess(clean, user)) { logDenied(user, rel); return null; }
+  const cand = resolveCandidate(clean);
+  if (!cand) return null;
+  const { abs, r } = cand;
+  let real;
+  try {
+    real = fs.realpathSync(abs);
+  } catch {
+    return abs; // 不存在, 交给调用方返回 404
+  }
+  /* 真实目标必须仍落在请求根内 (根自身是 junction / 映射盘时按 realRoot 比). */
+  if (!underRoot(real, r.path) && !underRoot(real, realRoot(r.path))) {
+    let mapped = null;
+    try { mapped = rootRealpath.mapNativeRealToConfigured(real, r); } catch (_) { mapped = null; }
+    if (!mapped || !underRoot(mapped, r.path)) return null;
+  }
+  if (user !== null && !canAccessReal(real, user)) { logDenied(user, rel); return null; }
+  return real;
 }
 
 /** resolvePath 的异步版本: 权限判定同步, realpath 交给线程池. */
 async function resolvePathAsync(rel, user) {
-  if (!canAccess(rel, user)) { logDenied(user, rel); return null; }
-  return resolvePathUnfilteredAsync(rel);
+  const clean = normRelPath(rel);
+  if (clean === null) { logDenied(user, rel); return null; }
+  if (!canAccess(clean, user)) { logDenied(user, rel); return null; }
+  const cand = resolveCandidate(clean);
+  if (!cand) return null;
+  const { abs, r } = cand;
+  let real;
+  try {
+    real = await fsp.realpath(abs);
+  } catch {
+    return abs; // 不存在, 交给调用方返回 404
+  }
+  const mapped = rootRealpath.mapNativeRealToConfigured(real, r);
+  if (!mapped) return null;
+  if (user !== null && !canAccessReal(real, user)) { logDenied(user, rel); return null; }
+  return mapped;
 }
 
 /** 磁盘绝对路径 -> "显示名/子路径" */
@@ -3683,8 +3775,25 @@ function sendNoAccount(req, res) {
   res.end(body);
 }
 
-/** 密码错了太多次:先别试了(返回 429,浏览器会显示登录框重试) */
+/** 密码错了太多次: 先别试了. 绝不发送 WWW-Authenticate (会触发浏览器 Basic 挑战);
+ *  文档请求返回 HTML 等待页, API 请求返回 JSON 429 (含 retryAfterSec). */
 function sendTooManyAuth(req, res) {
+  const retryAfterSec = 15;
+  if (!wantsHtml(req)) {
+    const jsonBody = Buffer.from(JSON.stringify({
+      error: '密码错误太多次, 请等十几秒后再试',
+      code: 'too-many-attempts',
+      retryAfterSec,
+    }), 'utf8');
+    res.writeHead(429, {
+      'Content-Type': 'application/json; charset=utf-8',
+      'Content-Length': jsonBody.length,
+      'Retry-After': String(retryAfterSec),
+      'Cache-Control': 'no-store',
+    });
+    res.end(jsonBody);
+    return;
+  }
   const body = Buffer.from(
     errPageHead(req) +
     '<title>尝试过于频繁</title>' + ERR_PAGE_THEME +
@@ -3698,8 +3807,7 @@ function sendTooManyAuth(req, res) {
   res.writeHead(429, {
     'Content-Type': 'text/html; charset=utf-8',
     'Content-Length': body.length,
-    'Retry-After': '15',
-    'WWW-Authenticate': 'Basic realm="Lan Shelf", charset="UTF-8"',
+    'Retry-After': String(retryAfterSec),
     'Cache-Control': 'no-store',
   });
   res.end(body);
@@ -4964,8 +5072,8 @@ const {
 
 /* 保留同名函数声明 (薄转发): dpcheck 的结构钉子按 server.js 文本匹配 function playJobsSnapshot() /
    function notePlayDone(, 且调用点与既有语义不变. */
-function notePlayDone(abs, tier, stage, size, owner) {
-  return taskRegistry.notePlayDone(abs, tier, stage, size, owner);
+function notePlayDone(abs, tier, stage, size, owner, taskKey) {
+  return taskRegistry.notePlayDone(abs, tier, stage, size, owner, taskKey);
 }
 function playJobsSnapshot() {
   return taskRegistry.playJobsSnapshot();
@@ -5471,6 +5579,10 @@ async function listSingle(absDir, mark, user, baseRel) {
   const owner = rootFor(absDir);
   // 本机(user===null)全可见,不用逐条判定;局域网用户才需要过滤.
   const needFilter = user !== null;
+  /* T-20261229-04: 列举经 junction 到达的目录时, absDir 已是真实目标; 每个子条目都要
+     同时通过逻辑 rel 与真实目标权限判定, 否则指向允许祖先的链接会暴露受限子树. */
+  let realDir = absDir;
+  if (needFilter) { try { realDir = await fsp.realpath(absDir); } catch (_) { realDir = absDir; } }
   // 子条目的 rel 一律由"本次请求的 rel"往下拼,不回头调 toRel(abs):
   // 根要是 junction / 映射盘,abs 会被解析成真实目标,toRel 就认不出这是哪个根了.
   const head = String(baseRel || '').replace(/\\/g, '/').replace(/^\/+|\/+$/g, '');
@@ -5486,6 +5598,15 @@ async function listSingle(absDir, mark, user, baseRel) {
     // 只拦"点进去"不够 -- 名字列出来了,靠名字也能推内容.
     // 这里只过滤,不写越权日志:列目录时被挡掉是常态,写日志会刷屏.
     if (needFilter && !canAccess(childRel, user)) continue;
+    if (needFilter) {
+      let realChild;
+      if (it.isSymbolicLink()) {
+        try { realChild = await fsp.realpath(abs); } catch (_) { continue; }
+      } else {
+        realChild = path.join(realDir, it.name);
+      }
+      if (!canAccessReal(realChild, user)) continue;
+    }
     const k = await entryKindOf(it, abs, owner);
     if (!k) continue;
     // junction 的 Dirent.isDirectory() 为 false, 必须先经 entryKindOf 判出目录再过滤.
@@ -5516,14 +5637,18 @@ async function listSingle(absDir, mark, user, baseRel) {
 
 async function listRecursive(absDir, kind, mark, user, baseRel) {
   const out = [];
-  // 栈里带一份 rel:子条目的 rel 由它往下拼(同 listSingle,别用 toRel(abs) 反推)
-  const stack = [{ dir: absDir, rel: String(baseRel || '').replace(/\\/g, '/').replace(/^\/+|\/+$/g, '') }];
-  const owner = rootFor(absDir);
   const needFilter = user !== null;   // 同 listSingle:本机不用逐条判定
+  let baseReal = absDir;
+  if (needFilter) { try { baseReal = await fsp.realpath(absDir); } catch (_) { baseReal = absDir; } }
+  // 栈里带一份 rel:子条目的 rel 由它往下拼(同 listSingle,别用 toRel(abs) 反推)
+  // 同时带一份真实目录路径: 每层的普通子条目用它构造真实目标做权限判定.
+  const stack = [{ dir: absDir, realDir: baseReal, rel: String(baseRel || '').replace(/\\/g, '/').replace(/^\/+|\/+$/g, '') }];
+  const owner = rootFor(absDir);
   const seenDirs = new Set();     // 跟随 junction 时防自指(AppData\Local\Application Data 这类)
   while (stack.length && out.length < RECURSIVE_LIMIT) {
     const top = stack.pop();
     const dir = top.dir;
+    const realDir = top.realDir || dir;
     let items;
     try { items = await fsp.readdir(dir, { withFileTypes: true }); } catch { continue; }
     // 本层的文件先收集起来,最后一次性并发 stat:
@@ -5537,18 +5662,29 @@ async function listRecursive(absDir, kind, mark, user, baseRel) {
       const childRel = top.rel ? top.rel + '/' + it.name : it.name;
       // 看不见的子目录不往下走,看不见的文件不进结果(见 05 场景 2.3/3.1,同 listSingle)
       if (needFilter && !canAccess(childRel, user)) continue;
+      let realChild = null;
+      if (needFilter) {
+        if (it.isSymbolicLink()) {
+          try { realChild = await fsp.realpath(abs); } catch (_) { continue; }
+        } else {
+          realChild = path.join(realDir, it.name);
+        }
+        if (!canAccessReal(realChild, user)) continue;
+      }
       const k = await entryKindOf(it, abs, owner);
       if (!k) continue;
       // junction 的 Dirent.isDirectory() 为 false, 必须先经 entryKindOf 判出目录再过滤.
       if (k === 'dir' && getBrowseOpts().hideSystem && isSysDirName(it.name)) continue;
       if (k === 'dir') {
+        let dirReal = realChild;
         if (it.isSymbolicLink()) {
-          let real;
-          try { real = await fsp.realpath(abs); } catch { continue; }
-          if (seenDirs.has(real)) continue;
-          seenDirs.add(real);
+          if (!dirReal) { try { dirReal = await fsp.realpath(abs); } catch (_) { continue; } }
+          if (seenDirs.has(dirReal)) continue;
+          seenDirs.add(dirReal);
+        } else if (!dirReal) {
+          dirReal = path.join(realDir, it.name);
         }
-        stack.push({ dir: abs, rel: childRel });
+        stack.push({ dir: abs, realDir: dirReal, rel: childRel });
         continue;
       }
       const kk = kindOf(it.name);
@@ -8362,12 +8498,12 @@ async function fileTokenOk(rel, k) {
     try { user = Buffer.from(tag, 'base64url').toString('utf8'); } catch { return null; }
     if (!user) return null;
   }
-  const abs = resolvePathUnfiltered(rel);
+  /* T-20261229-04: 真实目标也走权限判定, 避免 junction/点段让旧直链越权. */
+  const abs = resolvePath(rel, user);
   if (!abs) return null;
   let st;
   try { st = await fsp.stat(abs); } catch { return null; }
   if (!st.isFile()) return null;
-  if (!canAccess(rel, user)) { logDenied(user, rel); return null; }
   const want = Buffer.from(fileToken(rel, st, user), 'utf8');
   const got = Buffer.from(s, 'utf8');
   if (want.length !== got.length || !crypto.timingSafeEqual(want, got)) return null;

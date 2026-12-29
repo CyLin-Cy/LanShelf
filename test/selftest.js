@@ -425,6 +425,15 @@ const waitBox = { on: false };
       }
       // 完成事件:since = 前端上次看到的时间戳(毫秒), 只给比它新的(照抄真服务)
       if (u.pathname === '/api/play/done') {
+        if (u.searchParams.get('ack') === '1') {
+          var ackRel = u.searchParams.get('rel') || '';
+          var ackKey = u.searchParams.get('taskKey') || '';
+          var beforeN = doneBox.events.length;
+          doneBox.events = doneBox.events.filter(function (e) {
+            return ackKey ? ((e.taskKey || e.rel) !== ackKey) : (e.rel !== ackRel);
+          });
+          return send(200, 'application/json', JSON.stringify({ ok: true, removed: beforeN - doneBox.events.length, now: Date.now() }));
+        }
         const since = Number(u.searchParams.get('since')) || 0;
         return send(200, 'application/json', JSON.stringify({
           events: doneBox.events.filter((e) => e.at > since),
@@ -454,12 +463,17 @@ const waitBox = { on: false };
       // 取消:记下**完整**的请求(自检要验"音轨号/来源有没有带上"), 并把那条从桩服务的任务表里摘掉
       if (u.pathname === '/api/play/cancel') {
         const rel = u.searchParams.get('rel') || '';
+        const ctk = u.searchParams.get('taskKey') || '';
         hits.push('/api/play/cancel?rel=' + rel + '&audio=' + (u.searchParams.get('audio') || '0')
           + '&from=' + (u.searchParams.get('from') || ''));
-        jobsBox.jobs = jobsBox.jobs.filter((j) => j.rel !== rel);
+        const hitJob = jobsBox.jobs.filter((j) => (ctk ? (j.taskKey || j.rel) === ctk : j.rel === rel))[0] || null;
+        jobsBox.jobs = jobsBox.jobs.filter((j) => (ctk ? (j.taskKey || j.rel) !== ctk : j.rel !== rel));
         jobsBox.active = jobsBox.jobs.length;
         jobsBox.queue = 0;
-        return send(200, 'application/json', JSON.stringify({ ok: true, rel, ...jobsBox }));
+        return send(200, 'application/json', JSON.stringify({
+          ok: true, rel, stopped: true, cancelled: true,
+          kind: hitJob ? hitJob.kind : '', taskKey: ctk || (hitJob && hitJob.taskKey) || '', ...jobsBox,
+        }));
       }
       return send(404, 'application/json', '{}');
     });
@@ -1264,6 +1278,8 @@ const BG_PROBE = `(async function(){
   var cbtn = document.querySelector('#bgChip .bgp-row[data-rel="z.mp4"] button[data-act="cancel"]');
   out.selfBtnFound = !!cbtn;
   if (cbtn) cbtn.click();
+  /* T-20261229-05: 取消改为等待服务端确认 (stopped:true) 后再摘行, 所以这里多等一拍. */
+  await new Promise(function (r) { setTimeout(r, 250); });
   out.chipAfterSelf = !!(chipC && chipC.classList.contains('show'));
   // "已取消..."那条提示在 await fetch 之后才弹(见 renderBgChip 里那个 onclick), 所以要等一拍再查;
   // 但状态条本身必须是**同一个 tick** 就没了的 -- 那一句在上面, 不等.
@@ -1373,6 +1389,7 @@ const ADV_PROBE = `(async function(){
   var cb = document.querySelector('#bgChip .bgp-row[data-rel="' + VID1 + '"] button[data-act="cancel"]');
   out.q3bBtn = !!cb;
   if (cb) cb.click();
+  await sleep(200);      // T-20261229-05: 取消等待服务端确认后再摘行
   out.q3bChipGone = !chipShown();
 
   /* ④ 完成提示: T-20261228-06 起走底部常驻通知栏 (#doneDock), 不再是一次性 toast.
@@ -1395,6 +1412,7 @@ const ADV_PROBE = `(async function(){
   var ackBtn = document.querySelector('#doneDock button[data-done-act="ack"]');
   out.d3btn = !!ackBtn;
   if (ackBtn) ackBtn.click();
+  await sleep(260);      // T-20261229-05: ack 等待服务端确认后再收栏
   out.d3dock = (function () { var d = document.getElementById('doneDock'); return !!(d && d.classList.contains('show')); })();
   await checkPlayDone();
   out.d3back = (function () { var d = document.getElementById('doneDock'); return !!(d && d.classList.contains('show')); })();

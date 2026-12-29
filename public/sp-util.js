@@ -256,7 +256,12 @@ function spBgChipPick(d) {
   if (!d || !('jobs' in d)) return null;
   const jobs = Array.isArray(d.jobs) ? d.jobs : [];
   const map = new Map();
-  for (const j of jobs) if (j && j.rel) map.set(j.rel, j);
+  /* T-20261229-05: 以完整任务键为 Map 键; 旧回包没有 taskKey 时退回 rel, 同文件多任务不再互相覆盖. */
+  for (const j of jobs) {
+    if (!j) continue;
+    const k = j.taskKey ? String(j.taskKey) : (j.rel ? String(j.rel) : '');
+    if (k) map.set(k, j);
+  }
   return {
     map,
     totals: { queue: d.queue || 0, active: d.active || 0, max: d.max || 0 },

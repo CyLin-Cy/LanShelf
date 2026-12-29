@@ -5034,8 +5034,9 @@ function placeViewerToast() {
      ③ 文件卡片/列表上的进行中角标:全局只读可见(按当前用户可见文件夹过滤),
         显示在 jobsByRel; 本机可控制的任务在 myJobsByRel.
      T-20261228-05: 所有任务类提示改走通用 toast(), 不再使用 bgToast/#toastBox. */
-const jobsByRel = new Map();     // rel -> { rel, tier, stage, pct, speed, mine? } 全局只读角标
-const myJobsByRel = new Map();   // rel -> job 仅本客户端 (clientId + 当前登录用户) 的任务控制条
+/* T-20261229-05: 两张任务表都按完整任务键 (taskKey, 缺省退回 rel) 索引, 同文件的多音轨/强制任务各占一行. */
+const jobsByRel = new Map();     // taskKey -> { rel, taskKey, tier, stage, pct, speed, mine? } 全局只读角标
+const myJobsByRel = new Map();   // taskKey -> job 仅本客户端 (clientId + 当前登录用户) 的任务控制条
 let bgTotals = { queue: 0, active: 0, max: 0 };
 /** "刚起过任务"的保护窗口 (bgchip spec 的 gate 读 jobsExpectUntil): 点完[使用]那一刻到 /api/play/status 回来,
  *  服务端任务表里真的出现这条之间有几秒空档, 这段时间不许把轮询链停掉.
@@ -5185,7 +5186,7 @@ function captureBgFocus(chip) {
   if (!listEl || !a || !listEl.contains(a)) return null;
   const row = a.closest('.bgp-row');
   const rows = listEl.querySelectorAll('.bgp-row');
-  return { rel: a.getAttribute('data-rel') || '', act: a.getAttribute('data-act') || '', idx: row ? Array.prototype.indexOf.call(rows, row) : -1 };
+  return { rel: a.getAttribute('data-rel') || '', taskKey: a.getAttribute('data-taskkey') || '', act: a.getAttribute('data-act') || '', idx: row ? Array.prototype.indexOf.call(rows, row) : -1 };
 }
 function bgcFocusRow(chip, idx) {
   const listEl = chip && chip.querySelector('#bgpList');
@@ -5208,7 +5209,10 @@ function restoreBgFocus(chip, fi) {
   const btns = listEl.querySelectorAll('button[data-act]');
   for (let i = 0; i < btns.length; i++) {
     if (btns[i].disabled) continue;
-    if (btns[i].getAttribute('data-rel') === fi.rel && btns[i].getAttribute('data-act') === fi.act) {
+    const sameTask = fi.taskKey
+      ? (btns[i].getAttribute('data-taskkey') === fi.taskKey)
+      : (btns[i].getAttribute('data-rel') === fi.rel);
+    if (sameTask && btns[i].getAttribute('data-act') === fi.act) {
       try { btns[i].focus(); } catch (_) {}
       return;
     }
@@ -5247,14 +5251,38 @@ function bgcOpenJob(j) {
 
 async function bgcCancelJob(j, idx) {
   if (!j || !j.rel) return;
-  // 取消是服务端动作: 本地先摘掉, 避免等下一轮轮询才消失.
-  myJobsByRel.delete(j.rel);
-  jobsByRel.delete(j.rel);
+  /* T-20261229-05: 取消是服务端动作. 先等服务端确认 (stopped:true 且 HTTP 成功) 再删本地行;
+     失败时保留任务行并提示原因. 请求带完整任务键, 不误取消同文件的其他任务. */
+  const key = j.taskKey || j.rel;
+  const qs = '/api/play/cancel?rel=' + enc(j.rel) + '&audio=' + (j.audioIdx || 0)
+    + (j.forced ? '&force=1' : '') + (j.taskKey ? '&taskKey=' + enc(j.taskKey) : '')
+    + '&from=chip&cid=' + enc(playClientId());
+  let r = null, d = null;
+  try {
+    const res = await fetch(qs, { method: 'POST' });
+    let body = null;
+    try { body = await res.json(); } catch (_) {}
+    r = { ok: res.ok, status: res.status };
+    d = body;
+  } catch (_) { r = null; d = null; }
+  if (!r || !r.ok) {
+    const msg = (d && d.error) || ('请求失败 (HTTP ' + (r ? r.status : '网络错误') + ')');
+    toast('取消失败: ' + msg + ', 任务仍在', 7000);
+    pollBgJobs();
+    return;
+  }
+  const stopped = !!(d && (d.stopped === true || d.cancelled === true));
+  if (!stopped) {
+    refreshJobsNow();
+    toast('服务未确认取消, 任务可能已完成或正在提交', 6000);
+    return;
+  }
+  myJobsByRel.delete(key);
+  jobsByRel.delete(key);
   renderBgChip();
   patchJobBadges();
   bgcFocusAfterCancel(idx);
-  try { await fetch('/api/play/cancel?rel=' + enc(j.rel) + '&audio=' + (j.audioIdx || 0) + '&from=chip&cid=' + enc(playClientId()), { method: 'POST' }); } catch (_) {}
-  const kw = jobKindWord(j);
+  const kw = (d && (d.kind === 'transcode' || d.kind === 'remux')) ? d.kind : jobKindWord(j);
   toast(kw ? ('后台' + convertWord(kw) + '任务已取消') : '后台任务已取消', 5000);
   pollBgJobs();
 }
@@ -5266,7 +5294,7 @@ function onBgChipClick(ev) {
   if (ev.target.closest('#bgpCollapse')) { bgcSetCollapsed(true, true); return; }
   const b = ev.target.closest('button[data-act]');
   if (!b || b.disabled) return;
-  const j = myJobsByRel.get(b.getAttribute('data-rel'));
+  const j = myJobsByRel.get(b.getAttribute('data-taskkey') || b.getAttribute('data-rel'));
   if (!j) return;
   const act = b.getAttribute('data-act');
   if (act === 'open') { bgcOpenJob(j); return; }
@@ -5304,8 +5332,9 @@ function renderBgChipPanel(jobs) {
       if (j.speed) speedHtml = '<span class="bgp-speed"> · ' + esc(j.speed) + '</span>';
     } else stat = '准备中';
     const cls = 'bgp-row' + (isQueued ? ' queued' : '') + (isPreparing ? ' preparing' : '');
-    sigParts.push([j.rel, kw || 'unknown', stat, j.speed || '', cls, name].join('\u0001'));
-    htmlParts.push('<div class="' + cls + '" data-rel="' + esc(j.rel) + '">'
+    const tk = j.taskKey || j.rel || '';
+    sigParts.push([j.rel, tk, kw || 'unknown', stat, j.speed || '', cls, name].join('\u0001'));
+    htmlParts.push('<div class="' + cls + '" data-rel="' + esc(j.rel) + '" data-taskkey="' + esc(tk) + '">'
       + '<div class="bgp-main">'
       + '<div class="bgp-name-line"><span class="bgp-kind' + (tc ? ' tc' : '') + '">' + kindTxt + '</span>'
       + '<span class="bgp-name" title="' + esc(name) + '">' + esc(name) + '</span></div>'
@@ -5313,10 +5342,10 @@ function renderBgChipPanel(jobs) {
       + '<span class="bgp-stat">' + esc(stat) + speedHtml + '</span></div>'
       + '</div>'
       + '<div class="bgp-acts">'
-      + '<button type="button" class="bgp-btn primary" data-act="open" data-rel="' + esc(j.rel) + '"'
+      + '<button type="button" class="bgp-btn primary" data-act="open" data-rel="' + esc(j.rel) + '" data-taskkey="' + esc(tk) + '"'
       + (isQueued ? ' disabled aria-disabled="true" title="排队中, 尚未开始"' : '')
       + '>查看</button>'
-      + '<button type="button" class="bgp-btn danger" data-act="cancel" data-rel="' + esc(j.rel) + '">取消</button>'
+      + '<button type="button" class="bgp-btn danger" data-act="cancel" data-rel="' + esc(j.rel) + '" data-taskkey="' + esc(tk) + '">取消</button>'
       + '</div></div>');
   });
   const parts = [];
@@ -5427,7 +5456,12 @@ function patchJobBadges() {
 
 /** 这个文件正在转吗(角标用):返回 { word, pctTxt, tc } 或 null */
 function jobFor(rel) {
-  const j = rel ? jobsByRel.get(rel) : null;
+  if (!rel) return null;
+  /* T-20261229-05: 任务表按 taskKey 索引; 角标按文件 rel 取其中一条 (同名多任务时取第一条). */
+  let j = jobsByRel.get(rel) || null;
+  if (!j) {
+    for (const v of jobsByRel.values()) { if (v && v.rel === rel) { j = v; break; } }
+  }
   if (!j) return null;
   const kw = jobKindWord(j);
   const tc = kw === 'transcode';
@@ -5514,12 +5548,39 @@ let doneMulti = false;
 let doneOpen = false;
 let doneFetching = false;
 let doneSig = '';
+/* T-20261229-05: doneAcked 按完整任务键 (缺省 rel) 记录, 加容量上限与 TTL; 身份清理时清空. */
+const DONE_ACK_MAX = 300;
 const doneAcked = new Map();
+const DONE_ACK_TTL_MS = 24 * 60 * 60 * 1000;
 
-function ackPlayDone(rel) {
+function doneTaskKey(ev) {
+  return String((ev && (ev.taskKey || ev.rel)) || '');
+}
+
+function doneAckedTrim() {
+  const now = Date.now();
+  for (const [k, rec] of doneAcked) {
+    const t = (rec && typeof rec === 'object') ? Number(rec.ackAt) : Number(rec);
+    if (!(t + DONE_ACK_TTL_MS > now)) doneAcked.delete(k);
+  }
+  while (doneAcked.size > DONE_ACK_MAX) {
+    const first = doneAcked.keys().next().value;
+    if (first === undefined) break;
+    doneAcked.delete(first);
+  }
+}
+
+/** 向服务端确认一条完成通知. 返回 Promise<boolean>; 失败时调用方应保留本地通知, 不静默丢失. */
+async function ackPlayDone(rel, taskKey) {
+  if (!rel && !taskKey) return false;
   try {
-    fetch('/api/play/done?ack=1&rel=' + enc(rel || '') + '&cid=' + enc(playClientId()), { method: 'POST' }).catch(() => {});
-  } catch (_) {}
+    const r = await fetch('/api/play/done?ack=1&rel=' + enc(rel || '')
+      + (taskKey ? '&taskKey=' + enc(taskKey) : '')
+      + '&cid=' + enc(playClientId()), { method: 'POST' });
+    if (!r.ok) return false;
+    const d = await r.json().catch(() => null);
+    return !!(d && d.ok === true);
+  } catch (_) { return false; }
 }
 
 function doneLabel(ev) {
@@ -5550,8 +5611,8 @@ function doneHtml() {
     const only = doneEvs[0];
     return '<div class="done-bar">'
       + '<span class="done-title" title="' + esc(only.name) + '">' + esc(doneLabel(only)) + '</span>'
-      + '<button type="button" class="bar-btn primary" data-done-act="open" data-rel="' + esc(only.rel) + '">打开</button>'
-      + '<button type="button" class="bar-btn" data-done-act="ack" data-rel="' + esc(only.rel) + '">已读</button>'
+      + '<button type="button" class="bar-btn primary" data-done-act="open" data-rel="' + esc(only.rel) + '" data-taskkey="' + esc(doneTaskKey(only)) + '">打开</button>'
+      + '<button type="button" class="bar-btn" data-done-act="ack" data-rel="' + esc(only.rel) + '" data-taskkey="' + esc(doneTaskKey(only)) + '">已读</button>'
       + '</div>';
   }
   let html = '<div class="done-acc' + (doneOpen ? ' open' : '') + '">'
@@ -5565,8 +5626,8 @@ function doneHtml() {
     + '<div class="bd" id="doneBd" role="group" aria-label="完成明细"' + (doneOpen ? '' : ' hidden') + '>';
   doneEvs.slice(0, 3).forEach(function (ev) {
     html += '<div class="done-row"><span class="done-name" title="' + esc(ev.name) + '">' + esc(doneLabel(ev)) + '</span>'
-      + '<button type="button" class="bar-btn primary" data-done-act="open" data-rel="' + esc(ev.rel) + '">打开</button>'
-      + '<button type="button" class="bar-btn" data-done-act="ack" data-rel="' + esc(ev.rel) + '">已读</button></div>';
+      + '<button type="button" class="bar-btn primary" data-done-act="open" data-rel="' + esc(ev.rel) + '" data-taskkey="' + esc(doneTaskKey(ev)) + '">打开</button>'
+      + '<button type="button" class="bar-btn" data-done-act="ack" data-rel="' + esc(ev.rel) + '" data-taskkey="' + esc(doneTaskKey(ev)) + '">已读</button></div>';
   });
   if (n > 3) html += '<div class="done-sum">另有 ' + (n - 3) + ' 个视频已转好</div>';
   html += '</div></div>';
@@ -5580,6 +5641,7 @@ function captureDoneFocus(dock) {
   const row = a.closest('.done-row');
   return {
     act: a.getAttribute('data-done-act') || '', rel: a.getAttribute('data-rel') || '',
+    taskKey: a.getAttribute('data-taskkey') || '',
     idx: row ? Array.prototype.indexOf.call(rows, row) : -1,
     multi: doneMulti, open: doneOpen,
   };
@@ -5598,7 +5660,10 @@ function restoreDoneFocus(dock, fi) {
   if (fi.rel) {
     const btns = dock.querySelectorAll('button[data-done-act]');
     for (let i = 0; i < btns.length; i++) {
-      if (btns[i].getAttribute('data-rel') === fi.rel && btns[i].getAttribute('data-done-act') === fi.act && visible(btns[i])) { target = btns[i]; break; }
+      const sameTask = fi.taskKey
+        ? (btns[i].getAttribute('data-taskkey') === fi.taskKey)
+        : (btns[i].getAttribute('data-rel') === fi.rel);
+      if (sameTask && btns[i].getAttribute('data-done-act') === fi.act && visible(btns[i])) { target = btns[i]; break; }
     }
   }
   if (!target && fi.act === 'all') target = dock.querySelector('[data-done-act="all"]');
@@ -5621,7 +5686,7 @@ function renderDoneDock() {
     layoutBgChipStack();
     return;
   }
-  const sig = JSON.stringify({ m: doneMulti, o: doneOpen, e: doneEvs.map(function (ev) { return [ev.rel, ev.name]; }) });
+  const sig = JSON.stringify({ m: doneMulti, o: doneOpen, e: doneEvs.map(function (ev) { return [doneTaskKey(ev), ev.rel, ev.name]; }) });
   if (sig !== doneSig) {
     const fi = captureDoneFocus(dock);
     dock.innerHTML = doneHtml();
@@ -5633,11 +5698,18 @@ function renderDoneDock() {
   layoutBgChipStack();
 }
 
-function ackDoneEvent(rel, at) {
-  if (!rel) return;
-  doneAcked.set(rel, Number(at) || Date.now());
-  doneEvs = doneEvs.filter(function (e) { return e.rel !== rel; });
-  ackPlayDone(rel);
+/** 确认一条完成通知: 先等服务端确认再移除本地行; 失败保留本地通知并提示, 刷新后不会重复出现已读项. */
+async function ackDoneEvent(ev) {
+  if (!ev) return false;
+  const key = doneTaskKey(ev);
+  if (!key) return false;
+  const okAck = await ackPlayDone(ev.rel || '', ev.taskKey || '');
+  if (!okAck) return false;
+  /* 同时记事件时刻 (用于判断"同任务是否有更新的完成事件") 与确认时刻 (用于 TTL). */
+  doneAcked.set(key, { evAt: Number(ev.at) || 0, ackAt: Date.now() });
+  doneAckedTrim();
+  doneEvs = doneEvs.filter(function (e) { return doneTaskKey(e) !== key; });
+  return true;
 }
 
 function afterDockAction(idx) {
@@ -5667,7 +5739,7 @@ function afterDockAction(idx) {
   }
 }
 
-function onDoneDockClick(ev) {
+async function onDoneDockClick(ev) {
   const dock = ev.currentTarget;
   if (!dock) return;
   const b = ev.target.closest('button[data-done-act]');
@@ -5680,21 +5752,27 @@ function onDoneDockClick(ev) {
     return;
   }
   if (act === 'all') {
-    const rels = doneEvs.slice();
-    rels.forEach(function (e) { ackDoneEvent(e.rel, e.at); });
+    const items = doneEvs.slice();
+    let failed = 0;
+    for (const e of items) { if (!(await ackDoneEvent(e))) failed++; }
+    if (failed) toast('有 ' + failed + ' 条通知确认失败, 已保留', 6000);
     renderDoneDock();
     afterDockAction(0);
     return;
   }
   const rel = b.getAttribute('data-rel');
-  const item = doneEvs.find(function (e) { return e.rel === rel; });
+  const tk = b.getAttribute('data-taskkey') || '';
+  const item = doneEvs.find(function (e) {
+    return tk ? (e.taskKey || e.rel) === tk : e.rel === rel;
+  });
   if (!item) return;
   const rows = dock.querySelectorAll('.done-row');
   const rowEl = b.closest('.done-row');
   const idx = rowEl ? Array.prototype.indexOf.call(rows, rowEl) : 0;
-  ackDoneEvent(item.rel, item.at);
-  renderDoneDock();
   if (act === 'open') { openRel(item.rel); flashRelCard(item.rel); }
+  const okAck = await ackDoneEvent(item);
+  if (!okAck) toast('确认失败, 通知已保留: ' + prettyName(item.name || ''), 6000);
+  renderDoneDock();
   afterDockAction(idx);
 }
 
@@ -5708,21 +5786,27 @@ async function checkPlayDone() {
     const d = await r.json();
     const cur = (viewer.open && viewer.list && viewer.list[viewer.i]) ? viewer.list[viewer.i] : null;
     const incoming = Array.isArray(d.events) ? d.events : [];
-    const byRel = new Map();
+    doneAckedTrim();
+    /* T-20261229-05: 完成事件按完整任务键 (taskKey, 缺省 rel) 去重, 同文件多个任务各占一条通知. */
+    const byKey = new Map();
     for (const ev of incoming) {
-      if (!ev || !ev.rel || byRel.has(ev.rel)) continue;
-      if (cur && ev.rel === cur.rel) { ackPlayDone(ev.rel); continue; }
-      const ackedAt = doneAcked.get(ev.rel);
-      if (ackedAt && !(Number(ev.at) > ackedAt)) continue;
-      if (ackedAt) doneAcked.delete(ev.rel);
-      byRel.set(ev.rel, ev);
+      if (!ev || !ev.rel) continue;
+      const k = doneTaskKey(ev);
+      if (!k || byKey.has(k)) continue;
+      if (cur && ev.rel === cur.rel) { ackPlayDone(ev.rel, ev.taskKey || ''); continue; }
+      const ackRec = doneAcked.get(k);
+      const ackedAt = ackRec && typeof ackRec === 'object' ? Number(ackRec.evAt) : Number(ackRec || 0);
+      if (ackRec && !(Number(ev.at) > ackedAt)) continue;
+      if (ackRec) doneAcked.delete(k);
+      byKey.set(k, ev);
     }
     const next = [];
     for (const old of doneEvs) {
-      const fresh = byRel.get(old.rel);
-      if (fresh) { next.push(fresh); byRel.delete(old.rel); }
+      const k = doneTaskKey(old);
+      const fresh = byKey.get(k);
+      if (fresh) { next.push(fresh); byKey.delete(k); }
     }
-    for (const ev of byRel.values()) next.push(ev);
+    for (const ev of byKey.values()) next.push(ev);
     const wasMulti = doneMulti;
     doneEvs = next;
     if (!doneEvs.length) { doneMulti = false; doneOpen = false; }
@@ -6833,6 +6917,10 @@ function showCurrent(opts) {
     // 以前只有第 3 层,而且只对 > 8 MB 的图给:5 MB 的图用户就得先盯着转圈.
     const big = (e.size || 0) > VPRE_BIG;
     const done = () => { vSpin.classList.remove('show'); hideViewerHint(); };
+    /* T-20261229-09 (F-10): 图片加载的当前条目守卫. 快速切图后, 旧图片/旧预览的 load/error 回调
+       不得再操作新舞台 (不改转圈/不追加旧占位/不用旧错误页覆盖新内容). */
+    const imgCurrent = () => viewer.list[viewer.i] === e;
+    const imgOnStage = () => imgCurrent() && vStage.contains(img);
     let prev = null;                       // 当前占位的那张
     let prevRank = 0;                      // 占位的"等级":只许升级,不许降级(见下面 addPrev)
     const pooled = vpreTake(e.rel);
@@ -6848,6 +6936,8 @@ function showCurrent(opts) {
       const p = new Image();
       p.alt = e.name;
       p.onload = () => {
+        /* 占位图尚未入舞台, 不能查 vStage.contains(p); 只认"仍是当前原图且原图仍在舞台". */
+        if (!imgOnStage()) return;
         if (img.complete && img.naturalWidth) return;    // 原图已经上屏了,占位别再来顶它
         if (prev && vStage.contains(prev) && rank <= prevRank) return;   // 已经有更清楚的了
         // 尺寸按**原图那个 <img> 的盒子**来:它虽然还没画出来,但浏览器已经照
@@ -6899,12 +6989,14 @@ function showCurrent(opts) {
       vpreKick();
     } else {
       img.onload = () => {
+        if (!imgOnStage()) return;
         done();
         if (prev && vStage.contains(prev)) vStage.replaceChild(img, prev);   // 原图到了:把占位换掉
         vStage.classList.remove('ph');                  // 原图自己撑舞台(尺寸和占位图一样,不会跳)
         vpreKick();                                     // 当前这张上屏了,现在才轮到暖邻居
       };
       img.onerror = () => {
+        if (!imgOnStage()) return;
         done();
         vStage.classList.remove('ph');
         vpreKick();                                     // 这张废了,但用户还要往下翻
@@ -7079,12 +7171,13 @@ function showCurrent(opts) {
     //   都会带 retry=1),服务端也只认那一种(见 server.js 的 cancelled 分支).
     let remuxKind = '';
     let remuxOwned = false;          // 当前这次转换是否由本客户端发起 (非 owner 只跟随进度, 不能取消)
+    let remuxTaskKey = '';           // T-20261229-05: 本卡片当前任务的完整键 (取消时带回去, 不误伤同文件其他任务)
     // ★ "显式重开"的预算(见 waitRemux 的 cancelled 分支): 打开该片 / [重新转封装] / 从后台切回前台
     //   都会把它充满, 用光就照实停在取消屏上. ⚠ 1.5 秒那条普通轮询链**不许**动它(那是 P0-4 的底线).
     let retryLeft = 3;
     // explicit = true 表示"用户在按钮上明确点了取消"(那颗按钮永远有效,即使已经转后台);
     // 不带参数 = 关灯箱/换片那种自动收尾 -- 已经转后台的任务**不**该被这种路径取消.
-    const cancelThisRemux = (explicit) => {
+    const cancelThisRemux = async (explicit) => {
       if (remuxCancelled) return;
       if (!remuxOwned) {
         // 非发起客户端: 只停止本卡片轮询, 不向服务端发取消, 也不显示"已取消"屏.
@@ -7094,6 +7187,32 @@ function showCurrent(opts) {
         hideViewerPct();
         hideViewerHint();
         return;
+      }
+      /* T-20261229-05: 先等服务端确认再改界面. 失败 (403/409/500/网络/stopped:false) 时保留现状并提示,
+         不再乐观显示"已取消"然后任务继续跑. */
+      const from = explicit ? 'page' : 'nav';
+      if (triedRemux) {
+        let r = null, d = null;
+        try {
+          const qs = '/api/play/cancel?rel=' + enc(e.rel) + '&audio=' + vAudioIdx
+            + '&force=' + (forceRemux ? '1' : '0')
+            + (remuxTaskKey ? '&taskKey=' + enc(remuxTaskKey) : '')
+            + '&from=' + from + '&cid=' + enc(playClientId());
+          const res = await fetch(qs, { method: 'POST' });
+          let body = null;
+          try { body = await res.json(); } catch (_) {}
+          r = { ok: res.ok, status: res.status };
+          d = body;
+        } catch (_) { r = null; d = null; }
+        if (!r || !r.ok) {
+          const msg = (d && d.error) || ('请求失败 (HTTP ' + (r ? r.status : '网络错误') + ')');
+          toast('取消失败: ' + msg, 7000);
+          return;                       // 任务行与轮询保持原样, 用户可重试
+        }
+        if (!(d && (d.stopped === true || d.cancelled === true))) {
+          toast('服务未确认取消, 任务可能已完成或正在提交', 6000);
+          return;
+        }
       }
       remuxCancelled = true;
       stopPoll();                      // 停掉 1.5 秒链式轮询,否则它下一步又会把视频要回来
@@ -7108,9 +7227,6 @@ function showCurrent(opts) {
       //   曾经会顺手把转封装**开起来**, 于是"打开一部浏览器本来就能直播的 mp4 再关掉"就在缓存里
       //   留了一整份该片的副本(2026-10-16 实测 3/3). 服务端已改成只读档, 这里再挡一道:
       //   取消/问状态本来就该是零成本, 不该为一个从没起过的任务去敲服务端.
-      if (triedRemux) {
-        try { fetch('/api/play/cancel?rel=' + enc(e.rel) + '&audio=' + vAudioIdx + '&force=' + (forceRemux ? '1' : '0') + '&from=' + (explicit ? 'page' : 'nav') + '&cid=' + enc(playClientId()), { method: 'POST' }).catch(() => {}); } catch (_) {}
-      }
       convertBarOff();                 // 取消:那条"取消/后台"按钮行也一起收掉
       hideViewerPct();
       hideViewerHint();
@@ -7500,7 +7616,10 @@ function showCurrent(opts) {
             // 档位与原因都从这一份回包里取: tier/lossKind 决定"转封装"还是"转码";
             // error 是服务端给的人话原因("在设置页里取消" / "已经 180 秒没有人查看进度,已自动停止转封装")
             showPhase('cancelled', {
-              kind: ((typeof d.tier === 'number' && d.tier >= 2) || d.lossKind === 'video') ? 'transcode' : 'remux',
+              /* T-20261229-05: 类型优先取服务端任务登记时的 kind (排队/准备中也能说准),
+                 旧回包再按 tier/lossKind 兼容. */
+              kind: (d.kind === 'transcode' || d.kind === 'remux') ? d.kind
+                : (((typeof d.tier === 'number' && d.tier >= 2) || d.lossKind === 'video') ? 'transcode' : (remuxKind || 'remux')),
               reason: d.error,
             });
             // ★ 但如果这一次查询本来就是"人明确要看"(isRetry), 那多半是服务端还在收尾上一次任务
@@ -7544,9 +7663,12 @@ function showCurrent(opts) {
           //        一次(见 applyPlan), 空串时才回退 'remux'.
           //   安全性: videoBad === true 时服务端**不会**走第 1 档(见 playPlan 里按
           //   videoBad 要求重编码档), 所以首屏判 transcode 不会被后续 onProgress 的 tier 打脸.
-          const kind = (typeof d.tier === 'number')
-            ? ((d.tier >= 2 || d.lossKind === 'video') ? 'transcode' : 'remux')
-            : ((d.lossKind === 'video' || d.videoBad) ? 'transcode' : (remuxKind || 'remux'));
+          /* T-20261229-05: 服务端任务记录带 taskKey 与 kind 后, 优先用它们. */
+          if (typeof d.taskKey === 'string' && d.taskKey) remuxTaskKey = d.taskKey;
+          const kind = (d.kind === 'transcode' || d.kind === 'remux') ? d.kind
+            : ((typeof d.tier === 'number')
+              ? ((d.tier >= 2 || d.lossKind === 'video') ? 'transcode' : 'remux')
+              : ((d.lossKind === 'video' || d.videoBad) ? 'transcode' : (remuxKind || 'remux')));
           remuxKind = kind;                // 记成"本卡片的档位":取消屏与按钮行的文案都由它决定
           // 阶段行(d.stage)缺省时说什么: 转码档用服务端那份档位表的正式名(见 convertPlayable 里那份档位表),
           // 与后续 onProgress 上报的 t.stage 逐字一致 -- 第二帧换上来时是同一句话, 不会抖动.
@@ -7562,7 +7684,7 @@ function showCurrent(opts) {
           //   这里补一次轮询:任务表有了内容, 轮询链就会自己续着跑, 关灯箱后角标也立刻在.
           //   (只在表里还没有这条时补, 免得 1.5 秒一次的轮询链被重复打断/叠加.)
           expectJobSoon();                     // 先给个保护窗口:接下来的快照万一是空的, 也别把链停掉
-          if (e.rel && !myJobsByRel.has(e.rel)) refreshJobsNow();
+      if (e.rel && !Array.from(myJobsByRel.values()).some(function (x) { return x && x.rel === e.rel; })) refreshJobsNow();
           // 说明白**到底哪儿不对**:以前一律说"这种容器浏览器不认",可 MKV/TrueHD 这种
           // 容器没毛病,坏的是音轨(服务端 playReason 会把容器/音轨/视频分清楚).
           // 容器坏的那一档报**后缀**(Beta.ts -> '无法播放 ts视频'),所以要带上文件名.
@@ -11580,14 +11702,27 @@ async function spFetch(path, opts) {
      GET 成功绝不清; 未知域的写只释放渲染, 不清任何草稿. */
   if ((o.method || 'GET').toUpperCase() !== 'GET') {
     const wp = String(path || '').split('?')[0];
+    /* T-20261229-07: 先按 API 路径 + 请求 action/字段映射到细粒度 dirty 域, 只清本次提交的域.
+       /api/covers 只清封面域; /api/thumbcache 按 action 清对应域; 未覆盖的情形回退到分区级. */
+    let domain = '';
     let clearSec = '';
+    let action = '';
+    try { const jb = o.body ? JSON.parse(String(o.body)) : null; action = (jb && typeof jb.action === 'string') ? jb.action : ''; } catch (_) { action = ''; }
     if (wp.indexOf('/api/searchcfg') === 0) clearSec = 'search';
     else if (wp.indexOf('/api/playcfg') === 0) clearSec = 'play';
-    else if (wp.indexOf('/api/thumbcache') === 0 || wp.indexOf('/api/covers') === 0) clearSec = 'cache';
-    else if (wp.indexOf('/api/users') === 0) clearSec = 'users';
+    else if (wp.indexOf('/api/covers') === 0) domain = 'cover';
+    else if (wp.indexOf('/api/thumbcache') === 0) {
+      if (action === 'cover' || action === 'covers') domain = 'cover';
+      else if (action === 'cap') domain = 'cap';
+      else if (action === 'auto') domain = 'auto';
+      else if (action === 'setDir') domain = 'dir';
+      else if (action === 'video') domain = 'video';
+      else clearSec = 'cache';
+    } else if (wp.indexOf('/api/users') === 0) clearSec = 'users';
     else if (wp.indexOf('/api/admin/config') === 0) clearSec = 'admin';
     else if (wp.indexOf('/api/roots') === 0 || wp.indexOf('/api/browseopts') === 0) clearSec = 'folders';
-    if (clearSec) spSyncClearAllDirty(clearSec);
+    if (domain) spSyncClearDirtyDomain(domain);
+    else if (clearSec) spSyncClearAllDirty(clearSec);
     else spSyncRenderRelease();
   }
   return data;
@@ -11837,6 +11972,9 @@ function spSyncMarkDirty(el) {
   el.setAttribute('data-sync-dirty', '1');
   const key = el.id || (el.name || '') || String(Math.random());
   el.setAttribute('data-sync-dirty-key', key);
+  /* T-20261229-07: 记录该输入属于哪个细粒度 dirty 域. 未标注视为分区级 (兼容旧行为).
+     设了域的输入只在对应写的成功响应里被清, 保存封面/缓存设置不会清到无关草稿. */
+  if (el.dataset && el.dataset.dirtyDomain) el.setAttribute('data-sync-dirty-domain', el.dataset.dirtyDomain);
   SyncBus.dirtyAt[key] = Date.now();
   /* Q-07: 未提交草稿不再因 30 秒定时器自动失去保护; 只在提交/域清理/身份重置时解除. */
 }
@@ -11858,6 +11996,19 @@ function spSyncClearAllDirty(onlySec) {
   }
   if (!onlySec) SyncBus.dirtyAt = {};
   spSyncRenderRelease();
+}
+
+/** 按细粒度域清 dirty: 只清带该 domain 的输入 (其余域与未标注的保留). */
+function spSyncClearDirtyDomain(domain) {
+  if (!domain) return;
+  const boxes = Object.values(SyncWiring.containers).flat();
+  for (const box of boxes) {
+    const root = SyncDom.querySelector(box);
+    if (!root) continue;
+    for (const el of root.querySelectorAll('[data-sync-dirty="1"]')) {
+      if (el.getAttribute('data-sync-dirty-domain') === domain) spSyncClearDirty(el);
+    }
+  }
 }
 /* 事件委托: 五个分区容器内的输入框输入即打标.
    ★ blur 不解除 dirty (16 轮 R6 实现澄清): 计划 R5 场景要求"切到别的分区后未提交输入仍在",
@@ -12460,8 +12611,9 @@ function spBgChipApply(patch) {
   jobsByRel.clear();
   myJobsByRel.clear();
   for (const [k, v] of patch.map) {
-    jobsByRel.set(k, v);
-    if (v && v.mine !== false) myJobsByRel.set(k, v);
+    const key = (v && v.taskKey) ? String(v.taskKey) : k;
+    jobsByRel.set(key, v);
+    if (v && v.mine !== false) myJobsByRel.set(key, v);
   }
   bgTotals = patch.totals;
   let dropped = false;
@@ -12774,6 +12926,8 @@ function spAuthClear() {
   try { sessionStorage.removeItem('fb-admin'); } catch (_) { /* 隐私模式 */ }
   /* Q-07 D1: 身份派生字段清理收口到 SP_DOMAINS.identity.reset() (public/sp-stores.js), 字段集合与清理规则不变. */
   SP_DOMAINS.identity.reset();
+  /* T-20261229-05 (F-17): 完成通知已读记录随身份清理, 不跨账号残留. */
+  try { if (typeof doneAcked !== 'undefined' && doneAcked && doneAcked.clear) doneAcked.clear(); } catch (_) {}
   /* Q-07 D2 续: 清掉 SyncBus 各 spec 的 hadData, 新身份首次失败不复用上一身份的已加载状态. */
   try { resetSpecHadData(SyncBus.specs); } catch (_) { /* 非浏览器/vm 宿主忽略 */ }
   try { if (typeof SP_EL !== 'undefined' && typeof SHELL !== 'undefined') for (const s of Object.keys(SP_EL)) SHELL.clear(s); } catch (_) { /* 身份清理一并隐藏分区状态条 */ }
@@ -12853,7 +13007,9 @@ function spAuthRender() {
   let btn = '';
   let pop = '';
 
-  if (SP.auth) {
+  /* T-20261229-07 (F-13): 只信服务端已确认的管理员态 (SP.admin); 本地残留的 sid 在 SP.admin=false
+     时不应继续画成"已登录". */
+  if (SP.auth && SP.admin) {
     // 只显示"空闲多少分钟", 不倒数: 每次请求都会续期, 倒计时会一跳一跳的, 反而像出 bug
     /* 2026-11-16: 关掉[会话时限]时后端给的是 null(显式), 这时要直说"不会自动退出".
        不能退回默认 10 分钟 -- 那会告诉用户一句假话. 老缓存里没有这个键时才用 10 兜底. */
@@ -17707,7 +17863,10 @@ async function spCapFlush(patch, rerender) {
   const r = await spAct(null, () => spFetch('/api/thumbcache', { method: 'POST', json: body }));
   if (!r.ok) {
     toast((r.error || '操作失败') + ', 界面未保存, 请核对服务端值', 9000);
-    return;
+    /* T-20261229-07 (F-11): 保存失败时把界面恢复到服务端旧值 (SP.thumb 仍是旧值),
+       不让分段控件停在未保存的乐观档位上. 重画会按 SP.thumb 重画分段与数值. */
+    try { spRenderCache(); } catch (_) {}
+    return false;
   }
   const d = r.data || {};
   /* 逐项写回. capLimit 是服务端算出来的(可能因环境变量或夹取而与提交值不同),
@@ -17720,6 +17879,7 @@ async function spCapFlush(patch, rerender) {
   spSyncRestart('cleancfg');
   if (rerender) spRenderCache();
   toast('已保存', 1800);
+  return true;
 }
 
 /** 折叠面板外壳: 标题在左, 三角(旋转箭头)在行尾, button 语义(Tab+Enter 可开合).
@@ -18127,7 +18287,7 @@ function spRenderThumb() {
     + spAcc('vid', '视频封面',
       '<div class="sp-linerow"><div class="grow">'
       + '<span class="prew">取视频第</span>'
-      + '<input class="sp-in num smnum" id="spVideoSec" type="number"' + spNumAttrs(SP_NUM_SPECS.videoSec) + ' value="' + spEsc(t.videoSecond || 0) + '"'
+      + '<input class="sp-in num smnum" id="spVideoSec" type="number"' + spNumAttrs(SP_NUM_SPECS.videoSec) + ' value="' + spEsc(t.videoSecond || 0) + '" data-dirty-domain="video"'
       + spNeedNumDisabled('cache', LK_CACHE) + '>'
       + '<span class="suf">秒 · 作为视频封面图</span></div></div>');
   spAccSyncReset();   // 标题行那颗[全部展开/收起]跟着这次重画走(2026-11-12)
@@ -18456,7 +18616,7 @@ function spRenderCache() {
     + '<div class="grow" style="flex-direction:column;align-items:stretch">'
     + '<div class="pathrow">'
     + '<input class="sp-in mono pathbox" id="spCacheDir" value="' + spEsc(t.effectiveDir || '')
-    + '" spellcheck="false" autocomplete="off" aria-label="缓存 位置"' + spNeedInput('cache', LK_CACHE) + '>'
+    + '" spellcheck="false" autocomplete="off" aria-label="缓存 位置" data-dirty-domain="dir"' + spNeedInput('cache', LK_CACHE) + '>'
     + '<button type="button" class="sp-btn" data-a="cache-copy">复制路径</button></div>'
     + '<p class="sp-sub">来源 · ' + spEsc(spCacheSource(t.source)) + '</p>'
     + '<div class="btnrow">'
@@ -18628,7 +18788,7 @@ function spRenderCache() {
          遮的是显示, 不是数据 -- SP.thumb.auto[k].value 一直是真值, 开回来时从那里重取.
          为什么 type 要换: type=number 显示不了横杠. */
       + (on
-        ? '<input class="sp-in num segsize q3num" id="spKeep-' + key + '" type="number"'
+        ? '<input class="sp-in num segsize q3num" id="spKeep-' + key + '" type="number" data-dirty-domain="auto"'
           + spNumAttrs(spec) + ' data-k="' + key + '" value="' + v + '"'
           + ' aria-label="' + AUTO_LABELS[key] + ' 保留期"' + spNeedNumDisabled('cache', LK_CACHE) + '>'
         : '<input class="sp-in num segsize q3num sp-ttl-mask sp-numlock" id="spKeep-' + key + '"'
@@ -20746,10 +20906,15 @@ async function spLoadConfig() {
   try {
     SP.cfg = await spFetch('/api/config?full=1');
     SP.admin = true;
+    /* T-20261229-07 (F-13): 服务端明确说不是管理员 (me.admin=false) 时, 本地残留的 sid 已无效,
+       清掉本地登录态, 胶囊与正文都回到只读/未登录, 不再显示"已登录"假象. */
+    if (SP.cfg && SP.cfg.me && SP.cfg.me.admin === false && SP.auth) spAuthClear();
   } catch (e) {
     // 403 = 有账号但不是管理员; 401 = 根本没登录上(sid 过期 / 被本机踢了)
     if (e.status !== 403 && e.status !== 401) throw e;
     SP.admin = false;
+    /* 过期或被踢的 sid 清掉本地凭据 (sessionStorage + 内存), 避免胶囊继续显示已登录. */
+    if (SP.auth) spAuthClear();
     // 退回基础清单. 连它都读不到(会话刚过期)时不能让设置页整个白掉:
     // 保留上一次的 cfg, 让用户至少能看到内容 + 登录条.
     try { SP.cfg = await spFetch('/api/config'); } catch (_) { SP.cfg = SP.cfg || {}; }
@@ -24136,6 +24301,15 @@ document.addEventListener('keydown', (ev) => {
   if (ev.key !== 'Escape' || !spOpen()) return;
   ev.preventDefault();
   ev.stopPropagation();
+  /* T-20261229-07 (F-12): 登录气泡是最内层浮层; 设置页捕获阶段先处理它, 不让设置页
+     自己吞掉 Esc 导致气泡关不掉. 关闭后焦点回到胶囊按钮. */
+  const apop = $('authPop');
+  if (apop && apop.classList.contains('show')) {
+    spAuthPopClose();
+    const wb = $('whoBtn');
+    if (wb) { try { wb.focus(); } catch (_) {} }
+    return;
+  }
   /* 运行日志 / 管理审计全屏(2026-11-12): 全屏盖住了页头, 桌面上 Esc 是最直觉的出口.
      必须排在下面两段之前: 全屏态没有浮层, 排后面会掉进末尾那句"什么都不关, 吞掉这一击",
      表现为按了没反应. 窄档 .. 菜单开着时先收菜单(它才是当前最内层). */

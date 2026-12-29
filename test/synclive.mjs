@@ -267,8 +267,10 @@ try {
       '排除表不误伤 lastQuery.at / permLog.at', skipKeys.join(','));
 
     // 4) spFetch 写方法成功只清本次提交域 dirty, GET 不清; Q-07 不再全站清.
-    ok(/o\.method \|\| 'GET'[\s\S]{0,120}!== 'GET'[\s\S]{0,1200}spSyncClearAllDirty\(clearSec\)/.test(html),
-      'spFetch 写方法成功只清本次提交域 dirty');
+    //    T-20261229-07 起按细粒度域清理 (spSyncClearDirtyDomain), 保留分区级回退.
+    ok(/o\.method \|\| 'GET'[\s\S]{0,120}!== 'GET'[\s\S]{0,1600}spSyncClearDirtyDomain\(domain\)/.test(html),
+      'spFetch 写方法成功只清本次提交域 dirty (细粒度域优先)');
+    ok(/spSyncClearAllDirty\(clearSec\)/.test(html), 'spFetch 保留分区级 dirty 清理回退');
     const dirtyCallCount = (html.match(/spSyncClearAllDirty\(/g) || []).length;
     ok(dirtyCallCount <= 3, 'dirty 清除单点收口 (调用点 <= 3)', dirtyCallCount);
 

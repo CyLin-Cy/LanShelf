@@ -83,14 +83,14 @@ LanShelf 是 Windows 单机局域网文件浏览与播放服务. 默认由 `tray
 
 ### 4.1 远程管理员权限单项表 (T-20261218-05 更新, 以 `server.js` 的 `ADMIN_PERM_DEFAULTS` 为准)
 
-本机请求 (viaLocal: 同源页面 / 托盘令牌) 永远放行. 远程管理员除 `sessionsView` 外的 20 项经 `admPerm(req, key)` 判定: 该账号在 `admin.json` 的 `userPerms` 里有单独清单就用它, 否则继承全局 `remotePerms[key]`. `sessionsView` 例外: `/api/admin/sessions` 直接读全局 `remotePerms.sessionsView` (不走 `admPerm`, 也不读按账号 `userPerms`). 权限项共 21 个: 默认开启 6 个, 默认关闭 15 个. 下表按源码逐项核对 (`[读码]` + `[实测]` 见 `docs/work/T-20261216-23/report.md` 与 `docs/work/T-20261218-05/report.md`).
+本机请求 (viaLocal: 同源页面 / 托盘令牌) 永远放行. 远程管理员的全部 21 项权限 (含 `sessionsView`) 统一经 `admPerm(req, key)` 判定: 该账号在 `admin.json` 的 `userPerms` 里有单独清单就用它, 否则继承全局 `remotePerms[key]`. `/api/admin/sessions` 的 `sessionsView` 同样走 `admPerm(req, 'sessionsView')`, 支持按账号覆盖 (T-20261229-11 文档同步, F-16). 权限项共 21 个: 默认开启 6 个, 默认关闭 15 个. 下表按源码逐项核对 (`[读码]` + `[实测]` 见 `docs/work/T-20261216-23/report.md` 与 `docs/work/T-20261218-05/report.md`).
 
 | key | 默认 | 含义 (UI 名) | 服务端闸所在 (符号) |
 | --- | --- | --- | --- |
 | `log` | 开 | 查看脱敏版运行日志 | `/api/log` -> `admPerm(req, 'log')` |
 | `logRaw` | 关 | 查看完整版运行日志 (不脱敏) | `/api/log` -> `seeRaw = adm.viaLocal || admPerm(req, 'logRaw')` |
 | `audit` | 开 | 查看管理审计 | `/api/admin/audit` GET -> `admPerm(req, 'audit')` |
-| `sessionsView` | 关 | 查看全部在线会话 | `/api/admin/sessions` -> `getAdminCfg().remotePerms.sessionsView` (直接读全局清单, 不经 `admPerm`, 不读按账号 `userPerms`) |
+| `sessionsView` | 关 | 查看全部在线会话 | `/api/admin/sessions` -> `admPerm(req, 'sessionsView')` |
 | `look` | 开 | 封面图名单维护 | `/api/covers` POST -> `admPerm(req, 'look')` |
 | `cache` | 开 | 缓存与清理 (清空 / 换目录 / 自动清理; 不含 Sharp 路径) | `/api/thumbcache` POST -> `admPerm(req, 'cache')`; `sharp` 动作另走 `sharpPath` |
 | `search` | 开 | 搜索与索引维护 | `/api/searchcfg` POST -> `admPerm(req, 'search')` |

@@ -227,6 +227,86 @@ async function main() {
   d9.base.cfg.engine = 'index';
   ok(snap.size >= 2, 'idxNoteDir: 前置快照存在');
 
+  /* 11b. idxNoteDir: F-07 mixed-case keys, rename/delete cleanup, counts, filtered listing */
+  {
+    const caseDir = path.join(mediaRoot, 'case');
+    fs.mkdirSync(path.join(caseDir, 'SubDir'), { recursive: true });
+    fs.writeFileSync(path.join(caseDir, 'Movie.MP4'), 'movie');
+    fs.writeFileSync(path.join(caseDir, 'SubDir', 'Inner.TXT'), 'inner');
+    freshIndexDir();
+    const dF = makeDeps(); const sF = createSearchService(dF); const stF = sF.state;
+    sF.startSearchScan();
+    await waitFor(() => stF.scan.done === true && stF.scan.running === false, 6000);
+    const allLower = (m) => [...m.keys()].every((k) => k === sF.idxKey(k));
+    ok(stF.idx.has('case/movie.mp4') && stF.idx.has('case/subdir/inner.txt') && allLower(stF.idx), 'full scan: keys are lowercase (idxKey rule)', JSON.stringify([...stF.idx.keys()]));
+    ok(stF.scan.files === 2 && stF.scan.dirs === 4, 'full scan: counts files=2 dirs=4', JSON.stringify({ files: stF.scan.files, dirs: stF.scan.dirs }));
+
+    /* incremental add with mixed-case names */
+    fs.writeFileSync(path.join(caseDir, 'NewMovie.MP4'), 'new');
+    await sF.idxNoteDir(caseDir, [{ name: 'Movie.MP4', size: 5, mtime: 1 }, { name: 'NewMovie.MP4', size: 3, mtime: 2 }, { name: 'SubDir', dir: true, mtime: 3 }]);
+    ok(stF.idx.has('case/newmovie.mp4') && !stF.idx.has('case/NewMovie.MP4') && allLower(stF.idx), 'idxNoteDir: mixed-case entry stored under lowercase key', JSON.stringify([...stF.idx.keys()]));
+    ok(stF.idx.get('case/newmovie.mp4')[0] === 3 && stF.scan.files === 3 && stF.scan.dirs === 4, 'idxNoteDir: add updates files count only', JSON.stringify({ v: stF.idx.get('case/newmovie.mp4'), files: stF.scan.files, dirs: stF.scan.dirs }));
+    let hitsF = await sF.searchIndexed('movie', '', null, 20, '', null);
+    ok(hitsF.some((h) => h.rel === 'case/newmovie.mp4') && hitsF.some((h) => h.rel === 'case/movie.mp4'), 'searchIndexed: lowercase query movie hits mixed-case new file', JSON.stringify(hitsF.map((h) => h.rel)));
+    hitsF = await sF.searchIndexed('Movie', '', null, 20, '', null);
+    ok(hitsF.some((h) => h.rel === 'case/newmovie.mp4'), 'searchIndexed: query Movie hits mixed-case new file', JSON.stringify(hitsF.map((h) => h.rel)));
+    hitsF = await sF.searchIndexed('NEWMOVIE', '', null, 20, '', null);
+    ok(hitsF.some((h) => h.rel === 'case/newmovie.mp4'), 'searchIndexed: query NEWMOVIE hits mixed-case new file', JSON.stringify(hitsF.map((h) => h.rel)));
+
+    /* case-only rename on a case-insensitive filesystem */
+    fs.renameSync(path.join(caseDir, 'Movie.MP4'), path.join(caseDir, 'movie.mp4'));
+    await sF.idxNoteDir(caseDir, [{ name: 'movie.mp4', size: 5, mtime: 1 }, { name: 'NewMovie.MP4', size: 3, mtime: 2 }, { name: 'SubDir', dir: true, mtime: 3 }]);
+    ok(stF.idx.has('case/movie.mp4') && stF.scan.files === 3 && stF.scan.dirs === 4, 'idxNoteDir: case-only rename keeps key and counts', JSON.stringify({ files: stF.scan.files, dirs: stF.scan.dirs, has: stF.idx.has('case/movie.mp4') }));
+
+    /* rename to a different name */
+    fs.renameSync(path.join(caseDir, 'movie.mp4'), path.join(caseDir, 'Renamed.MP4'));
+    await sF.idxNoteDir(caseDir, [{ name: 'Renamed.MP4', size: 5, mtime: 4 }, { name: 'NewMovie.MP4', size: 3, mtime: 2 }, { name: 'SubDir', dir: true, mtime: 3 }]);
+    ok(!stF.idx.has('case/movie.mp4') && stF.idx.has('case/renamed.mp4') && stF.scan.files === 3, 'idxNoteDir: rename removes old key, adds new key, count stable', JSON.stringify({ keys: [...stF.idx.keys()], files: stF.scan.files }));
+    hitsF = await sF.searchIndexed('movie', '', null, 20, '', null);
+    ok(!hitsF.some((h) => h.rel === 'case/movie.mp4') && hitsF.some((h) => h.rel === 'case/newmovie.mp4'), 'searchIndexed: old name of renamed file no longer hits', JSON.stringify(hitsF.map((h) => h.rel)));
+    hitsF = await sF.searchIndexed('renamed', '', null, 20, '', null);
+    ok(hitsF.some((h) => h.rel === 'case/renamed.mp4'), 'searchIndexed: renamed file hits under new name', JSON.stringify(hitsF.map((h) => h.rel)));
+
+    /* delete a file */
+    fs.rmSync(path.join(caseDir, 'NewMovie.MP4'));
+    await sF.idxNoteDir(caseDir, [{ name: 'Renamed.MP4', size: 5, mtime: 4 }, { name: 'SubDir', dir: true, mtime: 3 }]);
+    ok(!stF.idx.has('case/newmovie.mp4') && stF.scan.files === 2 && stF.scan.dirs === 4, 'idxNoteDir: delete removes key and decrements file count', JSON.stringify({ files: stF.scan.files, dirs: stF.scan.dirs, keys: [...stF.idx.keys()] }));
+    hitsF = await sF.searchIndexed('newmovie', '', null, 20, '', null);
+    ok(!hitsF.some((h) => h.rel === 'case/newmovie.mp4'), 'searchIndexed: deleted file no longer hits', JSON.stringify(hitsF.map((h) => h.rel)));
+
+    /* directory subtree cleanup + prefix boundary (Sub vs SubTwo vs SubDir) */
+    fs.mkdirSync(path.join(caseDir, 'Sub'), { recursive: true });
+    fs.mkdirSync(path.join(caseDir, 'SubTwo'), { recursive: true });
+    fs.writeFileSync(path.join(caseDir, 'Sub', 'Child.txt'), 'child');
+    fs.writeFileSync(path.join(caseDir, 'SubTwo', 'Keep.txt'), 'keep');
+    await sF.idxNoteDir(caseDir, [{ name: 'Renamed.MP4', size: 5, mtime: 4 }, { name: 'SubDir', dir: true, mtime: 3 }, { name: 'Sub', dir: true, mtime: 5 }, { name: 'SubTwo', dir: true, mtime: 6 }]);
+    await sF.idxNoteDir(path.join(caseDir, 'Sub'), [{ name: 'Child.txt', size: 4, mtime: 5 }]);
+    await sF.idxNoteDir(path.join(caseDir, 'SubTwo'), [{ name: 'Keep.txt', size: 4, mtime: 6 }]);
+    ok(stF.idx.has('case/sub/child.txt') && stF.idx.has('case/subtwo/keep.txt') && stF.idx.has('case/subdir/inner.txt') && stF.scan.files === 4 && stF.scan.dirs === 6, 'idxNoteDir: nested dirs noted, counts files=4 dirs=6', JSON.stringify({ files: stF.scan.files, dirs: stF.scan.dirs }));
+    fs.rmSync(path.join(caseDir, 'Sub'), { recursive: true, force: true });
+    await sF.idxNoteDir(caseDir, [{ name: 'Renamed.MP4', size: 5, mtime: 4 }, { name: 'SubDir', dir: true, mtime: 3 }, { name: 'SubTwo', dir: true, mtime: 6 }]);
+    ok(!stF.idx.has('case/sub') && !stF.idx.has('case/sub/child.txt') && stF.idx.has('case/subtwo') && stF.idx.has('case/subtwo/keep.txt') && stF.idx.has('case/subdir') && stF.idx.has('case/subdir/inner.txt'), 'idxNoteDir: removed dir prunes its subtree only (Sub vs SubTwo/SubDir prefix boundary)', JSON.stringify([...stF.idx.keys()]));
+    ok(stF.scan.files === 3 && stF.scan.dirs === 5, 'idxNoteDir: dir subtree cleanup decrements file and dir counts', JSON.stringify({ files: stF.scan.files, dirs: stF.scan.dirs }));
+
+    /* filtered listing must not prune entries that still exist on disk */
+    fs.writeFileSync(path.join(caseDir, 'Secret.MP4'), 'secret');
+    await sF.idxNoteDir(caseDir, [{ name: 'Renamed.MP4', size: 5, mtime: 4 }, { name: 'SubDir', dir: true, mtime: 3 }, { name: 'SubTwo', dir: true, mtime: 6 }, { name: 'Secret.MP4', size: 6, mtime: 7 }]);
+    ok(stF.idx.has('case/secret.mp4') && stF.scan.files === 4, 'idxNoteDir: Secret.MP4 added (files=4)', JSON.stringify({ files: stF.scan.files, dirs: stF.scan.dirs }));
+    await sF.idxNoteDir(caseDir, [{ name: 'Renamed.MP4', size: 5, mtime: 4 }, { name: 'SubDir', dir: true, mtime: 3 }, { name: 'SubTwo', dir: true, mtime: 6 }]);
+    ok(stF.idx.has('case/secret.mp4') && stF.scan.files === 4, 'idxNoteDir: entry missing from a filtered listing but still on disk is kept', JSON.stringify({ files: stF.scan.files, dirs: stF.scan.dirs, has: stF.idx.has('case/secret.mp4') }));
+    fs.rmSync(path.join(caseDir, 'Secret.MP4'));
+    await sF.idxNoteDir(caseDir, [{ name: 'Renamed.MP4', size: 5, mtime: 4 }, { name: 'SubDir', dir: true, mtime: 3 }, { name: 'SubTwo', dir: true, mtime: 6 }]);
+    ok(!stF.idx.has('case/secret.mp4') && stF.scan.files === 3, 'idxNoteDir: entry deleted from disk is pruned and counted', JSON.stringify({ files: stF.scan.files, dirs: stF.scan.dirs }));
+
+    /* directory replaced by a file with the same name: old subtree is pruned */
+    fs.rmSync(path.join(caseDir, 'SubTwo'), { recursive: true, force: true });
+    fs.writeFileSync(path.join(caseDir, 'SubTwo'), 'now a file');
+    await sF.idxNoteDir(caseDir, [{ name: 'Renamed.MP4', size: 5, mtime: 4 }, { name: 'SubDir', dir: true, mtime: 3 }, { name: 'SubTwo', size: 11, mtime: 8 }]);
+    ok(!stF.idx.has('case/subtwo/keep.txt') && stF.idx.get('case/subtwo') && stF.idx.get('case/subtwo')[0] >= 0 && stF.scan.files === 3 && stF.scan.dirs === 4, 'idxNoteDir: dir replaced by file prunes stale subtree and adjusts counts', JSON.stringify({ v: stF.idx.get('case/subtwo'), files: stF.scan.files, dirs: stF.scan.dirs, keys: [...stF.idx.keys()] }));
+
+    fs.rmSync(caseDir, { recursive: true, force: true });
+  }
+
   /* 12. startSearchScan + abort + RSS action + scheduleSearchRebuild + reindex/delete (real temp tree) */
   for (let i = 0; i < 30; i++) fs.writeFileSync(path.join(mediaRoot, 'movies', `clip${i}.mkv`), 'x');
   fs.writeFileSync(path.join(mediaRoot, 'music', 'song.mp3'), 'y');

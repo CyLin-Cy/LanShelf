@@ -208,17 +208,89 @@ async function idxNoteDir(dirAbs, entries) {
     if (!owner) return;
     const base = idxKey(toRel(dirAbs));
     const map = S.idx;
-    let sliceStart = Date.now();
-    for (let i = 0; i < entries.length; i++) {
-      const e = entries[i];
+    const scan = S.scan;
+    const basePrefix = base ? base + '/' : '';
+    const list = Array.isArray(entries) ? entries : [];
+    const bump = (field, delta) => {
+      const cur = Number(scan[field]);
+      if (Number.isFinite(cur)) scan[field] = Math.max(0, cur + delta);
+    };
+    const dropKey = (k) => {
+      const v = map.get(k);
+      if (!v) return;
+      map.delete(k);
+      if (v[0] < 0) bump('dirs', -1); else bump('files', -1);
+    };
+    const pruneSubtree = (dirKey) => {
+      const prefix = dirKey + '/';
+      const keys = [];
+      for (const k of map.keys()) if (k.startsWith(prefix)) keys.push(k);
+      for (const k of keys) dropKey(k);
+    };
+    const seen = new Set();
+    const want = [];
+    for (const e of list) {
       if (!e || !e.name) continue;
-      const rel = base ? base + '/' + e.name : e.name;
+      const key = idxKey(basePrefix + e.name);
+      if (!key) continue;
+      seen.add(key);
+      want.push({ key, dir: !!e.dir, size: Number(e.size) || 0, mtime: Number(e.mtime) || 0 });
+    }
+    let sliceStart = Date.now();
+    for (let i = 0; i < want.length; i++) {
+      const it = want[i];
+      const cur = map.get(it.key);
       // 文件夹也要进索引(大小记 -1 当标记):搜索框上的文件夹图标就是靠这些条目工作的
-      if (e.dir) { map.set(rel, [-1, Number(e.mtime) || 0]); }
-      else { map.set(rel, [Number(e.size) || 0, Number(e.mtime) || 0]); }
+      if (cur) {
+        const wasDir = cur[0] < 0;
+        if (wasDir && !it.dir) {
+          pruneSubtree(it.key);
+          bump('dirs', -1);
+          map.set(it.key, [it.size, it.mtime]);
+          bump('files', 1);
+        } else if (!wasDir && it.dir) {
+          bump('files', -1);
+          map.set(it.key, [-1, it.mtime]);
+          bump('dirs', 1);
+        } else {
+          map.set(it.key, it.dir ? [-1, it.mtime] : [it.size, it.mtime]);
+        }
+      } else {
+        map.set(it.key, it.dir ? [-1, it.mtime] : [it.size, it.mtime]);
+        if (it.dir) bump('dirs', 1); else bump('files', 1);
+      }
       if ((i & 255) === 255 && (Date.now() - sliceStart) >= SEARCH_IDX_YIELD_MS) {
         await new Promise((r) => setImmediate(r));
         sliceStart = Date.now();
+      }
+    }
+    /* 本目录直接子项中, 旧索引有但本次列表没有的: 磁盘上确实不存在才删除.
+       列表可能因权限或隐藏被过滤, 不能因为"这次没列出来"就误删仍在盘上的条目. */
+    const direct = [];
+    for (const k of map.keys()) {
+      if (!k.startsWith(basePrefix)) continue;
+      const rest = k.slice(basePrefix.length);
+      if (!rest || rest.indexOf('/') >= 0) continue;
+      if (!seen.has(k)) direct.push(k);
+    }
+    if (direct.length) {
+      let names = null;
+      try {
+        const raw = await fsp.readdir(dirAbs);
+        names = new Set(raw.map((n) => String(n).toLowerCase()));
+      } catch (_) { names = null; }
+      for (const k of direct) {
+        const name = k.slice(basePrefix.length);
+        let exists;
+        if (names) exists = names.has(name);
+        else {
+          try { await fsp.stat(path.join(dirAbs, name)); exists = true; } catch (_) { exists = false; }
+        }
+        if (exists) continue;
+        const cur = map.get(k);
+        if (!cur) continue;
+        if (cur[0] < 0) pruneSubtree(k);
+        dropKey(k);
       }
     }
   } catch (_) { /* 索引更新失败不影响列目录 */ }

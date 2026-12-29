@@ -116,6 +116,9 @@ const route = {
     // 不然改完权限还要等 TTL 过期才生效.
     const ckey = c.listCacheKey(abs, recursive, mediaKind)
       + (user === null ? '|L' : '|R:' + user) + '|c' + c.getRootsStamp()
+      // T-20261229-04: 不同逻辑路径可解析到同一真实目录 (根内 junction 别名),
+      // 过滤结果与条目的 rel 依赖请求 rel, 必须进缓存键, 否则别名请求会污染规范路径缓存.
+      + '|b:' + String(rel).replace(/\\/g, '/').replace(/^\/+|\/+$/g, '').toLowerCase()
       // 开关一变, 同一目录的 body 就不同了(系统目录列不列), 必须进缓存键 --
       // 否则关掉开关后还要等 TTL 过期才看得见
       + '|hs' + (c.getBrowseOpts().hideSystem ? '1' : '0');

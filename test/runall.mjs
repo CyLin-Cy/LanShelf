@@ -229,6 +229,7 @@ const SUITES = [
   { id: 'playdecode', file: 'playdecode.mjs', base: false, note: 'HEVC 能力预检与静默无画面兜底: 纯函数/强制转码选择/运行时一次性回退/H.264 对照(自起实例 + Chrome)' },
   { id: 'bgpanel', file: 'bgpanel.mjs', base: false, note: 'T-20261228-06/07/08: 底部常驻完成通知栏(多条折叠/逐条 ack/刷新保留) + #bgChip 圆形收起/任务面板/联动定位(自起实例 + Chrome)' },
   { id: 'rootrealpath', file: 'rootrealpath.mjs', base: false, note: 'P2 native realpath 根映射回归 (映射盘/UNC/junction/subst)' },
+  { id: 'pathperm', file: 'pathperm.mjs', base: false, note: 'T-20261229-04 安全边界: 点段绕过/根内 junction 真实目标权限/429 无挑战头与 API JSON' },
   { id: 'perfcheck', file: 'perfcheck.mjs', base: false, note: '静态文件 200 vs 304 两条路径耗时' },
   /* MKV/WebM 两段式读取纯解析函数 (2026-12-15 纳入). 钉住: SeekHead 正常/缺失/在窗口外, 未知长度 Segment, 错误 SeekID 或偏移越界时 mkvSeekTarget 返回 null, SeekPosition 相对 Segment 负载起点, 目标元素跨出 64KB 窗口时声明长度完整. 从 server.js 抠 ebmlId..mkvReadTracks 求值, 不启动服务. 实测 35/0 (秒级). */
   { id: 'mkvseek', file: 'mkvseek.mjs', base: false, note: 'MKV SeekHead 纯解析: 定位/缺失/越界/未知长度/跨窗口' },
@@ -447,6 +448,7 @@ const SUITES = [
   { id: 'q01trust', file: 'q01trust.mjs', base: false, note: 'Q-01 本机信任边界: 来源判定/防跨站/文档导航豁免/直链' },
   { id: 'q02pathguard', file: 'q02pathguard.mjs', base: false, note: 'Q-02 工具路径权限: sharpPath/ffmpegPath 默认关闭/可信路径/验证后加载' },
   { id: 'q03atomiccfg', file: 'q03atomiccfg.mjs', base: false, note: 'Q-03 配置原子更新: 每配置串行/失败不提交/字段级并发' },
+  { id: 'rootsconcurrency', file: 'rootsconcurrency.mjs', base: false, note: 'T-20261229-06 共享文件夹并发保存: 锁内字段级合并/同字段 409/覆盖键迁移/失败不提交' },
   { id: 'q04privacy', file: 'q04privacy.mjs', base: false, note: 'Q-04 日志脱敏与活动内容: URL 白名单/审计清洗/强制附件与安全头' },
   /* T-20261218-11 (Q-05 竞态/单飞/取消专项, 需 ffmpeg). */
   { id: 'q05taskstate', file: 'q05taskstate.mjs', base: false, note: 'Q-05 任务状态机: 并发 prevMove 409/内嵌与外挂字幕单飞/原子落盘' },

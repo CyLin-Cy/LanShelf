@@ -157,7 +157,7 @@ try {
             blocking: { rel: out.rel, pct: 46, stage: '音轨转 AAC', seconds: 120, speed: '18.7x' } }
         : { converting: true, tier: 1, stage: '音轨转 AAC', pct: 45, speed: '18.7x', seconds: 40, queue: 0, active: 1, max: 1, waiting: false }
       ), { status: 200, headers: { 'Content-Type': 'application/json' } }));
-      if (s.indexOf('/api/play/cancel') === 0) return Promise.resolve(new Response('{"ok":true}', { status: 200 }));
+      if (s.indexOf('/api/play/cancel') === 0) return Promise.resolve(new Response('{"ok":true,"stopped":true,"cancelled":true}', { status: 200 }));
       // 顶栏"用播放器打开"按钮只在有损视频上显示(applyOpenInfo): 桩里把选中的片报成有损,
       // 让"选择屏在场时顶栏按钮仍可点"这条几何断言不依赖真实文件是否恰好有损.
       if (s.indexOf('/api/fileinfo') === 0) return Promise.resolve(new Response(JSON.stringify({

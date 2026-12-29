@@ -19,12 +19,13 @@ const route = {
     const owner = playOwner.ownerKey(c.user, rawCid);
     if (u && u.searchParams && u.searchParams.get('ack') === '1') {
       const rel = u.searchParams.get('rel') || '';
-      if (!rel) {
+      const taskKey = u.searchParams.get('taskKey') || '';
+      if (!taskKey && !rel) {
         if (typeof c.sendError === 'function') return c.sendError(c.res, 400, '缺少要确认的文件');
         return c.sendJson(c.res, 400, { error: '缺少要确认的文件' });
       }
       const removed = (owner && c.playDone && typeof c.playDone.ack === 'function')
-        ? c.playDone.ack(owner, rel) : 0;
+        ? c.playDone.ack(owner, rel, taskKey) : 0;
       return c.sendJson(c.res, 200, { ok: true, removed, now: Date.now() });
     }
     const since = Number(u && u.searchParams ? u.searchParams.get('since') : 0) || 0;

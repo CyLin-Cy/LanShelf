@@ -609,12 +609,37 @@ const ok = (cond, label, extra) => {
   xo = (await x.run(), x.calls.json[0][1]);
   ok(xo.jobs.length === 2 && xo.jobs.every((jj) => jj.mine === false) && xo.active === 0, 'play/jobs: 无效 cid -> 只读可见但无归属任务');
 
+  /* T-20261229-05: 同文件多任务按 taskKey 标 mine, 不再按 rel 连带误标. */
+  const recs2 = [
+    { rel: 'same.mkv', taskKey: 'tk-plain', tier: 0, owner: ownerA },
+    { rel: 'same.mkv', taskKey: 'tk-force', tier: 2, owner: 'other-owner' },
+    { rel: 'other.mkv', taskKey: 'tk-other', tier: 1, owner: ownerA },
+  ];
+  const regStub2 = { playJobsSnapshot: (filter) => {
+    const list = recs2.filter((r) => !filter || filter(r));
+    return { jobs: list.map((r) => ({ rel: r.rel, taskKey: r.taskKey, tier: r.tier, kind: 'remux' })), queue: 0, active: list.length, max: 4 };
+  } };
+  x = runJobs({ query: '?cid=' + CID, taskRegistry: regStub2, user: null });
+  xo = (await x.run(), x.calls.json[0][1]);
+  const plainJob = xo.jobs.find((jj) => jj.taskKey === 'tk-plain');
+  const forceJob = xo.jobs.find((jj) => jj.taskKey === 'tk-force');
+  ok(xo.jobs.length === 3 && plainJob && plainJob.mine === true && forceJob && forceJob.mine === false, 'play/jobs: 同 rel 普通任务 mine:true, 他人强制任务 mine:false (按 taskKey 而非 rel)', JSON.stringify(xo.jobs));
+  ok(xo.active === 2 && xo.jobs.length === 3, 'play/jobs: 顶层 active 只算本人任务 (2 条), 全局列表仍 3 条');
+
   function runDone(query, user) {
     const calls = { json: [], err: [], ack: [], forOwner: [] };
     const list = [{ rel: 'a', at: 50 }, { rel: 'b', at: 150 }, { rel: 'c', at: 100 }];
     const facade = {
       forOwner: (owner, since) => { calls.forOwner.push([owner, since]); return list.filter((e) => e.at > since).map((e) => Object.assign({}, e)); },
-      ack: (owner, rel) => { calls.ack.push([owner, rel]); const n = list.length; for (let i = list.length - 1; i >= 0; i--) if (list[i].rel === rel) list.splice(i, 1); return n - list.length; },
+      ack: (owner, rel, taskKey) => {
+        calls.ack.push([owner, rel, taskKey || '']);
+        const n = list.length;
+        for (let i = list.length - 1; i >= 0; i--) {
+          const hit = taskKey ? ((list[i].taskKey || list[i].rel) === taskKey) : (list[i].rel === rel);
+          if (hit) list.splice(i, 1);
+        }
+        return n - list.length;
+      },
     };
     const r = playDoneRoute.handler({ res: {}, u: new URL('http://x/api/play/done' + query), user: user === undefined ? null : user,
       sendError: (res, st, msg) => { calls.err.push([st, msg]); return 'err'; },
@@ -641,6 +666,10 @@ const ok = (cond, label, extra) => {
   ok(d.calls.ack[0][0] === JSON.stringify([CID, 'alice']) && d.calls.json[0][1].removed === 1, 'play/done: ack 归属键带登录用户');
   d = runDone('?ack=1&rel=a&cid=' + CID_B);
   ok(d.calls.ack[0][0] === JSON.stringify([CID_B, '']) && d.calls.ack[0][0] !== ownerA, 'play/done: 另一 cid 的 ack 归属键不同');
+  d = runDone('?ack=1&taskKey=tk-force&rel=a&cid=' + CID);
+  ok(d.r === 'json' && d.calls.ack[0][0] === ownerA && d.calls.ack[0][2] === 'tk-force', 'play/done: ack 带 taskKey 时把任务键传给 ack (优先按任务键确认)');
+  d = runDone('?ack=1&taskKey=tk-force&cid=' + CID);
+  ok(d.r === 'json' && d.calls.ack[0][2] === 'tk-force' && d.calls.json[0][1].ok === true, 'play/done: 只带 taskKey 也可确认 (rel 可选)');
 }
 
 /* ---------- 3i. /api/browseopts and /api/play/ack routes ---------- */
@@ -2626,12 +2655,12 @@ const ok = (cond, label, extra) => {
   const cachedRec = { body: cachedBody, etag: 'CACHED-ETAG' };
   g = mkList({ query: '?dir=movies&kind=video', user: 'alice', cached: cachedRec, jobs: { token: 9 } });
   j = (await g.run(), g.out());
-  ok(g.calls.resolve[0] === 'movies' && g.calls.resolve[1] === 'alice' && g.calls.stat === 'C:\\media\\sub' && g.calls.cacheKeyArgs.join('|') === 'C:\\media\\sub|false|video' && g.calls.get[0] === 'KEY|R:alice|c7|hs1' && g.calls.get[1] === 1235, 'list: 缓存键 = listCacheKey(abs,recursive,mediaKind) + |R:user + |c<rootsStamp> + |hs<hideSystem>');
+    ok(g.calls.resolve[0] === 'movies' && g.calls.resolve[1] === 'alice' && g.calls.stat === 'C:\\media\\sub' && g.calls.cacheKeyArgs.join('|') === 'C:\\media\\sub|false|video' && g.calls.get[0] === 'KEY|R:alice|c7|b:movies|hs1' && g.calls.get[1] === 1235, 'list: 缓存键 = listCacheKey(abs,recursive,mediaKind) + |R:user + |c<rootsStamp> + |b:<rel> + |hs<hideSystem> (含请求 rel, 别名不共享缓存)');
   ok(g.calls.phases.join(',') === 'dirstat,cache-hit' && j.dir === 'cachedDir' && j.entries[0].name === 'old' && j.token === 9 && g.extra() && g.extra().etag === 'CACHED-ETAG' && g.extra().cache === 'private, no-cache' && g.extra().req === g.req && g.calls.put === null && g.calls.single === null && g.calls.idx.length === 0 && cachedBody.token === undefined, 'list: 缓存命中 -> markPhase dirstat+cache-hit, 响应复用缓存记录中的 etag 并追加 jobs, 不重新列目录/不写回/不污染缓存体');
 
   g = mkList({ query: '?dir=movies&recursive=1&kind=image', user: null, cached: cachedRec, hideSystem: false });
   await g.run();
-  ok(g.calls.cacheKeyArgs.join('|') === 'C:\\media\\sub|true|image' && g.calls.get[0] === 'KEY|L|c7|hs0' && g.calls.jobs === 1 && g.extra().etag === 'CACHED-ETAG', 'list: 本机用户缓存键段 |L, hideSystem=false -> |hs0, recursive=true 与 kind=image 进入 cacheKey; 命中仍用缓存 etag');
+    ok(g.calls.cacheKeyArgs.join('|') === 'C:\\media\\sub|true|image' && g.calls.get[0] === 'KEY|L|c7|b:movies|hs0' && g.calls.jobs === 1 && g.extra().etag === 'CACHED-ETAG', 'list: 本机用户缓存键段 |L, hideSystem=false -> |hs0, 请求 rel 进入 |b, recursive=true 与 kind=image 进入 cacheKey; 命中仍用缓存 etag');
 
   const entries = [{ name: 'a' }, { name: 'b' }, { name: 'c' }];
   g = mkList({ query: '?dir=movies', limit: 2, entries, owner: 'EQ', relMap: { 'C:\\media\\sub': 'movies' }, jobs: { fresh: true } });
@@ -2640,7 +2669,7 @@ const ok = (cond, label, extra) => {
   g.calls.markFn('subphase');
   ok(g.calls.phases.join(',') === 'dirstat,subphase', 'list: listSingle 的 mark 回调转发到 markPhase(res, name)');
   ok(j.dir === 'movies' && j.absPath === 'C:\\media\\sub' && j.parent === '' && j.recursive === false && j.kind === '' && j.total === 3 && j.limit === 2 && j.truncated === true && j.entries.length === 2 && j.entries[0].name === 'a' && j.fresh === true, 'list: 非递归超 LIST_LIMIT -> entries slice, total 保留原数, truncated true; 根路径 owner 匹配 -> parent:""; local absPath 给出; jobs 合并进响应');
-  ok(g.calls.put[0] === 'KEY|L|c7|hs1' && g.calls.put[1] === 1235 && g.calls.put[2] !== g.extra() && g.calls.put[2].dir === 'movies' && g.calls.put[2].total === 3 && g.calls.put[2].entries.length === 2 && g.calls.put[2].fresh === undefined && g.calls.put[2].absPath === 'C:\\media\\sub', 'list: listCachePut 写入不含 jobs 的 body (与响应合并前一致)');
+    ok(g.calls.put[0] === 'KEY|L|c7|b:movies|hs1' && g.calls.put[1] === 1235 && g.calls.put[2] !== g.extra() && g.calls.put[2].dir === 'movies' && g.calls.put[2].total === 3 && g.calls.put[2].entries.length === 2 && g.calls.put[2].fresh === undefined && g.calls.put[2].absPath === 'C:\\media\\sub', 'list: listCachePut 写入不含 jobs 的 body (与响应合并前一致), 缓存键含请求 rel');
   ok(g.extra() && g.extra().etag === 'FRESH-ETAG' && g.extra().cache === 'private, no-cache' && g.extra().req === g.req, 'list: 未命中响应使用 listCachePut 按内容返回的 etag 与 req/cache 选项');
 
   const exact = [{ name: 'a' }, { name: 'b' }];
@@ -2650,7 +2679,7 @@ const ok = (cond, label, extra) => {
 
   g = mkList({ query: '?dir=movies%2Fsub&recursive=1&kind=image', user: 'alice', limit: 2, recLimit: 2, recResults: [exact], owner: null });
   j = (await g.run(), g.out());
-  ok(g.calls.cacheKeyArgs.join('|') === 'C:\\media\\sub|true|image' && g.calls.rec.length === 1 && g.calls.rec[0][0] === 'C:\\media\\sub' && g.calls.rec[0][1] === 'image' && g.calls.rec[0][3] === 'alice' && g.calls.rec[0][4] === 'movies/sub' && g.calls.idx.length === 0 && g.calls.put[0] === 'KEY|R:alice|c7|hs1', 'list: 缓存未命中递归 -> listRecursive(abs, mediaKind, mark, user, rel); 不调 idxNoteDir; 远程用户缓存键段 |R:alice');
+    ok(g.calls.cacheKeyArgs.join('|') === 'C:\\media\\sub|true|image' && g.calls.rec.length === 1 && g.calls.rec[0][0] === 'C:\\media\\sub' && g.calls.rec[0][1] === 'image' && g.calls.rec[0][3] === 'alice' && g.calls.rec[0][4] === 'movies/sub' && g.calls.idx.length === 0 && g.calls.put[0] === 'KEY|R:alice|c7|b:movies/sub|hs1', 'list: 缓存未命中递归 -> listRecursive(abs, mediaKind, mark, user, rel); 不调 idxNoteDir; 远程用户缓存键段 |R:alice');
   ok(j.recursive === true && j.limit === 2 && j.total === 2 && j.truncated === true && j.absPath === undefined && 'absPath' in j && j.entries.length === 2 && j.parent === 'rel:C:\\media', 'list: 递归恰好等于上限 -> truncated true; 远程用户 absPath undefined; parent 经 toRel(dirname(abs))');
   ok(g.calls.put[2].truncated === true && g.calls.put[2].absPath === undefined && g.calls.put[2].jobs === undefined && g.extra().etag === 'FRESH-ETAG', 'list: 递归 body 同样不含 jobs 且保留 truncated/absPath 语义, 响应带内容 etag');
 
@@ -3150,10 +3179,10 @@ const ok = (cond, label, extra) => {
         calls.update++;
         if (o.updateErr) throw o.updateErr;
         const d = { folders: clone(o.updFolders === undefined ? (o.rootsList || DEF_ROOTS) : o.updFolders), overrides: clone(o.updOverrides || o.overrides || {}) };
+        const before = { folders: clone(d.folders), overrides: clone(d.overrides) };
         fn(d);
         calls.draft = clone(d);
-        if (o.skipResult) return { skipped: true };
-        return { skipped: false };
+        return { skipped: false, before, next: { folders: clone(d.folders), overrides: clone(d.overrides) } };
       },
       sendCfgSaveError: (r, e) => { calls.cfgErr = e; return 'cfgErr'; },
       log: (...a) => { calls.log.push(a); },
@@ -3195,8 +3224,8 @@ const ok = (cond, label, extra) => {
   j = (await g.run(), g.out());
   const mapped = g.calls.normRoots[0];
   ok(mapped.length === 5 && mapped[0].name === undefined && mapped[0].path === 'D:\\media\\' && mapped[0].users.join(',') === 'a' && mapped[0].hidden.join(',') === 'x' && mapped[1].name === 'Films' && mapped[1].users.join(',') === 'b' && mapped[1].hidden.join(',') === 'x' && mapped[2].name === 'NoField' && mapped[2].users.join(',') === 'a' && mapped[2].hidden.join(',') === 'x' && mapped[3].users === undefined && mapped[3].hidden === undefined && mapped[4].users === undefined && mapped[4].hidden === undefined, 'roots: incoming 映射保留磁盘原 users/hidden (字符串项 name undefined; 显式字段覆盖; 新路径 undefined), 路径小写去尾斜杠比对');
-  ok(g.calls.normRel.length >= 0 && g.calls.valid.length === 0 && g.calls.live === 1 && g.calls.update === 1 && g.calls.sched.join(',') === '文件夹清单变了' && g.calls.log[0][0] === '文件夹清单已更新:2 个(权限覆盖 0 条)' && g.calls.indexCovers === 1 && g.calls.srt === 1, 'roots: 覆盖范围变化 -> scheduleSearchRebuild("文件夹清单变了"), 日志清单数量, rootsCoveredByIndex 与 getSearchRuntime 读运行态');
-  ok(j.folders.length === 2 && j.overrides && Object.keys(j.overrides).length === 0 && j.reindexing === 'job-1' && j.indexCoversRoots === false && j.indexBuilding === true && g.calls.draft.folders.length === 2 && g.calls.json[0][0] === 200, 'roots: 200 {folders:next, overrides:nextOv, reindexing: schedule 返回值, indexCoversRoots, indexBuilding: searchScan.running}, updater draft 写入 next/nextOv');
+  ok(g.calls.normRel.length >= 0 && g.calls.valid.length === 0 && g.calls.live === 0 && g.calls.update === 1 && g.calls.sched.length === 0 && g.calls.log[0][0] === '文件夹清单已更新:2 个(权限覆盖 0 条)' && g.calls.indexCovers === 1 && g.calls.srt === 1, 'roots: 锁内合并后覆盖范围未变 -> 不调度重建, 日志清单数量, rootsCoveredByIndex 与 getSearchRuntime 读运行态');
+  ok(j.folders.length === 2 && j.overrides && Object.keys(j.overrides).length === 0 && j.reindexing === false && j.indexCoversRoots === false && j.indexBuilding === true && g.calls.draft.folders.length === 2 && g.calls.json[0][0] === 200, 'roots: 200 {folders:合并后最终状态, overrides, reindexing:false, indexCoversRoots, indexBuilding: searchScan.running}');
   ok(j.folders.length === 2 && incoming.length === 5 && g.calls.normRoots[0].length === 5, 'roots: incoming 原数组不被消耗改写');
 
   g = mkRoots({ method: 'POST', body: { folders: [] }, rootsList: [{ name: ' Movies ', path: 'D:\\Media' }, { name: 'Music', path: 'E:\\Music' }], overrides: { 'movies/secret': { a: 1 }, 'movies/sub/x': { a: 2 }, 'music/song': { a: 3 }, 'gone/old': { a: 4 } }, normResult: [{ name: 'Films', path: 'D:\\Media' }, { name: 'Music', path: 'E:\\Music' }] });
@@ -3207,20 +3236,20 @@ const ok = (cond, label, extra) => {
 
   g = mkRoots({ body: { folders: [{ name: 'A', path: 'C:\\A' }], overrides: { 'A/x': { users: ['u'] } } }, rootsList: [{ name: 'Old', path: 'C:\\A' }], normResult: [{ name: 'A', path: 'C:\\A' }], overridesDisk: {} });
   j = (await g.run(), g.out());
-  ok(g.calls.getOv === 0 && g.calls.normOv.length === 1 && g.calls.normOv[0]['A/x'].users[0] === 'u' && g.calls.log.length === 1 && j.overrides['A/x'].users[0] === 'u' && g.calls.valid.map((v) => v[0]).join(',') === 'A/x' && g.calls.normRel.length <= 2, 'roots: body 带 overrides 键 -> 走 normalizeOverrides(显式值), 不读磁盘覆盖不做改名/删除迁移, 仍逐键校验');
+  ok(g.calls.getOv === 1 && g.calls.normOv.length === 1 && g.calls.normOv[0]['A/x'].users[0] === 'u' && g.calls.log.length === 1 && j.overrides['A/x'].users[0] === 'u' && g.calls.valid.length === 2 && g.calls.valid.every((v) => v[0] === 'A/x'), 'roots: body 带 overrides 键 -> 走 normalizeOverrides(显式值), 入口读覆盖表做 diff, 预校验与锁内最终校验各一次');
 
   g = mkRoots({ body: { folders: [{ name: 'A', path: 'C:\\A' }] }, rootsList: [{ name: 'A', path: 'C:\\A' }], overrides: { 'a/x': {} }, normResult: [{ name: 'A', path: 'C:\\A' }], validFn: (k) => k !== 'a/x' });
-  ok(await g.run() === 'err' && g.calls.err[0][0] === 400 && g.calls.err[0][1] === '覆盖路径不合法(必须在某个已配置的文件夹之下,且不能为空)' && g.calls.valid.length === 1 && g.calls.valid[0][1].length === 1 && g.calls.update === 0 && g.calls.sched.length === 0 && g.calls.log.length === 0, 'roots: 任一覆盖键 validOverrideKey 为假 -> 400 原文案, 不写配置不调度不记更新日志');
+  ok(await g.run() === 'cfgErr' && g.calls.cfgErr && g.calls.cfgErr.httpStatus === 400 && g.calls.cfgErr.httpMessage === '覆盖路径不合法(必须在某个已配置的文件夹之下,且不能为空)' && g.calls.valid.length === 1 && g.calls.valid[0][1].length === 1 && g.calls.update === 1 && g.calls.sched.length === 0 && g.calls.log.length === 0, 'roots: 锁内最终覆盖键 validOverrideKey 为假 -> 抛 400 原文案交 sendCfgSaveError, 不写配置不调度不记更新日志');
 
-  g = mkRoots({ body: { folders: [{ name: 'A', path: 'C:\\A' }, { name: 'B', path: 'D:\\B' }] }, rootsList: [{ name: 'A', path: 'C:\\A' }, { name: 'B', path: 'D:\\B' }], normResult: [{ name: 'A', path: 'C:\\A' }, { name: 'B', path: 'D:\\B' }], liveRoots: [{ path: 'X:\\Extra' }, { path: 'D:\\B' }, { path: 'C:\\A' }] });
+  g = mkRoots({ body: { folders: [{ name: 'A', path: 'C:\\A' }, { name: 'B', path: 'D:\\B' }, { name: 'C', path: 'E:\\C' }] }, rootsList: [{ name: 'A', path: 'C:\\A' }, { name: 'B', path: 'D:\\B' }], normResult: [{ name: 'A', path: 'C:\\A' }, { name: 'B', path: 'D:\\B' }, { name: 'C', path: 'E:\\C' }] });
   j = (await g.run(), g.out());
-  ok(g.calls.live === 1 && g.calls.sched.length === 1 && j.reindexing === true && g.calls.update === 1, 'roots: beforeCover 取 getRootsLive() 实时 values (含额外 root), 与 afterCover 不同 -> 调度重建; afterCover 排序不受根顺序影响');
+  ok(g.calls.live === 0 && g.calls.sched.length === 1 && j.reindexing === true && g.calls.update === 1 && j.folders.length === 3, 'roots: 覆盖范围变化 (新增根) -> 调度重建; 不再读 getRootsLive; 响应含合并后新根');
   g = mkRoots({ body: { folders: [{ name: 'B', path: 'D:\\B' }, { name: 'A', path: 'C:\\A' }] }, rootsList: [{ name: 'A', path: 'C:\\A' }, { name: 'B', path: 'D:\\B' }], normResult: [{ name: 'B', path: 'D:\\B' }, { name: 'A', path: 'C:\\A' }] });
   j = (await g.run(), g.out());
   ok(g.calls.sched.length === 0 && j.reindexing === false && g.calls.log[0][0].startsWith('文件夹清单已更新:2 个'), 'roots: 仅顺序变化 -> beforeCover/afterCover 均排序后相等, 不调度重建');
 
-  g = mkRoots({ body: { folders: [{ name: 'A', path: 'C:\\A' }] }, rootsList: [{ name: 'A', path: 'C:\\A' }], normResult: [{ name: 'A', path: 'C:\\A' }], updFolders: [{ name: 'Other', path: 'Z:\\Other' }], skipResult: true });
-  ok(await g.run() === 'err' && g.calls.update === 1 && g.calls.err[0][0] === 409 && g.calls.err[0][1] === '共享文件夹清单正在被并发修改, 请重试' && g.calls.log.length === 0 && g.calls.sched.length === 0 && g.calls.json.length === 0, 'roots: updater 内 nowCover 与 beforeCover 不一致返回 skip -> 409 并发修改文案, 不记日志不调度不响应');
+  g = mkRoots({ body: { folders: [{ name: 'Renamed', path: 'C:\\A' }] }, rootsList: [{ name: 'A', path: 'C:\\A' }], normResult: [{ name: 'Renamed', path: 'C:\\A' }], updFolders: [{ name: 'Other', path: 'C:\\A' }] });
+  ok(await g.run() === 'cfgErr' && g.calls.update === 1 && g.calls.cfgErr && g.calls.cfgErr.httpStatus === 409 && g.calls.cfgErr.httpMessage === '共享文件夹清单正在被并发修改, 请重试' && g.calls.log.length === 0 && g.calls.sched.length === 0 && g.calls.json.length === 0, 'roots: 锁内最新值已被别的请求改成不同值 -> 抛 409 并发修改错误交 sendCfgSaveError, 不记日志不调度不响应');
   const uerr = Object.assign(new Error('disk'), { httpStatus: 500 });
   g = mkRoots({ body: { folders: [{ name: 'A', path: 'C:\\A' }] }, rootsList: [{ name: 'A', path: 'C:\\A' }], normResult: [{ name: 'A', path: 'C:\\A' }], updateErr: uerr });
   ok(await g.run() === 'cfgErr' && g.calls.cfgErr === uerr && g.calls.log.length === 0 && g.calls.sched.length === 0 && g.calls.json.length === 0, 'roots: updateRootsCfg 抛错 -> 交 sendCfgSaveError, 不记更新日志不调度不响应');

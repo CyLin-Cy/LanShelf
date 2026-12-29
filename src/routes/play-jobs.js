@@ -37,8 +37,12 @@ const route = {
     const mine = owner ? snapFn((rec) => rec.owner === owner) : { jobs: [], queue: 0, active: 0, max: all.max };
     let myJobs = Array.isArray(mine.jobs) ? mine.jobs : [];
     if (typeof c.canAccess === 'function') myJobs = myJobs.filter((j) => c.canAccess(j.rel, c.user));
-    const myRels = new Set(myJobs.map((j) => j.rel));
-    const marked = jobs.map((j) => Object.assign({}, j, { mine: myRels.has(j.rel) }));
+    /* T-20261229-05: 归属按完整任务键标记; 只有旧记录没有 taskKey 时才退回 rel 兼容. */
+    const myKeys = new Set(myJobs.map((j) => j.taskKey || '').filter(Boolean));
+    const myRels = new Set(myJobs.filter((j) => !j.taskKey).map((j) => j.rel));
+    const marked = jobs.map((j) => Object.assign({}, j, {
+      mine: j.taskKey ? myKeys.has(j.taskKey) : myRels.has(j.rel),
+    }));
     return c.sendJson(c.res, 200, {
       jobs: marked, queue: mine.queue, active: mine.active, max: mine.max, now: Date.now(),
     });

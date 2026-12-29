@@ -299,7 +299,8 @@ console.log('\n== playJobsSnapshot ==');
   ok(snap.jobs[1].rel === 'd.mkv' && snap.jobs[1].kind === 'transcode' && snap.jobs[1].tier === null && snap.jobs[1].stage === '' && snap.jobs[1].pct === null && snap.jobs[1].speed === '', '无进度记录: kind 取计划值 transcode, tier/pct null, stage/speed 空串');
   ok(snap.jobs[1].watching === false && snap.jobs[1].idleSec === 9, '久未访问 watching false');
   ok(Object.keys(snap).join(',') === 'jobs,queue,active,max' && snap.queue === 0 && snap.active === 0 && snap.max === 20, '快照顶层 jobs/queue/active/max', Object.keys(snap).join(','));
-  ok(Object.keys(snap.jobs[0]).join(',') === 'rel,forced,audioIdx,kind,tier,stage,pct,speed,queued,seconds,idleSec,watching', '任务条目字段顺序 (T-27 去掉 background; T-20261228-08 加 queued; T-20261229-01 加 kind)', Object.keys(snap.jobs[0]).join(','));
+  ok(Object.keys(snap.jobs[0]).join(',') === 'rel,taskKey,forced,audioIdx,kind,tier,stage,pct,speed,queued,seconds,idleSec,watching', '任务条目字段顺序 (T-27 去掉 background; T-20261228-08 加 queued; T-20261229-01 加 kind; T-20261229-05 加 taskKey)', Object.keys(snap.jobs[0]).join(','));
+  ok(snap.jobs[0].taskKey === 'k1' && snap.jobs[1].taskKey === 'k4', '快照每项输出稳定任务键 taskKey (等于任务表键)', JSON.stringify(snap.jobs.map((j) => j.taskKey)));
   /* T-20261228-08: queued = 仍在 playQueue 等槽位 (任务面板据此区分 排队中 / 准备中). */
   {
     const { reg: rq } = make();
@@ -514,6 +515,47 @@ console.log('\n== 提交窗口命令 (Q-05 B4) ==');
   const srv = fs.readFileSync(path.join(ROOT, 'server.js'), 'utf8') + '\n' + fs.readFileSync(path.join(ROOT, 'src', 'play-service.js'), 'utf8');
   ok(srv.includes('taskRegistry.beginPlayCommit(token);') && srv.includes('taskRegistry.endPlayCommit(token, false);') && srv.includes('taskRegistry.endPlayCommit(token, true);'), 'server convertPlayable 提交窗口使用注册表命令');
   ok(!/if \(token\) token\.committing = true;/.test(srv) && !/if \(token\) \{ token\.committing = false; token\.committed = true; \}/.test(srv), 'server 不再直接写 committing/committed 标记');
+}
+
+/* ---------- 17. T-20261229-05: 同文件多任务的完整任务身份 ---------- */
+console.log('\n== 同文件多任务身份 (T-20261229-05) ==');
+{
+  const abs = 'X:\\media\\same.mkv';
+  const st = { size: 100, mtimeMs: 7 };
+  const { reg } = make();
+  const pt = (a, s, ai, force) => ({ key: `${a}|a${ai || 0}|${force ? 'force' : 'plain'}` });
+  const now = Date.now();
+  const kPlain = pt(abs, st, 0, false).key;
+  const kForce = pt(abs, st, 0, true).key;
+  const kAudio1 = pt(abs, st, 1, false).key;
+  ok(kPlain !== kForce && kPlain !== kAudio1 && kForce !== kAudio1, '同文件的普通/强制/不同音轨任务键互不相同',
+    JSON.stringify([kPlain, kForce, kAudio1]));
+  reg.playJobs.set(kPlain, { startedAt: now, lastSeen: now, error: '', cancelled: '', rel: 'm/same.mkv', abs, audioIdx: 0, force: false, kind: 'remux', owner: 'ownerA' });
+  reg.playJobs.set(kForce, { startedAt: now, lastSeen: now, error: '', cancelled: '', rel: 'm/same.mkv', abs, audioIdx: 0, force: true, kind: 'transcode', owner: 'ownerA' });
+  reg.playJobs.set(kAudio1, { startedAt: now, lastSeen: now, error: '', cancelled: '', rel: 'm/same.mkv', abs, audioIdx: 1, force: false, kind: 'remux', owner: 'ownerA' });
+  const snap = reg.playJobsSnapshot((rec) => rec.owner === 'ownerA');
+  ok(snap.jobs.length === 3, '同 rel 三条任务都出现在快照中', JSON.stringify(snap.jobs.map((j) => j.taskKey)));
+  ok(new Set(snap.jobs.map((j) => j.taskKey)).size === 3, '三条任务的 taskKey 互不相同', JSON.stringify(snap.jobs.map((j) => j.taskKey)));
+  const forceKey = snap.jobs.find((j) => j.forced).taskKey;
+  ok(reg.playJobs.get(forceKey).force === true && reg.playJobs.get(forceKey).rel === 'm/same.mkv', '强制任务快照 taskKey 指回自身记录');
+  ok(reg.cancelPlayJob(abs, st, 0, 'you cancelled', false, 'chip', forceKey) === true, '按任务键取消强制任务成功');
+  ok(reg.playJobs.get(forceKey).cancelled === 'you cancelled', '只有被点的强制任务被标记取消');
+  ok(!reg.playJobs.get(kPlain).cancelled && !reg.playJobs.get(kAudio1).cancelled, '同文件普通任务与另一音轨任务不受影响');
+  ok(reg.cancelPlayJob(abs, st, 1, 'cancel track2', false, 'chip', kAudio1) === true, '按任务键取消第二音轨任务成功');
+  ok(!reg.playJobs.get(kPlain).cancelled, '普通任务仍未被误取消');
+}
+{
+  const abs = 'X:\\media\\same.mkv';
+  const reg = make().reg;
+  reg.notePlayDone(abs, 0, 'remux', 100, 'ownerA', 'key-plain');
+  reg.notePlayDone(abs, 2, 'encode', 300, 'ownerA', 'key-force');
+  const evs = reg.playDone.forOwner('ownerA', 0);
+  ok(evs.length === 2 && evs[0].taskKey === 'key-plain' && evs[1].taskKey === 'key-force', '同 rel 不同任务各记一条完成事件并带 taskKey', JSON.stringify(evs.map((e) => e.taskKey)));
+  ok(reg.playDone.ack('ownerA', 'm/same.mkv', 'key-force') === 1, '按任务键确认只清对应任务');
+  const left = reg.playDone.forOwner('ownerA', 0);
+  ok(left.length === 1 && left[0].taskKey === 'key-plain', '另一任务的完成事件保留');
+  ok(reg.playDone.ack('ownerA', 'same.mkv', 'nope') === 0 && reg.playDone.forOwner('ownerA', 0).length === 1, '不存在的任务键不误删');
+  ok(reg.playDone.ack('ownerA', 'same.mkv') === 1 && reg.playDone.forOwner('ownerA', 0).length === 0, '旧客户端无 taskKey 时退回按 rel 清除');
 }
 
 console.log(`\n${pass} 通过 / ${fail} 失败`);

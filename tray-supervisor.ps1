@@ -1,4 +1,4 @@
-﻿# ===============================================================
+# ===============================================================
 #  Lan Shelf - 托盘监督器 (服务进程启停与健康探活)
 #  本文件以 UTF-8(带 BOM)保存: Windows PowerShell 5.1 读无 BOM 的 .ps1 会按系统
 #  ANSI 代码页解码, 中文注释与文案在非 65001 的机器上会变乱码.
@@ -227,11 +227,28 @@ function Stop-Server {
 }
 
 function Restart-Server {
-  $script:RapidExitCount = 0
-  $script:ExitGiveUpWarned = $false
   Stop-Server
   Start-Sleep -Milliseconds 600
   return (Start-Server)
+}
+
+# 用户显式重启 (菜单/托盘操作): 清快速退出计数与停止告警. 健康探活/退出监督的自动重启不走这里.
+function Restart-ServerExplicit {
+  $script:RapidExitCount = 0
+  $script:ExitGiveUpWarned = $false
+  return (Restart-Server)
+}
+
+# 服务连续稳定运行超过 Get-ExitStableMs 后, 才清快速退出计数和停止告警.
+function Reset-RapidExitIfStable {
+  if (-not $script:Owned -or -not $script:LastStartAt) { return $false }
+  $elapsed = ((Get-Date) - $script:LastStartAt).TotalMilliseconds
+  if ($elapsed -lt (Get-ExitStableMs)) { return $false }
+  if ($script:RapidExitCount -ne 0 -or $script:ExitGiveUpWarned) {
+    $script:RapidExitCount = 0
+    $script:ExitGiveUpWarned = $false
+  }
+  return $true
 }
 
 <# ---------------- 健康探活 (2026-12-15 第 3 步) ----------------
@@ -309,7 +326,7 @@ function Health-OnProbeResult([bool]$ok, [string]$errText) {
       Write-TrayLog '探活恢复: /api/stats 重新应答, 失败计数清零'
     }
     $script:HealthWasFailing = $false
-    if ($script:Owned) { $script:RapidExitCount = 0 }
+    $null = Reset-RapidExitIfStable
     return 'ok'
   }
   if ($act -eq 'ignore') { return 'ignore' }
@@ -337,7 +354,6 @@ function Health-OnProbeResult([bool]$ok, [string]$errText) {
       Write-TrayLog '探活触发的自动重启成功'
       $script:HealthFailCount = 0
       $script:HealthWasFailing = $false
-      $script:RapidExitCount = 0
       if (-not $script:HealthRestartHook) { try { & $script:SupUi.RestartBalloon } catch { Write-TrayLog "重启后气泡失败: $(Get-ErrText $_)" } }
     } else {
       Write-TrayLog '探活触发的自动重启失败: 服务没有起来'
@@ -385,7 +401,7 @@ function Start-HealthWatch {
    健康探活共用 $script:SupervisorRestarting 互斥, 退出后延迟重启经 SupUi.NewTimer 调度.
    快速退出定义: 进程存活不足 Get-ExitStableMs (默认 60s) 即再次退出; 连续快速退出
    按 1s/2s/4s... 退避, 单次延迟上限 30s; 达到 Get-ExitMaxRestarts (默认 3) 次后停止
-   自动重启并弹一次 Warning 气泡. 进程稳定存活超过阈值或健康探活成功时清零快速退出计数.
+   自动重启并弹一次 Warning 气泡. 进程稳定存活超过阈值或用户显式重启时才清零快速退出计数.
    环境变量: LANSHELF_EXIT_WATCH=0 关闭退出监督; LANSHELF_EXIT_POLL_MS / LANSHELF_EXIT_STABLE_MS /
    LANSHELF_EXIT_MAX / LANSHELF_EXIT_BACKOFF_MS 可覆盖 (验收用). #>
 function Get-ExitPollMs {
@@ -469,26 +485,18 @@ function Get-ServerExitReason {
   return $reason
 }
 
-<# 提取退出码. Windows PowerShell 5.1 的 Start-Process -PassThru 在同时重定向
-   stdout/stderr 时返回的 Process 对象没有可用句柄, ExitCode 为空, 因此优先采用
-   server.diag.log 的 fatal/shutdown begin 结构化 exitCode, 其次 server.out.log 的
-   退出码行; 只有两者都没有时才回退 Process.ExitCode, 仍未知按非 0 (1) 处理. #>
-function Get-ServerExitCode {
+<# 提取退出码. 进程退出码可用时优先采用 (含 0); 否则只解析 server.diag.log 中带
+   [YYYY-MM-DD HH:mm:ss] 时间戳前缀的 fatal/shutdown begin 结构化行, 不解析
+   server.out.log (访问日志里的 "退出码 N" 文本不能当作进程退出码). 仍未知返回 $null. #>
+function Get-ServerExitCode([System.Nullable[int]]$processCode = $null) {
+  if ($null -ne $processCode) { return [int]$processCode }
   $code = $null
   $diagPath = Join-Path $script:LogDir 'server.diag.log'
   $diagTxt = Read-LogSlice $diagPath ([long]$script:DiagStartOffset)
   if ($diagTxt) {
     foreach ($ln in ($diagTxt -split "`r?`n")) {
-      if ($ln -match 'fatal kind=(\S+) reason=(\S+) exitCode=(\d+)') { $code = [int]$Matches[3] }
-      elseif ($ln -match 'shutdown begin reason=(\S+) exitCode=(\d+)') { if ($null -eq $code) { $code = [int]$Matches[2] } }
-    }
-  }
-  if ($null -eq $code) {
-    $outTxt = Read-LogSlice $script:OutLog ([long]$script:OutStartOffset)
-    if ($outTxt) {
-      foreach ($ln in ($outTxt -split "`r?`n")) {
-        if ($ln -match '退出码 (\d+)') { $code = [int]$Matches[1] }
-      }
+      if ($ln -match '^\[\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}\] fatal kind=\S+ reason=\S+ exitCode=(\d+)') { $code = [int]$Matches[1] }
+      elseif ($ln -match '^\[\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}\] shutdown begin reason=\S+ exitCode=(\d+)') { if ($null -eq $code) { $code = [int]$Matches[1] } }
     }
   }
   return $code
@@ -575,13 +583,7 @@ function Check-ServerExit {
   $exited = $false
   try { $exited = [bool]$proc.HasExited } catch { return 'none' }
   if (-not $exited) {
-    if ($script:Owned -and $script:LastStartAt) {
-      $elapsed = ((Get-Date) - $script:LastStartAt).TotalMilliseconds
-      if ($elapsed -ge (Get-ExitStableMs) -and $script:RapidExitCount -ne 0) {
-        $script:RapidExitCount = 0
-        $script:ExitGiveUpWarned = $false
-      }
-    }
+    $null = Reset-RapidExitIfStable
     return 'alive'
   }
   $wasOwned = [bool]$script:Owned
@@ -590,7 +592,7 @@ function Check-ServerExit {
   $rawCode = $null
   try { $null = $proc.WaitForExit(1000) } catch { }
   try { $rawCode = $proc.ExitCode } catch { $rawCode = $null }
-  $loggedCode = Get-ServerExitCode
+  $loggedCode = Get-ServerExitCode $rawCode
   $code = 1
   if ($null -ne $loggedCode) { $code = [int]$loggedCode }
   elseif ($null -ne $rawCode) { $code = [int]$rawCode }
@@ -664,7 +666,7 @@ function Start-RestartNow {
   # 这里**不弹**"正在重启服务"的气球:重启实测就 1~2 秒,弹一个马上又被"已重启"顶掉
   # 的气球纯属累赘.只留"已重启"那个.
   try {
-    $fresh = Restart-Server
+    $fresh = Restart-ServerExplicit
   } catch {
     Write-TrayLog "重启服务失败: $(Get-ErrText $_)"
     & $script:SupUi.Alert '需要重启服务' "重启失败:`n`n$(Get-ErrText $_)"

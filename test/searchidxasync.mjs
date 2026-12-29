@@ -495,5 +495,68 @@ console.log('== 7. race D2: engine everything -> index during lazy load must sti
     try { fs.rmSync(dir, { recursive: true, force: true }); } catch { /* */ }
   }
 }
+console.log('== 8. incremental index: mixed-case keys, rename, delete, counts (F-07) ==');
+{
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ls-idxcase-'));
+  const data = path.join(dir, 'data'), cache = path.join(dir, 'cache'), logs = path.join(dir, 'logs'), local = path.join(dir, 'local');
+  const media = path.join(dir, 'media');
+  fs.mkdirSync(path.join(media, 'Movies'), { recursive: true });
+  for (const d of [data, cache, logs, local]) fs.mkdirSync(d, { recursive: true });
+  fs.writeFileSync(path.join(media, 'Movies', 'Initial.txt'), 'initial');
+  fs.writeFileSync(path.join(data, 'folders.json'), JSON.stringify({ folders: [{ name: 'media', path: media }], overrides: {} }), 'utf8');
+  const port = await freePort();
+  const s = spawnTempServer({ data, cache, logs, local }, port, {});
+  const cfgStatus = async () => { const r = await req(port, 'GET', '/api/searchcfg', {}); return (r.json && r.json.status) || {}; };
+  try {
+    const up = await waitFor(async () => { const r = await req(port, 'GET', '/api/config', {}); return { done: r.status === 200 }; }, 15000);
+    ok(up && up.done === true, 'server started (F-07 fixture)', s.out.slice(-200));
+    const ready0 = await waitFor(async () => { const st = await cfgStatus(); return { done: !!(st.ready === true && st.scanning === false && st.indexed === 1), st }; }, 20000);
+    ok(ready0 && ready0.done === true && ready0.st.indexed === 1 && ready0.st.dirs === 1, 'initial scan indexes media/Movies/Initial.txt (files=1 dirs=1)', JSON.stringify(ready0 && ready0.st || ready0).slice(0, 260));
+
+    /* add Movie.MP4 and list the directory so idxNoteDir runs (cache miss on first listing) */
+    fs.writeFileSync(path.join(media, 'Movies', 'Movie.MP4'), 'x'.repeat(123));
+    let r = await req(port, 'GET', '/api/list?dir=' + encodeURIComponent('media/Movies'), {});
+    ok(r.status === 200 && r.json && r.json.entries.some((e) => e.name === 'Movie.MP4'), 'list shows the new mixed-case file', r.status + ' ' + r.text.slice(0, 200));
+    r = await req(port, 'GET', '/api/search?q=movie', {});
+    ok(r.status === 200 && r.json && r.json.engine === 'index' && r.json.entries.some((e) => e.name === 'Movie.MP4'), 'search q=movie hits Movie.MP4 after idxNoteDir', r.status + ' ' + r.text.slice(0, 240));
+    r = await req(port, 'GET', '/api/search?q=Movie', {});
+    ok(r.status === 200 && r.json && r.json.entries.some((e) => e.name === 'Movie.MP4'), 'search q=Movie hits Movie.MP4 after idxNoteDir', r.status + ' ' + r.text.slice(0, 240));
+    r = await req(port, 'GET', '/api/search?q=MOVIE', {});
+    ok(r.status === 200 && r.json && r.json.entries.some((e) => e.name === 'Movie.MP4'), 'search q=MOVIE hits Movie.MP4 after idxNoteDir', r.status + ' ' + r.text.slice(0, 240));
+    let st = await cfgStatus();
+    ok(st.indexed === 2 && st.dirs === 1, 'indexed count includes the incrementally noted file (files=2 dirs=1)', JSON.stringify({ indexed: st.indexed, dirs: st.dirs }));
+
+    /* rename Movie.MP4 -> Renamed.MP4 (wait so the directory mtime changes and the list cache misses) */
+    await sleep(80);
+    fs.renameSync(path.join(media, 'Movies', 'Movie.MP4'), path.join(media, 'Movies', 'Renamed.MP4'));
+    r = await req(port, 'GET', '/api/list?dir=' + encodeURIComponent('media/Movies'), {});
+    ok(r.status === 200 && r.json && r.json.entries.some((e) => e.name === 'Renamed.MP4') && !r.json.entries.some((e) => e.name === 'Movie.MP4'), 'list reflects the rename (fresh listing, not cache)', r.status + ' ' + r.text.slice(0, 200));
+    r = await req(port, 'GET', '/api/search?q=movie', {});
+    ok(r.status === 200 && r.json && r.json.entries.length === 0, 'old name no longer hits after rename', r.status + ' ' + r.text.slice(0, 200));
+    r = await req(port, 'GET', '/api/search?q=renamed', {});
+    ok(r.status === 200 && r.json && r.json.entries.some((e) => e.name === 'Renamed.MP4'), 'renamed file hits under its new name', r.status + ' ' + r.text.slice(0, 200));
+    st = await cfgStatus();
+    ok(st.indexed === 2 && st.dirs === 1, 'indexed count unchanged after rename (files=2 dirs=1)', JSON.stringify({ indexed: st.indexed, dirs: st.dirs }));
+
+    /* delete Renamed.MP4 */
+    await sleep(80);
+    fs.rmSync(path.join(media, 'Movies', 'Renamed.MP4'));
+    r = await req(port, 'GET', '/api/list?dir=' + encodeURIComponent('media/Movies'), {});
+    ok(r.status === 200 && r.json && r.json.entries.length === 1 && r.json.entries[0].name === 'Initial.txt', 'list reflects the delete', r.status + ' ' + r.text.slice(0, 200));
+    r = await req(port, 'GET', '/api/search?q=renamed', {});
+    ok(r.status === 200 && r.json && r.json.entries.length === 0, 'deleted file no longer hits', r.status + ' ' + r.text.slice(0, 200));
+    st = await cfgStatus();
+    ok(st.indexed === 1 && st.dirs === 1, 'indexed count drops after delete (files=1 dirs=1, no residual)', JSON.stringify({ indexed: st.indexed, dirs: st.dirs }));
+    ok(readText(path.join(cache, 'search.idx')).includes('media/movies/initial.txt'), 'on-disk index uses lowercase keys', readText(path.join(cache, 'search.idx')).slice(0, 160));
+
+    const token = readText(path.join(local, 'LanShelf', 'local.token')).trim();
+    await req(port, 'POST', '/api/shutdown', { 'x-local-token': token, 'Content-Length': '0' }, '');
+    const end = Date.now() + 6000; while (Date.now() < end && !s.exited) await sleep(50);
+    ok(s.exited && s.code === 0, 'F-07 fixture exits cleanly', 'exited=' + s.exited + ' code=' + s.code);
+  } finally {
+    if (!s.exited) { try { s.child.kill(); } catch { /* */ } await sleep(300); }
+    try { fs.rmSync(dir, { recursive: true, force: true }); } catch { /* */ }
+  }
+}
 console.log(`\nsearchidxasync: ${pass} 通过 / ${fail} 失败`);
 process.exit(fail ? 1 : 0);

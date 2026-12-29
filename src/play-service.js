@@ -449,7 +449,7 @@ async function convertPlayable(ff, abs, st, shard, out, onProgress, token, audio
     if (commitInfo) {
       const { t, tier, okSize, spd, lastSpeed } = commitInfo;
       // 记一条"转好了":页面下次打开时补一条 toast(用户要求:页面关着时转好的也要说一声)
-      notePlayDone(abs, tier, t.stage, okSize, token && token.owner);
+      notePlayDone(abs, tier, t.stage, okSize, token && token.owner, token && token.taskKey);
       log(`${path.basename(abs)}: 第 ${tier + 1} 档(${t.label})成功, 用时 ${((Date.now() - started) / 1000).toFixed(1)}s, 产物 ${fmtBytes(okSize)}${lastSpeed ? `, 速度 ${lastSpeed}` : ''}`);
       // 前两档是 -c:v copy:正常几十到几百倍速.掉到个位数倍速就是被音轨编码或磁盘拖住了,
       // 直接在日志里说一句, 免得下次又要从头查(用户报"转封装很慢"时这就是第一现场).
@@ -504,7 +504,7 @@ async function ensurePlayable(abs, st, tkey) {
   if (existing) return existing;
   /* Q-05: 在第一个 await 之前同步预占 inFlight 与取消 token.
      否则并发请求都能看到 inFlight 为空, 各自通过准入/探测后起多个写同一 out 的任务. */
-  const token = { cancelled: '', abort: null, owner: (tkey && tkey.owner) || '' };
+  const token = { cancelled: '', abort: null, owner: (tkey && tkey.owner) || '', taskKey: t.key };
   playAbort.set(key, token);
   const cancelledError = () => new Error(token.cancelled || '已取消转封装');
   let task;
@@ -582,6 +582,8 @@ function playStatus(abs, st, audioIdx = 0, opts) {
         ready: false, converting: false, cancelled: true,
         cancelledFrom: job.cancelFrom || '', error: job.cancelled,
         owned: isOwned(job),
+        kind: (job.kind === 'transcode' || job.kind === 'remux') ? job.kind : '',
+        taskKey: t.key,
       };
     }
     playJobs.delete(t.key);
@@ -619,6 +621,8 @@ function playStatus(abs, st, audioIdx = 0, opts) {
         ready: false, converting: true,
         forced: !!oj.force,                       // 前端据此知道那一次是重编码(文案说"转码")
         owned: isOwned(oj),
+        kind: (oj.kind === 'transcode' || oj.kind === 'remux') ? oj.kind : '',
+        taskKey: otherKey,
         seconds: Math.round((Date.now() - (oj.startedAt || Date.now())) / 1000),
         tier: (typeof pr2.tier === 'number' ? pr2.tier : null),
         stage: pr2.stage || '',
@@ -635,6 +639,8 @@ function playStatus(abs, st, audioIdx = 0, opts) {
     return {
       ready: false, converting: true,
       owned: isOwned(job),
+      kind: (job.kind === 'transcode' || job.kind === 'remux') ? job.kind : '',
+      taskKey: t.key,
       seconds: Math.round((Date.now() - job.startedAt) / 1000),
       tier: (typeof pr.tier === 'number' ? pr.tier : null),
       stage: pr.stage || '',

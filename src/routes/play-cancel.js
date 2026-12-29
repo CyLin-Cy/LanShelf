@@ -33,9 +33,23 @@ const route = {
     const audioIdx = c.clampAudioIdx(u.searchParams.get('audio'), await c.probeAudioInfo(abs, st));
     const from = u.searchParams.get('from') || 'sp';
     const fForce = u.searchParams.get('force') === '1';
+    const wantKey = String(u.searchParams.get('taskKey') || '');
     const owner = playOwner.ownerKey(c.user, u.searchParams.get('cid'));
-    const found = typeof c.findPlayJob === 'function' ? c.findPlayJob(abs, st, audioIdx, fForce) : null;
-    const rec = found && found.rec;
+    let rec = null;
+    let tkey = '';
+    /* T-20261229-05: 优先按完整任务键定位 (同文件的不同音轨/强制任务互不误伤);
+       没有 taskKey 或任务表里找不到时, 退回旧的 (rel, audio, force) 查找. */
+    if (wantKey && c.playJobs && typeof c.playJobs.get === 'function') {
+      const hit = c.playJobs.get(wantKey);
+      /* 任务键必须属于本次请求解析出的文件, 避免拿别的文件的任务键来取消. */
+      const hitAbs = hit && hit.abs ? String(hit.abs).toLowerCase() : '';
+      if (hit && hitAbs && hitAbs === String(abs).toLowerCase()) { rec = hit; tkey = wantKey; }
+    }
+    if (!rec && typeof c.findPlayJob === 'function') {
+      const found = c.findPlayJob(abs, st, audioIdx, fForce);
+      rec = found && found.rec;
+      tkey = found && found.t && found.t.key ? found.t.key : '';
+    }
     let adminOk = false;
     if (rec && !playOwner.owns(rec.owner, owner)
         && typeof c.requireAdmin === 'function' && typeof c.admPerm === 'function') {
@@ -47,13 +61,19 @@ const route = {
     if (rec && !playOwner.owns(rec.owner, owner) && !adminOk) {
       return c.sendError(c.res, 403, '这条任务由其它客户端发起, 只能由发起客户端或管理员取消');
     }
-    const prog = c.playProg.get(c.playTarget(abs, st, audioIdx, fForce).key) || {};
-    const word = ((typeof prog.tier === 'number' && prog.tier >= 2) || fForce) ? '转码' : '转封装';
+    if (!tkey) tkey = c.playTarget(abs, st, audioIdx, fForce).key;
+    const prog = c.playProg.get(tkey) || {};
+    /* T-20261229-05: 类型优先取任务登记时固定的 rec.kind (排队/准备中也能说准);
+       旧记录没有 kind 时才按实际档位或 force 兜底. */
+    const kind = (rec && (rec.kind === 'transcode' || rec.kind === 'remux'))
+      ? rec.kind
+      : (((typeof prog.tier === 'number' && prog.tier >= 2) || fForce) ? 'transcode' : 'remux');
+    const word = kind === 'transcode' ? '转码' : '转封装';
     const why = (from === 'page' || from === 'chip') ? ('你在网页取消了这次的' + word)
       : from === 'nav' ? '离开播放页时自动取消(这次没按过后台)'
         : ('你在设置页取消了这次的' + word);
-    const stopped = c.cancelPlayJob(abs, st, audioIdx, why, u.searchParams.get('force') === '1', from);
-    return c.sendJson(c.res, 200, Object.assign({ rel, audioIdx, stopped, cancelled: stopped },
+    const stopped = c.cancelPlayJob(abs, st, audioIdx, why, u.searchParams.get('force') === '1', from, tkey);
+    return c.sendJson(c.res, 200, Object.assign({ rel, audioIdx, taskKey: tkey, kind, stopped, cancelled: stopped },
       c.playStatus(abs, st, audioIdx, { start: false, force: u.searchParams.get('force') === '1', owner })));
   },
 };

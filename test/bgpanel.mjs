@@ -97,17 +97,26 @@ const INIT_SCRIPT = `(function(){
     if (u && u.pathname === '/api/play/done') {
       if (u.searchParams.get('ack') === '1') {
         var rel = u.searchParams.get('rel') || '';
+        var tk = u.searchParams.get('taskKey') || '';
         write('ls-bgpanel-acks', read('ls-bgpanel-acks').concat([rel]));
-        write('ls-bgpanel-done', read('ls-bgpanel-done').filter(function(e){ return e.rel !== rel; }));
+        write('ls-bgpanel-done', read('ls-bgpanel-done').filter(function(e){
+          return tk ? ((e.taskKey || e.rel) !== tk) : (e.rel !== rel);
+        }));
         return json({ ok: true, now: Date.now() });
       }
       return json({ events: read('ls-bgpanel-done'), now: Date.now() });
     }
     if (u && u.pathname === '/api/play/cancel') {
       var crel = u.searchParams.get('rel') || '';
+      var ctk = u.searchParams.get('taskKey') || '';
+      var job = read('ls-bgpanel-jobs').filter(function(j){
+        return ctk ? ((j.taskKey || j.rel) === ctk) : (j.rel === crel);
+      })[0] || null;
       write('ls-bgpanel-cancels', read('ls-bgpanel-cancels').concat([crel]));
-      write('ls-bgpanel-jobs', read('ls-bgpanel-jobs').filter(function(j){ return j.rel !== crel; }));
-      return json({ ok: true });
+      write('ls-bgpanel-jobs', read('ls-bgpanel-jobs').filter(function(j){
+        return ctk ? ((j.taskKey || j.rel) !== ctk) : (j.rel !== crel);
+      }));
+      return json({ ok: true, stopped: true, cancelled: true, kind: job ? job.kind : '', rel: crel, taskKey: ctk });
     }
     return origFetch(input, init);
   };
@@ -659,6 +668,43 @@ try {
   const bE = await BADGE('media/E.mkv');
   ck(unk.length === 1 && unk[0].kind === '处理中' && unk[0].statText === '排队中', 'missing kind and tier: panel shows neutral 处理中 (not 转封装)', unk[0]);
   ck(bE && bE.k === '处理中' && bE.p === '排队中' && !/\btc\b/.test(bE.cls), 'missing kind and tier: badge shows neutral 处理中 (not 转封装中)', bE);
+
+  /* ================= Section I: same-file multi-task identity (T-20261229-05) ================= */
+  console.log('-- I: same-file multi-task identity --');
+  const TM1 = Object.assign({}, J1, { rel: 'media/A.mkv', taskKey: 'tk-plain-a', mine: true });
+  const TM2 = Object.assign({}, J3, { rel: 'media/A.mkv', taskKey: 'tk-force-a', mine: true, forced: true });
+  await setJobs([TM1, TM2]);
+  const multiRows = await ROWS();
+  ck(multiRows.length === 2, 'same rel with two taskKeys: panel shows both rows', multiRows.map((r) => r.rel));
+  await EV('(function(){ var c = document.getElementById("bgChip"); c.classList.remove("collapsed"); localStorage.setItem("fb-bgchip-collapsed", "0"); document.getElementById("bgcPanel").hidden = false; window.dispatchEvent(new Event("resize")); return true; })()');
+  await sleep(150);
+  await EV('window.__bgTest.clearLog(); 1');
+  await focusAndClick('#bgChip .bgp-row[data-taskkey="tk-force-a"] button[data-act="cancel"]');
+  await sleep(250);
+  const afterCancel = await ROWS();
+  ck(afterCancel.length === 1 && afterCancel[0].rel === 'media/A.mkv', 'cancel force task: only that row removed, plain task remains', afterCancel.map((r) => r.rel));
+  ck((await EV('window.__bgTest.cancels().length')) === 1, 'same-file multi-task cancel posted once');
+  /* cancelled task stays when server returns stopped:false */
+  await setJobs([TM1, TM2]);
+  await EV('(function(){ var of = window.fetch; window.__origFetch2 = of; window.fetch = function(u, i){ if (String(u).indexOf("/api/play/cancel") === 0) return Promise.resolve(new Response(JSON.stringify({ ok: true, stopped: false, cancelled: false }), { status: 200, headers: { "Content-Type": "application/json" } })); return of(u, i); }; return true; })()');
+  await focusAndClick('#bgChip .bgp-row[data-taskkey="tk-plain-a"] button[data-act="cancel"]');
+  await sleep(300);
+  const stayRows = await ROWS();
+  ck(stayRows.length === 2, 'stopped:false: no row removed (no false success)', stayRows.map((r) => r.rel));
+  await EV('(function(){ if (window.__origFetch2) window.fetch = window.__origFetch2; return true; })()');
+  /* done events for same rel different taskKey show as separate notifications */
+  await setDone([
+    { rel: 'media/A.mkv', taskKey: 'tk-plain-a', name: '海边日落.mkv', at: 901 },
+    { rel: 'media/A.mkv', taskKey: 'tk-force-a', name: '海边日落.mkv', at: 902 },
+  ]);
+  dk = await DONE();
+  ck(dk.multi && dk.title === '2 个视频已转好', 'same rel two done events with taskKeys: two notifications (not merged)', { title: dk.title, multi: dk.multi });
+  await EV('window.__bgTest.clearLog(); 1');
+  await clickSel('#doneDock .hd-hit');
+  await focusAndClick('#doneDock .done-row button[data-done-act="ack"][data-taskkey="tk-force-a"]');
+  await sleep(250);
+  const ackAfter = await EV('window.__bgTest.acks()');
+  ck(ackAfter.length === 1, 'ack one done task posts once', ackAfter);
 
   ck(pageErrors.length === 0, 'no page runtime exceptions', pageErrors.slice(0, 3));
   ck(consoleErrors.length === 0, 'no console errors', consoleErrors.slice(0, 3));

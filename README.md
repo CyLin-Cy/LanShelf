@@ -265,7 +265,7 @@
 
 几个刻意的限制:
 
-默认权限 (由设置页的"远程管理员权限"清单逐项决定, 本机永远放行; 逐项表与 `sessionsView` 的例外见 [ARCHITECTURE.md 第 4.1 节](docs/current/ARCHITECTURE.md)):
+默认权限 (由设置页的"远程管理员权限"清单逐项决定, 本机永远放行; 逐项表见 [ARCHITECTURE.md 第 4.1 节](docs/current/ARCHITECTURE.md); 全部 21 项含 `sessionsView` 均支持按账号覆盖):
 
 - 默认**开启** 6 项: `log` (运行日志脱敏版) / `audit` (管理审计) / `look` (封面图) /
   `cache` (缓存与清理) / `search` (搜索与索引) / `play` (视频播放).
@@ -284,7 +284,7 @@
 - 远程管理员**看不到服务器磁盘目录**, 也**不能改共享文件夹**: 列目录走 `browse` (默认关闭); 共享文件夹的写入口 (新增 / 修改 / 删除, `/api/roots` POST) 走 `roots` (默认关闭). 注意读不受 `roots` 闸限制: `/api/roots` GET 与 `/api/config?full=1` 对已登录远程管理员即可返回共享文件夹清单与覆盖表; 开启 `roots` 后远程也能新增或修改共享文件夹, 确认文案会提示"指向盘符根的条目加文件直链等于整块磁盘可读".
 - 远程管理员**改不了远程开关本身** (`chanCtl`), 也改不了会话时限 (`sessTtlCtl`) 与权限清单 (`perms`); 三项均默认关闭.
 - 远程读运行日志默认**脱敏**: 盘符绝对路径抹成 `...\文件名`, 与账号相关的那几行整行去掉; 开启 `logRaw` 后看原文.
-- 远程默认只能看到并踢掉**自己那条**会话: 看全部走 `sessionsView` (该单项直接读全局 `remotePerms`, 不按账号覆盖), 踢别人的走 `kickOthers`, `?others=1` 批量走 `kickBatch`; 本机能看到全部并踢任何人.
+- 远程默认只能看到并踢掉**自己那条**会话: 看全部走 `sessionsView` (经 `admPerm` 判定, 按账号 `userPerms` 覆盖优先于全局 `remotePerms`), 踢别人的走 `kickOthers`, `?others=1` 批量走 `kickBatch`; 本机能看到全部并踢任何人.
 - 审计默认只追加; 删除 (截断当前审计文件) 走 `auditDel`, 默认关闭, 且清空时补一条留痕.
 - 远程管理员默认**不能配置 Sharp/FFmpeg 路径**: 两个动作分别走独立权限 `sharpPath` / `ffmpegPath`, 默认关闭, 即使 `cache` / `play` 开启也不连带放行. 仅允许可信本地目录内的结构完整 sharp 包与 `ffmpeg.exe`; UNC, 相对路径, 临时目录, 不可信目录, 任意 JS 与伪装程序在执行前拒绝. 路径变更写细粒度审计 (`sharp.path` / `ffmpeg.path`). 本机同源页面与托盘令牌仍可配置合法路径.
 
