@@ -7,6 +7,9 @@
      4. 远程管理员登录后, spLogout / 401 / 被踢路径清理 SP.auth / SP.admin / SP.adm /
         SP.sess / SP.admTarget / SP.admUnit 与 SP.cfg.admin 身份权限并恢复登录条.
      5. #srAnnounce 位于 SP:SETDOM 内, 设置页 DOM 含该 live region 且 announce() 可写入.
+     6. F-02: 视频缓存上限 spCapRatio/spCapCeil/spCapFixed 编辑后 dirty 域为 cap,
+        action='cap' 保存成功后 data-sync-dirty 与 dirtyAt 清除, SSE 失效与切回 cache
+        分区均可重画且草稿保护解除.
    临时数据目录与临时 Chrome profile 均在系统临时目录, 测试账号与口令运行时随机生成,
    不写入仓库, 不接触真实 8787 实例与真实配置/日志.
    用法: node test/q07behavior.mjs
@@ -233,6 +236,7 @@ try {
       PORT: String(PORT), HOST: '0.0.0.0',
       LANSHELF_DATA: dataDir, LANSHELF_CACHE: cacheDir, LANSHELF_LOG_DIR: dataDir,
       LOCALAPPDATA: localDir,
+      PLAY_CACHE_MAX: '',
       SEARCH_ENGINE: 'index', SHARP_DISABLE: '1',
     }),
     stdio: ['ignore', outFd, errFd],
@@ -849,6 +853,170 @@ try {
 
   const localErrs = JSON.parse(await EV('JSON.stringify(window.__errs || [])') || '[]');
   ok(localErrs.length === 0, '本机设置页用例期间无 JS 异常或未处理拒绝', JSON.stringify(localErrs));
+
+  console.log('\n== 5b. F-02 cap 三输入框 dirty 域: 保存清标, SSE 失效与切回 cache 重画 ==');
+  await EV(`(function(){ try { sessionStorage.setItem('fb-sp-sec', 'cue'); } catch (_) {} return true; })()`);
+  ms = await nav(BASE + 'settings',
+    'document.readyState === "complete" && document.body && document.body.dataset.page === "settings" && typeof spShowSec === "function" && typeof SP !== "undefined" && SP.admin === true && !!SP.cfg', 10000);
+  ok(ms >= 0, '重新打开设置页用于 cap dirty 域用例', ms);
+  await sleep(500);
+  await EV(`spShowSec('cache')`);
+  ms = await waitFor(async () => await EV(`!!document.querySelector('#spCacheBody [data-a="cap-mode"][data-v="auto"]')`), 6000);
+  ok(ms >= 0, '缓存分区上限面板模式按钮就绪', ms);
+  const clickCapMode = (v) => EV(`(function(){
+    var b = document.querySelector('#spCacheBody [data-a="cap-mode"][data-v="${v}"]');
+    if (!b) return 'missing';
+    if (b.getAttribute('aria-disabled') === 'true') return 'disabled';
+    b.click();
+    return 'clicked';
+  })()`);
+  let capModeClick = await clickCapMode('auto');
+  ok(capModeClick === 'clicked', '点击上限模式[自动]保存', capModeClick);
+  ms = await waitFor(async () => await EV(`(function(){
+    var r = document.getElementById('spCapRatio');
+    var c = document.getElementById('spCapCeil');
+    return !!(SP.thumb && SP.thumb.capMode === 'auto' && r && c && !r.disabled && !c.disabled);
+  })()`), 6000);
+  ok(ms >= 0, '自动模式下 spCapRatio 与 spCapCeil 可编辑', ms);
+  const capAutoDom = JSON.parse(await EV(`(function(){
+    function st(id) {
+      var el = document.getElementById(id);
+      return el ? { attr: el.getAttribute('data-dirty-domain') || '', disabled: !!el.disabled } : null;
+    }
+    return JSON.stringify({ mode: (SP.thumb || {}).capMode || '', ratio: st('spCapRatio'), ceil: st('spCapCeil') });
+  })()`) || '{}');
+  ok(capAutoDom.mode === 'auto' && capAutoDom.ratio && capAutoDom.ratio.attr === 'cap' && !capAutoDom.ratio.disabled
+    && capAutoDom.ceil && capAutoDom.ceil.attr === 'cap' && !capAutoDom.ceil.disabled,
+    '自动模式 cap 输入框渲染即带 data-dirty-domain="cap"', JSON.stringify(capAutoDom));
+
+  const capCase = async (id, field, nextVal, extVal) => {
+    const draft = JSON.parse(await EV(`(function(){
+      var el = document.getElementById(${JSON.stringify(id)});
+      if (!el) return JSON.stringify({ missing: true });
+      el.focus();
+      el.value = ${JSON.stringify(String(nextVal))};
+      el.dispatchEvent(new Event('input', { bubbles: true }));
+      var k = el.getAttribute('data-sync-dirty-key') || '';
+      window.__q07CapEl = el;
+      window.__q07CapKey = k;
+      return JSON.stringify({
+        id: el.id,
+        dirty: el.getAttribute('data-sync-dirty') || '',
+        dirtyDomain: el.dataset.dirtyDomain || '',
+        syncDomain: el.getAttribute('data-sync-dirty-domain') || '',
+        key: k,
+        inAt: !!k && Object.prototype.hasOwnProperty.call(SyncBus.dirtyAt, k),
+        held: spSyncRenderHeld('cache'),
+        focusIn: document.activeElement === el
+      });
+    })()`) || '{}');
+    ok(draft.dirty === '1' && draft.dirtyDomain === 'cap' && draft.syncDomain === 'cap'
+      && !!draft.key && draft.inAt === true && draft.focusIn === true && draft.held === true,
+      'F-02 ' + id + ' 输入后 dirty 域为 cap 且 cache 渲染挂起', JSON.stringify(draft));
+
+    await EV(`(function(){
+      var el = document.getElementById(${JSON.stringify(id)});
+      if (!el) return false;
+      el.blur();
+      el.dispatchEvent(new Event('change', { bubbles: true }));
+      return true;
+    })()`);
+    ms = await waitFor(async () => {
+      const r = await localReq('api/thumbcache');
+      if (!(r.status === 200 && r.json && Number(r.json[field]) === Number(nextVal))) return false;
+      return await EV(`(function(){
+        var el = document.getElementById(${JSON.stringify(id)});
+        var k = window.__q07CapKey || '';
+        return !!(el && !el.hasAttribute('data-sync-dirty')
+          && !el.hasAttribute('data-sync-dirty-key')
+          && !(k && Object.prototype.hasOwnProperty.call(SyncBus.dirtyAt, k))
+          && Object.keys(SyncBus.dirtyAt).length === 0
+          && spSyncRenderHeld('cache') === false
+          && !((SyncBus.renderQ.cache || {}).held === true));
+      })()`);
+    }, 6000);
+    const saved = JSON.parse(await EV(`(function(){
+      var el = document.getElementById(${JSON.stringify(id)});
+      var k = window.__q07CapKey || '';
+      return JSON.stringify({
+        exists: !!el,
+        value: el ? el.value : '',
+        dirty: el ? (el.getAttribute('data-sync-dirty') || '') : 'missing',
+        keyInAt: !!(k && Object.prototype.hasOwnProperty.call(SyncBus.dirtyAt, k)),
+        dirtyKeys: Object.keys(SyncBus.dirtyAt),
+        held: spSyncRenderHeld('cache'),
+        qHeld: !!((SyncBus.renderQ.cache || {}).held === true),
+        serverField: (SP.thumb || {})[${JSON.stringify(field)}] || 0
+      });
+    })()`) || '{}');
+    ok(ms >= 0 && saved.exists && saved.dirty === '' && saved.keyInAt === false
+      && saved.dirtyKeys.length === 0 && saved.held === false && saved.qHeld === false
+      && Number(saved.serverField) === Number(nextVal),
+      'F-02 ' + id + ' 保存 action=cap 成功: data-sync-dirty 清除, dirtyAt 清空, held 释放',
+      JSON.stringify({ ms, saved }));
+
+    await EV(`(function(){
+      window.__q07CapEl = document.getElementById(${JSON.stringify(id)});
+      return true;
+    })()`);
+    const ext = await localReq('api/thumbcache', { action: 'cap', [field]: extVal });
+    ok(ext.status === 200, 'F-02 ' + id + ' 外部写入 action=cap 触发广播', ext.status);
+    ms = await waitFor(async () => await EV(`(function(){
+      var el = document.getElementById(${JSON.stringify(id)});
+      var q = SyncBus.renderQ.cache || {};
+      return !!(el && el.value === ${JSON.stringify(String(extVal))}
+        && el !== window.__q07CapEl
+        && !el.hasAttribute('data-sync-dirty')
+        && q.held !== true
+        && spSyncRenderHeld('cache') === false
+        && Number((SP.thumb || {})[${JSON.stringify(field)}]) === Number(${JSON.stringify(extVal)}));
+    })()`), 6000);
+    ok(ms >= 0, 'F-02 ' + id + ' SSE 失效后 cache 重画为服务端值且无草稿残留', ms);
+    await EV(`(function(){
+      window.__q07CapEl = document.getElementById(${JSON.stringify(id)});
+      return true;
+    })()`);
+
+    await EV(`spShowSec('search')`);
+    await sleep(350);
+    await EV(`spShowSec('cache')`);
+    ms = await waitFor(async () => await EV(`(function(){
+      var el = document.getElementById(${JSON.stringify(id)});
+      var q = SyncBus.renderQ.cache || {};
+      return !!(SP.sec === 'cache' && el && el.value === ${JSON.stringify(String(extVal))}
+        && el !== window.__q07CapEl
+        && !el.hasAttribute('data-sync-dirty')
+        && q.held !== true
+        && spSyncRenderHeld('cache') === false
+        && Object.keys(SyncBus.dirtyAt).length === 0);
+    })()`), 6000);
+    ok(ms >= 0, 'F-02 ' + id + ' 切走再切回 cache 可重画且草稿保护解除', ms);
+  };
+
+  await capCase('spCapRatio', 'capRatio', 37, 41);
+  await capCase('spCapCeil', 'capCeil', 5, 7);
+
+  capModeClick = await clickCapMode('manual');
+  ok(capModeClick === 'clicked', '点击上限模式[手动]保存', capModeClick);
+  ms = await waitFor(async () => await EV(`(function(){
+    var f = document.getElementById('spCapFixed');
+    return !!(SP.thumb && SP.thumb.capMode === 'manual' && f && !f.disabled);
+  })()`), 6000);
+  ok(ms >= 0, '手动模式下 spCapFixed 可编辑', ms);
+  const capFixedDom = JSON.parse(await EV(`(function(){
+    var el = document.getElementById('spCapFixed');
+    return JSON.stringify(el ? {
+      attr: el.getAttribute('data-dirty-domain') || '',
+      disabled: !!el.disabled,
+      value: el.value
+    } : { missing: true });
+  })()`) || '{}');
+  ok(capFixedDom.attr === 'cap' && capFixedDom.disabled === false,
+    '手动模式 spCapFixed 渲染即带 data-dirty-domain="cap"', JSON.stringify(capFixedDom));
+  await capCase('spCapFixed', 'capFixed', 23, 27);
+
+  const capErrs = JSON.parse(await EV('JSON.stringify(window.__errs || [])') || '[]');
+  ok(capErrs.length === 0, 'cap dirty 域用例期间无 JS 异常或未处理拒绝', JSON.stringify(capErrs));
 
   console.log('\n== 6. 远程管理员: spLogout / 401 / 被踢清理身份与权限状态 ==');
   let r = await localReq('api/users', { name: admUser, password: admPass });

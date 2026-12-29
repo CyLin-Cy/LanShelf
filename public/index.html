@@ -18396,7 +18396,7 @@ function spCapPanel(t, cacheDeny) {
      disabled + title, 不经 spNeedNumDisabled -- 那一支的理由是"权限不足", 混进去会让
      admui 的 data-lock 白名单多出第四种字面(见 admui.mjs 第 1807 行的三条白名单). */
   const num = (id, val, dis, attrs) => '<input class="sp-in num capnum'
-    + '" id="' + id + '" type="number" value="' + val + '"' + (attrs || '')
+    + '" id="' + id + '" data-dirty-domain="cap" type="number" value="' + val + '"' + (attrs || '')
     + ((dis || envLocked) ? ' disabled' : '')
     + (envLocked ? ' title="由环境变量指定, 无法在此处修改"' : '')
     + spNeedNumDisabled('cache', LK_CACHE) + '>';
