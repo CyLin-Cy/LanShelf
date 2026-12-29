@@ -6697,7 +6697,7 @@ let vLinkHasProduct = true;
 
 function fillOpenLink(rel, info) {
   if (!vLink) return;
-  const name = esc(shortName(rel, info));
+  const name = shortName(rel, info);
   const aBad = Boolean(info && info.audioBad), vBad = Boolean(info && info.videoBad);
   const aLabel = (info && info.audioLabel) || '音轨', vLabel = (info && info.videoLabel) || '视频';
   let why, extra = '';
@@ -6709,8 +6709,8 @@ function fillOpenLink(rel, info) {
     else why = `'${name}'在网页里播的是转码后的版本(有损)`;
     const kind = (info && info.lossKind) || (aBad && vBad ? 'both' : (vBad ? 'video' : 'audio'));
     const what = kind === 'both' ? '音频和视频' : (kind === 'video' ? '视频' : '音频');
-    extra = '<div style="color:#ffd489;margin-top:6px">⚠️ 该文件的' + what
-      + '已有损耗,建议使用外置播放器"无损"播放</div>';
+    extra = '<div style="color:#ffd489;margin-top:6px">'
+      + esc('⚠️ 该文件的' + what + '已有损耗,建议使用外置播放器"无损"播放') + '</div>';
   } else {
     // 还没有产物: 只说"浏览器放不了哪一路", 不提"已转成/有损", 也**不写第二行**(用户要求精简)
     why = aBad && vBad ? `浏览器无法播放 ${vLabel} 视频和 ${aLabel} 音轨`
@@ -6720,7 +6720,8 @@ function fillOpenLink(rel, info) {
   }
   if (vLinkHint) {
     // 颜色写死:灯箱浮层永远是深色底,var() 在白色主题下会糊成一片(见上面 overlays 那段)
-    vLinkHint.innerHTML = '<div style="color:#ffd489">⚠️ ' + why + '</div>' + extra;
+    // why 与 extra 的动态值在这里统一转义; 文案与链接行为不变.
+    vLinkHint.innerHTML = '<div style="color:#ffd489">' + esc('⚠️ ' + why) + '</div>' + extra;
   }
   vLink.hidden = false;
   syncPlayerOverlayHold();

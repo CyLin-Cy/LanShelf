@@ -80,7 +80,7 @@ const TIER = String(opt('tier', '')).toLowerCase();
    显式 --only / 分组仍优先于档位, 方便临时挑一支复跑. */
 const QUICK_TIERS = [
   'commentlint', 'fwlint', 'versionlint', 'themelint', 'partlint', 'changeloglint',
-  'bomlint', 'runallscore', 'q09modules',
+  'bomlint', 'runallscore', 'q09modules', 'packageguard',
 ];
 
 /* 常用组合: 按"这次动了什么"选, 不必记住十几个 id.
@@ -466,6 +466,8 @@ const SUITES = [
   { id: 'q09modules', file: 'q09modules.mjs', base: false, note: 'Q-09 模块契约: 直接 require 真实 src 模块 + 真实 HTTP 加载, 不依赖桩' },
   /* T-20261218-08 (Q-09 第 1-2 步): 发布白名单打包 + 解压后真实启动/托盘 smoke, 耗时较长, 仅全量档. */
   { id: 'packagesmoke', file: 'packagesmoke.mjs', base: false, groupOnly: true, note: 'Q-09 发布门禁: 白名单打包/缺文件拒绝/解压后启动与托盘 smoke' },
+  /* T-20261230-04 (H-02): 输出目录守卫纯函数 + 临时夹具集成, 不触碰真实仓库/盘根, 秒级. */
+  { id: 'packageguard', file: 'packageguard.mjs', base: false, note: 'T-20261230-04 打包输出目录守卫: 仓库根/子树/祖先/盘根拒绝, 默认 dist 与仓库外临时目录放行' },
   /* T-20261218-13 (Q-10): 设置页运行状态分区展示真实 /api/stats 运行快照, 真实 headless Chrome + 临时实例. */
   { id: 'q10ui', file: 'q10ui.mjs', base: false, note: 'Q-10 运行状态: 四面板真实数据/刷新/折叠/问号说明/失败保留与重试' },
   /* T-20261218-13 (Q-10 E1-E2): 有界异步日志队列与运行期 out/diag 轮转. */
@@ -474,6 +476,8 @@ const SUITES = [
   { id: 'searchidxasync', file: 'searchidxasync.mjs', base: false, note: 'Q-10 索引异步: parse/save/load/searchIndexMap 单元 + 真实 server 扫描/搜索/idxNoteDir/reindex/deleteidx' },
   /* T-20261218-12 (Q-06 C1): 播放领域服务独立模块边界 (直接 require src/play-service.js, 注入桩端口). */
   { id: 'playservice', file: 'playservice.mjs', base: false, note: 'Q-06 C1: play-service 直接 require 边界 (playTarget/playFingerprint/playReason/playPlan/playStatus 只读/缓存命中)' },
+  /* T-20261230-01 (F-01): MKV CodecID 标签 XSS 回归 (playReason 白名单/长度上限 + 真实 /api/fileinfo + headless Chrome fillOpenLink). */
+  { id: 'f01xss', file: 'f01xss.mjs', base: false, note: 'F-01: play-service 标签归一化 + 真实 HTTP + Chrome fillOpenLink 无注入节点/脚本, 正常标签不变' },
   /* T-20261218-12 (Q-06 C2): 字幕领域服务独立模块边界 (直接 require src/subtitle-service.js, 注入桩端口). */
   { id: 'subtitleservice', file: 'subtitleservice.mjs', base: false, note: 'Q-06 C2: subtitle-service 直接 require 边界 (srt/vtt/ass 转换, 外挂/内嵌单飞, per-waiter 取消, 缓存校验)' },
   /* T-20261218-12 (Q-06 C3): 缩略图/缓存统计服务独立模块边界 (直接 require src/thumb-service.js, 注入桩端口). */

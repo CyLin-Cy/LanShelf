@@ -215,14 +215,40 @@ function listFiles(dir, base = dir, out = []) {
   return out.sort();
 }
 
+/* 输出目录比较用的归一化: path.resolve 处理相对路径, . 和 .., 分隔符与尾斜杠;
+   Windows 路径大小写不敏感, 统一转小写比较; 盘根的尾斜杠保留. */
+function outputCompareKey(p) {
+  let s = path.resolve(p);
+  if (process.platform === 'win32') s = s.toLowerCase();
+  const rootPart = path.parse(s).root;
+  while (s.length > rootPart.length && /[\\/]$/.test(s)) s = s.slice(0, -1);
+  return s;
+}
+
+/* 输出目录守卫: 返回空串表示允许, 否则返回拒绝原因.
+   盘根, 仓库根, 仓库子树, 仓库根的祖先都拒绝. defaultOut 只用于放行调用方
+   在未传 --out 时计算出的默认输出路径; 显式传入仓库内路径一律拒绝. */
+export function outputDirBlockedReason(outDir, root, { defaultOut = '' } = {}) {
+  const outAbs = outputCompareKey(outDir);
+  const rootAbs = outputCompareKey(root);
+  if (outAbs === path.parse(outAbs).root) return '盘根';
+  if (outAbs === rootAbs) return '仓库根';
+  if (outAbs.startsWith(rootAbs + path.sep)) {
+    if (defaultOut && outAbs === outputCompareKey(defaultOut)) return '';
+    return '仓库子树';
+  }
+  if (rootAbs.startsWith(outAbs + path.sep)) return '仓库根的祖先';
+  return '';
+}
+
 export function buildPackage({ root = ROOT_DEFAULT, outDir = '', zip = false, quiet = false } = {}) {
   root = path.resolve(root);
   const version = readVersion(root);
+  const defaultOut = path.join(root, 'dist', 'LanShelf-' + version);
+  const resolvedOut = path.resolve(outDir || defaultOut);
+  const blocked = outputDirBlockedReason(resolvedOut, root, { defaultOut: outDir ? '' : defaultOut });
+  if (blocked) fail('拒绝把输出目录设为' + blocked + ': ' + resolvedOut);
   const entries = validateSources(root, version);
-  const resolvedOut = path.resolve(outDir || path.join(root, 'dist', 'LanShelf-' + version));
-  if (resolvedOut === root || root.startsWith(resolvedOut + path.sep)) {
-    fail('拒绝把输出目录设为仓库根或其祖先: ' + resolvedOut);
-  }
   fs.rmSync(resolvedOut, { recursive: true, force: true });
   fs.mkdirSync(resolvedOut, { recursive: true });
   for (const rel of RELEASE_FILES) {

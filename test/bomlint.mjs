@@ -21,8 +21,12 @@
    在那之前"全部"档用的是写死的 background:#c0392b, 不受 :root 失效影响.
 
    所以这支检查两件事:
-     1. 项目里的文本文件不得以 BOM 开头
-     2. 重点盯会被内联进 <style> / <script> 的那几个(public 下的 css / html)
+     1. 项目里扫描到的文本文件不得以 BOM 开头
+     2. 必须带 BOM 的 PowerShell 脚本 (BOM_OK) 必须确实以 BOM 开头,
+        缺失, 过短或读不到都判红
+
+   2026-12-30 修正: 旧版把 BOM_OK 文件 continue 跳过, 缺 BOM 会假绿.
+   现在 BOM_OK 是"必须带 BOM"的白名单, 其它扫描到的文件仍不得带 BOM.
 
    用法: node test/bomlint.mjs
 */
@@ -41,12 +45,19 @@ const SKIP_DIRS = new Set([
 ]);
 const EXTS = new Set(['.js', '.mjs', '.cjs', '.css', '.html', '.json', '.md', '.txt', '.ps1', '.vbs', '.bat']);
 
-/* ⚠ .ps1 例外: Windows PowerShell 5.1 在没有 BOM 时按系统 ANSI 代码页读脚本,
-   中文注释与字符串会变乱码(甚至语法错). 托盘脚本 tray.ps1 与它载入的
-   tray-supervisor.ps1 (T-20261216-09) 都必须带 BOM 才能在 PS 5.1 上正确运行,
-   所以它们不参与本检查.
-   这不是"忘了清", 是刻意的. 若将来整体迁到 PowerShell 7(默认 UTF-8)才可去掉. */
-const BOM_OK = new Set(['tray.ps1', 'tray-supervisor.ps1']);
+/* 必须带 UTF-8 BOM 的文件 (仓库相对路径, 不按文件名匹配).
+   Windows PowerShell 5.1 在没有 BOM 时按系统 ANSI 代码页读 .ps1,
+   中文注释与字符串会变乱码(甚至语法错). 这些 .ps1 缺 BOM 即判红;
+   其它扫描到的文件仍按原规则不得以 BOM 开头.
+   tools/ 在 SKIP_DIRS 中, 不进通用扫描, 但 BOM_OK 中的文件在 walk 后统一核对,
+   所以 tools/thumb.ps1 与 tools/everything/ev-helper.ps1 不会被漏检.
+   这是刻意的. 若将来整体迁到 PowerShell 7(默认 UTF-8)才可去掉. */
+const BOM_OK = new Set([
+  'tray.ps1',
+  'tray-supervisor.ps1',
+  'tools/thumb.ps1',
+  'tools/everything/ev-helper.ps1',
+]);
 
 const BOM = [0xEF, 0xBB, 0xBF];
 
@@ -72,8 +83,8 @@ function walk(dir) {
     }
     if (!ent.isFile()) continue;
     if (!EXTS.has(path.extname(ent.name).toLowerCase())) continue;
-    if (BOM_OK.has(ent.name)) continue;
     const p = path.join(dir, ent.name);
+    if (BOM_OK.has(rel(p))) continue;   // 正向断言统一在 walk 后做
     let fd;
     try { fd = fs.openSync(p, 'r'); } catch (e) {
       unreadable.push({ path: rel(p), why: 'open: ' + (e && e.code || 'ERR') });
@@ -94,6 +105,36 @@ function walk(dir) {
 
 walk(ROOT);
 
+/* BOM_OK 中的文件必须真的以 EF BB BF 开头. 缺失, 过短或读不到都判红;
+   这些文件可能位于 SKIP_DIRS (tools/), 所以不依赖 walk 是否走到. */
+const headBytes = (buf, n) => n > 0
+  ? Array.from(buf.subarray(0, n)).map((b) => b.toString(16).padStart(2, '0')).join(' ').toUpperCase()
+  : '(empty)';
+const requiredOk = [];
+const requiredBad = [];
+for (const rp of BOM_OK) {
+  const p = path.join(ROOT, rp);
+  let fd;
+  try { fd = fs.openSync(p, 'r'); } catch (e) {
+    requiredBad.push({ file: rp, why: 'open: ' + (e && e.code || 'ERR') });
+    continue;
+  }
+  const buf = Buffer.alloc(3);
+  let n = 0;
+  let readErr = '';
+  try { n = fs.readSync(fd, buf, 0, 3, 0); } catch (e) { readErr = e && e.code || 'ERR'; }
+  try { fs.closeSync(fd); } catch { /* ignore */ }
+  if (readErr) {
+    requiredBad.push({ file: rp, why: 'read: ' + readErr });
+    continue;
+  }
+  if (n >= 3 && buf[0] === BOM[0] && buf[1] === BOM[1] && buf[2] === BOM[2]) {
+    requiredOk.push(rp);
+  } else {
+    requiredBad.push({ file: rp, why: '缺 UTF-8 BOM, 首 3 字节: ' + headBytes(buf, n) });
+  }
+}
+
 /* 防假绿: 一个文件都没扫到 = 走错了根目录, 必须判红而不是报"无 BOM".
    实测 2026-12-12 的规模是 226 个文件; 门槛取 50, 只用来挡住"完全没扫到". */
 if (scanned < 50) {
@@ -111,16 +152,27 @@ if (unreadable.length) {
   unreadable.slice(0, 10).forEach((u) => console.log('       ' + u.path + '  (' + u.why + ')'));
 }
 
-if (bad.length === 0) {
-  console.log('[ok] bomlint  ' + scanned + ' 文件, 无 BOM');
-  process.exit(0);
+if (requiredBad.length) {
+  console.log('[XX] bomlint  ' + requiredBad.length + ' 个必须带 UTF-8 BOM 的文件不符合要求:');
+  for (const b of requiredBad) console.log('  ' + b.file + '  (' + b.why + ')');
+  console.log('');
+  console.log('这些 .ps1 在 Windows PowerShell 5.1 下无 BOM 会按系统 ANSI 代码页解析,');
+  console.log('中文注释与字符串会变乱码. 修复: 在文件开头写入 EF BB BF, 正文与换行不变.');
 }
 
-console.log('[XX] bomlint  ' + bad.length + ' 个文件带 UTF-8 BOM:');
-for (const b of bad) console.log('  ' + b.file);
-console.log('');
-console.log('BOM 会让内联进 <style> 的第一条规则选择器带上不可见前缀,');
-console.log('CSS 里就是 ":root" 变成 "\\uFEFF :root" -> 整块变量失效.');
-console.log('清除方法: 读成字节, 去掉开头三个 EF BB BF, 再写回.');
-console.log('见本文件头部的注释(2026-12-12 那次 --danger-solid 变空白的教训).');
-process.exitCode = 1;
+if (bad.length) {
+  console.log('[XX] bomlint  ' + bad.length + ' 个文件带 UTF-8 BOM:');
+  for (const b of bad) console.log('  ' + b.file + '  (应去掉开头 EF BB BF)');
+  console.log('');
+  console.log('BOM 会让内联进 <style> 的第一条规则选择器带上不可见前缀,');
+  console.log('CSS 里就是 ":root" 变成 "\\uFEFF :root" -> 整块变量失效.');
+  console.log('清除方法: 读成字节, 去掉开头三个 EF BB BF, 再写回.');
+  console.log('见本文件头部的注释(2026-12-12 那次 --danger-solid 变空白的教训).');
+}
+
+if (bad.length || requiredBad.length) {
+  process.exitCode = 1;
+} else {
+  console.log('[ok] bomlint  ' + scanned + ' 文件, 无 BOM; 必须带 BOM 的 ' + requiredOk.length + '/' + BOM_OK.size + ' 个文件已带 BOM');
+  process.exit(0);
+}

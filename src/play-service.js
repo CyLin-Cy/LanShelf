@@ -692,6 +692,24 @@ function playStatus(abs, st, audioIdx = 0, opts) {
   return { ready: false, converting: true, owned: isOwned(rec), seconds: 0, tier: null, stage: "", pct: null, speed: "", ...qi };
 }
 
+  /** F-01 (T-20261230-01): 编码名 -> 纯文本界面标签.
+   *  已知映射表命中的标签保持原样 (H.264 / H.265 / AAC / AC-3 等);
+   *  未知编码只在大写后仍是安全短串时返回, 含 HTML 元字符或超长时回退通用标签.
+   *  标签会进入提示区文案, 不能把任意 CodecID 原样当作 HTML 片段下发. */
+  const LABEL_MAX = 24;
+  const LABEL_TEXT_RE = /^[A-Za-z0-9 ._+\-():]+$/;
+  const CODEC_TEXT_RE = /^[A-Za-z0-9._+\-]+$/;
+  function codecLabel(raw, labels, fallback) {
+    const codec = String(raw == null ? '' : raw).trim();
+    if (!codec) return '';
+    const low = codec.toLowerCase();
+    const mapped = labels && Object.prototype.hasOwnProperty.call(labels, low) ? labels[low] : null;
+    if (typeof mapped === 'string' && mapped.length <= LABEL_MAX && LABEL_TEXT_RE.test(mapped)) return mapped;
+    const upper = codec.toUpperCase();
+    if (upper.length <= LABEL_MAX && CODEC_TEXT_RE.test(upper)) return upper;
+    return fallback;
+  }
+
 /** 这个文件在网页里播,**选中的那条音轨**会损失什么 / 有什么编码.
  *  ⚠ 音轨清单必须由调用方传进来(来自 probeAudioInfo):让这里自己去 mediaTracks 拿,
  *    .ts/.avi/.wmv 会只有第一条, 于是"面板说无损,实际转出来是音频有损"(v4.1 复A 里点过). */
@@ -715,8 +733,8 @@ function playReason(abs, st, audios, audioIdx = 0) {
     // 位深提示(不参与"能不能直出"):High 10 / 4:2:2 / 4:4:4 的 H.264 在**老/弱**浏览器上
     // 可能解不了(本机 Chrome 能放, 见 videoTrackOk 那段实测).面板可以据此写一句提醒.
     videoProfileBad: badAvcProfile(t.vprofile),
-    audioLabel: audio ? (AUDIO_LABELS[aLow] || String(audio).toUpperCase()) : '',
-    videoLabel: video ? (VIDEO_LABELS[vLow] || String(video).toUpperCase()) : '',
+    audioLabel: audio ? codecLabel(audio, AUDIO_LABELS, '未知') : '',
+    videoLabel: video ? codecLabel(video, VIDEO_LABELS, '未知') : '',
     // 音轨清单(前端音轨菜单直接用它;字段与 probeAudioInfo 一致, 前端不用再映射一次)
     audios: list.map((x, i) => {
       const cc = String((x && x.codec) || '').toLowerCase();

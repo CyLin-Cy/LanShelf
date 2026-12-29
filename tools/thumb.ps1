@@ -1,4 +1,4 @@
-# thumb.ps1 - generate a JPEG thumbnail with Windows System.Drawing.
+﻿# thumb.ps1 - generate a JPEG thumbnail with Windows System.Drawing.
 # Honours EXIF orientation, never upscales, writes 24bpp JPEG at the requested quality.
 param(
   [Parameter(Mandatory = $true)][string]$In,
