@@ -1531,11 +1531,43 @@ const ok = (cond, label, extra) => {
       searchLast: { engine: 'auto', ms: 12, at: 1000, q: 'abc', err: '', fellBack: false, fails: 0 },
     };
   }
+  // T-20261230-07 (A-01): mock rootsFor must filter exactly like server.js rootsFor(user):
+  // null = local (all), ''/missing = none, string = users list match, omitted users = all.
+  function filterRoots(all, user) {
+    if (user === null) return all.slice();
+    if (typeof user !== 'string' || user === '') return [];
+    return all.filter((r) => {
+      const us = r.users;
+      if (us === undefined || us === null) return true;
+      if (!us.length) return false;
+      return us.some((x) => String(x).toLowerCase() === user.toLowerCase());
+    });
+  }
+  const scRoots = [{ name: '电影', users: ['boss'] }, { name: 'music' }];
   function mkSc(opt) {
     const o = opt || {};
-    const calls = { json: [], probe: 0, apply: [], rt: 0, roots: 0, mode: 0, order: [] };
+    const calls = { json: [], probe: 0, apply: [], rt: 0, roots: 0, rootsFor: 0, rootsArg: undefined, mode: 0, order: [], admin: 0, permKeys: [] };
+    const req = o.req || { headers: {} };
+    const rootsData = o.roots || scRoots;
     const ctx = {
-      req: o.req || { headers: {} }, res: {}, u: new URL('http://x/api/searchcfg' + (o.query || '')),
+      req, res: {}, u: new URL('http://x/api/searchcfg' + (o.query || '')),
+      user: o.user === undefined ? null : o.user,
+      requireAdmin: (rq) => {
+        calls.admin++;
+        calls.order.push('admin');
+        const out = o.admin === false ? { ok: false, reason: 'denied' }
+          : { ok: true, viaLocal: o.viaLocal !== false, user: o.viaLocal === false ? (o.user === undefined ? null : o.user) : null, role: 'admin' };
+        rq.__adm = out;
+        return out;
+      },
+      admPerm: (rq, key) => {
+        calls.permKeys.push(key);
+        calls.order.push('perm');
+        // admPerm in server.js reads req.__adm; mock enforces requireAdmin ran first.
+        if (!rq.__adm || rq.__adm.ok !== true) return false;
+        return o.perm === undefined ? true : o.perm === true;
+      },
+      rootsFor: (user) => { calls.rootsFor++; calls.rootsArg = user; calls.order.push('rootsFor'); return filterRoots(rootsData, user); },
       evProbe: async () => { calls.probe++; calls.order.push('probe'); if (o.probeErr !== undefined) throw new Error(o.probeErr); return o.probeResult || { ok: true }; },
       evApplyProbe: (r) => { calls.apply.push(r); calls.order.push('apply'); },
       getSearchRuntime: () => { calls.rt++; calls.order.push('rt'); return o.rt || baseRt(); },
@@ -1546,7 +1578,7 @@ const ok = (cond, label, extra) => {
       SEARCH_CFG_FILE: 'C:\\cfg\\search.json',
       SEARCH_IDX_FILE: 'C:\\cfg\\search.idx',
       indexStat: () => ({ size: 123, mtime: 456 }),
-      getRoots: () => { calls.roots++; return o.roots || [{ name: '电影' }, { name: 'music' }]; },
+      getRoots: () => { calls.roots++; calls.order.push('getRoots'); return rootsData; },
       searchReady: () => (o.ready === undefined ? true : o.ready),
       searchIdxFresh: () => (o.fresh === undefined ? true : o.fresh),
       searchEngineMode: () => { calls.mode++; return o.mode || 'auto'; },
@@ -1565,7 +1597,8 @@ const ok = (cond, label, extra) => {
   g = mkSc({ cfg: cfgDefault, effective: { resultMax: 100, engine: 'auto', resultSkip: 4 }, env: { B: 1, A: 2 }, ev: { ok: true, ver: '1.5' } });
   j = (await g.run(), g.out());
   ok(j.cfg === cfgDefault && j.defaults && j.defaults.resultMax === 100 && j.effective.resultSkip === 4 && j.envLocked.join(',') === 'B,A' && j.envValues.B === 1 && j.envValues.A === 2 && j.file === 'C:\\cfg\\search.json' && j.probed === false, 'searchcfg: 顶层 cfg/defaults/effective/envLocked(Object.keys)/envValues/file/probed 保持');
-  ok(j.status.indexFile === 'C:\\cfg\\search.idx' && j.status.size === 123 && j.status.mtime === 456 && j.status.rootCount === 2 && j.status.rootNames.join(',') === '电影,music' && g.calls.roots === 2, 'searchcfg: status.indexFile 先于 indexStat() 展开, rootCount/rootNames 取 getRoots() 两次');
+  ok(j.status.indexFile === 'C:\\cfg\\search.idx' && j.status.size === 123 && j.status.mtime === 456 && j.status.rootCount === 2 && j.status.rootNames.join(',') === '电影,music' && g.calls.rootsFor === 1 && g.calls.rootsArg === null && g.calls.roots === 0,
+    'searchcfg: status.indexFile 先于 indexStat() 展开, rootCount/rootNames 取 rootsFor(user) 一次 (本机 user null 全量), 不再调 getRoots()');
   ok(j.status.indexed === 10 && j.status.dirs === 2 && j.status.ready === true && j.status.scanning === false && j.status.stale === false && j.status.hitLimit === false && j.status.limitUsed === 5 && j.status.scanError === '' && j.status.indexLoaded === true, 'searchcfg: 索引计数/就绪/扫描/过期/触顶/加载态来自运行时对象与函数');
   ok(j.status.dirsDone === 3 && j.status.pendingDirs === 1 && j.status.indexRoots.join(',') === 'a,b' && j.status.indexScanMs === 77 && j.status.engine === 'auto' && j.status.indexMaintained === true && j.status.indexCoversRoots === true && j.status.engineApplied === 'auto' && j.status.enginePendingRestart === false, 'searchcfg: 扫描进度/索引覆盖/引擎与待重启状态保持');
   ok(j.status.lastQuery.engine === 'auto' && j.status.lastQuery.ms === 12 && j.status.lastQuery.at === 1000 && j.status.lastQuery.q === 'abc' && j.status.lastQuery.err === '' && j.status.lastQuery.fellBack === false && j.status.lastQuery.fails === 0 && j.status.everything.ver === '1.5', 'searchcfg: lastQuery 字段映射与 everything 透传保持');
@@ -1574,10 +1607,12 @@ const ok = (cond, label, extra) => {
   const pr = { ok: true, ver: '2.0' };
   g = mkSc({ query: '?probe=1', probeResult: pr });
   j = (await g.run(), g.out());
-  ok(g.calls.probe === 1 && g.calls.apply.length === 1 && g.calls.apply[0] === pr && j.probed === true && g.calls.order.join(',') === 'probe,apply,rt' && j.status.everything.ver === '1.5', 'searchcfg: ?probe=1 先 evProbe(), 再 evApplyProbe(结果), 之后读运行时并回包, probed true');
+  ok(g.calls.probe === 1 && g.calls.apply.length === 1 && g.calls.apply[0] === pr && j.probed === true && g.calls.order.join(',') === 'admin,perm,probe,apply,rt,rootsFor' && j.status.everything.ver === '1.5',
+    'searchcfg: ?probe=1 本机管理员先 requireAdmin, 再 admPerm(search), 再 evProbe(), evApplyProbe(结果), 之后读运行时并回包, probed true');
   g = mkSc({ query: '?probe=1&x=2', probeErr: 'boom' });
   j = (await g.run(), g.out());
-  ok(g.calls.probe === 1 && g.calls.apply.length === 1 && g.calls.apply[0].ok === false && g.calls.apply[0].reason === '探活失败:boom' && j.probed === true && g.calls.json[0][0] === 200, 'searchcfg: ?probe=1 探活抛错 -> apply {ok:false, reason:"探活失败:"+msg}, 仍 200 且 probed true');
+  ok(g.calls.probe === 1 && g.calls.apply.length === 1 && g.calls.apply[0].ok === false && g.calls.apply[0].reason === '探活失败:boom' && j.probed === true && g.calls.json[0][0] === 200,
+    'searchcfg: ?probe=1 授权路径探活抛错 -> apply {ok:false, reason:"探活失败:"+msg}, 仍 200 且 probed true');
   g = mkSc({ query: '?probe=0' });
   j = (await g.run(), g.out());
   ok(g.calls.probe === 0 && g.calls.apply.length === 0 && j.probed === false, 'searchcfg: probe 值不是 1 不探活');
@@ -1614,6 +1649,62 @@ const ok = (cond, label, extra) => {
   g = mkSc({ rt: rtB });
   j = (await g.run(), g.out());
   ok(first === 1 && j.status.indexed === 2 && j.status.indexLoaded === false, 'searchcfg: 运行时状态经 getter 每次取最新, 非捕获旧值');
+
+  /* ---- T-20261230-07 (A-01): admin identity / roots / probe gating ---- */
+  const adminRt = baseRt();
+  adminRt.searchScan.scanRoots = ['电影', 'music', 'secret-root'];
+  adminRt.searchScan.error = 'E:\\LanShelf\\data\\search.idx 写入失败';
+  adminRt.searchLast = { engine: 'auto', ms: 7, at: 2000, q: 'admin-query', err: 'E:\\LanShelf\\err', fellBack: false, fails: 0 };
+
+  // (a) remote admin session with search perm: full fields + probe allowed
+  g = mkSc({ user: 'boss', viaLocal: false, admin: true, perm: true, query: '?probe=1', probeResult: pr, rt: adminRt });
+  j = (await g.run(), g.out());
+  ok(j.probed === true && g.calls.probe === 1 && g.calls.apply.length === 1 && g.calls.admin === 1 && g.calls.permKeys.join(',') === 'search' &&
+    g.calls.order.join(',') === 'admin,perm,probe,apply,rt,rootsFor' && g.calls.rootsArg === 'boss',
+    'searchcfg(A-01): 远程管理员+search 权限 -> 先 requireAdmin 再 admPerm(search), ?probe=1 探活并 probed true');
+  ok(j.file === 'C:\\cfg\\search.json' && j.status.indexFile === 'C:\\cfg\\search.idx' &&
+    j.status.rootCount === 2 && j.status.rootNames.join(',') === '电影,music' &&
+    j.status.indexRoots.join(',') === '电影,music,secret-root' && j.status.scanError === 'E:\\LanShelf\\data\\search.idx 写入失败' &&
+    j.status.lastQuery && j.status.lastQuery.q === 'admin-query' && j.status.lastQuery.err === 'E:\\LanShelf\\err',
+    'searchcfg(A-01): 远程管理员保持完整 file/indexFile/rootNames/indexRoots/scanError/lastQuery');
+
+  // (b) remote ordinary content user: visible roots only, sensitive fields hidden, probe denied
+  const viewerRt = baseRt();
+  viewerRt.searchScan.scanRoots = ['电影', 'music', 'secret-root'];
+  viewerRt.searchScan.error = 'E:\\secret\\search.idx 写入失败';
+  viewerRt.searchLast = { engine: 'auto', ms: 9, at: 3000, q: 'secret-query-word', err: 'E:\\secret\\query-err', fellBack: true, fails: 2 };
+  g = mkSc({ user: 'viewer', viaLocal: false, admin: false, perm: true, query: '?probe=1', probeErr: 'boom', rt: viewerRt });
+  j = (await g.run(), g.out());
+  ok(g.calls.admin === 1 && g.calls.permKeys.length === 0 && g.calls.probe === 0 && g.calls.apply.length === 0 &&
+    g.calls.json[0][0] === 200 && j.probed === false,
+    'searchcfg(A-01): 远程普通内容用户 ?probe=1 -> 200, probed false, 不调 admPerm/evProbe/evApplyProbe');
+  ok(j.status.rootCount === 1 && j.status.rootNames.join(',') === 'music' && j.status.indexRoots.join(',') === 'music' &&
+    g.calls.rootsArg === 'viewer' && g.calls.roots === 0,
+    'searchcfg(A-01): 内容用户 rootCount/rootNames/indexRoots 只含可见根 (不可见根名不出现)');
+  ok(j.file === '' && j.status.indexFile === '' && j.status.scanError === '' && j.status.lastQuery === null,
+    'searchcfg(A-01): 内容用户 file/indexFile/scanError 置空, lastQuery 置 null');
+  const viewerJson = JSON.stringify(j);
+  ok(viewerJson.indexOf('电影') < 0 && viewerJson.indexOf('secret-root') < 0 && viewerJson.indexOf('secret-query-word') < 0 &&
+    viewerJson.indexOf('C:\\\\cfg') < 0 && viewerJson.indexOf('E:\\\\secret') < 0 && viewerJson.indexOf('query-err') < 0,
+    'searchcfg(A-01): 内容用户响应 JSON 全文不含不可见根名/绝对路径/查询词/错误路径');
+
+  // (c) admin session without search perm: full fields, probe denied
+  g = mkSc({ user: 'boss', viaLocal: false, admin: true, perm: false, query: '?probe=1', rt: adminRt });
+  j = (await g.run(), g.out());
+  ok(g.calls.admin === 1 && g.calls.permKeys.join(',') === 'search' && g.calls.probe === 0 && g.calls.apply.length === 0 &&
+    g.calls.json[0][0] === 200 && j.probed === false && g.calls.order.join(',') === 'admin,perm,rt,rootsFor',
+    'searchcfg(A-01): 有管理会话但 search=false -> 不探活, probed false, 仍 200 缓存状态');
+  ok(j.file === 'C:\\cfg\\search.json' && j.status.indexFile === 'C:\\cfg\\search.idx' &&
+    j.status.scanError === 'E:\\LanShelf\\data\\search.idx 写入失败' && j.status.lastQuery && j.status.lastQuery.q === 'admin-query' &&
+    j.status.rootNames.join(',') === '电影,music' && j.status.indexRoots.join(',') === '电影,music,secret-root',
+    'searchcfg(A-01): isAdmin true 时字段完整 (即使 admPerm(search) 为 false)');
+
+  // (d) authorized remote probe throwing still returns 200 + probed true
+  g = mkSc({ user: 'boss', viaLocal: false, admin: true, perm: true, query: '?probe=1', probeErr: 'remote-boom' });
+  j = (await g.run(), g.out());
+  ok(g.calls.probe === 1 && g.calls.apply.length === 1 && g.calls.apply[0].ok === false &&
+    g.calls.apply[0].reason === '探活失败:remote-boom' && j.probed === true && g.calls.json[0][0] === 200,
+    'searchcfg(A-01): 授权远程管理员探活抛错 -> apply {ok:false, reason:"探活失败:"+msg}, 仍 200 且 probed true');
 }
 
 /* ---------- 3r. /api/searchcfg POST route ---------- */

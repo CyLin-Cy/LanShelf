@@ -1252,6 +1252,90 @@ try {
   ok(r.status === 200 && r.json.remotePerms.chanCtl === false && r.json.maxMinutes === 120,
     '远程权限: 通道字段与权限字段的闸分开(本机一次收回)', r.text.slice(0, 160));
 
+  // ============================================================ 14
+  // T-20261230-07 (A-01): GET /api/searchcfg content-user filtering + probe gate.
+  console.log('\n== 14. GET /api/searchcfg 信息过滤与探活闸 ==');
+  {
+    const foldersNow = await req({ path: '/api/roots', headers: H });
+    ok(foldersNow.status === 200 && Array.isArray(foldersNow.json.folders), 'searchcfg 过滤: 读取当前根清单', foldersNow.status);
+    const mainRoot = (foldersNow.json.folders || []).find((f) => f.name === 'MAIN')
+      || { name: 'MAIN', path: path.join(ROOT, 'docs') };
+    const secretRoot = { name: 'SECRET_ROOT_X', path: path.join(ROOT, 'test'), users: ['boss'] };
+    r = await req({ method: 'POST', path: '/api/roots', headers: H, body: { folders: [mainRoot, secretRoot] } });
+    ok(r.status === 200 && (r.json.folders || []).some((f) => f.name === 'SECRET_ROOT_X'),
+      'searchcfg 过滤: 添加仅 boss 可见的受限根 SECRET_ROOT_X', r.status + ' ' + r.text.slice(0, 120));
+
+    const qTok = 'SECRET_QUERY_TOKEN_XYZ';
+    r = await req({ path: '/api/search?q=' + qTok + '&scope=all', headers: H });
+    ok(r.status === 200, 'searchcfg 过滤: 本机搜索写入 lastQuery (index 引擎)', r.status + ' ' + r.text.slice(0, 120));
+
+    const adminQ = await req({ path: '/api/searchcfg', headers: H });
+    const adminSc = adminQ.json || {};
+    const adminSt = adminSc.status || {};
+    ok(adminQ.status === 200 && typeof adminSc.file === 'string' && adminSc.file.length > 0
+      && typeof adminSt.indexFile === 'string' && adminSt.indexFile.length > 0
+      && (adminSt.rootNames || []).indexOf('MAIN') >= 0
+      && (adminSt.rootNames || []).indexOf('SECRET_ROOT_X') >= 0
+      && adminSt.lastQuery && adminSt.lastQuery.q === qTok,
+      'searchcfg 过滤: 本机管理员 GET 返回完整 file/indexFile/rootNames(含受限根)/lastQuery.q',
+      JSON.stringify({ file: adminSc.file, indexFile: adminSt.indexFile, roots: adminSt.rootNames, q: adminSt.lastQuery && adminSt.lastQuery.q }));
+
+    const locProbe = await req({ path: '/api/searchcfg?probe=1', headers: H });
+    const locEv = (locProbe.json && locProbe.json.status && locProbe.json.status.everything) || {};
+    ok(locProbe.status === 200 && locProbe.json && locProbe.json.probed === true
+      && typeof locEv.checkedAt === 'number' && locEv.checkedAt > 0,
+      'searchcfg 过滤: 本机管理员 ?probe=1 -> probed true 并触发探活 (evCheckedAt 更新)',
+      JSON.stringify({ probed: locProbe.json && locProbe.json.probed, checkedAt: locEv.checkedAt }));
+
+    const vLogin = await req({ method: 'POST', path: '/api/login', src: '127.0.0.21', host: LAN_HOST, headers: H,
+      body: { name: 'carol', password: 'carolpass1' } });
+    const setCk = vLogin.headers && vLogin.headers['set-cookie'];
+    const ck = Array.isArray(setCk) ? String(setCk[0] || '').split(';')[0] : String(setCk || '').split(';')[0];
+    ok(vLogin.status === 200 && vLogin.json && vLogin.json.ok === true && /^fb-sid=/.test(ck),
+      'searchcfg 过滤: 远程 viewer 内容登录拿到 fb-sid', vLogin.status + ' ' + vLogin.text.slice(0, 120));
+    const VH = Object.assign({}, H, { Cookie: ck });
+    const viewerQ = await req({ path: '/api/searchcfg', src: '127.0.0.21', host: LAN_HOST, headers: VH });
+    const vSc = viewerQ.json || {};
+    const vSt = vSc.status || {};
+    ok(viewerQ.status === 200 && vSc.file === '' && vSt.indexFile === '' && vSt.scanError === '' && vSt.lastQuery === null,
+      'searchcfg 过滤: viewer GET file/indexFile/scanError 为空, lastQuery null',
+      JSON.stringify({ file: vSc.file, indexFile: vSt.indexFile, scanError: vSt.scanError, lastQuery: vSt.lastQuery }));
+    const vNames = vSt.rootNames || [];
+    const vRoots = vSt.indexRoots || [];
+    ok(vNames.indexOf('SECRET_ROOT_X') < 0 && vNames.indexOf('MAIN') >= 0 && vSt.rootCount === vNames.length
+      && vRoots.indexOf('SECRET_ROOT_X') < 0 && vRoots.every((n) => vNames.indexOf(n) >= 0),
+      'searchcfg 过滤: viewer rootCount/rootNames/indexRoots 只含可见根 (不含受限根)',
+      JSON.stringify({ count: vSt.rootCount, names: vNames, indexRoots: vRoots }));
+    ok(viewerQ.text.indexOf('SECRET_ROOT_X') < 0 && viewerQ.text.indexOf(qTok) < 0
+      && viewerQ.text.indexOf(dataDir) < 0 && viewerQ.text.indexOf(path.join(ROOT, 'test')) < 0,
+      'searchcfg 过滤: viewer 响应全文不含受限根名/查询词/数据目录绝对路径/受限根路径',
+      viewerQ.text.slice(0, 200));
+
+    const viewerProbe = await req({ path: '/api/searchcfg?probe=1', src: '127.0.0.21', host: LAN_HOST, headers: VH });
+    const vpSc = viewerProbe.json || {};
+    const vpSt = vpSc.status || {};
+    const vpEv = vpSt.everything || {};
+    ok(viewerProbe.status === 200 && vpSc.probed === false && vpEv.checkedAt === locEv.checkedAt
+      && vpSc.file === '' && vpSt.indexFile === '' && vpSt.lastQuery === null,
+      'searchcfg 过滤: viewer ?probe=1 -> 200 probed false, evCheckedAt 未变 (未触发 evProbe), 字段仍隐藏',
+      JSON.stringify({ probed: vpSc.probed, before: locEv.checkedAt, after: vpEv.checkedAt }));
+
+    r = await req({ method: 'POST', path: '/api/admin/config', headers: H, body: { perms: { search: false } } });
+    ok(r.status === 200 && r.json.remotePerms.search === false, 'searchcfg 过滤: 本机暂关全局 search 权限', r.status);
+    const noPermProbe = await R13({ path: '/api/searchcfg?probe=1' });
+    const npSc = noPermProbe.json || {};
+    const npSt = npSc.status || {};
+    const npEv = npSt.everything || {};
+    ok(noPermProbe.status === 200 && npSc.probed === false && npEv.checkedAt === locEv.checkedAt
+      && typeof npSc.file === 'string' && npSc.file.length > 0
+      && typeof npSt.indexFile === 'string' && npSt.indexFile.length > 0
+      && npSt.lastQuery && npSt.lastQuery.q === qTok,
+      'searchcfg 过滤: 远程管理员 search=false 时字段完整, probed false 且 evCheckedAt 未变',
+      JSON.stringify({ probed: npSc.probed, before: locEv.checkedAt, after: npEv.checkedAt, file: npSc.file }));
+    r = await req({ method: 'POST', path: '/api/admin/config', headers: H, body: { perms: { search: true } } });
+    ok(r.status === 200 && r.json.remotePerms.search === true, 'searchcfg 过滤: 收尾恢复全局 search 权限', r.status);
+  }
+
 } catch (e) {
   fail++;
   console.log('  XX  异常: ' + (e && e.stack || e));
