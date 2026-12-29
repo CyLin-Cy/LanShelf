@@ -21,22 +21,28 @@
 
 未解决事项:
 
-- 无; 唯一跳过为 p1check (缺 LS_PASS, 套件既定设计).
+- 无. 全量回归唯一跳过项 p1check 已单独补跑真实账号链路通过.
 
 下一步:
 
-- 交付完成, 等待用户决定是否提交.
+- 无; 整改, 回归, 验收, 提交均已完成, 未执行 git push.
 
-最后更新时间: 2026-12-29
+最后更新时间: 2026-12-30
 
 ## 提交状态 (2026-12-30)
 
 - 用户已同意并授权提交.
 - 已按显式路径分两批提交: 组 1 产品与测试 (27 文件), 组 2 任务包文档 (36 文件), 全部本地提交成功, 未执行 `git push`.
 - 首次暂存曾因 `test/selftest.mjs` 笔误失败, 修正为 `test/selftest.js` 后完成.
-- p1check 真实账号链路: 用户授权自行配置 LanShelf 账户与权限. 需要设 `LS_PASS` 后单独跑 `node test/runall.mjs --iso --tier=device` 或 `test/p1check.mjs`, 未执行.
+- p1check 真实账号链路: 已自建临时隔离实例 + headless Chrome, 用 `Beta_Root` (admin, 全权限) 跑 `node test/p1check.mjs`, 35 通过 / 0 失败, 退出码 0 [实测]. 测试后已清理.
 
 备注:
 
 - 共享任务板 task-1 至 task-5 已改由 lead 持有并完成.
-- 未执行 git commit / git push (未经用户明确要求), 所有整改改动保留在工作区供验收.
+- 整改改动已本地提交 (2 个 commit), 未执行 git push (未经用户明确要求).
+
+## 最终状态 (2026-12-30)
+
+- 17 项问题整改全部实现, 各包 report / status / verdict 齐全, 验收结论均 [PASS].
+- 最终隔离全量回归 110/111 (0 失败, 1 跳过 p1check 缺 LS_PASS), 退出码 0; p1check 已单独补跑 35/0.
+- 工作区提交后清空, 未执行 git push.
