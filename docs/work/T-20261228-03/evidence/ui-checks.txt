@@ -1,0 +1,41 @@
+UI marker checks from evidence/ui/*.xml (uiautomator dumps)
+
+Note: the literal text "媒体预览" and class android.app.Dialog did not appear in the raw XML
+of these dumps. The conflict is confirmed instead by the native Via nodes
+(Playback speed, Picture in picture, Lock, Orientation, 1.0X) and screenshots.
+Previous read-only round reported the Dialog title 媒体预览; this task does not rely on it.
+
+File | Playback speed | Picture in picture | Lock | Orientation | 1.0X | Project controls
+03-base-overlay.xml | true | true | true | true | true | title, 下载, 音轨: 2 条, 上一部/下一部, 进度, 重播, 静音, 播放模式, 全屏
+09-pseudo-controls.xml | false | false | false | false | false | 上一部, 下一部, 进度, 重播, 静音, 播放模式, 全屏
+06-pseudo-entered.xml | false | false | false | false | false | hidden after 3s auto-hide; subtitle present
+18-pseudo-landscape.xml | false | false | false | false | false | hidden at dump time; log shows 795x266 content 473x266
+20-native-tap.xml | true | true | true | true | true | project chrome hidden (prototype candidate B)
+22-base-playing-tap.xml | true | true | true | true | true | project chrome hidden by tap; clean stage + Via overlay
+
+Key baseline bounds (03-base-overlay.xml, landscape 2780x1264):
+- Via title: [0,0][2584,178]; project title: [56,56][2184,129] -> overlap.
+- Via Picture in picture: [56,562][196,702]; project prev: [56,497][238,773] -> overlap.
+- Via Lock: [2584,562][2724,702]; project next: [2544,497][2730,773] -> overlap.
+- Via Orientation: [2584,758][2724,898]; overlaps lower part of project next.
+- Via Playback speed: [2584,366][2724,506]; overlaps top of project next (y 497..506).
+- Project subtitle: [948,1165][1834,1249].
+
+Pseudo bounds and logs:
+- 06-pseudo-entered.xml: WebView [0,252][1264,2531] (CSS viewport 362x651); Via top bar y 84..252,
+  Via bottom toolbar y 2528..2696 remain present; no project button nodes while controls auto-hidden.
+- 09-pseudo-controls.xml: WebView [0,252][1264,2528]; project prev [0,1221][119,1561],
+  next [1148,1221][1264,1561], SeekBar [42,2194][1228,2352], replay [42,2355][199,2513],
+  mute [721,2355][878,2513], mode [896,2355][1050,2513], fullscreen [1071,2355][1228,2513].
+- 18-pseudo-landscape.xml: WebView [0,252][2780,1183] (CSS viewport 795x266); Via top toolbar
+  y 84..252 occupies top, system navigation bar y 1183..1264 occupies bottom.
+  JS layout log: stage=795x266 content=473x266 font=13.3.
+- Baseline JS layout log: stage=795x362 content=644x362 font=18.1.
+- Portrait pseudo JS layout log: stage=362x651 content=362x204 font=18.1.
+
+Native candidate B (20-native-tap.xml):
+- WebView [0,0][2780,1264]; native Via overlay nodes present
+  (Playback speed [2584,366][2724,506], Picture in picture [56,562][196,702],
+  Lock [2584,562][2724,702], Orientation [2584,758][2724,898], title [168,0][2612,168]);
+  screenshot also shows native HTML5 video controls at the bottom and a center pause/play indicator.
+- Android back returned to the lab page (21-native-after-back.png).

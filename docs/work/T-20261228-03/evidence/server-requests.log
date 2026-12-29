@@ -1,0 +1,16 @@
+Temporary prototype server request log excerpts (serial console output)
+Server: node docs/work/T-20261228-03/sample/serve.mjs listening on 0.0.0.0:8903
+Via UA observed on HTML and MP4 requests:
+Mozilla/5.0 (Linux; Android 15; sdk_gphone64_x86_64 Build/AE3A.240806.036) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.6367.219 Mobile Safari/537.36
+
+06:21:24 GET / 200 0-31564/31565 ua=Mozilla/5.0 (Windows NT; Windows NT 10.0; zh-CN) WindowsPowerShell/5.1.26100.10248
+06:21:24 HEAD /test.mp4 200 0-805824/805825 ua=Mozilla/5.0 (Windows NT; Windows NT 10.0; zh-CN) WindowsPowerShell/5.1.26100.10248
+06:21:35 GET / 200 0-31564/31565 ua=Mozilla/5.0 (Linux; Android 15; sdk_gphone64_x86_64 Build/AE3A.240806.036) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.6367.219 Mobile Safari/537.36
+06:21:35 GET /test.mp4 206 0-805824/805825 ua=Mozilla/5.0 (Linux; Android 15; sdk_gphone64_x86_64 Build/AE3A.240806.036) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.6367.219 Mobile Safari/537.36
+06:21:35 GET /favicon.ico 404
+06:22:32 GET /test.mp4 206 32768-805824/805825 ua=Mozilla/5.0 (Linux; Android 15; sdk_gphone64_x86_64 Build/AE3A.240806.036) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.6367.219 Mobile Safari/537.36
+06:23:18 GET /test.mp4 206 0-805824/805825 ua=Mozilla/5.0 (Linux; Android 15; sdk_gphone64_x86_64 Build/AE3A.240806.036) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.6367.219 Mobile Safari/537.36
+06:25:11 GET /test.mp4 206 0-805824/805825 ua=Mozilla/5.0 (Linux; Android 15; sdk_gphone64_x86_64 Build/AE3A.240806.036) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.6367.219 Mobile Safari/537.36
+
+Page metrics seen in Via lab (00-lab.png):
+{"ua":"Mozilla/5.0 (Linux; Android 15; sdk_gphone64_x86_64 Build/AE3A.240806.036) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.6367.219 Mobile Safari/537.36","uad":"none","inner":[362,651],"outer":[362,651],"dpr":3.5,"screen":[362,795],"vv":[362,651,0],"fs":null,"pseudo":false}

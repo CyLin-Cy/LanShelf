@@ -1,0 +1,25 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>via-global-probe</title>
+</head>
+<body style="font:28px sans-serif;padding:24px">
+<div id="out">pending</div>
+<script>
+(function () {
+  var keys = Object.keys(window).filter(function (k) { return /via/i.test(k); });
+  var lines = [];
+  lines.push('typeof window.via=' + (typeof window.via));
+  lines.push('viaKeys=' + keys.join(','));
+  if (window.via) {
+    try { lines.push('viaMethodKeys=' + Object.keys(window.via).join(',')); } catch (e) {}
+  }
+  lines.push('via_gm=' + (typeof window.via_gm));
+  lines.push('UA=' + navigator.userAgent);
+  document.getElementById('out').textContent = lines.join('\n');
+  document.title = 'probe:' + (typeof window.via);
+})();
+</script>
+</body>
+</html>
