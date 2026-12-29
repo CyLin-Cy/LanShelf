@@ -18,7 +18,11 @@ const route = {
     const res = c.res;
     let body;
     try { body = await c.readJsonBody(c.req); } catch (e) { return c.sendError(res, 400, e.message); }
-    const user = String((body && body.user) || '');
+    /* T-20261230-08 (A-02/A-04): 用户名按统一口径 trim 后用于限速/审计/校验;
+       超长输入由 adminLoginVerify 判 bad-request, 路由不写退避表, 审计 user 截断到上限. */
+    const user = c.normAdminName(body && body.user);
+    const nameMax = Number(c.ADMIN_NAME_MAX) > 0 ? Number(c.ADMIN_NAME_MAX) : 64;
+    const auditUser = user.length > nameMax ? user.slice(0, nameMax) : user;
     const src = c.evaluateSource(c.req);
     if (!src.hostAllowed || src.explicitCrossSite) {
       return c.sendAdminDenied(res, { reason: 'denied' });
@@ -29,11 +33,11 @@ const route = {
     if (!c.getAdminCfg().remoteEnabled && !isLocal) {
       return c.sendAdminDenied(res, { reason: 'remote-off' });
     }
-    const r = c.adminLoginVerify(body, c.req);
+    const r = c.adminLoginVerify(Object.assign({}, body, { user }), c.req);
     if (!r.ok) {
       // 失败文案一律相同: 不告诉对方"用户不存在"还是"密码错"还是"不是管理员"
-      c.noteAdminFail(c.req, user);
-      c.adminAudit({ ip: c.clientIp(c.req), user, via: isLocal ? 'local' : 'remote', action: 'admin.login', ok: false, reason: r.code });
+      if (user.length <= nameMax) c.noteAdminFail(c.req, user);
+      c.adminAudit({ ip: c.clientIp(c.req), user: auditUser, via: isLocal ? 'local' : 'remote', action: 'admin.login', ok: false, reason: r.code });
       return c.sendJson(res, 401, { error: '用户名或密码不正确,或这个账号不是管理员', code: 'login-failed' });
     }
     c.clearAdminFail(c.req, user);

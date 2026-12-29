@@ -364,6 +364,39 @@ console.log('\n== SCRAM 挑战记录 ==');
   ok(s.getChallenge('n0') === undefined && s.getChallenge('overflow') !== undefined, '过期记录被清, 新挑战存在');
 }
 
+/* ---------- 11b. 每 IP 活跃挑战上限 (T-20261230-08, A-02) ---------- */
+console.log('\n== SCRAM 挑战记录每 IP 上限 ==');
+{
+  const e = env(); const s = e.make();
+  ok(s.ADMIN_CHALLENGE_PER_IP === 20, '每 IP 活跃挑战上限导出为 20', s.ADMIN_CHALLENGE_PER_IP);
+  const ipA = '10.0.0.7', ipB = '10.0.0.8';
+  const mkRec = (ip) => ({ name: 'alice', saltB64: 'x', iterations: 10000, expires: e.now() + 60000, ip });
+  let okA = 0;
+  for (let i = 0; i < s.ADMIN_CHALLENGE_PER_IP; i++) {
+    if (s.addChallenge('ipA-' + i, mkRec(ipA))) okA++;
+  }
+  ok(okA === s.ADMIN_CHALLENGE_PER_IP, '同一 IP 连续写入 20 条活跃挑战全部成功', okA);
+  ok(s.addChallenge('ipA-over', mkRec(ipA)) === false, '同一 IP 达到每 IP 上限后下一枚返回 false');
+  ok(s.getChallenge('ipA-over') === undefined, '被拒的每 IP 超限挑战不写入');
+  ok(s.addChallenge('ipB-0', mkRec(ipB)) === true && s.getChallenge('ipB-0') !== undefined, '另一 IP 不受该 IP 上限影响, 仍可写入');
+  ok(s.addChallenge('ipA-i-0', mkRec(ipA)) === false, '满额时新的 snonce 仍被拒');
+  ok(s.deleteChallenge('ipA-0') === true && s.addChallenge('ipA-after-del', mkRec(ipA)) === true, '消费(删除)一条后同 IP 可再写入');
+  ok(s.addChallenge('ipA-after-over', mkRec(ipA)) === false, '再补一枚后同 IP 再次满额被拒');
+  e.advance(61000);
+  let okAfter = 0;
+  for (let i = 0; i < s.ADMIN_CHALLENGE_PER_IP; i++) {
+    if (s.addChallenge('ipA-new-' + i, mkRec(ipA))) okAfter++;
+  }
+  ok(okAfter === s.ADMIN_CHALLENGE_PER_IP, '过期清扫后同 IP 可重新写满 20 条', okAfter);
+  ok(s.addChallenge('ipA-new-over', mkRec(ipA)) === false, '过期清扫后重新写满的下一枚仍被拒');
+  const e2 = env(); const s2 = e2.make();
+  let noIp = 0;
+  for (let i = 0; i < s2.ADMIN_CHALLENGE_PER_IP + 1; i++) {
+    if (s2.addChallenge('noip-' + i, { name: 'u', expires: e2.now() + 60000 })) noIp++;
+  }
+  ok(noIp === s2.ADMIN_CHALLENGE_PER_IP + 1, 'rec.ip 为空时跳过每 IP 检查 (可超过 20 条)', noIp);
+}
+
 /* ---------- 12. 定时器默认创建且 unref, timers=false 不创建 ---------- */
 console.log('\n== 清扫定时器 ==');
 {

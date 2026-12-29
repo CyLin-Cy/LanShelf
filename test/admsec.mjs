@@ -1336,6 +1336,78 @@ try {
     ok(r.status === 200 && r.json.remotePerms.search === true, 'searchcfg 过滤: 收尾恢复全局 search 权限', r.status);
   }
 
+  // ============================================================ 15
+  // T-20261230-08 (A-02 + A-04): 管理登录用户名归一化, 长度上限与每 IP 挑战上限.
+  console.log('\n== 15. 管理登录用户名归一化与挑战限流 ==');
+  {
+    // 15a. 空白/大小写变体共享同一用户名退避键 (用户名层前 10 次免费, 第 11 次失败后锁 15 分钟).
+    const spaceVictim = 'space-victim-no-such';
+    let spaceLocked = false, spaceTries = 0;
+    for (let i = 0; i < 14 && !spaceLocked; i++) {
+      const variant = i % 2 === 0 ? ('  ' + spaceVictim + '  ') : spaceVictim.toUpperCase();
+      const x = await login(variant, 'wrong-' + i, '127.0.0.' + (60 + i), { headers: H });
+      spaceTries++;
+      if (x.status === 429) spaceLocked = true;
+    }
+    ok(spaceLocked, '带空白/大小写变体的失败累计到同一用户名退避键 (第 ' + spaceTries + ' 次起 429)', spaceTries);
+    r = await challenge('  ' + spaceVictim.toUpperCase() + '  ', '127.0.0.80', H);
+    ok(r.status === 429, '用户名锁定后带空白的变体仍 429 (共享退避键)', r.status + ' ' + (r.json && r.json.code));
+    r = await challenge(' ' + spaceVictim + ' ', '127.0.0.81', H);
+    ok(r.status === 429, '用户名锁定后无空白变体同样 429', r.status);
+    r = await challenge('space-other-no-such', '127.0.0.82', H);
+    ok(r.status === 200, '该用户名锁定不波及其他用户名', r.status);
+
+    // 15b. 合法用户名查找仍大小写不敏感: 大写变体与原名得到同一份真账号盐.
+    const bossA = await challenge(' BOSS ', '127.0.0.83', H);
+    const bossB = await challenge('boss', '127.0.0.84', H);
+    ok(bossA.status === 200 && bossB.status === 200 && bossA.json && bossB.json && bossA.json.salt === bossB.json.salt,
+      '合法用户名 trim 后大小写不敏感查找 (大写变体与原名盐一致)', bossA.status + '/' + bossB.status);
+
+    // 15c. 超长用户名 challenge -> 400, 不写挑战表 (同 IP 仍可取满 20 枚), 审计 user 截断到 64.
+    const longName = '  ' + 'x'.repeat(5000) + '  ';
+    r = await challenge(longName, '127.0.0.86', H);
+    ok(r.status === 400 && r.json && r.json.error === '用户名过长' && !r.json.nonce,
+      '超长 user 挑战 -> 400 用户名过长且不回挑战字段', r.status + ' ' + r.text.slice(0, 120));
+    const perIpStatuses = [];
+    for (let i = 0; i < 20; i++) {
+      const x = await challenge('fill-' + i + '-no-such', '127.0.0.86', H);
+      perIpStatuses.push(x.status);
+    }
+    ok(perIpStatuses.length === 20 && perIpStatuses.every((st) => st === 200),
+      '超长挑战不占每 IP 额度: 同 IP 随后仍能取满 20 枚挑战', perIpStatuses.join(','));
+    r = await challenge('fill-over-no-such', '127.0.0.86', H);
+    ok(r.status === 429 && r.json && r.json.error === '登录挑战过多, 请稍后再试' && r.json.retryAfterSec === 60,
+      '同 IP 达到 20 枚活跃上限后 -> 429 登录挑战过多', r.status + ' ' + r.text.slice(0, 160));
+    ok(r.headers && String(r.headers['retry-after'] || '') === '60', '挑战上限 429 带 Retry-After: 60', r.headers && r.headers['retry-after']);
+    r = await challenge('free-ip-no-such', '127.0.0.87', H);
+    ok(r.status === 200, '另一 IP 不受该 IP 上限影响, 仍可挑战', r.status + ' ' + r.text.slice(0, 120));
+    r = await challenge('z'.repeat(64), '127.0.0.90', H);
+    ok(r.status === 200, 'trim 后恰为 64 字符的用户名允许挑战', r.status);
+    r = await challenge('z'.repeat(65), '127.0.0.91', H);
+    ok(r.status === 400 && r.json && r.json.error === '用户名过长', 'trim 后 65 字符的用户名拒绝挑战', r.status + ' ' + r.text.slice(0, 120));
+
+    // 15d. 超长用户名 login -> 401 通用失败, 不写退避表 (同 IP 连续 8 次仍 401), 不落大记录.
+    const longLoginStatuses = [];
+    for (let i = 0; i < 8; i++) {
+      const lg = await req({ method: 'POST', path: '/api/admin/login', src: '127.0.0.88', host: LAN_HOST, headers: H,
+        body: { user: '  ' + 'y'.repeat(5000 + i) + '  ', cnonce: 'c', nonce: 'n', proof: 'p' } });
+      longLoginStatuses.push(lg.status);
+      if (i === 0) {
+        ok(lg.status === 401 && lg.json && lg.json.code === 'login-failed'
+          && lg.json.error === '用户名或密码不正确,或这个账号不是管理员',
+          '超长 user 登录 -> 401 通用失败文案', lg.status + ' ' + lg.text.slice(0, 160));
+      }
+    }
+    ok(longLoginStatuses.length === 8 && longLoginStatuses.every((st) => st === 401),
+      '超长 user 登录连续 8 次均 401 (不写 IP/用户名退避键, 不被自身锁定)', longLoginStatuses.join(','));
+
+    const auditAfter15 = fs.existsSync(auditFile) ? fs.readFileSync(auditFile, 'utf8') : '';
+    ok(!auditAfter15.includes('x'.repeat(5000)) && !auditAfter15.includes('y'.repeat(5000)),
+      '审计不含 5000 字符级的用户名原串 (不产生大记录)');
+    ok(auditAfter15.includes('"user":"' + 'x'.repeat(64) + '"') && auditAfter15.includes('"user":"' + 'y'.repeat(64) + '"'),
+      '超长用户名的审计 user 截断到 64 字符归一化值');
+  }
+
 } catch (e) {
   fail++;
   console.log('  XX  异常: ' + (e && e.stack || e));

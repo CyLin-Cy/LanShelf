@@ -20,7 +20,11 @@ const route = {
     const c = ctx || {};
     let body;
     try { body = await c.readJsonBody(c.req); } catch (e) { return c.sendError(c.res, 400, e.message); }
-    const user = String((body && body.user) || '');
+    /* T-20261230-08 (A-02/A-04): 用户名按统一口径 trim 后用于限速/审计/挑战;
+       超长由 adminChallenge 拒绝 (400, 不写挑战表), 审计 user 截断到上限. */
+    const user = c.normAdminName(body && body.user);
+    const nameMax = Number(c.ADMIN_NAME_MAX) > 0 ? Number(c.ADMIN_NAME_MAX) : 64;
+    const auditUser = user.length > nameMax ? user.slice(0, nameMax) : user;
     const src = c.evaluateSource(c.req);
     if (!src.hostAllowed || src.explicitCrossSite) {
       return c.sendAdminDenied(c.res, { reason: 'denied' });
@@ -32,7 +36,7 @@ const route = {
       return c.sendAdminDenied(c.res, { reason: 'remote-off' });
     }
     const r = c.adminChallenge(user, c.req);
-    c.adminAudit({ ip: c.clientIp(c.req), user, via: isLocal ? 'local' : 'remote', action: 'admin.challenge', ok: r.status === 200 });
+    c.adminAudit({ ip: c.clientIp(c.req), user: auditUser, via: isLocal ? 'local' : 'remote', action: 'admin.challenge', ok: r.status === 200 });
     if (r.status === 429) c.res.setHeader('Retry-After', '60');
     return c.sendJson(c.res, r.status, r.body);
   },

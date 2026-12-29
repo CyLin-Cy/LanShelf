@@ -363,7 +363,7 @@ const ok = (cond, label, extra) => {
 
   function mkCh(opt) {
     const o = opt || {};
-    const calls = { err: [], json: [], denied: [], audits: [], challenge: [], headers: {} };
+    const calls = { err: [], json: [], denied: [], audits: [], challenge: [], headers: {}, waits: [] };
     const ctx = {
       req: {}, res: { setHeader: (k, v) => { calls.headers[k] = v; } },
       readJsonBody: async () => { if (o.bodyErr) throw new Error(o.bodyErr); return o.body || { user: 'alice' }; },
@@ -371,7 +371,9 @@ const ok = (cond, label, extra) => {
       sendAdminDenied: (res, why) => { calls.denied.push(why); return 'denied'; },
       evaluateSource: () => o.src || { hostAllowed: true, explicitCrossSite: false },
       isTrustedLocalSource: () => !!o.local,
-      adminWaitMs: () => o.wait || 0,
+      normAdminName: (v) => String(v == null ? '' : v).trim(),
+      ADMIN_NAME_MAX: 64,
+      adminWaitMs: (req, user) => { calls.waits.push(user); return o.wait || 0; },
       sendJson: (res, st, obj) => { calls.json.push([st, obj]); return 'json'; },
       getAdminCfg: () => ({ remoteEnabled: o.remoteEnabled !== false }),
       adminChallenge: (user, req) => { calls.challenge.push(user); return o.result || { status: 200, body: { nonce: 'n1', salt: 's1' } }; },
@@ -394,10 +396,17 @@ const ok = (cond, label, extra) => {
   ok(ca && ca.ip === '10.0.0.3' && ca.user === 'alice' && ca.via === 'local' && ca.action === 'admin.challenge' && ca.ok === true, 'challenge: 审计 admin.challenge (via local, ok true)');
   t = mkCh({ result: { status: 429, body: { error: 'busy' } } });
   ok(await t.run() === 'json' && t.calls.headers['Retry-After'] === '60' && t.calls.json[0][0] === 429 && t.calls.audits[0].ok === false, 'challenge: 429 结果设置 Retry-After: 60 并审计 ok false');
+  t = mkCh({ body: { user: '  alice  ' } });
+  ok(await t.run() === 'json' && t.calls.waits[0] === 'alice' && t.calls.challenge[0] === 'alice' && t.calls.audits[0].user === 'alice',
+    'challenge: 用户名 trim 后传给限速/挑战/审计', JSON.stringify({ wait: t.calls.waits[0], ch: t.calls.challenge[0], audit: t.calls.audits[0].user }));
+  const overCh = 'a'.repeat(80);
+  t = mkCh({ body: { user: '  ' + overCh + '  ' }, result: { status: 400, body: { error: '用户名过长' } } });
+  ok(await t.run() === 'json' && t.calls.json[0][0] === 400 && t.calls.challenge[0] === overCh && t.calls.audits[0].user === 'a'.repeat(64) && t.calls.audits[0].ok === false,
+    'challenge: 超长用户名原样交给 adminChallenge 判定, 审计 user 截断到 64', JSON.stringify(t.calls.audits[0]));
 
   function mkLg(opt) {
     const o = opt || {};
-    const calls = { err: [], json: [], denied: [], audits: [], notes: [], clears: [], sessions: [], logs: [] };
+    const calls = { err: [], json: [], denied: [], audits: [], notes: [], clears: [], sessions: [], logs: [], waits: [], verifyUsers: [] };
     const ctx = {
       req: {}, res: {},
       readJsonBody: async () => o.body || { user: 'root' },
@@ -405,10 +414,12 @@ const ok = (cond, label, extra) => {
       sendAdminDenied: (res, why) => { calls.denied.push(why); return 'denied'; },
       evaluateSource: () => o.src || { hostAllowed: true, explicitCrossSite: false },
       isTrustedLocalSource: () => !!o.local,
-      adminWaitMs: () => o.wait || 0,
+      normAdminName: (v) => String(v == null ? '' : v).trim(),
+      ADMIN_NAME_MAX: 64,
+      adminWaitMs: (req, user) => { calls.waits.push(user); return o.wait || 0; },
       sendJson: (res, st, obj) => { calls.json.push([st, obj]); return 'json'; },
       getAdminCfg: () => ({ remoteEnabled: o.remoteEnabled !== false }),
-      adminLoginVerify: () => o.verify || { ok: false, code: 'bad-proof' },
+      adminLoginVerify: (b) => { calls.verifyUsers.push(b && b.user); return o.verify || { ok: false, code: 'bad-proof' }; },
       noteAdminFail: (req, user) => { calls.notes.push(user); },
       clearAdminFail: (req, user) => { calls.clears.push(user); },
       adminAudit: (r) => { calls.audits.push(r); },
@@ -433,6 +444,18 @@ const ok = (cond, label, extra) => {
   ok(await t.run() === 'json' && t.calls.json[0][0] === 401 && t.calls.json[0][1].code === 'login-failed' && t.calls.json[0][1].error === '用户名或密码不正确,或这个账号不是管理员', 'login: 校验失败 -> 401 统一文案');
   ok(t.calls.notes.join(',') === 'root' && t.calls.clears.length === 0 && t.calls.sessions.length === 0, 'login: 失败记 noteAdminFail, 不清失败计数, 不建会话');
   ok(t.calls.audits[0].ok === false && t.calls.audits[0].reason === 'bad-proof' && t.calls.audits[0].action === 'admin.login', 'login: 失败审计 ok false + reason');
+  t = mkLg({ body: { user: '  root  ' } });
+  ok(await t.run() === 'json' && t.calls.waits[0] === 'root' && t.calls.verifyUsers[0] === 'root' && t.calls.notes.join(',') === 'root' && t.calls.audits[0].user === 'root',
+    'login: 用户名 trim 后传给限速/校验/noteAdminFail/审计', JSON.stringify({ wait: t.calls.waits[0], verify: t.calls.verifyUsers[0], notes: t.calls.notes, audit: t.calls.audits[0].user }));
+  t = mkLg({ body: { user: '   ' }, verify: { ok: false, code: 'bad-request' } });
+  ok(await t.run() === 'json' && t.calls.json[0][0] === 401 && t.calls.notes.length === 1 && t.calls.notes[0] === '' && t.calls.audits[0].user === '',
+    'login: 空名 bad-request 仍调用 noteAdminFail (空串) 并回 401 通用失败');
+  const overLg = 'b'.repeat(80);
+  t = mkLg({ body: { user: '  ' + overLg + '  ' }, verify: { ok: false, code: 'bad-request' } });
+  ok(await t.run() === 'json' && t.calls.json[0][0] === 401 && t.calls.json[0][1].code === 'login-failed' && t.calls.notes.length === 0,
+    'login: 超长用户名 bad-request -> 401 通用失败且不调 noteAdminFail');
+  ok(t.calls.audits[0].user === 'b'.repeat(64) && t.calls.audits[0].reason === 'bad-request' && t.calls.audits[0].ok === false,
+    'login: 超长用户名审计 user 截断到 64, reason/ok 保留', JSON.stringify(t.calls.audits[0]));
 
   t = mkLg({ verify: { ok: true, rec: { name: 'root' }, serverSig: 'sig-1' } });
   ok(await t.run() === 'json' && t.calls.clears.join(',') === 'root' && t.calls.sessions.join(',') === 'root', 'login: 成功清失败计数并创建会话');
@@ -3937,6 +3960,7 @@ function invoke(method, opts) {
   ok(src.includes("require('./src/routes/admin-challenge')") && src.includes("require('./src/routes/admin-login')"), 'server 引用 challenge/login 路由模块');
   ok(src.includes('const publicRouteTable = createRouteTable([adminChallengeRoute, adminLoginRoute])'), 'server 创建 publicRouteTable (challenge + login)');
   ok(src.includes('const route = publicRouteTable.resolve(p, method);') && src.includes('adminLoginVerify, noteAdminFail, clearAdminFail, createAdminSession, log,'), 'handleAdminApi 在 requireAdmin 前经 publicRouteTable.resolve 分派并注入认证函数');
+  ok(src.includes('normAdminName, ADMIN_NAME_MAX,'), 'public 路由分派注入 normAdminName 与 ADMIN_NAME_MAX');
   ok(!/if \(p === '\/api\/admin\/challenge' && method === 'POST'\) \{/.test(src), '旧内联 /api/admin/challenge 分支已移除');
   ok(!/if \(p === '\/api\/admin\/login' && method === 'POST'\) \{/.test(src), '旧内联 /api/admin/login 分支已移除');
   ok(src.includes("require('./src/routes/logout')") && src.includes("require('./src/routes/play-jobs')") && src.includes("require('./src/routes/play-done')"), 'server 引用 logout/play-jobs/play-done 路由模块');

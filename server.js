@@ -2775,6 +2775,14 @@ function xorBuf(a, b) {
 /** 挑战和登录两边的"被签名的串". 两端必须逐字一致, 所以只在这一处定义 --
  *  以前踩过"两处各拼一遍, 中间改了一处没改另一处"的当. */
 /* ==== 远程管理员通道: 登录协议 ==== */
+/* T-20261230-08 (A-02/A-04): 管理用户名统一归一化口径.
+   normAdminName 只做 trim, 保留大小写 (用于查找, 挑战记录与审计);
+   rateLimitName 再做小写并截断 ADMIN_NAME_MAX, 用于退避表键与 adminDecoy 派生.
+   挑战记录 name 与退避键都不超过 ADMIN_NAME_MAX 字符. */
+const ADMIN_NAME_MAX = 64;
+function normAdminName(raw) { return String(raw == null ? '' : raw).trim(); }
+function rateLimitName(raw) { return normAdminName(raw).toLowerCase().slice(0, ADMIN_NAME_MAX); }
+
 function adminAuthMessage(user, cnonce, snonce, saltB64, iterations, combined) {
   return [String(user), String(cnonce), String(snonce), String(saltB64),
     String(iterations), String(combined)].join('|');
@@ -2784,7 +2792,7 @@ function adminAuthMessage(user, cnonce, snonce, saltB64, iterations, combined) {
  *  所以"账号不存在"和"密码错了"在响应上完全不可区分. */
 function adminDecoy(name) {
   const key = adminSecretKey();
-  const n = String(name).toLowerCase();
+  const n = rateLimitName(name);
   return {
     salt: crypto.createHmac('sha256', key).update('decoy-salt|' + n).digest().subarray(0, 16).toString('hex'),
     iterations: PBKDF2_ITER,
@@ -2811,7 +2819,7 @@ const adminUserFails = createBackoffMap({
 });
 
 function adminWaitMs(req, user) {
-  return Math.max(adminIpFails.waitMs(clientIp(req)), adminUserFails.waitMs(String(user || '').toLowerCase()));
+  return Math.max(adminIpFails.waitMs(clientIp(req)), adminUserFails.waitMs(rateLimitName(user)));
 }
 
 function noteAdminFail(req, user) {
@@ -2819,14 +2827,15 @@ function noteAdminFail(req, user) {
   adminIpFails.note(ip);
 
   // 用户名这一份是跨 IP 的: 分布式撞库时每个 IP 都只错几次, 只看 IP 拦不住.
-  const un = String(user || '').toLowerCase();
+  const un = rateLimitName(user);
   if (!un) return;
   adminUserFails.note(un);
 }
 
 function clearAdminFail(req, user) {
   adminIpFails.clear(clientIp(req));
-  adminUserFails.clear(String(user || '').toLowerCase());
+  const un = rateLimitName(user);
+  if (un) adminUserFails.clear(un);
 }
 
 // ---------------------------------------------------------------- 审计
@@ -3432,8 +3441,9 @@ function adminRedactLog(text) {
 
 /** 第一步: 给 salt/iter/nonce. 未知用户给**确定性诱饵**. */
 function adminChallenge(user, req) {
-  const uname = String(user || '').trim();
+  const uname = normAdminName(user);
   if (!uname) return { status: 400, body: { error: '用户名不能为空' } };
+  if (uname.length > ADMIN_NAME_MAX) return { status: 400, body: { error: '用户名过长' } };
   const rec = findUser(uname);
   const src = rec
     ? { salt: rec.salt, iterations: rec.iterations }
@@ -3452,11 +3462,11 @@ function adminChallenge(user, req) {
 
 /** 第二步: 验 proof. 成功返回 serverSig(客户端用它确认"对面真的知道 serverKey"). */
 function adminLoginVerify(body, req) {
-  const user = String((body && body.user) || '').trim();
+  const user = normAdminName(body && body.user);
   const cnonce = String((body && body.cnonce) || '');
   const snonce = String((body && body.nonce) || '');
   const proofB64 = String((body && body.proof) || '');
-  if (!user || !cnonce || !snonce || !proofB64) return { ok: false, code: 'bad-request' };
+  if (!user || user.length > ADMIN_NAME_MAX || !cnonce || !snonce || !proofB64) return { ok: false, code: 'bad-request' };
 
   const ch = getChallenge(snonce);
   if (!ch || ch.expires < Date.now()) {
@@ -3506,6 +3516,7 @@ async function handleAdminApi(req, res, p, u) {
         req, res, readJsonBody, sendError, sendAdminDenied, evaluateSource, isTrustedLocalSource,
         adminWaitMs, sendJson, getAdminCfg, adminChallenge, adminAudit, clientIp,
         adminLoginVerify, noteAdminFail, clearAdminFail, createAdminSession, log,
+        normAdminName, ADMIN_NAME_MAX,
       });
     }
   }

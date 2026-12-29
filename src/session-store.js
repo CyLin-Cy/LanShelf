@@ -65,6 +65,9 @@ function createSessionStore(deps) {
   const adminChallenges = new Map(); // snonce -> { name, saltB64, iterations, expires, ip }
   const ADMIN_CHALLENGE_TTL = 60 * 1000;
   const ADMIN_CHALLENGE_MAX = 1000;
+  /* T-20261230-08 (A-02): 每个来源 IP 的活跃挑战上限, 防止单客户端占满挑战表.
+     rec.ip 为空时跳过该检查 (兼容既有单元测试的无 ip 记录). */
+  const ADMIN_CHALLENGE_PER_IP = 20;
 
   /* ---------------- 内容会话 (cookie) ---------------- */
   /* 为什么内容通道用 cookie, 而管理通道坚持自定义头 X-Admin-Sid:
@@ -328,12 +331,26 @@ function createSessionStore(deps) {
   }
 
   /* ---------------- SCRAM 挑战记录 ---------------- */
-  /** 保存一次挑战记录. 达到上限先清扫过期记录; 仍满则拒绝新增 (硬上限 1000).
-   *  返回 true 表示已保存, false 表示表满未写入. 已存在的 snonce 覆盖不算新增. */
+  /** 保存一次挑战记录. 全局硬上限 1000; rec.ip 非空时另有每 IP 活跃上限 20.
+   *  达到上限先清扫过期记录 (每 IP 检查前也清扫), 仍满则拒绝新增.
+   *  返回 true 表示已保存, false 表示表满或该 IP 满额未写入. 已存在的 snonce 覆盖不算新增. */
   function addChallenge(snonce, rec) {
-    if (!adminChallenges.has(snonce) && adminChallenges.size >= ADMIN_CHALLENGE_MAX) {
+    if (adminChallenges.has(snonce)) {
+      adminChallenges.set(snonce, rec);
+      return true;
+    }
+    if (adminChallenges.size >= ADMIN_CHALLENGE_MAX) {
       adminSweep();
       if (adminChallenges.size >= ADMIN_CHALLENGE_MAX) return false;
+    }
+    const ip = rec && rec.ip ? String(rec.ip) : '';
+    if (ip) {
+      adminSweep();
+      let activeForIp = 0;
+      for (const c of adminChallenges.values()) {
+        if (c && String(c.ip || '') === ip) activeForIp++;
+      }
+      if (activeForIp >= ADMIN_CHALLENGE_PER_IP) return false;
     }
     adminChallenges.set(snonce, rec);
     return true;
@@ -361,7 +378,7 @@ function createSessionStore(deps) {
   }
 
   return {
-    ADMIN_SESSION_MAX, ADMIN_SESSION_PER_USER, ADMIN_CHALLENGE_TTL, ADMIN_CHALLENGE_MAX,
+    ADMIN_SESSION_MAX, ADMIN_SESSION_PER_USER, ADMIN_CHALLENGE_TTL, ADMIN_CHALLENGE_MAX, ADMIN_CHALLENGE_PER_IP,
     CONTENT_SESSION_MAX, CONTENT_IDLE_MS, CONTENT_MAX_MS, CONTENT_COOKIE, ADMIN_SID_PUB, SID_PUB_RE,
     contentCookie, contentSweep, createContentSession, contentSessionFrom, dropContentSession,
     dropContentSessionsFor, adminSweep, dropUserSessions, sessPub, findSessionByPub,
