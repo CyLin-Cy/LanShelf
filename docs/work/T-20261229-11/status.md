@@ -1,0 +1,25 @@
+# T-20261229-11 状态
+
+任务编号: T-20261229-11
+
+当前状态: passed
+
+当前负责人: lead
+
+已完成的交付:
+
+- F-16 文档漂移已修正: ARCHITECTURE 4.1 与 README 的 sessionsView 说明改为 admPerm 按账号覆盖 (与 src/routes/admin-sessions.js 一致).
+- 各任务包 T-04 至 T-10 的 report / status / verdict 已回填, 验收结论均为 [PASS].
+- 总控 T-20261229-03 已建立 17 项问题映射与最终收口记录.
+- 最终隔离全量回归: selected=111, passed=110, failed=0, skipped=1 (p1check 缺 LS_PASS), 退出码 0.
+- 测试改写的 15 张历史截图已用 git restore 精确恢复.
+
+未解决事项:
+
+- 无; 仅 p1check 因环境缺少 LS_PASS 未执行真实账号设备链路 (套件既定跳过).
+
+下一步:
+
+- 交付完成, 等待用户决定是否提交.
+
+最后更新时间: 2026-12-29
