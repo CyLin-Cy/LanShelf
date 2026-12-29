@@ -39,13 +39,20 @@
 - 测试改写的 `docs/work/T-20261224-01` 与 `T-20261224-02` 下 15 张历史截图已用 git restore 恢复 [实测].
 - 新增测试: test/pathperm.mjs, test/rootsconcurrency.mjs; test/runall.mjs 已登记 pathperm 与 rootsconcurrency.
 
-## 未提交状态
+## 提交状态
 
-- 未执行 git commit / git push (未经用户明确要求).
-- 工作区: 25 个修改文件 + 9 个任务包目录 + 2 个新测试文件, 无其它意外改动.
-- 唯一跳过: p1check 缺少 LS_PASS, 属套件既定设计.
+- 已本地提交 3 个 commit (产品与测试 27 文件, 任务包文档 36 文件, p1check 记录更新 4 文件), 未执行 git push.
+- 提交后工作区清空, git status 无修改与未跟踪文件.
+- p1check 真实账号链路已在临时隔离实例补跑, 35 通过 / 0 失败.
+
+## 桌面审查报告独立复核 (2026-12-30)
+
+- 对象: `C:\Users\CyLin\Desktop\12.29\LanShelf-全面审查结论-2026-12-29.md`, 含 F-01 至 F-17.
+- 逐条对照当前代码与定向回归, 全部 17 项已关闭, 无遗留.
+- 定向复核套件 `node test/runall.mjs --iso --only=pathperm,rootsconcurrency,taskregistry,q06routes,searchservice,searchidxasync,trayhealthcheck,synclive,selftest,imgplaceholder,q07behavior,q07stores,capcheck,numcheck,admui,admsec,setwrite,q07syncfail,bgpanel,mobilecheck,playcancel,playdecode,playmodes`: 23/23 通过, 0 失败 [实测].
+- 关键修复点 [读码]: normRelPath 拒绝完整 `.`/`..` 段 (F-01/02); sendTooManyAuth 去 WWW-Authenticate (F-03); taskKey 端到端 (F-04/08/09/17); 锁内字段级合并 (F-05); spSyncClearDirtyDomain 细粒度域 (F-06); idxNoteDir 小写键 (F-07); imgOnStage 守卫 (F-10); spCapFlush 失败重画 (F-11); Esc 先关气泡 (F-12); spAuthClear 清理过期 sid (F-13); Reset-RapidExitIfStable (F-14); 退出码结构化解析 (F-15); ARCHITECTURE/README sessionsView 同步 (F-16).
 
 ## 恢复指引
 
 - 压缩/恢复后按顺序读: AGENTS.md, docs/current/README.md, ARCHITECTURE.md, CONFLICTS.md, 本报告, docs/work/T-20261229-03/status.md, 各任务包 report/verdict.
-- 下一步: 待用户决定是否提交; 若继续, 可先跑 p1check (设置 LS_PASS) 补齐真实账号链路.
+- 当前状态: 整改全部完成, 已本地提交, 等待用户决定是否推送.
