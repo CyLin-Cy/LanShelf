@@ -113,7 +113,7 @@ const GROUPS = {
          admui 的三条置灰规则 -> 归 settings 的权限语境
          tierlint 拼 HTML+CSS 做档位对拍 -> 归 legacy
          dpcheck 拼 HTML+CSS 查"定义恰好一套" -> 归 legacy */
-  ui: ['mobilecheck', 'widecheck', 'landscapecheck', 'p1check', 'tmodel', 'spgrid', 'ovgrid', 'cardmenustyle', 'imgplaceholder', 'homecardprefs', 'sbprobe2', 'sbdeskfull', 'sbrepaint', 'cssvar', 'themedark', 'e2e', 'sbrealtime', 'bomlint', 'setcheck', 'cuecheck', 'logpoll', 'gzipcheck', 'docacheck', 'commentlint', 'fwlint', 'playerstage', 'playmodes', 'subtitlepos'],
+  ui: ['mobilecheck', 'widecheck', 'landscapecheck', 'p1check', 'tmodel', 'spgrid', 'ovgrid', 'cardmenustyle', 'imgplaceholder', 'homecardprefs', 'sbprobe2', 'sbdeskfull', 'sbrepaint', 'cssvar', 'themedark', 'e2e', 'sbrealtime', 'bomlint', 'setcheck', 'cuecheck', 'logpoll', 'gzipcheck', 'docacheck', 'commentlint', 'fwlint', 'playerstage', 'playmodes', 'subtitlepos', 'bgpanel'],
   phone: ['mobilecheck', 'mobmenu', 'landscapecheck', 'homecardprefs', 'commentlint'],
   folders: ['setcheck', 'commentlint'],
   overlay: ['setovroot', 'commentlint'],
@@ -227,6 +227,7 @@ const SUITES = [
   { id: 'playmodes', file: 'playmodes.mjs', base: false, note: '播放模式与顶栏按钮: 五模式真实自然结束/随机袋/队列边界/偏好/静默自动下一部/面板键盘/顶栏视觉/移动端布局(自起实例 + Chrome)' },
   { id: 'subtitlepos', file: 'subtitlepos.mjs', base: false, note: '字幕位置/大小/自绘字幕层 (T-20261227-01): 三行菜单/百分比步进/内容区几何/底栏显隐不动/白名单富文本与 XSS/原生回退隐藏位置行/不迁移旧值(自起实例 + Chrome)' },
   { id: 'playdecode', file: 'playdecode.mjs', base: false, note: 'HEVC 能力预检与静默无画面兜底: 纯函数/强制转码选择/运行时一次性回退/H.264 对照(自起实例 + Chrome)' },
+  { id: 'bgpanel', file: 'bgpanel.mjs', base: false, note: 'T-20261228-06/07/08: 底部常驻完成通知栏(多条折叠/逐条 ack/刷新保留) + #bgChip 圆形收起/任务面板/联动定位(自起实例 + Chrome)' },
   { id: 'rootrealpath', file: 'rootrealpath.mjs', base: false, note: 'P2 native realpath 根映射回归 (映射盘/UNC/junction/subst)' },
   { id: 'perfcheck', file: 'perfcheck.mjs', base: false, note: '静态文件 200 vs 304 两条路径耗时' },
   /* MKV/WebM 两段式读取纯解析函数 (2026-12-15 纳入). 钉住: SeekHead 正常/缺失/在窗口外, 未知长度 Segment, 错误 SeekID 或偏移越界时 mkvSeekTarget 返回 null, SeekPosition 相对 Segment 负载起点, 目标元素跨出 64KB 窗口时声明长度完整. 从 server.js 抠 ebmlId..mkvReadTracks 求值, 不启动服务. 实测 35/0 (秒级). */

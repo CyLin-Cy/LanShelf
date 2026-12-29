@@ -373,8 +373,10 @@ try {
   const s1 = await startPlay(REL('remux.mkv'));
   ok(s1.json && s1.json.converting === true, '第一次问 .mkv 得到 converting=true', head(s1.body));
   const jobs = await get('/api/play/jobs');
-  ok(jobs.json && (jobs.json.jobs || []).some((j) => j.rel === REL('remux.mkv')),
-    '转的过程里 /api/play/jobs 能看到这一部', head(JSON.stringify(jobs.json)));
+  const remuxJob = (jobs.json && jobs.json.jobs || []).find((j) => j.rel === REL('remux.mkv'));
+  ok(remuxJob, '转的过程里 /api/play/jobs 能看到这一部', head(JSON.stringify(jobs.json)));
+  ok(remuxJob && remuxJob.kind === 'remux',
+    '任务快照带计划类型 kind=remux (与进度 tier 解耦)', head(JSON.stringify(remuxJob)));
   const r1 = await waitReady(REL('remux.mkv'));
   ok(r1.ready === true, '.mkv 最终 ready=true', head(JSON.stringify(r1)));
   ok(r1.converting === false, 'ready 之后 converting=false');
@@ -484,6 +486,19 @@ try {
   ok(sc.json && sc.json.converting === true, 'slow.mkv 起来转(第 3 档)',
     head(JSON.stringify(sc.json)));
   await sleep(900);
+  /* T-20261229-01: 慢任务占着唯一执行槽位时提交一个强制转码 (remux.mkv 的普通键已有缓存,
+     force=1 走独立键), 验证排队任务的快照仍有正确 kind. */
+  const qStart = await startPlay(REL('remux.mkv'), 0, '&force=1');
+  ok(qStart.json && qStart.json.converting === true, '慢任务在跑时提交强制转码(排队)', head(JSON.stringify(qStart.json)));
+  await sleep(300);
+  const jQueue = await get('/api/play/jobs?cid=' + TEST_CID);
+  const queuedTc = (jQueue.json && jQueue.json.jobs || []).find((j) => j.rel === REL('remux.mkv') && j.forced === true);
+  ok(queuedTc && queuedTc.queued === true && queuedTc.tier === null && queuedTc.kind === 'transcode',
+    '排队中的转码任务: queued=true / tier=null 但 kind=transcode (不默认转封装)',
+    head(JSON.stringify(queuedTc)));
+  const qCancel = await post('/api/play/cancel?rel=' + q(REL('remux.mkv')) + '&audio=0&from=page');
+  ok(qCancel.status === 200 && qCancel.json && qCancel.json.stopped === true, '取消排队中的转码任务', head(JSON.stringify(qCancel.json)));
+  await sleep(200);
   const OTHER_CID = 'fedcba9876543210fedcba9876543210';
   const stOwn = await get('/api/play/status?rel=' + q(REL('slow.mkv')) + '&audio=0&cid=' + TEST_CID);
   const stOther = await get('/api/play/status?rel=' + q(REL('slow.mkv')) + '&audio=0&cid=' + OTHER_CID);

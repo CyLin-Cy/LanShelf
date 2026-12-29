@@ -2919,7 +2919,13 @@ const ok = (cond, label, extra) => {
 
   g = mkPlay(true, { query: '?rel=v.mkv&retry=1&force=1', raw: false, reason: { videoBad: false, plan: 'remux' }, statusSeq: [{ ready: false, converting: false }, { ready: false, converting: true, stage: 'x' }] });
   j = (await g.run(), g.out());
-  ok(g.calls.status.length === 2 && g.calls.status[0][3].start === false && g.calls.status[0][3].retry === true && g.calls.status[0][3].force === true && g.calls.status[1][3].start === true && g.calls.status[1][3].retry === true && g.calls.status[1][3].force === true && g.calls.admit !== null && j.converting === true && j.stage === 'x', 'play/start: retry=1 仅对 start 生效; 先用 start:false 预读再 admit, 最后 playStatus start:true retry:true force:true');
+  ok(g.calls.status.length === 2 && g.calls.status[0][3].start === false && g.calls.status[0][3].retry === true && g.calls.status[0][3].force === true && g.calls.status[0][3].kind === 'transcode' && g.calls.status[1][3].start === true && g.calls.status[1][3].retry === true && g.calls.status[1][3].force === true && g.calls.status[1][3].kind === 'transcode' && g.calls.admit !== null && j.converting === true && j.stage === 'x', 'play/start: retry=1 仅对 start 生效; 先用 start:false 预读再 admit, 最后 playStatus start:true retry:true force:true; force 时 kind=transcode 随请求传入');
+  g = mkPlay(true, { query: '?rel=v.mkv&retry=1', raw: false, reason: { videoBad: true, plan: 'transcode' }, statusSeq: [{ ready: false, converting: false }, { ready: false, converting: true, stage: 'encode' }] });
+  j = (await g.run(), g.out());
+  ok(g.calls.status.length === 2 && g.calls.status[1][3].start === true && g.calls.status[1][3].kind === 'transcode' && j.converting === true, 'play/start: videoBad 真时创建任务传入 kind=transcode');
+  g = mkPlay(true, { query: '?rel=v.mkv&retry=1', raw: false, reason: { videoBad: false, plan: 'remux' }, statusSeq: [{ ready: false, converting: false }, { ready: false, converting: true, stage: 'copy' }] });
+  j = (await g.run(), g.out());
+  ok(g.calls.status.length === 2 && g.calls.status[1][3].start === true && g.calls.status[1][3].kind === 'remux' && j.converting === true, 'play/start: 计划转封装时创建任务传入 kind=remux');
   g = mkPlay(true, { query: '?retry=0', statusSeq: [{ ready: true }, { ready: true }] });
   await g.run();
   ok(g.calls.status[0][3].retry === false && g.calls.status[1][3].retry === false && g.calls.status[1][3].start === true && g.calls.admit === null, 'play/start: retry 非 1 不置 retry; settled 时跳过 admit 仍以 start:true 回最终状态');
@@ -3394,6 +3400,7 @@ const ok = (cond, label, extra) => {
   g = mkPlay({ query: '?force=1', raw: true, onEnsure: async (jopt, api) => { api.state.before = jopt.job; } });
   await g.run();
   ok(g.calls.raw === null && g.calls.target[3] === true && g.calls.ensure[2].force === true && g.calls.ensure[2].key === 'KEYS', 'play: force=1 短路 rawPlayable 并以 force:true 进 playTarget/ensurePlayable');
+  ok(g.state.job && g.state.job.kind === 'transcode', 'play: force=1 登记任务记录时写入 kind=transcode');
 
   const cancelledMap = new Map([['KEYS', { cancelled: '管理员已取消这次转封装', audioIdx: 0 }]]);
   g = mkPlay({ playJobs: cancelledMap });
@@ -3415,7 +3422,7 @@ const ok = (cond, label, extra) => {
   } });
   const playRet = await g.run();
   const jrec = g.state.job;
-  ok(playRet === 'served' && g.calls.ensure[2].key === 'K1' && g.calls.ensure[2].audioIdx === 0 && g.calls.ensure[2].force === false && g.state.jobRegistered === true && jrec.blocking === true && jrec.rel === 'v.mp4' && jrec.abs === 'C:\\media\\v.mp4' && jrec.audioIdx === 0 && jrec.force === false && jrec.error === '' && jrec.cancelled === '' && typeof jrec.startedAt === 'number' && typeof jrec.lastSeen === 'number', 'play: 阻塞路径自登记 blocking 任务记录 (rel/abs/audioIdx/force/error/cancelled/timestamps) 并传给 ensurePlayable, ownJob 时先 set 进 playJobs');
+  ok(playRet === 'served' && g.calls.ensure[2].key === 'K1' && g.calls.ensure[2].audioIdx === 0 && g.calls.ensure[2].force === false && g.state.jobRegistered === true && jrec.blocking === true && jrec.rel === 'v.mp4' && jrec.abs === 'C:\\media\\v.mp4' && jrec.audioIdx === 0 && jrec.force === false && jrec.kind === 'remux' && jrec.error === '' && jrec.cancelled === '' && typeof jrec.startedAt === 'number' && typeof jrec.lastSeen === 'number', 'play: 阻塞路径自登记 blocking 任务记录 (rel/abs/audioIdx/force/kind/error/cancelled/timestamps) 并传给 ensurePlayable, ownJob 时先 set 进 playJobs');
   ok(g.calls.resOn.join(',') === 'close' && g.calls.resRemoved === 1 && !g.listeners.close && map1.has('K1') === false, 'play: 注册 res close 监听并在 finally 移除; ownJob 任务结束后从 playJobs 删除');
   ok(g.calls.log.length === 1 && g.calls.log[0][0] === 'play 转封装:客户端断开,这次 v.mp4 会继续转完(按用户规则不自动取消)' && g.calls.touch[0] === 'C:\\cache\\play\\final.mp4' && g.calls.serve[2] === 'C:\\cache\\play\\final.mp4' && g.calls.serve[3] === true, 'play: 客户端断开仅记一条继续转日志 (writableFinished 后不再记), 成功 touchPlayCache 后 serveRaw(out, download===1)');
 
@@ -3424,6 +3431,10 @@ const ok = (cond, label, extra) => {
   g = mkPlay({ playJobs: map2, onEnsure: async (jopt) => { g.state.seenRec = jopt.job; g.state.seenLast = map2.get('KEYS').lastSeen; } });
   await g.run();
   ok(g.state.seenRec === existingRec && g.state.seenLast > 6 && map2.has('KEYS') && map2.get('KEYS') === existingRec && g.calls.resRemoved === 1 && g.calls.serve !== null, 'play: 已有任务记录 -> 复用同一对象并刷新 lastSeen, finally 不删除非 ownJob 记录');
+  ok(existingRec.kind === 'remux', 'play: 已有记录缺 kind 时按 playReason 补齐 (本条 videoBad 假 -> remux)');
+  g = mkPlay({ query: '?rel=v.mp4', reason: { videoBad: true }, jt: { key: 'KVID', out: 'X' } });
+  await g.run();
+  ok(g.state.job && g.state.job.kind === 'transcode', 'play: 阻塞路径 videoBad 真时登记 kind=transcode');
 
   g = mkPlay({ ensureErr: new Error('boom'), query: '?rel=v.mp4' });
   let r = await g.run();

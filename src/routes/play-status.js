@@ -20,7 +20,8 @@ const playOwner = require('../play-owner');
        converting:false, native:true};
      - reason = force ? {...playReason(abs,st,audios,audioIdx), plan:'video', lossy:true,
        lossKind:'video', forced:true} : playReason(abs, st, audios, audioIdx);
-     - ro = playStatus(abs, st, audioIdx, {start:false, retry:wantRetry, force});
+     - kind = (reason.videoBad || force) ? 'transcode' : 'remux' (传给 playStatus, 任务登记时固定);
+     - ro = playStatus(abs, st, audioIdx, {start:false, retry:wantRetry, force, kind});
        settled = ro.ready || ro.converting || ro.cancelled || ro.error;
      - if !settled: adm = await admitPlay(path.join(cacheDir(), PLAY_CACHE_SUB), st.size);
        if !adm.ok && adm.reason !== 'trim':
@@ -28,12 +29,11 @@ const playOwner = require('../play-owner');
          why = adm.reason === 'disk' ? `磁盘可用 ${fmtBytes(adm.freeBytes || 0)}` : `上限 ${capTxt}`;
          log(`拒绝转封装:${path.basename(abs)} 需要 ${fmtBytes(adm.needBytes)}, ` +
              `${why}, 另需边距 ${fmtBytes(adm.margin)} (${adm.reason})`);
-         kind = (reason.videoBad || force) ? 'transcode' : 'remux';
-         200 { rel, audioIdx, audios, kind, ...reason, ready:false, converting:false,
+        200 { rel, audioIdx, audios, kind, ...reason, ready:false, converting:false,
            refused:true, refuseReason:adm.reason, needBytes:adm.needBytes, capLimit:adm.capLimit,
            freeBytes:adm.freeBytes, margin:adm.margin, playBytes:adm.total };
      - otherwise 200 { rel, audioIdx, audios, ...reason,
-       ...playStatus(abs, st, audioIdx, {start:startTask, retry:wantRetry, force}) }. */
+       ...playStatus(abs, st, audioIdx, {start:startTask, retry:wantRetry, force, kind}) }. */
 
 function makeHandler(startTask) {
   return async function handler(ctx) {
@@ -69,6 +69,7 @@ function makeHandler(startTask) {
     const reason = force
       ? { ...c.playReason(abs, st, audios, audioIdx), plan: 'video', lossy: true, lossKind: 'video', forced: true }
       : c.playReason(abs, st, audios, audioIdx);
+    const kind = (reason.videoBad || force) ? 'transcode' : 'remux';
     /* 作用 B 准入拒绝(2026-12-13). 放在这里而不是 playStatus 里面, 有三个原因:
          1) playStatus 是**同步**函数, 而准入要读缓存桶(异步). 把它改成 async 会
             破坏另外两处 `...playStatus(...)` 的 spread 展开.
@@ -82,7 +83,7 @@ function makeHandler(startTask) {
        ⚠ reason === 'trim' 表示"清了缓存就够", 这条**放行**:
          腾地方由 convertPlayable 里那一处 trimPlayCache 负责(它本来就做这件事).
          只有 'cap' / 'disk' 才是真拒绝. */
-    const ro = c.playStatus(abs, st, audioIdx, { start: false, retry: wantRetry, force, owner });
+    const ro = c.playStatus(abs, st, audioIdx, { start: false, retry: wantRetry, force, owner, kind });
     /* 已有结论(转好了 / 正在转 / 已取消 / 上次失败)就照原样回, 不做准入:
        这四种情况下这次请求都不会起新任务, 判准入没有意义. */
     const settled = ro.ready || ro.converting || ro.cancelled || ro.error;
@@ -109,7 +110,6 @@ function makeHandler(startTask) {
              ⚠ 前端推不出来: 它手上只有 plan 那一次回包的 kind, 而用户可能在那之后
                换过音轨(选了浏览器不认的那条 -> 从 remux 变 transcode). 服务端此刻
                手里的 reason 才是对的. */
-        const kind = (reason.videoBad || force) ? 'transcode' : 'remux';
         return c.sendJson(res, 200, {
           rel, audioIdx, audios, kind,
           ...reason,
@@ -128,7 +128,7 @@ function makeHandler(startTask) {
     return c.sendJson(res, 200, {
       rel, audioIdx, audios,
       ...reason,
-      ...c.playStatus(abs, st, audioIdx, { start: startTask, retry: wantRetry, force, owner }),
+      ...c.playStatus(abs, st, audioIdx, { start: startTask, retry: wantRetry, force, owner, kind }),
     });
   };
 }

@@ -185,19 +185,30 @@ function createTaskRegistry(deps) {
     const q = playQueueInfo();
     const out = [];
     const matched = [];
+    /* T-20261228-08: 每条任务带 queued 标记 (是否仍在 playQueue 等槽位).
+       状态面板据此区分 排队中 (查看 禁用) 与 准备中 (已登记但还没有进度). */
+    const waiting = new Set(playQueue.map((x) => x && x.key));
     for (const [key, rec] of playJobs) {
       if (rec.cancelled || rec.error) continue;
       if (match && !match(rec)) continue;
       const pr = playProg.get(key) || {};
+      /* 任务类型: 已有实际档位时按实际档位 (运行中可能从转封装升级到重编码);
+         排队/准备中尚无 tier 时取登记时固定的计划 kind; 都没有则回空串, 不默认成转封装. */
+      const tierKnown = typeof pr.tier === 'number';
+      const kind = tierKnown
+        ? (pr.tier >= 2 ? 'transcode' : 'remux')
+        : ((rec.kind === 'transcode' || rec.kind === 'remux') ? rec.kind : '');
       matched.push(key);
       out.push({
         rel: rec.rel || '', forced: !!rec.force,
         // audioIdx 一起给出去: 状态条那颗"取消"要按 (rel, audio) 找到同一个任务(键里含音轨, 见 playTarget)
         audioIdx: Number(rec.audioIdx) || 0,
+        kind,
         tier: (typeof pr.tier === 'number' ? pr.tier : null),
         stage: pr.stage || '',
         pct: (typeof pr.pct === 'number' ? pr.pct : null),
         speed: pr.speed || '',
+        queued: waiting.has(key),
         seconds: Math.round((Date.now() - (rec.startedAt || Date.now())) / 1000),
         // "有没有人正在等它" -- 状态条那颗[取消任务]要按这个挑. 只有 /api/play/status 的轮询与
         // 阻塞式 /api/play 的心跳会刷 lastSeen; /api/play/jobs 自己不碰它, 所以这个信号是干净的.

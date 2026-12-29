@@ -56,6 +56,8 @@
        --danger-solid-line 一处, 新增同类控件不会再漏.
        底色两主题同值; 描边跟主题走(白天与底色同色 = 无可见边, 这是徽标原本的样子). */
     --danger-solid:#c0392b; --danger-solid-line:#d9604f;
+    /* T-20261228-08: 后台任务面板取消按钮 hover 用的危险色文字/描边/淡底. */
+    --danger:#ff6b70; --danger-line:rgba(255,107,112,.45); --danger-soft:rgba(255,107,112,.10);
     --menu-shadow:0 12px 30px rgba(0,0,0,.55);
     /* 原生控件(下拉列表,搜索框清除键,滚动条)跟着走;白天主题在下面覆盖 */
     color-scheme:dark;
@@ -79,6 +81,7 @@
     --scroll:#c3ccd9; --scroll-hover:#a9b4c4;
     --warn-fg:#8a5200; --warn-bg:rgba(255,176,32,.14); --warn-bd:rgba(178,106,0,.38);
     --danger-solid-line:#c0392b;               /* 白天: 描边与底色同色, 实心块没有可见边 */
+    --danger:#d13438; --danger-line:rgba(209,52,56,.45); --danger-soft:rgba(209,52,56,.08);
     --menu-shadow:0 12px 30px rgba(20,30,45,.18);
     color-scheme:light;
   }
@@ -488,7 +491,8 @@
      和顶部那条黄条(#cfgWarn)分工不同:黄条是"服务端一直有问题",关不掉;
      这个是"有件事必须让用户知道,但说完就该消失"(比如浏览器不让存主题偏好),
      自己会消失,也不占版面. */
-  .toast{position:fixed;left:50%;bottom:22px;transform:translateX(-50%);z-index:130;
+  /* --toast-lift: 由 layoutBgChipStack() 写入; 底部通知栏/任务面板可见时把一次性提示抬到它们上方, 避免重叠. */
+  .toast{position:fixed;left:50%;bottom:calc(22px + var(--toast-lift, 0px) + env(safe-area-inset-bottom, 0px));transform:translateX(-50%);z-index:130;
     max-width:min(90vw,560px);padding:9px 14px;border-radius:10px;text-align:center;
     background:var(--bg2);border:1px solid var(--line);color:var(--fg);
     font-size:13px;line-height:1.5;box-shadow:var(--menu-shadow);
@@ -764,7 +768,8 @@
   /* ---------- 右下角"回到顶部"浮动按钮 ---------- */
   .fab{
     /* bottom 里带上安全区,免得 iPhone 的底部横条压住按钮 */
-    position:fixed; right:28px; bottom:calc(28px + env(safe-area-inset-bottom, 0px)); z-index:60;
+    /* --topfab-lift: 由 layoutBgChipStack() 写入, 让 #topFab 停在下方状态条/通知栏上方 12px (T-20261228-07). */
+    position:fixed; right:28px; bottom:calc(28px + env(safe-area-inset-bottom, 0px) + var(--topfab-lift, 0px)); z-index:60;
     width:52px; height:52px; padding:0; border:none; border-radius:50%;
     display:flex; align-items:center; justify-content:center;
     background:var(--acc); color:#fff; cursor:pointer;
@@ -1124,25 +1129,67 @@
   #vConvert button{font:inherit;font-size:12.5px;color:#cfd8e6;background:rgba(28,34,44,.82);border:1px solid rgba(255,255,255,.22);
     border-radius:6px;padding:3px 11px;cursor:pointer;line-height:1.4;white-space:nowrap}
   #vConvert button:hover,#vConvert button:focus-visible{background:rgba(48,58,72,.92);color:#fff}
-  /* 右下角"后台任务"状态条(在浮层之外, 列表里也看得见). T-20261228-05 起任务提示统一走 .toast. */
-  #bgChip{position:fixed;right:14px;bottom:calc(14px + env(safe-area-inset-bottom, 0px));z-index:79;display:none;
-    background:var(--bg2);border:1px solid var(--line);border-radius:12px;padding:8px 10px;
-    box-shadow:0 6px 22px rgba(0,0,0,.35);font-size:12.5px;color:var(--fg)}
-  #bgChip.show{display:flex;gap:10px;align-items:center;flex-wrap:wrap;justify-content:flex-end;max-width:min(92vw, 560px)}
-  #bgChip .bgc-line{display:flex;align-items:center;gap:7px;min-width:0}
-  #bgChip .bgc-line #bgcTxt{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-  #bgChip .bgc-spin{flex:0 0 auto;width:12px;height:12px;border:2px solid var(--line);border-top-color:var(--acc);
-    border-radius:50%;animation:bgcspin 1s linear infinite}
+  /* 右下角"后台任务"状态条: 收起态为 52/46 圆形转圈, 展开态为 360px 宽逐条任务面板
+     (T-20261228-07 收起态几何 + T-20261228-08 面板与交互).
+     默认收起, 点圆形展开; Esc 或头部 收起 收回. 位置由 layoutBgChipStack() 写入变量. */
+  #bgChip{position:fixed;right:28px;bottom:calc(var(--bgc-bottom, 28px) + env(safe-area-inset-bottom, 0px));z-index:79;display:none;color:var(--fg)}
+  #bgChip.show{display:block}
+  #bgChip.collapsed{width:52px;height:52px}
+  #bgChip:not(.collapsed){width:min(360px, calc(100% - 28px))}
+  #bgChip .bgc-dot{width:100%;height:100%;padding:0;border:1px solid var(--line);border-radius:50%;background:var(--bg2);
+    box-shadow:0 6px 22px rgba(0,0,0,.35);display:flex;align-items:center;justify-content:center;cursor:pointer;
+    transition:border-color .15s;-webkit-tap-highlight-color:transparent}
+  #bgChip .bgc-dot:hover,#bgChip .bgc-dot:focus-visible{border-color:var(--line-hover)}
+  #bgChip .bgc-dot .bgc-spin{flex:0 0 auto;width:18px;height:18px;border-radius:50%;border:2px solid var(--line);
+    border-top-color:var(--acc);animation:bgcspin 1s linear infinite}
+  #bgChip:not(.collapsed) .bgc-dot{display:none}
+  #bgChip.collapsed .bgc-panel{display:none}
   @keyframes bgcspin{to{transform:rotate(360deg)}}
-  #bgChip .bgc-btns{display:flex;gap:8px;flex:0 0 auto}
-  /* 收起形态(点那行文字切换, 记 localStorage):只剩转圈的那个点, 悬停看详情 */
-  #bgChip .bgc-line{cursor:pointer}
-  #bgChip.collapsed .bgc-line #bgcTxt{display:none}
-  #bgChip.collapsed .bgc-btns{display:none}
-  #bgChip.collapsed{padding:8px 9px}
-  #bgChip button{font:inherit;font-size:12px;color:var(--fg2);background:none;border:1px solid var(--line);
-    border-radius:8px;padding:3px 10px;cursor:pointer}
-  #bgChip button:hover,#bgChip button:focus-visible{color:var(--fg);border-color:var(--acc)}
+  #bgChip .bgc-panel{position:relative;width:100%;background:var(--bg2);border:1px solid var(--line);border-radius:14px;
+    box-shadow:var(--menu-shadow);overflow:hidden;color:var(--fg)}
+  #bgChip .bgc-panel[hidden]{display:none}
+  #bgChip .bgp-head{display:flex;align-items:center;gap:8px;padding:11px 14px;border-bottom:1px solid var(--line)}
+  #bgChip .bgp-spin{flex:0 0 auto;width:14px;height:14px;border-radius:50%;border:2px solid var(--line);
+    border-top-color:var(--acc);animation:bgcspin 1s linear infinite}
+  #bgChip .bgp-title{flex:0 0 auto;font-size:13px;font-weight:650;color:var(--fg);white-space:nowrap}
+  #bgChip .bgp-count{flex:0 0 auto;min-width:20px;height:18px;padding:0 6px;border-radius:999px;background:var(--bg3);
+    color:var(--fg2);font-size:11px;font-weight:600;display:inline-flex;align-items:center;justify-content:center;
+    font-variant-numeric:tabular-nums}
+  #bgChip .bgp-summary{flex:1 1 auto;min-width:0;color:var(--fg3);font-size:11.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  #bgChip .bgp-collapse{flex:0 0 auto;display:inline-flex;align-items:center;gap:4px;padding:4px 8px;border:0;border-radius:8px;
+    background:transparent;color:var(--fg2);font:inherit;font-size:12px;line-height:16px;cursor:pointer;white-space:nowrap}
+  #bgChip .bgp-collapse:hover,#bgChip .bgp-collapse:focus-visible{background:var(--bg3);color:var(--fg)}
+  #bgChip .bgp-collapse svg{display:block}
+  #bgChip .bgp-list{max-height:min(44vh, 300px);overflow-y:auto;padding:0 14px;scrollbar-width:thin;scrollbar-color:var(--line-hover) transparent}
+  /* 11.6 列表滚动提示: 仅当还能向下滚动时显示底部 18px 渐隐层, 覆盖列表底部, 不拦截点击. */
+  #bgChip .bgp-fade{position:absolute;left:0;right:0;bottom:0;height:18px;display:none;
+    background:linear-gradient(180deg, transparent, var(--bg2));pointer-events:none;z-index:2}
+  #bgChip .bgp-fade.show{display:block}
+  #bgChip .bgp-row{display:flex;align-items:center;gap:10px;padding:12px 0;border-top:1px solid var(--line)}
+  #bgChip .bgp-row:first-child{border-top:0}
+  #bgChip .bgp-main{flex:1 1 auto;min-width:0;display:flex;flex-direction:column;gap:8px}
+  #bgChip .bgp-name-line{display:flex;align-items:center;gap:6px;min-width:0;line-height:17px}
+  #bgChip .bgp-kind{flex:0 0 auto;font-size:10.5px;font-weight:600;line-height:1.2;padding:2px 6px;border-radius:5px;
+    background:var(--acc-soft);color:var(--acc);white-space:nowrap}
+  #bgChip .bgp-kind.tc{background:var(--warn-bg);color:var(--warn)}
+  #bgChip .bgp-name{flex:1 1 auto;min-width:0;font-size:13px;font-weight:600;color:var(--fg);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  #bgChip .bgp-prog{display:flex;align-items:center;gap:8px;min-width:0}
+  /* 状态列固定宽度: 桌面 78px (82% · 12.3x 与 排队中 同宽), 手机 40px (仅百分比 / 排队中 / 准备中).
+     各任务行进度条总长保持一致. */
+  #bgChip .bgp-track{flex:1 1 0;min-width:40px;height:4px;border-radius:999px;background:var(--line);overflow:hidden}
+  #bgChip .bgp-fill{display:block;height:100%;border-radius:999px;background:var(--acc);transition:width .2s ease}
+  #bgChip .bgp-stat{flex:0 0 78px;width:78px;font-size:12px;line-height:16px;color:var(--fg2);font-variant-numeric:tabular-nums;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  #bgChip .bgp-speed{color:inherit}
+  #bgChip .bgp-row.queued .bgp-stat,#bgChip .bgp-row.preparing .bgp-stat{color:var(--fg3)}
+  #bgChip .bgp-row.queued .bgp-fill{width:0 !important}
+  #bgChip .bgp-acts{flex:0 0 auto;display:flex;gap:6px}
+  #bgChip .bgp-btn{height:28px;padding:0 10px;border-radius:8px;border:1px solid var(--line);background:transparent;
+    color:var(--fg2);font:inherit;font-size:12px;line-height:1;cursor:pointer;white-space:nowrap;
+    transition:background .14s, color .14s, border-color .14s}
+  #bgChip .bgp-btn:hover:not(:disabled),#bgChip .bgp-btn:focus-visible:not(:disabled){background:var(--bg3);color:var(--fg)}
+  #bgChip .bgp-btn.primary{background:var(--acc-soft);border-color:var(--acc-line);color:var(--fg)}
+  #bgChip .bgp-btn.danger:hover:not(:disabled),#bgChip .bgp-btn.danger:focus-visible:not(:disabled){color:var(--danger);border-color:var(--danger-line);background:var(--danger-soft)}
+  #bgChip .bgp-btn:disabled{opacity:.45;cursor:not-allowed}
   /* "正在转封装/转码"的角标:占缩略图**左上角**(原来 .tag 的位置),转封装期间 .tag 让位不显示
      (见 cardHtml / listRowHtml).蓝 = 转封装(快),橙 = 转码(慢);窄卡片只留百分比. */
   .thumb .jbadge{position:absolute;left:7px;top:7px;background:rgba(76,154,255,.92);color:#fff;
@@ -1806,7 +1853,7 @@
        说明行要排在进度行下面, 这就是桌面那套"转圈下面的中路竖排"的核心. */
 
     /* ---------- 右下角"回到顶部" ---------- */
-    .fab{right:14px;bottom:calc(14px + env(safe-area-inset-bottom, 0px));width:46px;height:46px}
+    .fab{right:14px;bottom:calc(14px + env(safe-area-inset-bottom, 0px) + var(--topfab-lift, 0px));width:46px;height:46px}
   }
 
   /* ---------- 设置页(2026-10-21) ----------
@@ -5356,4 +5403,58 @@
 
 @media (prefers-reduced-motion: reduce){
   .vsub-block,.vsub-layer{transition:none !important}
+}
+
+/* ---------- 底部常驻完成通知栏 (T-20261228-06) ----------
+   位置: fixed 底部居中, 宽 min(560px, calc(100% - 24px)); 桌面 bottom 22, 手机 bottom 14.
+   多条: 沿用设置页 .acc 折叠语言, column-reverse 让正文向上展开, 标题栏除 全部已读 外整条可点.
+   位置变量 --dock-bottom 由 layoutBgChipStack() 写入; 宽屏分列时加 .left. */
+.done-dock{position:fixed;left:50%;bottom:calc(var(--dock-bottom, 22px) + env(safe-area-inset-bottom, 0px));transform:translateX(-50%);z-index:130;width:min(560px, calc(100% - 24px));display:none}
+.done-dock.show{display:flex}
+.done-dock.left{left:28px;right:auto;transform:none}
+.done-bar{flex:1 1 auto;display:flex;align-items:center;gap:8px;min-height:38px;padding:9px 12px;border-radius:10px;background:var(--bg2);border:1px solid var(--line);box-shadow:var(--menu-shadow);color:var(--fg);font-size:13px;line-height:1.45}
+.done-title{flex:1 1 auto;min-width:0;font-weight:600;word-break:break-word}
+.bar-btn{flex:0 0 auto;padding:6px 13px;border-radius:8px;border:1px solid var(--line-hover);background:var(--bg2);color:var(--fg2);font:inherit;font-size:12.5px;line-height:1.2;cursor:pointer;white-space:nowrap;transition:border-color .14s, color .14s, background .14s}
+.bar-btn:hover,.bar-btn:focus-visible{background:var(--bg3);color:var(--fg)}
+.bar-btn.primary{background:var(--acc-soft);border-color:var(--acc-line);color:var(--fg)}
+.bar-btn.primary:hover,.bar-btn.primary:focus-visible{background:var(--acc-soft);border-color:var(--acc);color:var(--fg)}
+.done-acc{flex:1 1 auto;min-width:0;display:flex;flex-direction:column-reverse;border:1px solid var(--line);border-radius:10px;background:var(--bg2);box-shadow:var(--menu-shadow);overflow:hidden;--done-row-h:49px}
+.done-acc > .hd{position:relative;display:flex;align-items:center;gap:8px;width:100%;padding:9px 12px;background:var(--bg2);color:var(--fg);font:inherit;font-size:13px;font-weight:600;line-height:1.45;text-align:left;user-select:none}
+.done-acc > .hd:hover{background:var(--bg3)}
+.done-acc > .hd .hd-hit{position:absolute;inset:0;z-index:1;width:100%;height:100%;padding:0;border:0;background:transparent;cursor:pointer}
+.done-acc > .hd .hd-hit:focus-visible{outline:2px solid var(--acc);outline-offset:-2px}
+.done-acc > .hd .hd-title{position:relative;z-index:0;flex:1 1 auto;min-width:0;word-break:break-word}
+.done-acc > .hd .bar-btn{position:relative;z-index:2}
+.done-acc > .hd .tri{position:relative;z-index:0;margin-left:0;flex:0 0 auto;color:var(--fg3);width:14px;display:inline-flex;justify-content:flex-end;align-items:center}
+.done-acc > .hd .tri svg{display:block;transition:transform .15s}
+.done-acc.open > .hd .tri svg{transform:rotate(-90deg)}
+.done-acc > .bd{padding:2px 12px 0;border-bottom:1px solid var(--line);max-height:min(48vh, 320px);overflow-y:auto}
+.done-acc > .bd[hidden]{display:none}
+.done-row{display:flex;align-items:center;gap:8px;padding:10px 0;border-top:1px solid var(--line);min-height:var(--done-row-h)}
+.done-row:first-child{border-top:0}
+.done-name{flex:1 1 auto;min-width:0;color:var(--fg);font-size:12.5px;line-height:1.5;word-break:break-word}
+.done-sum{display:flex;align-items:center;min-height:calc(var(--done-row-h) + 1px);padding:10px 0;border-top:1px solid var(--line);color:var(--fg2);font-size:12.5px;line-height:1.5;text-align:left}
+/* 通知栏 打开 动作后的卡片高亮 (1.5 秒后移除). */
+.card.done-hit,.li.done-hit{border-color:var(--acc);box-shadow:0 0 0 1px var(--acc)}
+
+@media (max-width:720px){
+  #bgChip{right:14px;bottom:calc(var(--bgc-bottom, 14px) + env(safe-area-inset-bottom, 0px))}
+  #bgChip.collapsed{width:46px;height:46px}
+  #bgChip .bgc-dot .bgc-spin{width:16px;height:16px}
+  #bgChip .bgp-head{padding:10px 12px;gap:7px}
+  #bgChip .bgp-list{padding:0 12px;max-height:220px}
+  #bgChip .bgp-row{display:grid;grid-template-columns:minmax(0,1fr) auto;grid-template-areas:"name name" "prog acts";align-items:center;gap:8px;padding:12px 0}
+  #bgChip .bgp-main{display:contents}
+  #bgChip .bgp-name-line{grid-area:name}
+  #bgChip .bgp-prog{grid-area:prog}
+  #bgChip .bgp-acts{grid-area:acts;gap:8px}
+  #bgChip .bgp-stat{flex:0 0 40px;width:40px}
+  #bgChip .bgp-speed{display:none}
+  #bgChip .bgp-btn{height:36px;padding:0 12px;font-size:12.5px}
+  #bgChip .bgp-collapse{min-height:36px;padding:0 10px}
+  .bar-btn{min-height:36px;padding:0 14px;display:inline-flex;align-items:center;justify-content:center}
+  .done-bar{min-height:48px;padding:8px 12px}
+  .done-acc > .hd{min-height:48px;padding:8px 12px}
+  .done-acc{--done-row-h:56px}
+  .done-name{font-size:12px}
 }

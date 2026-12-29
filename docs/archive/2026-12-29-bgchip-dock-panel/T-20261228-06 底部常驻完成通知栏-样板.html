@@ -1,0 +1,736 @@
+<!doctype html>
+<!-- 文档属性: historical -->
+<!-- 历史说明: 本文件只用于追溯历史, 不构成当前架构约束. -->
+<!-- 归档说明: 原文来自桌面 12.28 目录, 2026-12-29 归档; 标点已归一为 ASCII, 换行统一为 LF. 最终实现与验收见 docs/work/T-20261228-06/, docs/work/T-20261228-07/, docs/work/T-20261228-08/. -->
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>LanShelf 底部常驻完成通知栏样板 (方案 C)</title>
+<style>
+  :root { color-scheme: dark; }
+  * { box-sizing: border-box; }
+  html, body { height: 100%; }
+  body {
+    margin: 0; overflow: hidden; background: #070a0e; color: #e6ebf2;
+    font-family: "Segoe UI", "Microsoft YaHei UI", "Microsoft YaHei", system-ui, sans-serif;
+    -webkit-font-smoothing: antialiased;
+  }
+  button { font-family: inherit; }
+  .shell { display: flex; width: 100vw; height: 100vh; }
+
+  /* ---------------- left control panel (sample chrome, not product UI) ---------------- */
+  .panel {
+    width: 360px; flex: 0 0 360px; height: 100%; overflow-y: auto; padding: 18px 16px 30px;
+    background: #0b0f15; border-right: 1px solid #1e2836; color: #e6ebf2;
+    scrollbar-width: thin; scrollbar-color: #2c3a4e transparent;
+  }
+  .p-kicker { font-size: 10.5px; letter-spacing: .09em; color: #6f8096; font-weight: 700; }
+  .panel h1 { font-size: 19px; line-height: 1.35; margin: 6px 0 4px; font-weight: 650; }
+  .p-sub { margin: 0 0 12px; color: #95a3b6; font-size: 12.5px; line-height: 1.65; }
+  .panel section { margin-top: 15px; padding-top: 13px; border-top: 1px solid #1c2634; }
+  .panel h2 {
+    font-size: 12px; font-weight: 600; color: #8fa0b6; margin: 0 0 8px; letter-spacing: .03em;
+    display: flex; justify-content: space-between; align-items: center;
+  }
+  .p-count { color: #6f8096; font-weight: 500; font-variant-numeric: tabular-nums; }
+  .seg { display: flex; background: #111722; border: 1px solid #1f2a39; border-radius: 9px; padding: 3px; gap: 3px; }
+  .seg + .seg { margin-top: 7px; }
+  .seg button {
+    flex: 1; border: 0; background: transparent; color: #9aa9bd; font-size: 12.5px; padding: 6px 8px;
+    border-radius: 6px; cursor: pointer; transition: background .14s, color .14s;
+  }
+  .seg button:hover { color: #eef4fb; }
+  .seg button.on { background: #1d2b3d; color: #eef4fb; box-shadow: 0 0 0 1px #31465e inset; }
+  .seg button:focus-visible { outline: none; box-shadow: 0 0 0 1px #4c9aff inset; }
+  .check {
+    display: flex; align-items: center; gap: 8px; margin-top: 10px; font-size: 12px; color: #a7b5c8;
+    cursor: pointer; user-select: none;
+  }
+  .check input { accent-color: #4c9aff; width: 14px; height: 14px; margin: 0; }
+  .scene-btn {
+    width: 100%; display: flex; flex-direction: column; gap: 3px; text-align: left;
+    padding: 9px 11px; margin-bottom: 7px; border-radius: 9px; border: 1px solid #202b3a;
+    background: #101620; color: #e6ebf2; cursor: pointer;
+    transition: border-color .14s, background .14s;
+  }
+  .scene-btn:hover, .scene-btn:focus-visible { border-color: #4c9aff; background: #131c29; outline: none; }
+  .scene-btn b { font-size: 12.5px; font-weight: 600; }
+  .scene-btn span { font-size: 11.5px; color: #8fa0b6; line-height: 1.45; }
+  .clear-btn {
+    width: 100%; margin-top: 2px; padding: 7px 10px; border-radius: 8px; border: 1px solid #263447;
+    background: transparent; color: #9aa9bd; font-size: 12px; cursor: pointer;
+  }
+  .clear-btn:hover, .clear-btn:focus-visible { color: #e6ebf2; border-color: #4c9aff; outline: none; }
+  .live-list { display: flex; flex-direction: column; gap: 6px; min-height: 32px; max-height: 190px; overflow-y: auto; }
+  .live-empty, .log-empty { font-size: 12px; color: #6f8096; padding: 5px 0; }
+  .live-row {
+    display: flex; align-items: center; gap: 8px; padding: 7px 9px; border-radius: 8px;
+    background: #101620; border: 1px solid #1c2634; font-size: 12px;
+  }
+  .live-kind {
+    flex: 0 0 auto; font-size: 10.5px; font-weight: 600; padding: 1px 6px; border-radius: 5px;
+    background: #17283d; color: #8fc4ff;
+  }
+  .live-text { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: #dce6f2; }
+  .live-right { flex: 0 0 auto; color: #8fa0b6; font-size: 11px; }
+  .log { display: flex; flex-direction: column; gap: 4px; font-size: 11.5px; line-height: 1.5; max-height: 112px; overflow-y: auto; }
+  .log-row { display: flex; gap: 7px; color: #a8b6c8; }
+  .log-time { color: #62748a; font-variant-numeric: tabular-nums; flex: 0 0 auto; }
+  .log-tag { color: #7fb2f0; flex: 0 0 auto; }
+  .log-row.open .log-tag { color: #7bd88f; }
+  .tips ul { margin: 0; padding-left: 16px; color: #93a2b5; font-size: 11.5px; line-height: 1.65; }
+  .tips li { margin: 2px 0; }
+  .p-note {
+    margin: 0 0 12px; padding: 8px 10px; border-radius: 8px; background: #101a26;
+    border: 1px solid #213247; color: #9fc2ee; font-size: 11.5px; line-height: 1.6;
+  }
+  .p-foot { margin-top: 16px; color: #5f7187; font-size: 11px; line-height: 1.6; }
+
+  /* ---------------- preview stage ---------------- */
+  .stage {
+    flex: 1; min-width: 0; display: flex; align-items: center; justify-content: center; padding: 24px;
+    background: radial-gradient(1200px 700px at 50% 0%, #162131 0%, #0a0e14 58%, #070a0e 100%);
+    overflow: auto;
+  }
+  .app {
+    position: relative; width: 100%; max-width: 1160px; height: 100%; max-height: 780px; min-height: 480px;
+    display: flex; flex-direction: column; overflow: hidden; border-radius: 16px; border: 1px solid #2a333f;
+    box-shadow: 0 24px 70px rgba(0,0,0,.55);
+    --bg: #0e1116; --bg2: #151a21; --bg3: #1c232c; --line: #2a333f; --line-hover: #3a4757;
+    --fg: #e6ebf2; --fg2: #9aa7b8; --fg3: #6b7889; --acc: #4c9aff; --acc2: #2f7ae5;
+    --acc-soft: rgba(76,154,255,.14); --acc-line: rgba(76,154,255,.42);
+    --menu-shadow: 0 12px 30px rgba(0,0,0,.55); --letterbox: #0b0e12; --chip-bd: rgba(255,255,255,.28);
+    background: var(--bg); color: var(--fg);
+  }
+  .app[data-theme="light"] {
+    --bg: #f4f6fa; --bg2: #fff; --bg3: #eaeef5; --line: #d7dee8; --line-hover: #b9c3d1;
+    --fg: #1b2430; --fg2: #5a6675; --fg3: #8b97a6; --acc: #2f7ae5; --acc2: #2568cc;
+    --acc-soft: rgba(47,122,229,.105); --acc-line: rgba(47,122,229,.5);
+    --menu-shadow: 0 12px 30px rgba(20,30,45,.18); --letterbox: #e8ecf2; --chip-bd: transparent;
+  }
+  .stage.phone .app {
+    width: 361px; height: 100%; max-width: none; max-height: 740px; flex: 0 0 auto; border-radius: 30px;
+    border: 7px solid #1c232c; box-shadow: 0 24px 70px rgba(0,0,0,.65);
+  }
+
+  .app-head {
+    flex: 0 0 auto; display: flex; align-items: center; gap: 12px; padding: 13px 18px;
+    border-bottom: 1px solid var(--line); background: var(--bg2);
+  }
+  .brand { display: flex; align-items: center; gap: 8px; font-weight: 700; font-size: 15px; letter-spacing: .01em; }
+  .brand-mark {
+    width: 24px; height: 24px; border-radius: 7px; display: inline-flex; align-items: center; justify-content: center;
+    background: var(--acc); color: #fff; font-size: 11px; font-weight: 800; letter-spacing: .02em;
+  }
+  .crumb { font-size: 12.5px; color: var(--fg2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+  .app-head .sp { flex: 1; }
+  .mock-badge {
+    font-size: 11px; color: var(--fg2); border: 1px solid var(--line); border-radius: 999px;
+    padding: 3px 9px; white-space: nowrap; background: var(--bg3);
+  }
+  .app-main { flex: 1; overflow-y: auto; padding: 18px 18px 120px; }
+  .main-head { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; margin-bottom: 12px; }
+  .main-head h2 { font-size: 15px; margin: 0; font-weight: 650; }
+  .main-head .count { font-size: 12px; color: var(--fg3); }
+  .cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 12px; }
+  .card {
+    background: var(--bg2); border: 1px solid var(--line); border-radius: 12px; overflow: hidden;
+    transition: border-color .18s, box-shadow .18s;
+  }
+  .card.opened { border-color: var(--acc); box-shadow: 0 0 0 1px var(--acc); }
+  .thumb { position: relative; height: 92px; overflow: hidden; background: var(--letterbox); }
+  .thumb::after {
+    content: ""; position: absolute; inset: 0;
+    background: radial-gradient(90px 60px at 78% 22%, rgba(255,255,255,.28), transparent 70%);
+    pointer-events: none;
+  }
+  .gA { background: linear-gradient(135deg, #1f4b7a 0%, #3b7fb5 42%, #f08a5d 100%); }
+  .gB { background: linear-gradient(135deg, #12162e 0%, #3d3a7a 48%, #f2b35c 100%); }
+  .gC { background: linear-gradient(135deg, #1e4d46 0%, #6aa58f 48%, #e8d8a8 100%); }
+  .gD { background: linear-gradient(135deg, #191b2e 0%, #4b3a78 50%, #d65f8a 100%); }
+  .gE { background: linear-gradient(135deg, #17362d 0%, #4d7d5a 48%, #b9d2a1 100%); }
+  .tag, .dur {
+    position: absolute; bottom: 8px; z-index: 1; font-size: 10.5px; line-height: 1; padding: 4px 6px;
+    border-radius: 5px; background: rgba(0,0,0,.62); color: #fff; box-shadow: 0 0 0 1px var(--chip-bd);
+  }
+  .tag { left: 8px; font-weight: 600; letter-spacing: .02em; }
+  .dur { right: 8px; font-variant-numeric: tabular-nums; }
+  .card-body { padding: 9px 10px 10px; }
+  .card-name {
+    font-size: 12.5px; line-height: 1.45; color: var(--fg); overflow: hidden;
+    display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; min-height: 36px; word-break: break-word;
+  }
+  .card-meta { margin-top: 5px; font-size: 11px; color: var(--fg3); display: flex; justify-content: space-between; gap: 6px; }
+  .card-opened { color: var(--acc); font-weight: 600; opacity: 0; transition: opacity .15s; }
+  .card.opened .card-opened { opacity: 1; }
+  .mock-hint { margin: 14px 0 0; color: var(--fg3); font-size: 12px; line-height: 1.6; }
+
+  /* ---------------- mock bottom-right task chip (optional preview aid) ----------------
+     T-20261228-07 定稿: 收起态跟随 #topFab 尺寸, 桌面 52x52 / 手机 46x46 圆形, 只显示转圈. */
+  .bgchip {
+    position: absolute; right: 28px; bottom: 28px; z-index: 79; display: none;
+    align-items: center; justify-content: center; width: 52px; height: 52px; padding: 0;
+    border-radius: 50%; background: var(--bg2); border: 1px solid var(--line);
+    box-shadow: 0 6px 22px rgba(0,0,0,.35);
+  }
+  .bgchip.show { display: flex; }
+  .bgchip .spin {
+    flex: 0 0 auto; width: 18px; height: 18px; border-radius: 50%;
+    border: 2px solid var(--line); border-top-color: var(--acc);
+    animation: bgcspin 1s linear infinite;
+  }
+  @keyframes bgcspin { to { transform: rotate(360deg); } }
+
+  /* ---------------- persistent bottom completion notice bar: the design under review ----------------
+     多条折叠沿用高级设置页 .acc 折叠面板: 标题在左, 三角在行尾, 整条标题栏是 button,
+     aria-expanded + aria-controls 同步, 收起朝右 / 展开旋转 -90deg 朝上 (设置页正文在下方,
+     展开 +90deg 朝下; 这里固定在底部, 正文向上展开, 所以方向镜像). 正文在 DOM 中位于
+     标题按钮之后, 容器 column-reverse 使视觉上正文在标题上方. 默认收起. */
+  .done-dock {
+    position: absolute; left: 50%; bottom: calc(22px + env(safe-area-inset-bottom, 0px));
+    transform: translateX(-50%); z-index: 130;
+    width: min(560px, calc(100% - 24px));
+    display: flex; flex-direction: column; gap: 8px; pointer-events: none;
+  }
+  .done-dock[hidden] { display: none; }
+  .done-acc {
+    pointer-events: auto; display: flex; flex-direction: column-reverse;
+    border: 1px solid var(--line); border-radius: 10px; background: var(--bg2);
+    box-shadow: var(--menu-shadow); overflow: hidden; --done-row-h: 49px;
+  }
+  .done-acc > .hd {
+    position: relative; display: flex; align-items: center; gap: 8px; width: 100%; padding: 9px 12px;
+    background: var(--bg2); color: var(--fg); font: inherit; font-size: 13px;
+    font-weight: 600; line-height: 1.45; text-align: left; cursor: pointer; user-select: none;
+  }
+  .done-acc > .hd:hover { background: var(--bg3); }
+  /* 整条标题栏可点开合: 用透明覆盖按钮承接点击与键盘焦点; "全部已读"在它之上(z-index:2),
+     点"全部已读"只清空全部, 不触发开合. */
+  .done-acc > .hd .hd-hit {
+    position: absolute; inset: 0; z-index: 1; width: 100%; height: 100%;
+    padding: 0; border: 0; background: transparent; cursor: pointer;
+  }
+  .done-acc > .hd .hd-hit:focus-visible { outline: 2px solid var(--acc); outline-offset: -2px; }
+  .done-acc > .hd .hd-title { position: relative; z-index: 0; flex: 1 1 auto; min-width: 0; word-break: break-word; }
+  /* 标题栏内按钮沿用 .bar-btn 标准尺寸, 使多条折叠标题栏与单条通知栏等高. */
+  .done-acc > .hd .bar-btn { position: relative; z-index: 2; }
+  .done-acc > .hd .tri {
+    position: relative; z-index: 0; margin-left: 0; flex: 0 0 auto; color: var(--fg3); width: 14px;
+    display: inline-flex; justify-content: flex-end; align-items: center;
+  }
+  .done-acc > .hd .tri svg { display: block; transition: transform .15s; }
+  .done-acc.open > .hd .tri svg { transform: rotate(-90deg); }
+  .done-acc > .bd {
+    padding: 2px 12px 0; border-bottom: 1px solid var(--line);
+    max-height: min(48vh, 320px); overflow-y: auto;
+  }
+  .done-acc > .bd[hidden] { display: none; }
+  .done-row {
+    display: flex; align-items: center; gap: 8px; padding: 10px 0;
+    border-top: 1px solid var(--line); min-height: var(--done-row-h);
+  }
+  .done-row:first-child { border-top: 0; }
+  .done-name {
+    flex: 1 1 auto; min-width: 0; color: var(--fg); font-size: 12.5px; line-height: 1.5;
+    word-break: break-word;
+  }
+  .done-sum {
+    display: flex; align-items: center; min-height: calc(var(--done-row-h) + 1px);
+    padding: 10px 0; border-top: 1px solid var(--line); color: var(--fg2);
+    font-size: 12.5px; line-height: 1.5; text-align: left;
+  }
+  /* 单条形态: 与折叠标题同卡片语言, 无三角箭头 (单条没有可展开内容). */
+  .done-bar {
+    pointer-events: auto; display: flex; align-items: center; gap: 8px; min-height: 38px;
+    padding: 9px 12px; border-radius: 10px; background: var(--bg2); border: 1px solid var(--line);
+    box-shadow: var(--menu-shadow); color: var(--fg); font-size: 13px; line-height: 1.45;
+  }
+  .done-title {
+    flex: 1 1 auto; min-width: 0; font-weight: 600; word-break: break-word;
+  }
+  .bar-btn {
+    flex: 0 0 auto; padding: 6px 13px; border-radius: 8px;
+    border: 1px solid var(--line-hover); background: var(--bg2); color: var(--fg2);
+    font: inherit; font-size: 12.5px; line-height: 1.2; cursor: pointer; white-space: nowrap;
+    transition: border-color .14s, color .14s, background .14s;
+  }
+  .bar-btn:hover, .bar-btn:focus-visible { background: var(--bg3); color: var(--fg); outline: none; }
+  .bar-btn.primary { background: var(--acc-soft); border-color: var(--acc-line); color: var(--fg); }
+  .bar-btn.primary:hover, .bar-btn.primary:focus-visible { background: var(--acc-soft); border-color: var(--acc); color: var(--fg); }
+  .stage.phone .app-head { padding: 11px 14px; }
+  .stage.phone .app-main { padding: 14px 14px 130px; }
+  .stage.phone .cards { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 9px; }
+  .stage.phone .thumb { height: 76px; }
+  .stage.phone .card-name { font-size: 12px; }
+  .stage.phone .done-dock { bottom: calc(14px + env(safe-area-inset-bottom, 0px)); }
+  /* T-20261228-07 定稿: 收起态状态条 46px, 通知栏 bottom = 14 + 46 + 13 = 73px. */
+  .stage.phone .app.chip-on .done-dock { bottom: calc(73px + env(safe-area-inset-bottom, 0px)); }
+  .stage.phone .bgchip { right: 14px; bottom: calc(14px + env(safe-area-inset-bottom, 0px)); width: 46px; height: 46px; }
+  .stage.phone .bgchip .spin { width: 16px; height: 16px; }
+  .stage.phone .bar-btn { min-height: 36px; padding: 0 14px; }
+  .stage.phone .done-bar { min-height: 48px; padding: 8px 12px; }
+  .stage.phone .done-acc > .hd { min-height: 48px; padding: 8px 12px; }
+  .stage.phone .done-acc { --done-row-h: 56px; }
+  .stage.phone .done-name { font-size: 12px; }
+
+  @media (max-width: 920px) {
+    body { overflow: auto; }
+    .shell { flex-direction: column; height: auto; min-height: 100vh; }
+    .panel { width: 100%; flex: none; height: auto; border-right: 0; border-bottom: 1px solid #1e2836; }
+    .stage { min-height: 720px; padding: 16px; }
+    .app { height: 760px; }
+  }
+</style>
+</head>
+<body>
+<div class="shell">
+  <aside class="panel">
+    <div class="p-kicker">T-20261228-06 / 方案 C 样板</div>
+    <h1>底部常驻完成通知栏</h1>
+    <p class="p-sub">视口底部固定悬浮的单行常驻通知条 + 可展开明细. 多条折叠沿用高级设置页的 .acc 折叠面板; 默认收起, 标题栏右侧"全部已读"位于三角左侧.</p>
+    <p class="p-note">对照: 方案 A (底部 toast 栈) 与方案 B (Coach 风格内联提示条) 见同目录另两份样板 HTML.</p>
+
+    <section>
+      <h2>预览设置</h2>
+      <div class="seg" id="themeSeg">
+        <button type="button" data-theme="dark" class="on">暗色主题</button>
+        <button type="button" data-theme="light">浅色主题</button>
+      </div>
+      <div class="seg" id="viewSeg">
+        <button type="button" data-view="desktop" class="on">桌面预览</button>
+        <button type="button" data-view="phone">手机 361</button>
+      </div>
+      <label class="check"><input type="checkbox" id="chipToggle"> 显示右下角任务状态条 (T-20261228-07 定稿尺寸, 检查底部拥挤)</label>
+      <label class="check"><input type="checkbox" id="autoExpandToggle"> 多条完成时默认展开明细 (对比默认收起与自动展开)</label>
+    </section>
+
+    <section>
+      <h2>演示场景</h2>
+      <button type="button" class="scene-btn" data-scene="one"><b>单个任务完成</b><span>单条通知栏: 片名 已转好 + 打开 + 已读</span></button>
+      <button type="button" class="scene-btn" data-scene="same2"><b>同批 2 条 (推荐主场景)</b><span>默认收起为 2 个视频已转好 + 全部已读 + 三角; 点标题栏展开两行</span></button>
+      <button type="button" class="scene-btn" data-scene="stagger2"><b>先后 2 条</b><span>A 先显示片名; 1.5 秒后 B 到达, 变为 2 个视频已转好 折叠标题栏</span></button>
+      <button type="button" class="scene-btn" data-scene="same3"><b>同批 3 条</b><span>默认收起为 3 个视频已转好 + 全部已读 + 三角; 点标题栏展开 3 行明细</span></button>
+      <button type="button" class="scene-btn" data-scene="same5"><b>同批 5 条</b><span>默认收起为 5 个视频已转好; 展开后 3 行明细 + 另有 2 个视频已转好; 逐条已读剩 1 条仍保持折叠面板</span></button>
+      <button type="button" class="clear-btn" id="clearBtn">重置样板</button>
+    </section>
+
+    <section>
+      <h2>待确认完成事件 <span class="p-count" id="activeCount">0</span></h2>
+      <div class="live-list" id="liveList"><div class="live-empty">暂无完成提示</div></div>
+    </section>
+
+    <section>
+      <h2>交互记录</h2>
+      <div class="log" id="log"><div class="log-empty">操作后在这里显示记录</div></div>
+    </section>
+
+    <section class="tips">
+      <h2>方案 C 口径</h2>
+      <ul>
+        <li>固定底部居中单行, 不自动消失; 不使用 localStorage 一次性已读.</li>
+        <li>单条: 直接显示 <b>片名 已转好</b> + <b>打开</b> + <b>已读</b>; 无三角箭头.</li>
+        <li>多条: 跟随高级设置页 .acc 折叠面板. 标题栏左侧 <b>N 个视频已转好</b>, 右侧 <b>全部已读</b> 位于三角左侧; 默认收起.</li>
+        <li>标题栏其余区域整条可点开合: 收起时三角朝右; 点击标题栏向上展开, 三角旋转朝上; 再次点击收起.</li>
+        <li><b>全部已读</b> 常驻标题栏, 收起时也可一键清空全部, 且不触发开合.</li>
+        <li>展开后正文为行式明细: 每行 <b>片名 已转好</b> + <b>打开</b> + <b>已读</b>, 行间有分隔线.</li>
+        <li>最多显示 3 行明细; 其余合并为 <b>另有 K 个视频已转好</b>; 确认一条后后面的自动补位.</li>
+        <li>形态由本批起始数量决定: 本批只有 1 条时用单条通知栏; 本批 2 条及以上进入折叠面板后, 逐条已读直到清空都保持折叠面板形态.</li>
+        <li>剩 1 条时折叠面板标题变为 <b>1 个视频已转好</b>, 展开正文仍显示该行; 不切回单条通知栏, 避免从展开的两行骤降为单行条; 剩 0 条时通知栏消失.</li>
+        <li>展开状态只在本批内存中保持; 新一批默认收起; 不写入高级设置页的 fb-sp-acc.</li>
+        <li>手机 361 下右下角任务状态条可见时, 通知栏整体上移避让.</li>
+      </ul>
+    </section>
+    <p class="p-foot">仅桌面视觉与交互样板, 未修改任何产品代码. 样式变量取自当前产品暗色 / 浅色主题.</p>
+  </aside>
+
+  <main class="stage" id="stage">
+    <div class="app" id="app" data-theme="dark">
+      <header class="app-head">
+        <div class="brand"><span class="brand-mark">LS</span><span>LanShelf</span></div>
+        <div class="crumb">备份 (G:) / 视频测试</div>
+        <div class="sp"></div>
+        <div class="mock-badge">方案 C 样板</div>
+      </header>
+      <div class="app-main" id="appMain">
+        <div class="main-head">
+          <h2>视频测试</h2>
+          <span class="count">5 个视频</span>
+        </div>
+        <div class="cards" id="cards"></div>
+        <p class="mock-hint">底部常驻通知栏固定在视口底部, 不推动上方卡片. 多条时点击标题栏展开或收起明细; 标题栏右侧"全部已读"在三角左侧, 收起时也可一键清空全部; "打开"模拟打开对应文件并移除该条; "已读"只移除该条; 本批多条进入折叠面板后, 剩 1 条仍保持折叠面板, 不切回单条通知栏.</p>
+      </div>
+
+      <div class="bgchip" id="bgChip" aria-hidden="true">
+        <span class="spin"></span>
+      </div>
+
+      <div class="done-dock" id="doneDock" role="region" aria-label="任务完成通知栏" aria-live="polite" hidden></div>
+    </div>
+  </main>
+</div>
+
+<script>
+(function () {
+  'use strict';
+
+  /* ---------- product name helpers (same logic as public/sp-util.js, for faithful sample text) ---------- */
+  var NAME_JUNK = new Set([
+    '2160p', '1080p', '1080i', '720p', '480p', '4k', 'uhd', 'hdr', 'hdr10', 'sdr', 'dovi', 'dv',
+    'bluray', 'blu-ray', 'bdrip', 'brrip', 'web-dl', 'webdl', 'webrip', 'hdtv', 'dvdrip', 'remux', 'repack',
+    'x264', 'x265', 'h264', 'h265', 'hevc', 'avc', 'av1', '10bit', '8bit', '60fps', '24fps', '50fps',
+    'truehd', 'dts', 'dts-hd', 'ma', 'atmos', 'ac3', 'eac3', 'ddp', 'dd', 'aac', 'flac', 'lpcm', 'opus',
+    'nf', 'amzn', 'dsnp', 'hulu', 'atvp', 'hmax'
+  ]);
+
+  function prettyName(input) {
+    var s = String(input || '').split('/').pop() || '';
+    var raw = s.replace(/\.[A-Za-z0-9]{1,5}$/, '');
+    var prefix = '';
+    var rest = raw;
+    var mb = /^\[([^\]]+)\]\s*/.exec(raw);
+    if (mb) {
+      rest = raw.slice(mb[0].length);
+      if (/^[._\s]*(19|20)\d{2}([^0-9]|$)/.test(rest)) prefix = mb[1].trim();
+    }
+    s = rest.replace(/\[[^\]]*\]/g, ' ').replace(/\s+/g, ' ').trim();
+    var parts = (prefix ? [prefix] : []).concat(s.split(/[._\s]+/).filter(Boolean));
+    var kept = [];
+    for (var i = 0; i < parts.length; i++) {
+      if (NAME_JUNK.has(parts[i].toLowerCase())) break;
+      kept.push(parts[i]);
+    }
+    if (!kept.length) return raw;
+    var year = '';
+    for (var j = kept.length - 1; j >= 1; j--) {
+      if (/^(19|20)\d{2}$/.test(kept[j])) { year = kept[j]; kept.splice(j, 1); break; }
+    }
+    var out = kept.join(' ').trim();
+    if (year) out = (out ? out + ' ' : '') + '(' + year + ')';
+    return out.length >= 2 ? out : raw;
+  }
+
+  function truncMid(s, max) {
+    var t = String(s || '');
+    if (t.length <= max) return t;
+    var tail = 9;
+    return t.slice(0, Math.max(1, max - tail - 1)) + '...' + t.slice(-tail);
+  }
+
+  function escapeHtml(s) {
+    return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) {
+      return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c];
+    });
+  }
+
+  /* ---------- sample data ---------- */
+  var FILES = {
+    A: { id: 'A', name: '海边日落.mkv', tag: 'MKV', dur: '12:40', meta: '1920x1080', grad: 'gA' },
+    B: { id: 'B', name: '城市夜景.mov', tag: 'MOV', dur: '08:15', meta: '3840x2160', grad: 'gB' },
+    C: { id: 'C', name: '山间清晨的漫长远山云海记录与晨雾光影变化.2024.1080p.mp4', tag: 'MP4', dur: '46:02', meta: '1920x1080', grad: 'gC' },
+    D: { id: 'D', name: '星际远航.mkv', tag: 'MKV', dur: '21:36', meta: '1920x1080', grad: 'gD' },
+    E: { id: 'E', name: '森林晨雾.mkv', tag: 'MKV', dur: '15:08', meta: '1280x720', grad: 'gE' }
+  };
+
+  var MAX_ROWS = 3;
+  var dock = document.getElementById('doneDock');
+  var pending = [];
+  var expanded = false;
+  var multiMode = false;
+  var autoExpand = false;
+  var seq = 0;
+  var sceneTimers = [];
+  var logs = [];
+
+  /* ---------- mock file cards ---------- */
+  (function renderCards() {
+    var box = document.getElementById('cards');
+    Object.keys(FILES).forEach(function (k) {
+      var f = FILES[k];
+      var card = document.createElement('article');
+      card.className = 'card';
+      card.dataset.file = f.id;
+      card.innerHTML = '<div class="thumb ' + f.grad + '"><span class="tag">' + escapeHtml(f.tag) + '</span>'
+        + '<span class="dur">' + escapeHtml(f.dur) + '</span></div>'
+        + '<div class="card-body"><div class="card-name" title="' + escapeHtml(f.name) + '">' + escapeHtml(f.name) + '</div>'
+        + '<div class="card-meta"><span>' + escapeHtml(f.meta) + '</span><span class="card-opened">已打开</span></div></div>';
+      box.appendChild(card);
+    });
+  })();
+
+  /* ---------- log + live list ---------- */
+  function addLog(tag, msg, isOpen) {
+    var d = new Date();
+    var ts = String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0') + ':' + String(d.getSeconds()).padStart(2, '0');
+    logs.unshift({ ts: ts, tag: tag, msg: msg, isOpen: !!isOpen });
+    if (logs.length > 10) logs.pop();
+    renderLog();
+  }
+
+  function renderLog() {
+    var box = document.getElementById('log');
+    if (!logs.length) {
+      box.innerHTML = '<div class="log-empty">操作后在这里显示记录</div>';
+      return;
+    }
+    box.innerHTML = logs.map(function (l) {
+      return '<div class="log-row' + (l.isOpen ? ' open' : '') + '"><span class="log-time">' + escapeHtml(l.ts) + '</span>'
+        + '<span class="log-tag">[' + escapeHtml(l.tag) + ']</span><span>' + escapeHtml(l.msg) + '</span></div>';
+    }).join('');
+  }
+
+  function renderLive() {
+    var box = document.getElementById('liveList');
+    if (!pending.length) {
+      box.innerHTML = '<div class="live-empty">暂无完成提示</div>';
+    } else {
+      box.innerHTML = pending.map(function (it) {
+        return '<div class="live-row"><span class="live-kind">完成</span>'
+          + '<span class="live-text" title="' + escapeHtml(it.file.name) + '">' + escapeHtml(it.label) + '</span>'
+          + '<span class="live-right">待确认</span></div>';
+      }).join('');
+    }
+    document.getElementById('activeCount').textContent = String(pending.length);
+  }
+
+  /* ---------- bottom notice bar operations ---------- */
+  function makeBtn(label, cls, onClick) {
+    var b = document.createElement('button');
+    b.type = 'button';
+    b.className = 'bar-btn' + (cls ? ' ' + cls : '');
+    b.textContent = label;
+    b.addEventListener('click', onClick);
+    return b;
+  }
+
+  function makeTri() {
+    var span = document.createElement('span');
+    span.className = 'tri';
+    span.setAttribute('aria-hidden', 'true');
+    span.innerHTML = '<svg width="10" height="10" viewBox="0 0 10 10" fill="none">'
+      + '<path d="M3.5 2 L6.5 5 L3.5 8" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+    return span;
+  }
+
+  function addCompletion(file) {
+    var id = 'done-' + (++seq);
+    var label = truncMid(prettyName(file.name), 24) + ' 已转好';
+    if (pending.length >= 1) multiMode = true;
+    pending.push({ id: id, label: label, file: file });
+    if (autoExpand && pending.length >= 2) expanded = true;
+    addLog('出现', label + ' (常驻待确认)');
+    renderDock();
+    renderLive();
+  }
+
+  function renderDock() {
+    if (!pending.length) {
+      expanded = false;
+      multiMode = false;
+      dock.hidden = true;
+      dock.innerHTML = '';
+      return;
+    }
+
+    dock.hidden = false;
+    dock.innerHTML = '';
+
+    if (!multiMode) {
+      var only = pending[0];
+      var bar = document.createElement('div');
+      bar.className = 'done-bar';
+      var title = document.createElement('span');
+      title.className = 'done-title';
+      title.textContent = only.label;
+      title.title = only.file.name;
+      bar.appendChild(title);
+      bar.appendChild(makeBtn('打开', 'primary', function () { openItem(only.id); }));
+      bar.appendChild(makeBtn('已读', '', function () { ackItem(only.id); }));
+      dock.appendChild(bar);
+      return;
+    }
+
+    /* 多条: 高级设置页 .acc 折叠面板同款.
+       标题栏左侧标题, 右侧"全部已读"位于三角左侧; 透明覆盖按钮承接整条标题栏的开合点击;
+       正文向上展开 (column-reverse). */
+    var acc = document.createElement('div');
+    acc.className = 'done-acc' + (expanded ? ' open' : '');
+
+    var hd = document.createElement('div');
+    hd.className = 'hd';
+
+    var hit = document.createElement('button');
+    hit.type = 'button';
+    hit.className = 'hd-hit';
+    hit.setAttribute('aria-expanded', expanded ? 'true' : 'false');
+    hit.setAttribute('aria-controls', 'doneBd');
+    hit.setAttribute('aria-labelledby', 'doneHdTitle');
+    hit.addEventListener('click', toggleExpand);
+    hd.appendChild(hit);
+
+    var hdTitle = document.createElement('span');
+    hdTitle.className = 'hd-title';
+    hdTitle.id = 'doneHdTitle';
+    hdTitle.textContent = pending.length + ' 个视频已转好';
+    hd.appendChild(hdTitle);
+
+    hd.appendChild(makeBtn('全部已读', '', function () { ackAll('全部已读'); }));
+    hd.appendChild(makeTri());
+    acc.appendChild(hd);
+
+    var bd = document.createElement('div');
+    bd.className = 'bd';
+    bd.id = 'doneBd';
+    bd.setAttribute('role', 'group');
+    bd.setAttribute('aria-label', '完成明细');
+    if (!expanded) bd.hidden = true;
+
+    var visible = pending.slice(0, MAX_ROWS);
+    visible.forEach(function (it) {
+      var row = document.createElement('div');
+      row.className = 'done-row';
+      row.dataset.id = it.id;
+      var name = document.createElement('span');
+      name.className = 'done-name';
+      name.textContent = it.label;
+      name.title = it.file.name;
+      row.appendChild(name);
+      row.appendChild(makeBtn('打开', 'primary', function () { openItem(it.id); }));
+      row.appendChild(makeBtn('已读', '', function () { ackItem(it.id); }));
+      bd.appendChild(row);
+    });
+    var rest = pending.length - visible.length;
+    if (rest > 0) {
+      var sum = document.createElement('div');
+      sum.className = 'done-sum';
+      sum.textContent = '另有 ' + rest + ' 个视频已转好';
+      bd.appendChild(sum);
+    }
+    acc.appendChild(bd);
+    dock.appendChild(acc);
+  }
+
+  function toggleExpand() {
+    if (!multiMode) return;
+    expanded = !expanded;
+    addLog(expanded ? '展开' : '收起', expanded ? '展开完成明细 (' + pending.length + ' 条)' : '收起完成明细');
+    renderDock();
+  }
+
+  function ackItem(id) {
+    var idx = pending.findIndex(function (x) { return x.id === id; });
+    if (idx < 0) return;
+    var it = pending[idx];
+    pending.splice(idx, 1);
+    addLog('已读', it.label + ' - 移除该条');
+    renderDock();
+    renderLive();
+  }
+
+  function ackAll(reason) {
+    if (!pending.length) return;
+    var n = pending.length;
+    pending = [];
+    expanded = false;
+    multiMode = false;
+    addLog('全部已读', '清空 ' + n + ' 条完成提示');
+    renderDock();
+    renderLive();
+  }
+
+  function openItem(id) {
+    var idx = pending.findIndex(function (x) { return x.id === id; });
+    if (idx < 0) return;
+    var it = pending[idx];
+    pending.splice(idx, 1);
+    addLog('打开', it.file.name + ' (模拟打开对应文件)', true);
+    renderDock();
+    renderLive();
+    var card = document.querySelector('.card[data-file="' + it.file.id + '"]');
+    if (card) {
+      card.classList.add('opened');
+      if (card.scrollIntoView) card.scrollIntoView({ block: 'nearest' });
+      setTimeout(function () { card.classList.remove('opened'); }, 1500);
+    }
+  }
+
+  function clearSilent() {
+    pending = [];
+    expanded = false;
+    multiMode = false;
+    dock.hidden = true;
+    dock.innerHTML = '';
+    renderLive();
+  }
+
+  /* ---------- scenes ---------- */
+  function cancelSceneTimers() {
+    sceneTimers.forEach(function (t) { clearTimeout(t); });
+    sceneTimers = [];
+  }
+
+  function runScene(scene) {
+    cancelSceneTimers();
+    clearSilent();
+    if (scene === 'one') {
+      addCompletion(FILES.A);
+    } else if (scene === 'same2') {
+      addCompletion(FILES.A);
+      addCompletion(FILES.B);
+    } else if (scene === 'stagger2') {
+      addCompletion(FILES.A);
+      addLog('计划', '1.5 秒后加入 城市夜景');
+      sceneTimers.push(setTimeout(function () { sceneTimers = []; addCompletion(FILES.B); }, 1500));
+    } else if (scene === 'same3') {
+      addCompletion(FILES.A);
+      addCompletion(FILES.B);
+      addCompletion(FILES.C);
+    } else if (scene === 'same5') {
+      [FILES.A, FILES.B, FILES.C, FILES.D, FILES.E].forEach(function (f) { addCompletion(f); });
+    }
+  }
+
+  /* ---------- sample controls ---------- */
+  var app = document.getElementById('app');
+  var stage = document.getElementById('stage');
+  document.querySelectorAll('#themeSeg button').forEach(function (btn) {
+    btn.addEventListener('click', function () {
+      document.querySelectorAll('#themeSeg button').forEach(function (b) { b.classList.remove('on'); });
+      btn.classList.add('on');
+      app.dataset.theme = btn.dataset.theme;
+    });
+  });
+  document.querySelectorAll('#viewSeg button').forEach(function (btn) {
+    btn.addEventListener('click', function () {
+      document.querySelectorAll('#viewSeg button').forEach(function (b) { b.classList.remove('on'); });
+      btn.classList.add('on');
+      stage.classList.toggle('phone', btn.dataset.view === 'phone');
+    });
+  });
+  document.getElementById('chipToggle').addEventListener('change', function (ev) {
+    document.getElementById('bgChip').classList.toggle('show', ev.target.checked);
+    app.classList.toggle('chip-on', ev.target.checked);
+  });
+  document.getElementById('autoExpandToggle').addEventListener('change', function (ev) {
+    autoExpand = ev.target.checked;
+    if (multiMode) {
+      expanded = autoExpand;
+      addLog('设置', autoExpand ? '多条默认展开明细' : '多条默认折叠为摘要');
+      renderDock();
+    }
+  });
+  document.querySelectorAll('.scene-btn').forEach(function (btn) {
+    btn.addEventListener('click', function () { runScene(btn.dataset.scene); });
+  });
+  document.getElementById('clearBtn').addEventListener('click', function () {
+    cancelSceneTimers();
+    clearSilent();
+    addLog('重置', '已重置样板');
+  });
+
+  renderLive();
+  setTimeout(function () { runScene('same2'); }, 450);
+})();
+</script>
+</body>
+</html>

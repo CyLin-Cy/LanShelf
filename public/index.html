@@ -5099,66 +5099,261 @@ function bgNow() {
   }
   return best;
 }
-function jobKindWord(j) { return (j && typeof j.tier === 'number' && j.tier >= 2) ? 'transcode' : 'remux'; }
+/* 任务类型由服务端 kind 决定 (任务登记时即固定, 排队/准备中也能显示正确类型).
+   tier 仅作为旧服务端回包的兼容兜底; 两者都没有时返回空串, 由界面显示中性文案, 不默认成转封装. */
+function jobKindWord(j) {
+  if (!j) return '';
+  if (j.kind === 'transcode' || j.kind === 'remux') return j.kind;
+  if (typeof j.tier === 'number') return j.tier >= 2 ? 'transcode' : 'remux';
+  return '';
+}
 /** 'remux' | 'transcode' -> 用户看到的那个词. 全站**只此一处**做这个翻译.
  *  以前 5 处各写各的内联三元, 而取消屏干脆写死了"转封装/转码" -- 于是一次第 1 档(只换容器)
  *  的取消会显示成"已取消这次转封装/转码"(2026-10-17 用户报的 B2). */
 function convertWord(kind) { return kind === 'transcode' ? '转码' : '转封装'; }
 
-/** 右下角那条"转封装/转码任务"状态条:有任务才出现(没有就不占地方).
- *  2026-10-17 起没有后台概念, 显示全部在跑的任务 -- 关掉灯箱之后还能看见/取消任务的唯一入口. */
-function renderBgChip() {
+/* ---------- #bgChip: 收起态圆形 + 展开态后台任务面板 (T-20261228-07 / 08) ----------
+   收起态: 52/46 圆形转圈, 与 #topFab 同 right/bottom; 默认收起, 只有显式写入 fb-bgchip-collapsed='0'
+   才按展开恢复 (T-20261228-07 4.6). 展开态: 360px 宽面板, 逐条任务 + 独立 查看/取消.
+   布局联动 (T-20261228-06 / 07 / 08): 由 layoutBgChipStack() 统一写入 --bgc-bottom / --dock-bottom /
+   --topfab-lift / --toast-lift; 手机 361 通知栏贴底, 面板与 #topFab 依次在其上方. */
+const BGC_COLLAPSE_KEY = 'fb-bgchip-collapsed';
+let bgRowsSig = '';
+
+function bgcPrefersCollapsed() {
+  try { return localStorage.getItem(BGC_COLLAPSE_KEY) !== '0'; } catch (_) { return true; }
+}
+function bgcSaveCollapsed(collapsed) {
+  try { localStorage.setItem(BGC_COLLAPSE_KEY, collapsed ? '1' : '0'); } catch (_) {}
+}
+
+function ensureBgChipDom() {
   let chip = document.getElementById('bgChip');
-  const all = [...myJobsByRel.values()];
-  const bg = all;
-  const show = bg.length > 0;
-  if (!chip && show) {
-    chip = document.createElement('div');
-    chip.id = 'bgChip';
-    chip.innerHTML = '<div class="bgc-line"><span class="bgc-spin"></span><span id="bgcTxt"></span></div>'
-      + '<div class="bgc-btns"><button type="button" id="bgcOpen">查看</button>'
-      + '<button type="button" id="bgcCancel">取消</button></div>';
-    document.body.appendChild(chip);
-    // 状态条收起形态(样板里画过,之前忘了接):点那行文字就收起/展开, 记在 localStorage 里
-    const line = chip.querySelector('.bgc-line');
-    if (line) {
-      let collapsed = false;
-      try { collapsed = localStorage.getItem('fb-bgchip-collapsed') === '1'; } catch (_) {}
-      chip.classList.toggle('collapsed', collapsed);
-      line.title = '点一下收起/展开(收起后只剩这个转圈的点)';
-      line.onclick = () => {
-        const now = !chip.classList.contains('collapsed');
-        chip.classList.toggle('collapsed', now);
-        try { localStorage.setItem('fb-bgchip-collapsed', now ? '1' : '0'); } catch (_) {}
-      };
-    }
-    chip.querySelector('#bgcOpen').onclick = () => { const j = bgNow(); if (j) openRel(j.rel); };
-    chip.querySelector('#bgcCancel').onclick = async () => {
-      const j = bgNow();
-      if (!j) return;
-      // 取消是**服务端**动作:这里只发一条请求, 真正的收尾由服务端自己做
-      // ⚠ 本地先把它从任务表里摘掉:否则"点了取消, 状态条还挂着到下一轮轮询"(实测观感问题)
-      myJobsByRel.delete(j.rel);
-      jobsByRel.delete(j.rel);
-      renderBgChip();
-      patchJobBadges();
-      try { await fetch('/api/play/cancel?rel=' + enc(j.rel) + '&audio=' + (j.audioIdx || 0) + '&from=chip&cid=' + enc(playClientId()), { method: 'POST' }); } catch (_) {}
-      toast('已取消这个后台' + (jobKindWord(j) === 'transcode' ? '转码' : '转封装'), 5000);
-      pollBgJobs();
-    };
+  if (chip) return chip;
+  chip = document.createElement('div');
+  chip.id = 'bgChip';
+  chip.className = 'bgc';
+  chip.classList.toggle('collapsed', bgcPrefersCollapsed());
+  chip.innerHTML = '<button type="button" class="bgc-dot" id="bgcDot" aria-label="后台任务进行中, 点击展开" aria-expanded="false" aria-controls="bgcPanel">'
+    + '<span class="bgc-spin" aria-hidden="true"></span></button>'
+    + '<section class="bgc-panel" id="bgcPanel" role="region" aria-label="后台任务" hidden>'
+    + '<header class="bgp-head"><span class="bgp-spin" aria-hidden="true"></span><span class="bgp-title">后台任务</span>'
+    + '<span class="bgp-count" id="bgpCount">0</span><span class="bgp-summary" id="bgpSummary"></span>'
+    + '<button type="button" class="bgp-collapse" id="bgpCollapse" title="收起面板" aria-label="收起后台任务面板">收起'
+    + '<svg width="10" height="10" viewBox="0 0 10 10" fill="none" aria-hidden="true">'
+    + '<path d="M2 3.5 L5 6.5 L8 3.5" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></svg>'
+    + '</button></header><div class="bgp-list" id="bgpList"></div><div class="bgp-fade" id="bgpFade" aria-hidden="true"></div></section>';
+  document.body.appendChild(chip);
+  chip.addEventListener('click', onBgChipClick);
+  const listEl = chip.querySelector('#bgpList');
+  if (listEl) listEl.addEventListener('scroll', updateBgChipFade);
+  if (typeof ResizeObserver === 'function') {
+    try { new ResizeObserver(function () { layoutBgChipStack(); }).observe(chip); } catch (_) {}
   }
+  return chip;
+}
+
+function bgcSetCollapsed(collapsed, moveFocus) {
+  const chip = document.getElementById('bgChip');
+  if (!chip || !chip.classList.contains('show')) return;
+  chip.classList.toggle('collapsed', collapsed);
+  bgcSaveCollapsed(collapsed);
+  const dot = chip.querySelector('#bgcDot');
+  const panel = chip.querySelector('#bgcPanel');
+  if (dot) dot.setAttribute('aria-expanded', String(!collapsed));
+  if (panel) panel.hidden = collapsed;
+  updateBgChipFade();
+  layoutBgChipStack();
+  if (moveFocus) {
+    const target = collapsed ? dot : chip.querySelector('#bgpCollapse');
+    if (target) { try { target.focus(); } catch (_) {} }
+  }
+}
+
+function updateBgChipFade() {
+  const chip = document.getElementById('bgChip');
+  if (!chip) return;
+  const listEl = chip.querySelector('#bgpList');
+  const fadeEl = chip.querySelector('#bgpFade');
+  if (!listEl || !fadeEl) return;
+  fadeEl.classList.toggle('show', listEl.scrollHeight - listEl.scrollTop - listEl.clientHeight > 1);
+}
+
+function captureBgFocus(chip) {
+  const listEl = chip && chip.querySelector('#bgpList');
+  const a = document.activeElement;
+  if (!listEl || !a || !listEl.contains(a)) return null;
+  const row = a.closest('.bgp-row');
+  const rows = listEl.querySelectorAll('.bgp-row');
+  return { rel: a.getAttribute('data-rel') || '', act: a.getAttribute('data-act') || '', idx: row ? Array.prototype.indexOf.call(rows, row) : -1 };
+}
+function bgcFocusRow(chip, idx) {
+  const listEl = chip && chip.querySelector('#bgpList');
+  if (!listEl) return false;
+  const rows = listEl.querySelectorAll('.bgp-row');
+  if (!rows.length) return false;
+  const start = Math.min(Math.max(idx, 0), rows.length - 1);
+  for (let k = 0; k < rows.length; k++) {
+    const btns = rows[(start + k) % rows.length].querySelectorAll('button[data-act]');
+    for (let m = 0; m < btns.length; m++) {
+      if (!btns[m].disabled) { try { btns[m].focus(); } catch (_) {} return true; }
+    }
+  }
+  return false;
+}
+function restoreBgFocus(chip, fi) {
+  if (!fi) return;
+  const listEl = chip.querySelector('#bgpList');
+  if (!listEl) return;
+  const btns = listEl.querySelectorAll('button[data-act]');
+  for (let i = 0; i < btns.length; i++) {
+    if (btns[i].disabled) continue;
+    if (btns[i].getAttribute('data-rel') === fi.rel && btns[i].getAttribute('data-act') === fi.act) {
+      try { btns[i].focus(); } catch (_) {}
+      return;
+    }
+  }
+  bgcFocusRow(chip, fi.idx);
+}
+function bgcFocusAfterCancel(idx) {
+  const chip = document.getElementById('bgChip');
+  if (!chip || !myJobsByRel.size) {
+    const fab = document.getElementById('topFab');
+    if (fab && fab.classList.contains('show')) { try { fab.focus(); } catch (_) {} return; }
+    if (mainEl) {
+      if (!mainEl.hasAttribute('tabindex')) mainEl.setAttribute('tabindex', '-1');
+      try { mainEl.focus({ preventScroll: true }); } catch (_) {}
+    }
+    return;
+  }
+  bgcFocusRow(chip, idx);
+}
+
+function flashRelCard(rel) {
+  if (!rel || typeof state === 'undefined' || !state || !Array.isArray(state.items) || !mainEl) return;
+  const i = state.items.findIndex(function (x) { return x && x.rel === rel; });
+  if (i < 0) return;
+  const el = mainEl.querySelector('.card[data-i="' + i + '"], .li[data-i="' + i + '"]');
+  if (!el) return;
+  el.classList.add('done-hit');
+  setTimeout(function () { el.classList.remove('done-hit'); }, 1500);
+}
+
+function bgcOpenJob(j) {
+  if (!j || !j.rel) return;
+  openRel(j.rel);
+  flashRelCard(j.rel);
+}
+
+async function bgcCancelJob(j, idx) {
+  if (!j || !j.rel) return;
+  // 取消是服务端动作: 本地先摘掉, 避免等下一轮轮询才消失.
+  myJobsByRel.delete(j.rel);
+  jobsByRel.delete(j.rel);
+  renderBgChip();
+  patchJobBadges();
+  bgcFocusAfterCancel(idx);
+  try { await fetch('/api/play/cancel?rel=' + enc(j.rel) + '&audio=' + (j.audioIdx || 0) + '&from=chip&cid=' + enc(playClientId()), { method: 'POST' }); } catch (_) {}
+  toast('已取消这个后台' + (jobKindWord(j) === 'transcode' ? '转码' : '转封装'), 5000);
+  pollBgJobs();
+}
+
+function onBgChipClick(ev) {
+  const chip = ev.currentTarget;
+  if (!chip) return;
+  if (ev.target.closest('#bgcDot')) { bgcSetCollapsed(false, true); return; }
+  if (ev.target.closest('#bgpCollapse')) { bgcSetCollapsed(true, true); return; }
+  const b = ev.target.closest('button[data-act]');
+  if (!b || b.disabled) return;
+  const j = myJobsByRel.get(b.getAttribute('data-rel'));
+  if (!j) return;
+  const act = b.getAttribute('data-act');
+  if (act === 'open') { bgcOpenJob(j); return; }
+  if (act === 'cancel') {
+    const row = b.closest('.bgp-row');
+    const rows = chip.querySelectorAll('#bgpList .bgp-row');
+    const idx = row ? Array.prototype.indexOf.call(rows, row) : -1;
+    bgcCancelJob(j, idx);
+  }
+}
+
+function renderBgChipPanel(jobs) {
+  const chip = document.getElementById('bgChip');
+  if (!chip) return;
+  const countEl = chip.querySelector('#bgpCount');
+  const summaryEl = chip.querySelector('#bgpSummary');
+  const listEl = chip.querySelector('#bgpList');
+  let running = 0, preparing = 0, queued = 0;
+  const sigParts = [];
+  const htmlParts = [];
+  jobs.forEach(function (j) {
+    const kw = jobKindWord(j);
+    const tc = kw === 'transcode';
+    const kindTxt = kw === 'transcode' ? '转码' : (kw === 'remux' ? '转封装' : '处理中');
+    const hasPct = typeof j.pct === 'number';
+    const isQueued = !!j.queued;
+    const isPreparing = !isQueued && !hasPct;
+    const pct = isQueued ? 0 : (hasPct ? Math.round(Math.max(0, Math.min(100, j.pct))) : 0);
+    if (isQueued) queued++; else if (isPreparing) preparing++; else running++;
+    const name = String(j.rel || '').split('/').pop() || '';
+    let stat, speedHtml = '';
+    if (isQueued) stat = '排队中';
+    else if (hasPct) {
+      stat = pct + '%';
+      if (j.speed) speedHtml = '<span class="bgp-speed"> · ' + esc(j.speed) + '</span>';
+    } else stat = '准备中';
+    const cls = 'bgp-row' + (isQueued ? ' queued' : '') + (isPreparing ? ' preparing' : '');
+    sigParts.push([j.rel, kw || 'unknown', stat, j.speed || '', cls, name].join('\u0001'));
+    htmlParts.push('<div class="' + cls + '" data-rel="' + esc(j.rel) + '">'
+      + '<div class="bgp-main">'
+      + '<div class="bgp-name-line"><span class="bgp-kind' + (tc ? ' tc' : '') + '">' + kindTxt + '</span>'
+      + '<span class="bgp-name" title="' + esc(name) + '">' + esc(name) + '</span></div>'
+      + '<div class="bgp-prog"><span class="bgp-track"><span class="bgp-fill" style="width:' + pct + '%"></span></span>'
+      + '<span class="bgp-stat">' + esc(stat) + speedHtml + '</span></div>'
+      + '</div>'
+      + '<div class="bgp-acts">'
+      + '<button type="button" class="bgp-btn primary" data-act="open" data-rel="' + esc(j.rel) + '"'
+      + (isQueued ? ' disabled aria-disabled="true" title="排队中, 尚未开始"' : '')
+      + '>查看</button>'
+      + '<button type="button" class="bgp-btn danger" data-act="cancel" data-rel="' + esc(j.rel) + '">取消</button>'
+      + '</div></div>');
+  });
+  const parts = [];
+  if (running) parts.push(running + ' 进行中');
+  if (preparing) parts.push(preparing + ' 准备中');
+  if (queued) parts.push(queued + ' 排队');
+  if (countEl) countEl.textContent = String(jobs.length);
+  if (summaryEl) summaryEl.textContent = parts.join(' · ');
+  const sig = sigParts.join('\u0002');
+  if (sig !== bgRowsSig && listEl) {
+    const fi = captureBgFocus(chip);
+    listEl.innerHTML = htmlParts.join('');
+    bgRowsSig = sig;
+    restoreBgFocus(chip, fi);
+  }
+  updateBgChipFade();
+}
+
+/** 右下角那条"转封装/转码任务"状态条: 有任务才出现(没有就不占地方). */
+function renderBgChip() {
+  const all = [...myJobsByRel.values()];
+  const show = all.length > 0;
+  let chip = document.getElementById('bgChip');
+  if (!chip && show) chip = ensureBgChipDom();
   if (!chip) return;
   chip.classList.toggle('show', show);
-  if (!show) return;
-  const j = bgNow();
-  const word = jobKindWord(j) === 'transcode' ? '转码' : '转封装';
-  const first = j ? truncMid(prettyName((j.rel.split('/').pop() || '')), 20) : '';
-  const pct = (j && typeof j.pct === 'number') ? Math.round(j.pct) + '%' : '刚起步';
-  const txt = word + ' ' + bg.length + ' 个' + (bgTotals.queue ? ' · 排队 ' + bgTotals.queue : '')
-    + (first ? ' · ' + first + ' ' + pct + (j.speed ? ' ' + j.speed : '') : '')
-    + ' · 点这里可取消';
-  const t = document.getElementById('bgcTxt');
-  if (t && t.textContent !== txt) t.textContent = txt;
+  if (!show) {
+    bgRowsSig = '';
+    layoutBgChipStack();
+    return;
+  }
+  const collapsed = chip.classList.contains('collapsed');
+  const dot = chip.querySelector('#bgcDot');
+  const panel = chip.querySelector('#bgcPanel');
+  if (dot) dot.setAttribute('aria-expanded', String(!collapsed));
+  if (panel) panel.hidden = collapsed;
+  renderBgChipPanel(all);
+  layoutBgChipStack();
 }
 
 async function pollBgJobs() {
@@ -5233,44 +5428,319 @@ function patchJobBadges() {
 function jobFor(rel) {
   const j = rel ? jobsByRel.get(rel) : null;
   if (!j) return null;
-  const tc = (typeof j.tier === 'number' && j.tier >= 2);
+  const kw = jobKindWord(j);
+  const tc = kw === 'transcode';
+  const word = kw === 'transcode' ? '转码中' : (kw === 'remux' ? '转封装中' : '处理中');
   const pctTxt = (typeof j.pct === 'number')
     ? Math.round(Math.max(0, Math.min(100, j.pct))) + '%'
-    : (j.stage || '排队中');
-  return { tc, word: (tc ? '转码中' : '转封装中'), pctTxt };
+    : (j.stage || (j.queued ? '排队中' : '准备中'));
+  return { tc, word, pctTxt };
 }
 
-/** 页面重新打开/切回前台时, 补播"页面关着的时候转好了"的那几条(用户选的 (a) 方案). */
-const DONE_SEEN_KEY = 'fb-play-done-seen';
+/* ---------- 布局联动 (T-20261228-06 / 07 / 08) ----------
+   统一计算并写入:
+     --dock-bottom  底部完成通知栏 bottom (桌面默认 22; 宽屏分列 28; 窄桌面与面板水平重叠时上移)
+     --bgc-bottom   #bgChip bottom (桌面 28; 手机 14 或 通知栏高 + 27)
+     --topfab-lift  #topFab 相对基准位 (桌面 28 / 手机 14) 的上移量, 停在下方最近控件上方 12px
+     --toast-lift   一次性 toast 的额外上移量, 避免盖住底部通知栏或任务面板
+   宽屏左右分列条件: 桌面视口宽 >= 1000 且任务面板展开且通知栏可见.
+   手机 (视口宽 <= 720) 通知栏贴底, #bgChip 在其上方 13px, #topFab 再上方 12px. */
+function layoutBgChipStack() {
+  if (HOST === 'settings') return;
+  const docEl = document.documentElement;
+  const vw = docEl.clientWidth || window.innerWidth;
+  const phone = vw <= 720;
+  const chip = document.getElementById('bgChip');
+  const dock = document.getElementById('doneDock');
+  const chipVisible = !!(chip && chip.classList.contains('show'));
+  const chipCollapsed = !chip || chip.classList.contains('collapsed');
+  const dockVisible = !!(dock && dock.classList.contains('show'));
+  const chipBase = phone ? 14 : 28;
+  const dockBase = phone ? 14 : 22;
+  const chipRect = chipVisible ? chip.getBoundingClientRect() : null;
+  const chipH = chipVisible ? chipRect.height : 0;
+  let dockBottom = dockBase;
+  let bgcBottom = chipBase;
+  const split = dockVisible && !phone && chipVisible && !chipCollapsed && vw >= 1000;
+  if (dock) dock.classList.toggle('left', split);
+  if (dockVisible) {
+    if (phone) {
+      dockBottom = 14;
+    } else if (split) {
+      dockBottom = 28;
+    } else {
+      dockBottom = dockBase;
+      if (chipVisible) {
+        const dr = dock.getBoundingClientRect();
+        if (dr.left < chipRect.right && dr.right > chipRect.left) dockBottom = chipBase + chipH + 13;
+      }
+    }
+  }
+  if (dock) dock.style.setProperty('--dock-bottom', dockBottom + 'px');
+  const dockH = dockVisible ? dock.getBoundingClientRect().height : 0;
+  if (phone && dockVisible) bgcBottom = dockBottom + dockH + 13;
+  else if (!phone && chipVisible) bgcBottom = chipBase;
+  if (chip) chip.style.setProperty('--bgc-bottom', bgcBottom + 'px');
+
+  let lift = 0;
+  if (!phone) {
+    if (chipVisible) lift = chipH + 12;
+    if (dockVisible) {
+      const dr = dock.getBoundingClientRect();
+      const fabLeft = vw - 28 - 52;
+      const fabRight = vw - 28;
+      if (dr.left < fabRight && dr.right > fabLeft) lift = Math.max(lift, (dockBottom + dockH + 12) - 28);
+    }
+  } else if (chipVisible) {
+    lift = (bgcBottom - 14) + chipH + 12;
+  }
+  docEl.style.setProperty('--topfab-lift', lift + 'px');
+
+  let toastTop = 0;
+  if (chipVisible) toastTop = Math.max(toastTop, bgcBottom + chipH);
+  if (dockVisible) toastTop = Math.max(toastTop, dockBottom + dockH);
+  docEl.style.setProperty('--toast-lift', toastTop > 0 ? (toastTop + 12 - 22) + 'px' : '0px');
+}
+
+/* ---------- 底部常驻完成通知栏 (T-20261228-06, 与 07/08 联动) ----------
+   完成事件来自服务端 /api/play/done (按 owner: clientId + 登录用户, 内存态 TTL 由服务端管理).
+   与旧 toast 的差别: 不自动消失; 用户点 已读 / 打开 / 全部已读 后才 ack 服务端对应 rel.
+   因此刷新后未确认事件仍在; 当前播放器正打开同一文件时保持旧口径: 静默 ack, 不进入通知栏.
+   形态: 本批起始 1 条 -> 单条通知栏; 2 条及以上 -> .done-acc 折叠面板 (默认收起).
+   多条批次逐条确认到剩 1 条仍保持折叠面板, 清空才消失. 开合状态只在内存, 不写 fb-sp-acc. */
+let doneEvs = [];
+let doneMulti = false;
+let doneOpen = false;
+let doneFetching = false;
+let doneSig = '';
+const doneAcked = new Map();
+
 function ackPlayDone(rel) {
   try {
     fetch('/api/play/done?ack=1&rel=' + enc(rel || '') + '&cid=' + enc(playClientId()), { method: 'POST' }).catch(() => {});
-  } catch (_) { /* 静默消费失败时下次补播仍受 seen 时间戳约束 */ }
+  } catch (_) {}
 }
+
+function doneLabel(ev) {
+  return truncMid(prettyName(ev.name), 24) + ' 已转好';
+}
+
+function ensureDoneDock() {
+  let dock = document.getElementById('doneDock');
+  if (dock) return dock;
+  dock = document.createElement('div');
+  dock.id = 'doneDock';
+  dock.className = 'done-dock';
+  dock.setAttribute('role', 'region');
+  dock.setAttribute('aria-label', '任务完成通知栏');
+  dock.setAttribute('aria-live', 'polite');
+  dock.setAttribute('aria-hidden', 'true');
+  document.body.appendChild(dock);
+  dock.addEventListener('click', onDoneDockClick);
+  if (typeof ResizeObserver === 'function') {
+    try { new ResizeObserver(function () { layoutBgChipStack(); }).observe(dock); } catch (_) {}
+  }
+  return dock;
+}
+
+function doneHtml() {
+  const n = doneEvs.length;
+  if (!doneMulti) {
+    const only = doneEvs[0];
+    return '<div class="done-bar">'
+      + '<span class="done-title" title="' + esc(only.name) + '">' + esc(doneLabel(only)) + '</span>'
+      + '<button type="button" class="bar-btn primary" data-done-act="open" data-rel="' + esc(only.rel) + '">打开</button>'
+      + '<button type="button" class="bar-btn" data-done-act="ack" data-rel="' + esc(only.rel) + '">已读</button>'
+      + '</div>';
+  }
+  let html = '<div class="done-acc' + (doneOpen ? ' open' : '') + '">'
+    + '<div class="hd">'
+    + '<button type="button" class="hd-hit" data-done-act="toggle" aria-expanded="' + (doneOpen ? 'true' : 'false') + '" aria-controls="doneBd" aria-labelledby="doneHdTitle"></button>'
+    + '<span class="hd-title" id="doneHdTitle">' + n + ' 个视频已转好</span>'
+    + '<button type="button" class="bar-btn" data-done-act="all">全部已读</button>'
+    + '<span class="tri" aria-hidden="true"><svg width="10" height="10" viewBox="0 0 10 10" fill="none">'
+    + '<path d="M3.5 2 L6.5 5 L3.5 8" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></svg></span>'
+    + '</div>'
+    + '<div class="bd" id="doneBd" role="group" aria-label="完成明细"' + (doneOpen ? '' : ' hidden') + '>';
+  doneEvs.slice(0, 3).forEach(function (ev) {
+    html += '<div class="done-row"><span class="done-name" title="' + esc(ev.name) + '">' + esc(doneLabel(ev)) + '</span>'
+      + '<button type="button" class="bar-btn primary" data-done-act="open" data-rel="' + esc(ev.rel) + '">打开</button>'
+      + '<button type="button" class="bar-btn" data-done-act="ack" data-rel="' + esc(ev.rel) + '">已读</button></div>';
+  });
+  if (n > 3) html += '<div class="done-sum">另有 ' + (n - 3) + ' 个视频已转好</div>';
+  html += '</div></div>';
+  return html;
+}
+
+function captureDoneFocus(dock) {
+  const a = document.activeElement;
+  if (!dock || !a || !dock.contains(a)) return null;
+  const rows = dock.querySelectorAll('.done-row');
+  const row = a.closest('.done-row');
+  return {
+    act: a.getAttribute('data-done-act') || '', rel: a.getAttribute('data-rel') || '',
+    idx: row ? Array.prototype.indexOf.call(rows, row) : -1,
+    multi: doneMulti, open: doneOpen,
+  };
+}
+
+function restoreDoneFocus(dock, fi) {
+  if (!fi || !doneEvs.length) return;
+  let target = null;
+  const visible = function (el) { return !!(el && el.offsetParent !== null); };
+  const findRowBtn = function (idx) {
+    const rows = dock.querySelectorAll('.done-row');
+    if (!rows.length) return null;
+    const row = rows[Math.min(Math.max(idx, 0), rows.length - 1)];
+    return row ? row.querySelector('button[data-done-act]') : null;
+  };
+  if (fi.rel) {
+    const btns = dock.querySelectorAll('button[data-done-act]');
+    for (let i = 0; i < btns.length; i++) {
+      if (btns[i].getAttribute('data-rel') === fi.rel && btns[i].getAttribute('data-done-act') === fi.act && visible(btns[i])) { target = btns[i]; break; }
+    }
+  }
+  if (!target && fi.act === 'all') target = dock.querySelector('[data-done-act="all"]');
+  if (!target && fi.act === 'toggle') target = dock.querySelector('.hd-hit');
+  /* 优先把焦点放回同一动作; 若该行已消失, 则落在同索引行的第一个可用按钮 (详情展开时). */
+  if (!target && fi.open && doneOpen && fi.idx >= 0) target = findRowBtn(fi.idx);
+  if (!visible(target)) target = dock.querySelector('.hd-hit') || dock.querySelector('[data-done-act="all"]');
+  if (visible(target)) { try { target.focus(); } catch (_) {} }
+}
+
+function renderDoneDock() {
+  if (HOST === 'settings') return;
+  const dock = ensureDoneDock();
+  if (!doneEvs.length) {
+    doneMulti = false;
+    doneOpen = false;
+    dock.classList.remove('show');
+    dock.setAttribute('aria-hidden', 'true');
+    if (doneSig !== '') { dock.innerHTML = ''; doneSig = ''; }
+    layoutBgChipStack();
+    return;
+  }
+  const sig = JSON.stringify({ m: doneMulti, o: doneOpen, e: doneEvs.map(function (ev) { return [ev.rel, ev.name]; }) });
+  if (sig !== doneSig) {
+    const fi = captureDoneFocus(dock);
+    dock.innerHTML = doneHtml();
+    doneSig = sig;
+    restoreDoneFocus(dock, fi);
+  }
+  dock.classList.add('show');
+  dock.setAttribute('aria-hidden', 'false');
+  layoutBgChipStack();
+}
+
+function ackDoneEvent(rel, at) {
+  if (!rel) return;
+  doneAcked.set(rel, Number(at) || Date.now());
+  doneEvs = doneEvs.filter(function (e) { return e.rel !== rel; });
+  ackPlayDone(rel);
+}
+
+function afterDockAction(idx) {
+  const dock = document.getElementById('doneDock');
+  if (dock && dock.classList.contains('show')) {
+    if (doneMulti && doneOpen && !dock.contains(document.activeElement)) {
+      const rows = dock.querySelectorAll('.done-row');
+      if (rows.length) {
+        const row = rows[Math.min(Math.max(idx, 0), rows.length - 1)];
+        const b = row.querySelector('button[data-done-act]');
+        if (b) { try { b.focus(); } catch (_) {} }
+      }
+    }
+    return;
+  }
+  const chip = document.getElementById('bgChip');
+  if (chip && chip.classList.contains('show')) {
+    const dot = chip.querySelector('#bgcDot');
+    if (dot) { try { dot.focus(); } catch (_) {} }
+    return;
+  }
+  const fab = document.getElementById('topFab');
+  if (fab && fab.classList.contains('show')) { try { fab.focus(); } catch (_) {} return; }
+  if (mainEl) {
+    if (!mainEl.hasAttribute('tabindex')) mainEl.setAttribute('tabindex', '-1');
+    try { mainEl.focus({ preventScroll: true }); } catch (_) {}
+  }
+}
+
+function onDoneDockClick(ev) {
+  const dock = ev.currentTarget;
+  if (!dock) return;
+  const b = ev.target.closest('button[data-done-act]');
+  if (!b) return;
+  const act = b.getAttribute('data-done-act');
+  if (act === 'toggle') {
+    if (!doneMulti) return;
+    doneOpen = !doneOpen;
+    renderDoneDock();
+    return;
+  }
+  if (act === 'all') {
+    const rels = doneEvs.slice();
+    rels.forEach(function (e) { ackDoneEvent(e.rel, e.at); });
+    renderDoneDock();
+    afterDockAction(0);
+    return;
+  }
+  const rel = b.getAttribute('data-rel');
+  const item = doneEvs.find(function (e) { return e.rel === rel; });
+  if (!item) return;
+  const rows = dock.querySelectorAll('.done-row');
+  const rowEl = b.closest('.done-row');
+  const idx = rowEl ? Array.prototype.indexOf.call(rows, rowEl) : 0;
+  ackDoneEvent(item.rel, item.at);
+  renderDoneDock();
+  if (act === 'open') { openRel(item.rel); flashRelCard(item.rel); }
+  afterDockAction(idx);
+}
+
 async function checkPlayDone() {
-  let since = 0;
-  try { since = Number(localStorage.getItem(DONE_SEEN_KEY)) || 0; } catch (_) { since = 0; }
+  if (HOST === 'settings' || doneFetching) return;
+  doneFetching = true;
   try {
-    const r = await fetch('/api/play/done?since=' + since + '&cid=' + enc(playClientId()), { cache: 'no-store' });
+    /* since=0: 服务端只保留未 ack 的事件; 未确认事件在刷新/切回前台后继续出现. */
+    const r = await fetch('/api/play/done?since=0&cid=' + enc(playClientId()), { cache: 'no-store' });
     if (!r.ok) return;
     const d = await r.json();
     const cur = (viewer.open && viewer.list && viewer.list[viewer.i]) ? viewer.list[viewer.i] : null;
-    const allEvs = d.events || [];
-    const evs = cur ? allEvs.filter((ev) => {
-      if (ev && ev.rel === cur.rel) { ackPlayDone(ev.rel); return false; }
-      return true;
-    }) : allEvs;
-    if (evs.length === 1) {
-      const ev = evs[0];
-      toast(truncMid(prettyName(ev.name), 24) + ' 已转好', 5000, { onClick: () => openRel(ev.rel) });
-    } else if (evs.length > 1) {
-      const names = evs.slice(0, 3).map((ev) => truncMid(prettyName(ev.name), 24)).join(', ')
-        + (evs.length > 3 ? ' 等' : '');
-      toast(evs.length + ' 个视频已转好: ' + names, 5000);
+    const incoming = Array.isArray(d.events) ? d.events : [];
+    const byRel = new Map();
+    for (const ev of incoming) {
+      if (!ev || !ev.rel || byRel.has(ev.rel)) continue;
+      if (cur && ev.rel === cur.rel) { ackPlayDone(ev.rel); continue; }
+      const ackedAt = doneAcked.get(ev.rel);
+      if (ackedAt && !(Number(ev.at) > ackedAt)) continue;
+      if (ackedAt) doneAcked.delete(ev.rel);
+      byRel.set(ev.rel, ev);
     }
-    if (d.now) { try { localStorage.setItem(DONE_SEEN_KEY, String(d.now)); } catch (_) {} }
+    const next = [];
+    for (const old of doneEvs) {
+      const fresh = byRel.get(old.rel);
+      if (fresh) { next.push(fresh); byRel.delete(old.rel); }
+    }
+    for (const ev of byRel.values()) next.push(ev);
+    const wasMulti = doneMulti;
+    doneEvs = next;
+    if (!doneEvs.length) { doneMulti = false; doneOpen = false; }
+    else if (doneEvs.length >= 2 && !wasMulti) { doneMulti = true; doneOpen = false; }
+    renderDoneDock();
   } catch (_) { /* 拿不到就算了, 下次再补 */ }
+  finally { doneFetching = false; }
 }
+
+/* 后台任务面板展开时按 Esc 收回圆形 (仅当焦点在面板内或页面空白处, 不抢其它浮层的 Esc). */
+document.addEventListener('keydown', function (ev) {
+  if (ev.key !== 'Escape' || ev.defaultPrevented) return;
+  const chip = document.getElementById('bgChip');
+  if (!chip || !chip.classList.contains('show') || chip.classList.contains('collapsed')) return;
+  const a = document.activeElement;
+  if (a && a !== document.body && !chip.contains(a)) return;
+  bgcSetCollapsed(true, true);
+});
+window.addEventListener('resize', function () { layoutBgChipStack(); });
 
 /* ---------------- "进入电影"的选择框(2026-10-17) ----------------
    为什么要有它: 以前打开一部需要转封装/转码的片就**自动开始转** -- 用户没有选择权, 也没法

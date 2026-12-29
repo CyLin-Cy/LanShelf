@@ -21,6 +21,7 @@
 | `docs/archive/2026-12-25-player-controls/` | 2026-12-25 桌面 12.25 目录归档: T-20261226-01 自建播放控制层与移动端手势整改方案原文与哈希清单; 已实施, 验收结论见 docs/work/T-20261226-01/verdict.md, 桌面原文件已删除 | 只读历史, 当前实现与契约见 docs/current/ARCHITECTURE.md 与 docs/work/T-20261226-01 |
 | `docs/archive/2026-12-26-fullscreen-playmode/` | 2026-12-26 桌面 12.26 目录归档: T-20261226-03 视频全屏舞台收尾与 T-20261226-04 视频播放模式两份计划原文, 播放模式样板 HTML, 样板说明, 十四张预览 PNG 与哈希清单; 两项任务均已实施并独立复核 [PASS], 桌面原目录已删除 | 只读历史, 当前实现与契约见 docs/current/ARCHITECTURE.md 与 docs/work/T-20261226-03/04 |
 | `docs/archive/2026-12-28-toast-owner/` | 2026-12-28 桌面 12.28 目录归档: T-20261228-05 已转好完成提示 toast 移除独有收起动画立案记录原文 (含需求演进 R2-R4 与实施收口) 与哈希清单; 已实施并独立复核 [PASS], 桌面原目录已删除 | 只读历史, 当前实现与契约见 docs/current/ARCHITECTURE.md 与 docs/work/T-20261228-05 |
+| `docs/archive/2026-12-29-bgchip-dock-panel/` | 2026-12-29 桌面 12.28 目录归档: T-20261228-06 / 07 / 08 立案记录 3 份 (已回写实施落地) 与交互样板 HTML 3 份, 哈希清单; 三项均已实施并验收 [PASS], 桌面原目录已删除 | 只读历史, 当前实现与契约见 docs/current/ARCHITECTURE.md 与 docs/work/T-20261228-06/07/08 |
 | `test/定案-*.md` | 过去已实施或已决策的整改记录 | 追溯决策原因, 核对后参考 |
 | `test/archive/` | 归档计划, 草案和过程报告 | 只读历史 |
 | `test-manual/` | 真机, 浏览器, 过程取证和临时说明 | 只读历史或取证资料 |

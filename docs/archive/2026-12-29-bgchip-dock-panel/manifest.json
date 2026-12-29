@@ -1,0 +1,54 @@
+{
+  "source": "C:\\Users\\CyLin\\Desktop\\12.28",
+  "archivedAt": "2026-12-29",
+  "files": [
+    {
+      "name": "T-20261228-06 底部常驻完成通知栏-样板.html",
+      "origBytes": 35304,
+      "archBytes": 35618,
+      "origSha": "2C7972E9B64C6BF81804FC77B67FE846851D59308A9F86EF98820CD4EEF533EC",
+      "archSha": "CC55ED157DB63840FB3BACE0329DC75619D00505D9B10A4E112A4F60E5AE9A0C",
+      "mapped": 14
+    },
+    {
+      "name": "T-20261228-06 转码与转封装完成提示多条toast-立案记录.md",
+      "origBytes": 66407,
+      "archBytes": 66711,
+      "origSha": "D1BB500007999B77F224F98BD1F4C959A9F544069A7F97E75909AE664506FE61",
+      "archSha": "F8779E622E8D4A6EC04F8BAFAA575984076026BE6126F82350EA0721FE014AC4",
+      "mapped": 19
+    },
+    {
+      "name": "T-20261228-07 bgChip尺寸跟随topFab-样板.html",
+      "origBytes": 37067,
+      "archBytes": 37395,
+      "origSha": "98703BBDEDD1798570A569DD4A438D81F75E157494EC442653C7DC585F18A7D5",
+      "archSha": "A594994DD3D22C9E89506E445BE449760B0C4E8FCDFE98FE4E7960D2C609AA02",
+      "mapped": 7
+    },
+    {
+      "name": "T-20261228-07 bgChip尺寸跟随topFab-立案记录.md",
+      "origBytes": 23666,
+      "archBytes": 23964,
+      "origSha": "1A7441B9AFD43249F4D6E0DA38B4DD2D7D6108EB07629C57CAB58AC5562682FB",
+      "archSha": "CB8EBF480ECC1E9049DE590F80A9764443D1F9AFAE5A319248E30E944BDE79DA",
+      "mapped": 22
+    },
+    {
+      "name": "T-20261228-08 bgChip展开面板重新设计-样板.html",
+      "origBytes": 54402,
+      "archBytes": 54692,
+      "origSha": "5A4A4E387437C164DC91C49BEA3A24124C297EE4059FBF4C1286E093D96CCAB6",
+      "archSha": "99B25E011AC9022824DF1684E8DC25AE03A5D02D02321DABAC9C4EDB34518279",
+      "mapped": 26
+    },
+    {
+      "name": "T-20261228-08 bgChip展开面板重新设计-立案记录.md",
+      "origBytes": 50805,
+      "archBytes": 51063,
+      "origSha": "5E74E1EE199881BA6B46860F1385186EFF8FAD161DB0C893658B5725EE3FA8D1",
+      "archSha": "318852C18111E51AF2797791BDE980715FE926E1DF5B050AA9631F1B1D3F9D18",
+      "mapped": 42
+    }
+  ]
+}

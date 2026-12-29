@@ -6723,9 +6723,10 @@ ok(/id="spMissing"/.test(HTML_SRC)
       left: OLD_TEXT.filter((x) => HTML_SRC.indexOf(x) >= 0) }));
 }
 ok(HTML_SRC.indexOf("'  ·  '") < 0 && UTIL_SRC.indexOf("'  ·  '") < 0
-  && HTML_SRC.indexOf("' · 点这里可取消'") >= 0
+  && HTML_SRC.indexOf("' · 点这里可取消'") < 0
+  && HTML_SRC.indexOf("parts.join(' · ')") >= 0
   && (HTML_SRC.indexOf("' · 共 '") >= 0 || UTIL_SRC.indexOf("' · 共 '") >= 0),
-  '计划B 顺位1: 双空格间隔号 2 处归一为单空格', '');
+  '计划B 顺位1: 双空格间隔号 2 处归一为单空格; T-20261228-08 旧状态条 点这里可取消 文案已移除, 面板摘要用单空格间隔号', '');
 ok(!/title="重置本分区/.test(HTML_SRC)
   && !/title="恢复本分区默认: 清空多选, 回到清单"/.test(HTML_SRC),
   '计划B 顺位1: title 去掉重置禁词(恢复本分区默认那条已移除)', '');

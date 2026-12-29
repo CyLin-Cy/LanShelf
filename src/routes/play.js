@@ -14,7 +14,8 @@ const playOwner = require('../play-owner');
      - jt = playTarget(abs,st,audioIdx,force); prevRec = playJobs.get(jt.key);
        prevRec && prevRec.cancelled && retry!=='1' -> 410 prevRec.cancelled;
      - ownJob = !playJobs.has(jt.key); jrec = existing or new {startedAt,lastSeen,error:'',
-       cancelled:'', rel, abs, audioIdx, force, blocking:true}; jrec.lastSeen=Date.now();
+       cancelled:'', rel, abs, audioIdx, force, blocking:true, kind};
+       (缺 kind 的已有记录按 playReason.videoBad 或 force 补齐); jrec.lastSeen=Date.now();
        if ownJob set; heartbeat setInterval 30s (unref if available);
        res.on('close', onGone) logs when !res.writableFinished:
        `play 转封装:客户端断开,这次 <basename> 会继续转完(按用户规则不自动取消)`;
@@ -87,8 +88,21 @@ const route = {
       // 本入口不在登记任务前重复做准入: ensurePlayable 会先判断缓存命中与同键在途任务,
       // 只有确实需要新转封装时才调用 admitPlay. 准入拒绝在下方 catch 中转换为 507/503.
       const ownJob = !c.playJobs.has(jt.key);
-      const jrec = c.playJobs.get(jt.key)
-        || { startedAt: Date.now(), lastSeen: Date.now(), error: '', cancelled: '', rel, abs, audioIdx, force, blocking: true, owner };
+      /* 任务类型在登记时固定, 排队时没有 playProg.tier 也能正确显示.
+         已有记录若缺 kind (旧记录/另一入口先建), 这里按同一判据补齐. */
+      let jobKind = '';
+      if (force) jobKind = 'transcode';
+      else if (ownJob || !prevRec.kind) {
+        try {
+          const why = c.playReason(abs, st, [], audioIdx);
+          jobKind = why && why.videoBad ? 'transcode' : 'remux';
+        } catch (_) {
+          jobKind = '';
+        }
+      }
+      const jrec = prevRec
+        || { startedAt: Date.now(), lastSeen: Date.now(), error: '', cancelled: '', rel, abs, audioIdx, force, blocking: true, owner, kind: jobKind };
+      if (!jrec.kind && jobKind) jrec.kind = jobKind;
       jrec.lastSeen = Date.now();
       if (ownJob) c.playJobs.set(jt.key, jrec);
       const heartbeat = setInterval(() => { jrec.lastSeen = Date.now(); }, 30 * 1000);

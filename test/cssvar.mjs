@@ -58,7 +58,9 @@ const CHROME = process.env.CHROME_PATH || [
      --row-width 原本只出现在一句注释里(且是 Nextcloud 的变量名), 已改写成文字描述
    两条都不再是"用了但没定义", 所以不该继续占着白名单 -- 白名单里躺着已经不需要
    豁免的名字, 会让下一个人以为它们还在用. */
-const JS_INJECTED = new Set(['--chipH', '--pctH']);
+/* T-20261228-06/07/08: layoutBgChipStack() 写入的四个联动变量, 全部带兜底值:
+   --dock-bottom / --bgc-bottom / --topfab-lift / --toast-lift. */
+const JS_INJECTED = new Set(['--chipH', '--pctH', '--dock-bottom', '--bgc-bottom', '--topfab-lift', '--toast-lift']);
 
 /* 运行期必须非空的 12 个核心变量. 挑法是"缺了它整页就不可读"那一类. */
 const CORE = ['--bg', '--bg2', '--bg3', '--line', '--fg', '--fg2', '--fg3',

@@ -1,0 +1,989 @@
+<!doctype html>
+<!-- 文档属性: historical -->
+<!-- 历史说明: 本文件只用于追溯历史, 不构成当前架构约束. -->
+<!-- 归档说明: 原文来自桌面 12.28 目录, 2026-12-29 归档; 标点已归一为 ASCII, 换行统一为 LF. 最终实现与验收见 docs/work/T-20261228-06/, docs/work/T-20261228-07/, docs/work/T-20261228-08/. -->
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>LanShelf 后台任务状态条展开面板重新设计 - 样板 (T-20261228-08)</title>
+<style>
+  :root { color-scheme: dark; }
+  * { box-sizing: border-box; }
+  html, body { height: 100%; }
+  body {
+    margin: 0; overflow: hidden; background: #070a0e; color: #e6ebf2;
+    font-family: "Segoe UI", "Microsoft YaHei UI", "Microsoft YaHei", system-ui, sans-serif;
+    -webkit-font-smoothing: antialiased;
+  }
+  button { font-family: inherit; }
+  .shell { display: flex; width: 100vw; height: 100vh; }
+
+  /* ---------------- left control panel (sample chrome, not product UI) ---------------- */
+  .panel {
+    width: 360px; flex: 0 0 360px; height: 100%; overflow-y: auto; padding: 18px 16px 30px;
+    background: #0b0f15; border-right: 1px solid #1e2836; color: #e6ebf2;
+    scrollbar-width: thin; scrollbar-color: #2c3a4e transparent;
+  }
+  .p-kicker { font-size: 10.5px; letter-spacing: .09em; color: #6f8096; font-weight: 700; }
+  .panel h1 { font-size: 19px; line-height: 1.35; margin: 6px 0 4px; font-weight: 650; }
+  .p-sub { margin: 0 0 12px; color: #95a3b6; font-size: 12.5px; line-height: 1.65; }
+  .panel section { margin-top: 15px; padding-top: 13px; border-top: 1px solid #1c2634; }
+  .panel h2 {
+    font-size: 12px; font-weight: 600; color: #8fa0b6; margin: 0 0 8px; letter-spacing: .03em;
+    display: flex; justify-content: space-between; align-items: center;
+  }
+  .p-label { font-size: 11px; color: #6f8096; margin: 9px 0 5px; }
+  .p-label:first-child { margin-top: 0; }
+  .seg { display: flex; background: #111722; border: 1px solid #1f2a39; border-radius: 9px; padding: 3px; gap: 3px; }
+  .seg + .seg { margin-top: 7px; }
+  .seg button {
+    flex: 1; border: 0; background: transparent; color: #9aa9bd; font-size: 12.5px; padding: 6px 8px;
+    border-radius: 6px; cursor: pointer; transition: background .14s, color .14s; white-space: nowrap;
+  }
+  .seg button:hover { color: #eef4fb; }
+  .seg button.on { background: #1d2b3d; color: #eef4fb; box-shadow: 0 0 0 1px #31465e inset; }
+  .seg button:focus-visible { outline: none; box-shadow: 0 0 0 1px #4c9aff inset; }
+  .check {
+    display: flex; align-items: center; gap: 8px; margin-top: 10px; font-size: 12px; color: #a7b5c8;
+    cursor: pointer; user-select: none;
+  }
+  .check:first-of-type { margin-top: 0; }
+  .check input { accent-color: #4c9aff; width: 14px; height: 14px; margin: 0; }
+  .clear-btn {
+    width: 100%; margin-top: 8px; padding: 7px 10px; border-radius: 8px; border: 1px solid #263447;
+    background: transparent; color: #9aa9bd; font-size: 12px; cursor: pointer;
+  }
+  .clear-btn:hover, .clear-btn:focus-visible { color: #e6ebf2; border-color: #4c9aff; outline: none; }
+  .readout {
+    background: #101620; border: 1px solid #1c2634; border-radius: 9px; padding: 9px 10px;
+    font-size: 11.5px; line-height: 1.7; color: #a8b6c8;
+  }
+  .ro-row { display: flex; justify-content: space-between; gap: 10px; }
+  .ro-k { color: #7f91a8; flex: 0 0 auto; }
+  .ro-v { color: #dce6f2; font-variant-numeric: tabular-nums; text-align: right; }
+  .ro-note { margin-top: 6px; padding-top: 6px; border-top: 1px dashed #1f2a39; color: #7fb2f0; font-size: 11px; line-height: 1.55; }
+  .log { display: flex; flex-direction: column; gap: 4px; font-size: 11.5px; line-height: 1.5; max-height: 132px; overflow-y: auto; }
+  .log-empty { font-size: 12px; color: #6f8096; padding: 5px 0; }
+  .log-row { display: flex; gap: 7px; color: #a8b6c8; }
+  .log-time { color: #62748a; font-variant-numeric: tabular-nums; flex: 0 0 auto; }
+  .log-tag { color: #7fb2f0; flex: 0 0 auto; }
+  .tips ul { margin: 0; padding-left: 16px; color: #93a2b5; font-size: 11.5px; line-height: 1.65; }
+  .tips li { margin: 2px 0; }
+  .p-foot { margin-top: 16px; color: #5f7187; font-size: 11px; line-height: 1.6; }
+
+  /* ---------------- preview stage ---------------- */
+  .stage {
+    flex: 1; min-width: 0; display: flex; align-items: center; justify-content: center; padding: 24px;
+    background: radial-gradient(1200px 700px at 50% 0%, #162131 0%, #0a0e14 58%, #070a0e 100%);
+    overflow: auto;
+  }
+  .app {
+    position: relative; width: 100%; max-width: 1160px; height: 100%; max-height: 780px; min-height: 480px;
+    display: flex; flex-direction: column; overflow: hidden; border-radius: 16px; border: 1px solid #2a333f;
+    box-shadow: 0 24px 70px rgba(0,0,0,.55);
+    --bg: #f4f6fa; --bg2: #fff; --bg3: #eaeef5; --line: #d7dee8; --line-hover: #b9c3d1;
+    --fg: #1b2430; --fg2: #5a6675; --fg3: #667280; --acc: #2f7ae5; --acc2: #2568cc;
+    --acc-soft: rgba(47,122,229,.105); --acc-line: rgba(47,122,229,.5);
+    --amber: #a86400; --amber-bg: rgba(255,176,32,.16);
+    --danger: #d13438; --danger-line: rgba(209,52,56,.45); --danger-soft: rgba(209,52,56,.08);
+    --menu-shadow: 0 12px 30px rgba(20,30,45,.18);
+    /* 浮层几何: 桌面与 #topFab 一致 (52px, right 28, bottom 28) */
+    --fab-sz: 52px; --fab-r: 28px; --fab-b: 28px; --topfab-lift: 0px; --stack-gap: 12px;
+    background: var(--bg); color: var(--fg);
+  }
+  .app[data-theme="dark"] {
+    --bg: #0e1116; --bg2: #151a21; --bg3: #1c232c; --line: #2a333f; --line-hover: #3a4757;
+    --fg: #e6ebf2; --fg2: #9aa7b8; --fg3: #788696; --acc: #4c9aff; --acc2: #2f7ae5;
+    --acc-soft: rgba(76,154,255,.14); --acc-line: rgba(76,154,255,.42);
+    --amber: #ffb020; --amber-bg: rgba(255,176,32,.14);
+    --danger: #ff6b70; --danger-line: rgba(255,107,112,.45); --danger-soft: rgba(255,107,112,.10);
+    --menu-shadow: 0 12px 30px rgba(0,0,0,.55);
+  }
+  .stage.phone .app {
+    width: 361px; height: 100%; max-width: none; max-height: 740px; flex: 0 0 auto; border-radius: 30px;
+    border: 7px solid #1c232c; box-shadow: 0 24px 70px rgba(0,0,0,.65);
+    /* 手机 361: 跟随 #topFab 的 46px, right 14, bottom 14 */
+    --fab-sz: 46px; --fab-r: 14px; --fab-b: 14px;
+  }
+
+  .app-head {
+    flex: 0 0 auto; display: flex; align-items: center; gap: 12px; padding: 12px 16px;
+    border-bottom: 1px solid var(--line); background: var(--bg2);
+  }
+  .brand { display: flex; align-items: center; gap: 8px; font-weight: 700; font-size: 14.5px; letter-spacing: .01em; }
+  .brand-mark {
+    width: 24px; height: 24px; border-radius: 7px; display: inline-flex; align-items: center; justify-content: center;
+    background: var(--acc); color: #fff; font-size: 11px; font-weight: 800; letter-spacing: .02em;
+  }
+  .crumb { font-size: 12.5px; color: var(--fg2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+  .app-head .sp { flex: 1; }
+  .head-btn {
+    flex: 0 0 auto; font-size: 11.5px; color: var(--fg2); border: 1px solid var(--line); border-radius: 8px;
+    padding: 5px 10px; background: var(--bg2); white-space: nowrap;
+  }
+  .app-sub { flex: 0 0 auto; display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 10px 16px 0; }
+  .sub-count { font-size: 12px; color: var(--fg2); }
+  .sub-count b { color: var(--fg); font-weight: 650; }
+  .filters { display: flex; gap: 5px; }
+  .fpill { font-size: 11px; color: var(--fg2); border: 1px solid var(--line); border-radius: 999px; padding: 3px 9px; background: var(--bg2); }
+  .fpill.on { background: var(--acc); border-color: var(--acc); color: #fff; }
+  .app-main { flex: 1; overflow-y: auto; padding: 14px 16px 120px; }
+  .cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 12px; }
+  .card {
+    position: relative; background: var(--bg2); border: 1px solid var(--line); border-radius: 12px; overflow: hidden;
+    transition: border-color .18s, box-shadow .18s;
+  }
+  .card.opened { border-color: var(--acc); box-shadow: 0 0 0 1px var(--acc); }
+  .thumb { position: relative; height: 92px; overflow: hidden; display: flex; align-items: center; justify-content: center; background: var(--bg3); }
+  .t-video { background: #fbfbfb; }
+  .t-video .big { font-size: 46px; font-weight: 800; color: #0c0c0c; line-height: 1; }
+  .t-srt { background: #eef1f5; }
+  .t-srt .paper { width: 38px; height: 46px; background: #fff; border: 1px solid #cfd6e0; border-radius: 4px; box-shadow: 0 2px 6px rgba(0,0,0,.08); position: relative; }
+  .t-srt .paper::before { content: ""; position: absolute; left: 8px; right: 8px; top: 12px; height: 2px; background: #c3ccd8; box-shadow: 0 6px 0 #c3ccd8, 0 12px 0 #c3ccd8; }
+  .t-bars { background: linear-gradient(90deg, #bdbdbd 0 14%, #c8c800 14% 28%, #00c0c0 28% 42%, #00c000 42% 56%, #c000c0 56% 70%, #c00000 70% 84%, #0000c0 84% 100%); }
+  .t-bars::after { content: ""; position: absolute; left: 0; right: 0; bottom: 0; height: 28%; background: linear-gradient(180deg, transparent, rgba(0,0,0,.55)); }
+  .tag, .dur {
+    position: absolute; z-index: 2; font-size: 10px; line-height: 1; padding: 3px 6px;
+    border-radius: 4px; background: rgba(0,0,0,.62); color: #fff;
+  }
+  .tag { left: 7px; top: 7px; font-weight: 600; letter-spacing: .02em; }
+  .dur { right: 7px; bottom: 7px; font-variant-numeric: tabular-nums; }
+  .jbadge {
+    position: absolute; left: 7px; top: 7px; z-index: 3; display: inline-flex; align-items: center; gap: 4px;
+    background: rgba(76,154,255,.92); color: #fff; font-size: 10px; line-height: 1.2;
+    padding: 3px 6px; border-radius: 4px; white-space: nowrap;
+  }
+  .jbadge.tc { background: rgba(255,176,32,.94); color: #2a1e00; }
+  .card-body { padding: 9px 10px 10px; }
+  .card-name {
+    font-size: 12.5px; line-height: 1.45; color: var(--fg); overflow: hidden;
+    display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; min-height: 36px; word-break: break-word;
+  }
+  .card-meta { margin-top: 5px; font-size: 11px; color: var(--fg3); display: flex; justify-content: space-between; gap: 6px; }
+  .mock-hint { margin: 16px 0 0; color: var(--fg3); font-size: 11.5px; line-height: 1.6; }
+
+  /* ---------------- floating controls: geometry follows #topFab ---------------- */
+  /* #topFab: 与产品 app.css 的 .fab 同款外观 (强调色实心圆 + 向上箭头). 样板用 absolute 模拟 fixed. */
+  .fab {
+    position: absolute; right: var(--fab-r); bottom: calc(var(--fab-b) + var(--topfab-lift)); z-index: 60;
+    width: var(--fab-sz); height: var(--fab-sz); padding: 0; border: none; border-radius: 50%;
+    display: flex; align-items: center; justify-content: center;
+    background: var(--acc); color: #fff; cursor: pointer;
+    box-shadow: 0 8px 24px rgba(0,0,0,.5), 0 0 0 1px rgba(255,255,255,.07) inset;
+    opacity: 0; transform: translateY(22px) scale(.8); pointer-events: none; visibility: hidden;
+    transition: opacity .3s cubic-bezier(.4,0,.2,1), transform .3s cubic-bezier(.34,1.4,.5,1),
+                visibility 0s linear .3s, background .18s ease, box-shadow .2s ease, bottom .18s ease;
+    -webkit-tap-highlight-color: transparent;
+  }
+  .fab svg { display: block; }
+  .fab.show { opacity: .5; transform: translateY(0) scale(1); pointer-events: auto; visibility: visible; transition-delay: 0s; }
+  .fab.show:hover, .fab.show:focus-visible {
+    opacity: 1; background: var(--acc2); transform: translateY(-3px) scale(1.07);
+    box-shadow: 0 12px 30px rgba(0,0,0,.55); outline: none;
+  }
+  .fab.show:active { transform: translateY(0) scale(.92); transition-duration: .09s; }
+
+  /* #bgChip: 收起态为 52/46 圆形转圈按钮 (与 #topFab 同尺寸同落位);
+     展开态为底部右侧"后台任务"卡片面板, 逐条列出任务与独立操作.
+     推翻旧版单行文字横条; 默认收起, 点击圆形才展开.
+     手机 361 下完成通知栏贴底, #bgChip 通过 --bgc-bottom 变量放在通知栏上方. */
+  .bgc {
+    position: absolute; right: var(--fab-r); bottom: var(--bgc-bottom, var(--fab-b)); z-index: 79; display: none;
+  }
+  .bgc.show { display: block; }
+  .bgc.collapsed { width: var(--fab-sz); height: var(--fab-sz); }
+  .bgc:not(.collapsed) { width: min(360px, calc(100% - 28px)); }
+  .bgc-dot {
+    width: 100%; height: 100%; padding: 0; border: 1px solid var(--line); border-radius: 50%;
+    background: var(--bg2); box-shadow: 0 6px 22px rgba(0,0,0,.35);
+    display: flex; align-items: center; justify-content: center; cursor: pointer;
+    transition: border-color .15s; -webkit-tap-highlight-color: transparent;
+  }
+  .bgc-dot:hover { border-color: var(--line-hover); }
+  .bgc-dot:focus-visible { outline: 2px solid var(--acc); outline-offset: 2px; }
+  .bgc:not(.collapsed) .bgc-dot { display: none; }
+  .bgc.collapsed .bgc-panel { display: none; }
+  .bgc-dot .bgc-spin {
+    flex: 0 0 auto; width: 18px; height: 18px; border-radius: 50%;
+    border: 2px solid var(--line); border-top-color: var(--acc);
+    animation: bgcspin 1s linear infinite;
+  }
+  .stage.phone .bgc-dot .bgc-spin { width: 16px; height: 16px; }
+  @keyframes bgcspin { to { transform: rotate(360deg); } }
+
+  /* 展开面板: 后台任务卡片. */
+  .bgc-panel {
+    position: relative; width: 100%; background: var(--bg2); border: 1px solid var(--line); border-radius: 14px;
+    box-shadow: var(--menu-shadow); overflow: hidden; color: var(--fg);
+  }
+  .bgc-panel[hidden] { display: none; }
+  .bgp-head { display: flex; align-items: center; gap: 8px; padding: 11px 14px; border-bottom: 1px solid var(--line); }
+  .bgp-spin {
+    flex: 0 0 auto; width: 14px; height: 14px; border-radius: 50%;
+    border: 2px solid var(--line); border-top-color: var(--acc); animation: bgcspin 1s linear infinite;
+  }
+  .bgp-title { flex: 0 0 auto; font-size: 13px; font-weight: 650; color: var(--fg); white-space: nowrap; }
+  .bgp-count {
+    flex: 0 0 auto; min-width: 20px; height: 18px; padding: 0 6px; border-radius: 999px;
+    background: var(--bg3); color: var(--fg2); font-size: 11px; font-weight: 600;
+    display: inline-flex; align-items: center; justify-content: center; font-variant-numeric: tabular-nums;
+  }
+  .bgp-summary { flex: 1 1 auto; min-width: 0; color: var(--fg3); font-size: 11.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .bgp-collapse {
+    flex: 0 0 auto; display: inline-flex; align-items: center; gap: 4px; padding: 4px 8px;
+    border: 0; border-radius: 8px; background: transparent; color: var(--fg2);
+    font: inherit; font-size: 12px; cursor: pointer; white-space: nowrap;
+  }
+  .bgp-collapse:hover, .bgp-collapse:focus-visible { background: var(--bg3); color: var(--fg); outline: none; }
+  .bgp-collapse svg { display: block; }
+  .bgp-list { max-height: min(44vh, 300px); overflow-y: auto; padding: 0 14px; scrollbar-width: thin; scrollbar-color: var(--line-hover) transparent; }
+  /* 列表滚动提示: 仅当还能向下滚动时显示底部 18px 渐隐层, 覆盖列表底部, 不拦截点击. */
+  .bgp-fade {
+    position: absolute; left: 0; right: 0; bottom: 0; height: 18px; display: none;
+    background: linear-gradient(180deg, transparent, var(--bg2)); pointer-events: none; z-index: 2;
+  }
+  .bgp-fade.show { display: block; }
+  .bgp-row { display: flex; align-items: center; gap: 10px; padding: 12px 0; border-top: 1px solid var(--line); }
+  .bgp-row:first-child { border-top: 0; }
+  .bgp-main { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; gap: 8px; }
+  .bgp-name-line { display: flex; align-items: center; gap: 6px; min-width: 0; }
+  .bgp-kind { flex: 0 0 auto; font-size: 10.5px; font-weight: 600; line-height: 1.2; padding: 2px 6px; border-radius: 5px; background: var(--acc-soft); color: var(--acc); white-space: nowrap; }
+  .bgp-kind.tc { background: var(--amber-bg); color: var(--amber); }
+  .bgp-name { flex: 1 1 auto; min-width: 0; font-size: 13px; font-weight: 600; color: var(--fg); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .bgp-prog { display: flex; align-items: center; gap: 8px; min-width: 0; }
+  /* 状态列固定宽度: 桌面 78px (82% · 12.3x 与 排队中 同宽), 手机 40px (仅百分比 / 排队中 / 准备中).
+     各任务行进度条总长保持一致. */
+  .bgp-track { flex: 1 1 0; min-width: 40px; height: 4px; border-radius: 999px; background: var(--line); overflow: hidden; }
+  .bgp-fill { display: block; height: 100%; border-radius: 999px; background: var(--acc); transition: width .2s ease; }
+  .bgp-stat { flex: 0 0 78px; width: 78px; font-size: 12px; color: var(--fg2); font-variant-numeric: tabular-nums; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .bgp-speed { color: inherit; }
+  .bgp-row.queued .bgp-stat { color: var(--fg3); }
+  .bgp-row.preparing .bgp-stat { color: var(--fg3); }
+  .bgp-row.queued .bgp-fill { width: 0 !important; }
+  .bgp-acts { flex: 0 0 auto; display: flex; gap: 6px; }
+  .bgp-btn {
+    height: 28px; padding: 0 10px; border-radius: 8px; border: 1px solid var(--line); background: transparent;
+    color: var(--fg2); font: inherit; font-size: 12px; line-height: 1; cursor: pointer; white-space: nowrap;
+    transition: background .14s, color .14s, border-color .14s;
+  }
+  .bgp-btn:hover:not(:disabled), .bgp-btn:focus-visible:not(:disabled) { background: var(--bg3); color: var(--fg); outline: none; }
+  .bgp-btn.primary { background: var(--acc-soft); border-color: var(--acc-line); color: var(--fg); }
+  .bgp-btn.danger:hover:not(:disabled), .bgp-btn.danger:focus-visible:not(:disabled) { color: var(--danger); border-color: var(--danger-line); background: var(--danger-soft); }
+  .bgp-btn:disabled { opacity: .45; cursor: not-allowed; }
+  .stage.phone .bgp-head { padding: 10px 12px; gap: 7px; }
+  .stage.phone .bgp-list { padding: 0 12px; max-height: 220px; }
+  /* 手机行布局: 第一行 类型标签 + 片名; 第二行 进度条 + 百分比 + 查看 / 取消 同行 (不再单独占一行按钮). */
+  .stage.phone .bgp-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; grid-template-areas: "name name" "prog acts"; align-items: center; gap: 8px; padding: 12px 0; }
+  .stage.phone .bgp-main { display: contents; }
+  .stage.phone .bgp-name-line { grid-area: name; }
+  .stage.phone .bgp-prog { grid-area: prog; }
+  .stage.phone .bgp-acts { grid-area: acts; gap: 8px; }
+  .stage.phone .bgp-stat { flex: 0 0 40px; width: 40px; }
+  .stage.phone .bgp-speed { display: none; }
+  .stage.phone .bgp-btn { height: 36px; padding: 0 12px; font-size: 12.5px; }
+  .stage.phone .bgp-collapse { min-height: 36px; padding: 0 10px; }
+
+  /* ---------------- T-20261228-06 联动模拟: 底部常驻完成通知栏 ----------------
+     桌面宽屏 (app 内宽 >= 1000px) 且后台任务面板展开时: 通知栏靠左 left 28 / bottom 28,
+     宽度保持 min(560px, calc(100% - 24px)) 与居中形态一致; 与右侧面板底边对齐, 左右分列不重叠.
+     手机 361: 通知栏贴底 bottom 14; #bgChip 位于通知栏上方 13px (bottom = 14 + 通知栏实际高度 + 13);
+     桌面窄屏兜底: 通知栏居中, 与 #bgChip 水平重叠时上移.
+     桌面默认居中 bottom 22 (单通知栏). */
+  .done-dock {
+    position: absolute; left: 50%; transform: translateX(-50%); bottom: var(--dock-bottom, 22px); z-index: 130;
+    width: min(560px, calc(100% - 24px)); display: none;
+  }
+  .done-dock.show { display: flex; }
+  .done-dock.left { left: 28px; right: auto; transform: none; bottom: var(--dock-bottom, 28px); }
+  .stage.phone .done-dock { bottom: var(--dock-bottom, calc(14px + env(safe-area-inset-bottom, 0px))); }
+  .done-bar {
+    flex: 1 1 auto; display: flex; align-items: center; gap: 8px; min-height: 38px;
+    padding: 9px 12px; border-radius: 10px; background: var(--bg2); border: 1px solid var(--line);
+    box-shadow: var(--menu-shadow); color: var(--fg); font-size: 13px; line-height: 1.45;
+  }
+  .done-title { flex: 1 1 auto; min-width: 0; font-weight: 600; word-break: break-word; }
+  .bar-btn {
+    flex: 0 0 auto; padding: 6px 13px; border-radius: 8px; border: 1px solid var(--line-hover);
+    background: var(--bg2); color: var(--fg2); font: inherit; font-size: 12.5px; line-height: 1.2;
+    cursor: pointer; white-space: nowrap;
+  }
+  .bar-btn:hover, .bar-btn:focus-visible { background: var(--bg3); color: var(--fg); outline: none; }
+  .bar-btn.primary { background: var(--acc-soft); border-color: var(--acc-line); color: var(--fg); }
+  .stage.phone .done-bar { min-height: 48px; padding: 8px 12px; }
+  .stage.phone .bar-btn { min-height: 36px; padding: 0 14px; }
+
+  /* 对照开关: 旧版收起尺寸 (产品现状 32x30, right/bottom 14, 不与 #topFab 避让), 仅供对比. */
+  .bgc.collapsed.old-dot { right: 14px; bottom: 14px; width: 32px; height: 30px; }
+  .bgc.collapsed.old-dot .bgc-dot { border-radius: 12px; padding: 8px 9px; }
+  .bgc.collapsed.old-dot .bgc-spin { width: 12px; height: 12px; }
+
+  .stage.phone .app-head { padding: 10px 12px; gap: 8px; }
+  .stage.phone .head-btn { padding: 4px 8px; font-size: 11px; }
+  .stage.phone .app-sub { padding: 9px 14px 0; }
+  .stage.phone .app-main { padding: 12px 14px 120px; }
+  .stage.phone .cards { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 9px; }
+  .stage.phone .thumb { height: 76px; }
+  .stage.phone .card-name { font-size: 12px; }
+
+  @media (max-width: 920px) {
+    body { overflow: auto; }
+    .shell { flex-direction: column; height: auto; min-height: 100vh; }
+    .panel { width: 100%; flex: none; height: auto; border-right: 0; border-bottom: 1px solid #1e2836; }
+    .stage { min-height: 720px; padding: 16px; }
+    .app { height: 760px; }
+  }
+</style>
+</head>
+<body>
+<div class="shell">
+  <aside class="panel">
+    <div class="p-kicker">T-20261228-08 / 样板</div>
+    <h1>后台任务面板重新设计</h1>
+    <p class="p-sub">推翻 #bgChip 旧版单行文字横条, 展开态改为右下角"后台任务"卡片面板: 逐条显示任务类型, 片名, 进度条, 状态与独立操作. 收起态延续 T-20261228-07 定稿 (默认收起为 52/46 圆形转圈), 与 #topFab 和底部完成通知栏的联动避让一并展示.</p>
+
+    <section>
+      <h2>预览设置</h2>
+      <div class="seg" id="themeSeg">
+        <button type="button" data-theme="light" class="on">浅色主题</button>
+        <button type="button" data-theme="dark">暗色主题</button>
+      </div>
+      <div class="seg" id="viewSeg">
+        <button type="button" data-view="desktop" class="on">桌面预览</button>
+        <button type="button" data-view="phone">手机 361</button>
+      </div>
+    </section>
+
+    <section>
+      <h2>状态条场景</h2>
+      <div class="p-label">状态条形态</div>
+      <div class="seg" id="modeSeg">
+        <button type="button" data-mode="collapsed" class="on">收起 (圆形)</button>
+        <button type="button" data-mode="expanded">展开 (面板)</button>
+        <button type="button" data-mode="none">无任务</button>
+      </div>
+      <div class="p-label">任务数量</div>
+      <div class="seg" id="countSeg">
+        <button type="button" data-count="1">1 个任务</button>
+        <button type="button" data-count="2" class="on">2 个任务 (含排队)</button>
+        <button type="button" data-count="3">3 个任务 (含转码)</button>
+      </div>
+      <button type="button" class="clear-btn" id="resetBtn">重置样板</button>
+    </section>
+
+    <section>
+      <h2>对照与联动开关</h2>
+      <label class="check"><input type="checkbox" id="fabToggle"> 同时显示"回到顶部"按钮 (#topFab)</label>
+      <label class="check"><input type="checkbox" id="dockToggle" checked> 联动预览: 底部完成通知栏 (T-20261228-06 模拟)</label>
+      <label class="check"><input type="checkbox" id="oldToggle"> 对照旧版收起尺寸 (32x30, 不避让 topFab)</label>
+      <label class="check"><input type="checkbox" id="borderToggle"> 边界样例 (超长片名 + 准备中)</label>
+    </section>
+
+    <section>
+      <h2>当前实测读数</h2>
+      <div class="readout">
+        <div class="ro-row"><span class="ro-k">#bgChip</span><span class="ro-v" id="roChip">-</span></div>
+        <div class="ro-row"><span class="ro-k">#topFab</span><span class="ro-v" id="roFab">-</span></div>
+        <div class="ro-row"><span class="ro-k">#doneDock</span><span class="ro-v" id="roDock">-</span></div>
+        <div class="ro-row"><span class="ro-k">#topFab 到下方控件</span><span class="ro-v" id="roGap">-</span></div>
+        <div class="ro-note" id="roNote">-</div>
+      </div>
+    </section>
+
+    <section>
+      <h2>交互记录</h2>
+      <div class="log" id="log"><div class="log-empty">操作后在这里显示记录</div></div>
+    </section>
+
+    <section class="tips">
+      <h2>本版设计口径 (T-20261228-08)</h2>
+      <ul>
+        <li><b>推翻旧版单行横条</b>: 不再把所有任务压成一行省略号文字; 展开态改为右下角"后台任务"卡片面板, 宽度桌面 360px, 手机 361 下 319px, 向上展开, 不推动页面.</li>
+        <li><b>默认收起</b>: #bgChip 默认收起为 52/46 圆形转圈 (与 #topFab 同尺寸同落位), 点击圆形才展开面板; 面板头部右侧"收起"或 Esc 可收回圆形.</li>
+        <li><b>头部</b>: 14px 转圈 + 标题"后台任务"+ 数量胶囊 + 摘要 (如 1 进行中 / 1 排队) + 收起按钮.</li>
+        <li><b>逐条任务行</b>: 类型标签 (转封装 蓝色 / 转码 琥珀色) + 片名 (单行省略, title 看全名) + 进度条 + 状态 (桌面 82% · 12.3x / 排队中; 手机仅 82% / 排队中) + 独立 查看 / 取消 按钮. 排队中任务的 查看 置灰禁用 (title 提示 排队中, 尚未开始), 取消 仍可用.</li>
+        <li><b>多条与排队</b>: 同时列出全部进行中任务, 不再只显示最近一条; 排队任务进度为 0, 状态显示 排队中; 取消某条后其余任务保留, 面板保持展开, 焦点回收到该位置下一行的可用按钮 (无剩余行时到 #topFab 或主内容区); 最后一条取消或完成后面板与圆形一起隐藏.</li>
+        <li><b>列表滚动</b>: 任务多时只在面板列表内部滚动 (桌面最大 300px, 手机 220px), 头部固定.</li>
+        <li><b>手机行两行布局</b>: 第一行 类型标签 + 片名; 第二行 进度条 + 百分比 + 查看 / 取消 同行, 按钮保持 36px 触屏高度; 手机隐藏速度文字 (如 12.3x), 状态列 40px 宽 (排队中 / 准备中 同宽).</li>
+        <li><b>进度条总长统一</b>: 状态列固定宽度 (桌面 78px, 手机 40px), 各行进度条轨道总长度一致 (排队中与进行中行左右对齐).</li>
+        <li><b>边界样例与滚动提示</b>: 左侧可勾选"边界样例 (超长片名 + 准备中)"验证长片名省略与 40/78px 状态列不截断; 列表还能向下滚动时底部显示 18px 渐隐提示 (不拦截点击), 滚到底自动消失.</li>
+        <li><b>可读性与无障碍</b>: 弱化文字 (--fg3) 浅色/暗色对比度均 >= 4.5:1; 完成通知栏显示时 aria-hidden 同步为 false; 取消任务后焦点不落回 BODY.</li>
+        <li>不再显示底部说明文字 (原"收起面板后任务继续在后台运行"已移除).</li>
+        <li><b>桌面宽屏左右分列</b>: app 内宽 >= 1000px 且后台任务面板展开,完成通知栏可见时, 通知栏靠左 left 28 / bottom 28, 宽度保持 560px (与居中形态一致); 面板靠右 right 28 / bottom 28, 底边对齐; #topFab 仍只在面板上方 12px, 通知栏靠左后不参与抬升.</li>
+        <li><b>仅出现一个保持现状</b>: 只有通知栏时桌面居中 bottom 22; 只有面板 (或圆形收起) 时右侧 right 28 / bottom 28, #topFab 在其上方 12px.</li>
+        <li><b>手机 361 通知栏贴底</b>: 完成通知栏固定在底部 bottom 14px + safe-area (不再为 #bgChip 让位); #bgChip 在其上方 13px (bottom = 14 + 通知栏实际高度 + 13), #topFab 位于 #bgChip 上方 12px; 面板展开/收起或通知栏多行折叠时, 通知栏不动, #bgChip 与 #topFab 按通知栏实际高度上移.</li>
+        <li><b>窄屏兜底</b>: 桌面 app 内宽 &lt; 1000px 左右放不下时退回叠放 (通知栏上移 13px 避让面板与圆形).</li>
+        <li>点击任务行"查看"打开对应文件 (样板高亮对应卡片); "取消"移除该条任务; 完成通知栏 打开 / 已读 模拟移除该条.</li>
+        <li>勾选旧版对照可看到现状: 32x30 圆点与 52x52 回到顶部按钮在右下角重叠.</li>
+      </ul>
+    </section>
+    <p class="p-foot">仅桌面视觉与交互样板, 未修改任何产品代码. 页面, 文件卡片, 任务数据均为模拟背景.</p>
+  </aside>
+
+  <main class="stage" id="stage">
+    <div class="app" id="app" data-theme="light">
+      <header class="app-head">
+        <div class="brand"><span class="brand-mark">LS</span><span>LanShelf</span></div>
+        <div class="crumb">首页 &gt; 备份 (G:) &gt; 视频测试</div>
+        <div class="sp"></div>
+        <span class="head-btn">搜索</span>
+        <span class="head-btn">排序</span>
+        <span class="head-btn">查看</span>
+        <span class="head-btn">设置</span>
+      </header>
+      <div class="app-sub">
+        <span class="sub-count"><b>3</b> 视频 <span style="margin-left:10px;color:var(--fg3)">共 135 MB</span></span>
+        <span class="filters"><span class="fpill on">全部</span><span class="fpill">图片</span><span class="fpill">视频</span></span>
+      </div>
+      <div class="app-main" id="appMain" tabindex="-1">
+        <div class="cards" id="cards"></div>
+        <p class="mock-hint">模拟文件列表: 后两张卡片为进行中的转封装任务. 右下角的圆形转圈即 #bgChip 默认收起态, 点击圆形展开新的"后台任务"面板; 底部横条为 T-20261228-06 完成通知栏模拟 (可在左侧关闭); 桌面宽屏下两者同现时通知栏靠左,面板靠右底边对齐; 手机 361 下通知栏贴底, 圆形/面板与回到顶部按钮依次在其上方; 勾选"同时显示回到顶部按钮"可检查三者同现时的排列.</p>
+      </div>
+
+      <div id="doneDock" class="done-dock" aria-hidden="true">
+        <div class="done-bar">
+          <span class="done-title">海边日落 已转好</span>
+          <button type="button" class="bar-btn primary" id="dockOpen">打开</button>
+          <button type="button" class="bar-btn" id="dockAck">已读</button>
+        </div>
+      </div>
+
+      <button id="topFab" class="fab" type="button" title="回到顶部" aria-label="回到顶部">
+        <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true">
+          <path d="M12 19.5V5.5M12 5.5L5.6 11.9M12 5.5L18.4 11.9"
+                fill="none" stroke="currentColor" stroke-width="2.4"
+                stroke-linecap="round" stroke-linejoin="round"/>
+        </svg>
+      </button>
+
+      <div id="bgChip" class="bgc" aria-live="polite">
+        <button type="button" class="bgc-dot" id="bgcDot" aria-label="后台任务进行中, 点击展开" aria-expanded="false" aria-controls="bgcPanel">
+          <span class="bgc-spin" aria-hidden="true"></span>
+        </button>
+        <section class="bgc-panel" id="bgcPanel" role="region" aria-label="后台任务" hidden>
+          <header class="bgp-head">
+            <span class="bgp-spin" aria-hidden="true"></span>
+            <span class="bgp-title">后台任务</span>
+            <span class="bgp-count" id="bgpCount">0</span>
+            <span class="bgp-summary" id="bgpSummary"></span>
+            <button type="button" class="bgp-collapse" id="bgpCollapse" title="收起面板" aria-label="收起后台任务面板">收起
+              <svg width="10" height="10" viewBox="0 0 10 10" fill="none" aria-hidden="true">
+                <path d="M2 3.5 L5 6.5 L8 3.5" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>
+              </svg>
+            </button>
+          </header>
+          <div class="bgp-list" id="bgpList"></div>
+          <div class="bgp-fade" id="bgpFade" aria-hidden="true"></div>
+        </section>
+      </div>
+    </div>
+  </main>
+</div>
+
+<script>
+(function () {
+  'use strict';
+
+  var app = document.getElementById('app');
+  var stage = document.getElementById('stage');
+  var chip = document.getElementById('bgChip');
+  var dot = document.getElementById('bgcDot');
+  var panel = document.getElementById('bgcPanel');
+  var listEl = document.getElementById('bgpList');
+  var countEl = document.getElementById('bgpCount');
+  var summaryEl = document.getElementById('bgpSummary');
+  var collapseBtn = document.getElementById('bgpCollapse');
+  var fab = document.getElementById('topFab');
+  var dock = document.getElementById('doneDock');
+  var appMain = document.getElementById('appMain');
+  var fade = document.getElementById('bgpFade');
+
+  var CARDS = [
+    { name: '白底秒数1-20.mp4', meta: '191 KB', date: '2026-12-26 15:41', kind: 'video', big: '5', dur: '0:20' },
+    { name: '白底秒数1-20.srt', meta: '881 B', date: '2026-12-26 15:41', kind: 'srt', tag: 'SRT' },
+    { name: '转封装测试_H264-AC3_5.1.mkv', meta: '34.7 MB', date: '2026-12-28 20:53', kind: 'bars', dur: '9:20' },
+    { name: '转码测试_MPEG4-Part2_20s.mp4', meta: '100 MB', date: '2026-12-28 20:49', kind: 'bars', dur: '11:00' }
+  ];
+
+  var JOBS = {
+    j1: { id: 'j1', name: '转封装测试_H264-AC3_5.1.mkv', kind: 'remux', pct: 82, speed: '12.3x', queued: false, card: 2 },
+    j2: { id: 'j2', name: '转码测试_MPEG4-Part2_20s.mp4', kind: 'remux', pct: null, speed: '', queued: true, card: 3 },
+    j3: { id: 'j3', name: '白底秒数1-20.mp4', kind: 'tc', pct: 35, speed: '1.8x', queued: false, card: 0 }
+  };
+  /* 边界样例 (仅样板演示): 超长片名 + 准备中. 不修改 JOBS 原型对象, 由 viewJob 在展示层覆盖. */
+  var LONG_NAME = '这是一个非常非常长的视频文件名_包含很多很多字符_用于验证在分列与手机两行布局下的省略与对齐_2024-12-29_1080p_x265.mkv';
+
+  var DEFAULTS = { theme: 'light', view: 'desktop', jobs: ['j1', 'j2'], expanded: false, showFab: false, oldDot: false, dock: true, borderSample: false };
+  var state = clone(DEFAULTS);
+  var logs = [];
+  var roTimer = 0;
+
+  function clone(o) { return JSON.parse(JSON.stringify(o)); }
+  function $(id) { return document.getElementById(id); }
+
+  /* ---------- mock file cards ---------- */
+  function renderCards() {
+    var box = $('cards');
+    box.innerHTML = '';
+    CARDS.forEach(function (c, i) {
+      var card = document.createElement('article');
+      card.className = 'card';
+      card.dataset.card = String(i);
+      var thumb = '<div class="thumb t-' + c.kind + '">';
+      if (c.kind === 'video') thumb += '<span class="big">' + esc(c.big) + '</span>';
+      else if (c.kind === 'srt') thumb += '<span class="paper"></span>';
+      if (c.tag) thumb += '<span class="tag">' + esc(c.tag) + '</span>';
+      if (c.dur) thumb += '<span class="dur">' + esc(c.dur) + '</span>';
+      thumb += '</div>';
+      card.innerHTML = thumb
+        + '<div class="card-body"><div class="card-name">' + esc(c.name) + '</div>'
+        + '<div class="card-meta"><span>' + esc(c.meta) + '</span><span>' + esc(c.date) + '</span></div></div>';
+      box.appendChild(card);
+    });
+  }
+
+  function esc(s) {
+    return String(s).replace(/[&<>"']/g, function (ch) {
+      return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[ch];
+    });
+  }
+
+  /* 展示层任务副本: 边界样例开关打开时 j1 用超长片名, j2 改为 准备中 (非排队, 无百分比). */
+  function viewJob(j) {
+    if (!state.borderSample) return j;
+    if (j.id === 'j1') return Object.assign({}, j, { name: LONG_NAME });
+    if (j.id === 'j2') return Object.assign({}, j, { pct: null, speed: '', queued: false });
+    return j;
+  }
+
+  function activeJobs() {
+    return state.jobs.map(function (id) { return JOBS[id]; }).filter(Boolean).map(viewJob);
+  }
+
+  /* ---------- log ---------- */
+  function addLog(tag, msg) {
+    var d = new Date();
+    var t = [d.getHours(), d.getMinutes(), d.getSeconds()].map(function (n) { return n < 10 ? '0' + n : String(n); }).join(':');
+    logs.push({ t: t, tag: tag, msg: msg });
+    if (logs.length > 40) logs.shift();
+    var box = $('log');
+    box.innerHTML = '';
+    logs.forEach(function (r) {
+      var row = document.createElement('div');
+      row.className = 'log-row';
+      row.innerHTML = '<span class="log-time">' + esc(r.t) + '</span><span class="log-tag">[' + esc(r.tag) + ']</span><span>' + esc(r.msg) + '</span>';
+      box.appendChild(row);
+    });
+    box.scrollTop = box.scrollHeight;
+  }
+
+  /* ---------- badges ---------- */
+  function renderBadges() {
+    Array.prototype.forEach.call(document.querySelectorAll('.jbadge'), function (n) { n.remove(); });
+    activeJobs().forEach(function (j) {
+      var thumb = document.querySelector('.card[data-card="' + j.card + '"] .thumb');
+      if (!thumb) return;
+      var b = document.createElement('span');
+      b.className = 'jbadge' + (j.kind === 'tc' ? ' tc' : '');
+      var jstat = j.queued ? '排队中' : (typeof j.pct === 'number' ? j.pct + '%' : '准备中');
+      b.textContent = (j.kind === 'tc' ? '转码中 ' : '转封装中 ') + jstat;
+      thumb.insertBefore(b, thumb.firstChild);
+    });
+  }
+
+  /* ---------- chip + panel render ---------- */
+  function renderChip() {
+    var jobs = activeJobs();
+    var show = jobs.length > 0;
+    chip.classList.toggle('show', show);
+    var collapsed = !show || !state.expanded;
+    chip.classList.toggle('collapsed', collapsed);
+    chip.classList.toggle('old-dot', state.oldDot && show && collapsed);
+    dot.setAttribute('aria-expanded', String(!collapsed));
+    panel.hidden = collapsed;
+    if (!show) return;
+    renderPanel(jobs);
+  }
+
+  function renderPanel(jobs) {
+    countEl.textContent = String(jobs.length);
+    var running = jobs.filter(function (j) { return !j.queued && typeof j.pct === 'number'; }).length;
+    var preparing = jobs.filter(function (j) { return !j.queued && typeof j.pct !== 'number'; }).length;
+    var queued = jobs.length - running - preparing;
+    var parts = [];
+    if (running) parts.push(running + ' 进行中');
+    if (preparing) parts.push(preparing + ' 准备中');
+    if (queued) parts.push(queued + ' 排队');
+    summaryEl.textContent = parts.join(' · ');
+    var html = '';
+    jobs.forEach(function (j) {
+      var isTc = j.kind === 'tc';
+      var pct = j.queued ? 0 : (typeof j.pct === 'number' ? Math.round(j.pct) : 0);
+      var preparing = !j.queued && typeof j.pct !== 'number';
+      var stat, speedHtml = '';
+      if (j.queued) stat = '排队中';
+      else if (typeof j.pct === 'number') {
+        stat = pct + '%';
+        if (j.speed) speedHtml = '<span class="bgp-speed"> · ' + esc(j.speed) + '</span>';
+      } else stat = '准备中';
+      var openAttrs = j.queued ? ' disabled aria-disabled="true" title="排队中, 尚未开始"' : '';
+      html += '<div class="bgp-row' + (j.queued ? ' queued' : '') + (preparing ? ' preparing' : '') + '" data-job="' + esc(j.id) + '">'
+        + '<div class="bgp-main">'
+        + '<div class="bgp-name-line"><span class="bgp-kind' + (isTc ? ' tc' : '') + '">' + (isTc ? '转码' : '转封装') + '</span>'
+        + '<span class="bgp-name" title="' + esc(j.name) + '">' + esc(j.name) + '</span></div>'
+        + '<div class="bgp-prog"><span class="bgp-track"><span class="bgp-fill" style="width:' + pct + '%"></span></span>'
+        + '<span class="bgp-stat">' + esc(stat) + speedHtml + '</span></div>'
+        + '</div>'
+        + '<div class="bgp-acts">'
+        + '<button type="button" class="bgp-btn primary" data-act="open" data-job="' + esc(j.id) + '"' + openAttrs + '>查看</button>'
+        + '<button type="button" class="bgp-btn danger" data-act="cancel" data-job="' + esc(j.id) + '">取消</button>'
+        + '</div></div>';
+    });
+    listEl.innerHTML = html;
+  }
+
+  /* 11.6: 仅当列表还能向下滚动时显示底部渐隐提示. */
+  function updateScrollHint() {
+    if (!fade) return;
+    fade.classList.toggle('show', listEl.scrollHeight - listEl.scrollTop - listEl.clientHeight > 1);
+  }
+
+  /* 11.1: 取消任务重绘后回收焦点. 优先同索引行, 其后逐行向后找可用按钮; 行内 查看 禁用则取 取消. */
+  function focusAfterCancel(idx) {
+    if (!state.jobs.length) {
+      if (state.showFab) fab.focus();
+      else {
+        appMain.focus();
+        if (document.activeElement !== appMain) dot.focus();
+      }
+      return;
+    }
+    var rows = listEl.querySelectorAll('.bgp-row');
+    if (!rows.length) return;
+    var start = Math.min(Math.max(idx, 0), rows.length - 1);
+    for (var k = 0; k < rows.length; k++) {
+      var btns = rows[(start + k) % rows.length].querySelectorAll('button[data-act]');
+      for (var m = 0; m < btns.length; m++) {
+        if (!btns[m].disabled) { btns[m].focus(); return; }
+      }
+    }
+    dot.focus();
+  }
+
+  /* ---------- geometry + readout ---------- */
+  function measure(el) {
+    var r = el.getBoundingClientRect();
+    var ar = app.getBoundingClientRect();
+    var cs = getComputedStyle(app);
+    var bl = parseFloat(cs.borderLeftWidth) || 0;
+    var br = parseFloat(cs.borderRightWidth) || 0;
+    var bb = parseFloat(cs.borderBottomWidth) || 0;
+    return {
+      w: Math.round(r.width), h: Math.round(r.height),
+      left: Math.round(r.left - ar.left - bl),
+      right: Math.round(ar.right - br - r.right),
+      bottom: Math.round(ar.bottom - bb - r.bottom)
+    };
+  }
+
+  function layout() {
+    var phone = state.view === 'phone';
+    var chipVisible = chip.classList.contains('show');
+    var chipCollapsed = chip.classList.contains('collapsed');
+    var chipBase = phone ? 14 : 28;
+    var dockBase = phone ? 14 : 22;
+    var legacy = state.oldDot && chipVisible && chipCollapsed;
+    var chipRect = chip.getBoundingClientRect();
+    var chipH = chipVisible ? chipRect.height : 0;
+    var dockVisible = state.dock;
+    var appW = app.getBoundingClientRect().width;
+    var appCS = getComputedStyle(app);
+    var innerW = appW - (parseFloat(appCS.borderLeftWidth) || 0) - (parseFloat(appCS.borderRightWidth) || 0);
+    var dockBottom = dockBase;
+    var bgcBottom = chipBase;
+    var phoneDockGap = 13;
+    var phoneGap = 12;
+    dock.classList.toggle('show', dockVisible);
+    dock.setAttribute('aria-hidden', dockVisible ? 'false' : 'true');
+    /* 桌面宽屏左右分列: 面板展开态 (非圆形) 且 app 内宽 >= 1000px 时, 通知栏靠左 bottom 28,
+       与面板底边对齐; 仅出现一个 (圆点收起 / 无任务 / 无通知栏) 或窄屏保持现状. */
+    var split = dockVisible && !phone && !legacy && chipVisible && !chipCollapsed && innerW >= 1000;
+    dock.classList.toggle('left', split);
+    if (dockVisible && !phone) {
+      if (split) {
+        dockBottom = 28;
+      } else {
+        dockBottom = dockBase;
+        /* 窄桌面放不下左右分列时退回叠放: 通知栏与 #bgChip 水平重叠则上移 13px. */
+        if (chipVisible && !legacy) {
+          var drOverlap = dock.getBoundingClientRect();
+          if (drOverlap.left < chipRect.right && drOverlap.right > chipRect.left) dockBottom = chipBase + chipH + 13;
+        }
+      }
+    } else if (dockVisible && phone) {
+      /* 手机 361 通知栏贴底: 通知栏不再为 #bgChip 让位.
+         #bgChip 位于通知栏上方 13px; 旧版对照保留通知栏在圆点上方 68px 的现状. */
+      if (legacy) dockBottom = 68;
+      else dockBottom = 14;
+    }
+    app.style.setProperty('--dock-bottom', dockBottom + 'px');
+    var dockH = dockVisible ? dock.getBoundingClientRect().height : 0;
+    /* 手机 361: #bgChip 位于贴底通知栏上方 13px; 通知栏隐藏或无任务时回底部 14px. */
+    if (phone && !legacy && dockVisible) {
+      bgcBottom = dockBottom + dockH + phoneDockGap;
+    }
+    else if (!phone && chipVisible && !legacy) {
+      /* 桌面 (居中/分列) #bgChip 基准 bottom: 圆点/面板 bottom 28. */
+      bgcBottom = chipBase;
+    }
+    app.style.setProperty('--bgc-bottom', bgcBottom + 'px');
+    var lift = 0;
+    if (!legacy && !phone && chipVisible) {
+      /* 桌面: #topFab 在 #bgChip 上方 12px; 若通知栏与 #topFab 水平重叠 (窄桌面叠放), 取较高者. */
+      lift = chipH + phoneGap;
+      if (dockVisible) {
+        var fr0 = fab.getBoundingClientRect();
+        var dr1 = dock.getBoundingClientRect();
+        if (dr1.left < fr0.right && dr1.right > fr0.left) {
+          lift = Math.max(lift, (dockBottom + dockH + 12) - chipBase);
+        }
+      }
+    } else if (!legacy && !phone && !chipVisible && dockVisible) {
+      /* 桌面无 #bgChip 但有通知栏: #topFab 在原位, 仅在窄桌面与通知栏水平重叠时上移. */
+      var fr2 = fab.getBoundingClientRect();
+      var dr2 = dock.getBoundingClientRect();
+      if (dr2.left < fr2.right && dr2.right > fr2.left) lift = Math.max(0, (dockBottom + dockH + 12) - chipBase);
+    } else if (!legacy && phone && chipVisible) {
+      /* 手机: #topFab 位于 #bgChip 上方 12px; #bgChip 自身已因通知栏上移到 bgcBottom. */
+      lift = (bgcBottom - chipBase) + chipH + phoneGap;
+    }
+    else if (phone && dockVisible) {
+      /* 手机 #bgChip 隐藏: 通知栏贴底, #topFab 回基准位. */
+      lift = 0;
+    }
+    app.style.setProperty('--topfab-lift', lift + 'px');
+    fab.classList.toggle('show', state.showFab);
+    /* 读数等过渡动画结束再刷新一次, 避免记录到中间态尺寸. */
+    updateReadout(chipVisible, dockVisible, split);
+    if (roTimer) clearTimeout(roTimer);
+    roTimer = setTimeout(function () { updateReadout(chip.classList.contains('show'), state.dock, state.split); }, 380);
+    state.split = split;
+    updateScrollHint();
+  }
+
+  function updateReadout(chipVisible, dockVisible, split) {
+    var c = chipVisible ? measure(chip) : null;
+    var f = state.showFab ? measure(fab) : null;
+    var d = dockVisible ? measure(dock) : null;
+    $('roChip').textContent = c ? (c.w + ' x ' + c.h + ' / right ' + c.right + ' / bottom ' + c.bottom) : '未显示';
+    $('roFab').textContent = f ? (f.w + ' x ' + f.h + ' / right ' + f.right + ' / bottom ' + f.bottom) : '未显示';
+    $('roDock').textContent = d
+      ? (d.w + ' x ' + d.h + ' / ' + (split ? ('left ' + d.left + ' / bottom ' + d.bottom) : ('bottom ' + d.bottom)))
+      : '未显示';
+    var gapTxt = '-';
+    if (f && (c || d)) {
+      var belowTop = Infinity;
+      var fr = fab.getBoundingClientRect();
+      /* 只统计位于 #topFab 下方且与其水平方向有重叠的控件: 取最近的一个. */
+      if (c) {
+        var cr = chip.getBoundingClientRect();
+        if (cr.left < fr.right && cr.right > fr.left && cr.top >= fr.bottom - 1) belowTop = Math.min(belowTop, cr.top);
+      }
+      if (d) {
+        var dr = dock.getBoundingClientRect();
+        if (dr.left < fr.right && dr.right > fr.left && dr.top >= fr.bottom - 1) belowTop = Math.min(belowTop, dr.top);
+      }
+      if (belowTop === Infinity) {
+        $('roGap').textContent = '下方无水平重叠控件';
+        updateNote(chipVisible, split);
+        return;
+      }
+      var gap = Math.round((belowTop - fab.getBoundingClientRect().bottom) * 10) / 10;
+      gapTxt = gap >= 0 ? (gap + ' px') : ('重叠 ' + Math.abs(gap) + ' px (旧版现状)');
+    } else if (f) {
+      gapTxt = '下方无控件';
+    } else if (c || d) {
+      gapTxt = '#topFab 未显示';
+    }
+    $('roGap').textContent = gapTxt;
+    updateNote(chipVisible, split);
+  }
+
+  function updateNote(chipVisible, split) {
+    var oldNow = state.oldDot && chipVisible && chip.classList.contains('collapsed');
+    var phoneNow = state.view === 'phone';
+    var dockNow = state.dock;
+    var note;
+    if (oldNow) note = '旧版对照: 32x30, right/bottom 14, 不与 #topFab 避让; 现状在右下角重叠.';
+    else if (!chipVisible) note = '当前无任务, #bgChip 隐藏; 完成通知栏与 #topFab 仍按各自规则定位.';
+    else if (chip.classList.contains('collapsed')) note = phoneNow && dockNow
+      ? '手机 361: 通知栏贴底 bottom 14; 圆形收起状态位于通知栏上方 13px; 点击圆形展开新的后台任务面板.'
+      : '默认收起为 52/46 圆形, 不展开面板; 点击圆形展开新的后台任务面板.';
+    else if (split) note = '桌面宽屏左右分列: 通知栏靠左 left 28 / bottom 28, 宽度保持 560px, 与右侧后台任务面板底边对齐; #topFab 在面板上方 12px.';
+    else if (phoneNow && dockNow) note = '手机 361: 通知栏贴底 bottom 14 不动; 后台任务面板在通知栏上方 13px 展开, #topFab 在面板上方 12px.';
+    else note = '已展开后台任务面板 (窄屏或无通知栏): #topFab 与通知栏按面板实际高度叠放避让.';
+    $('roNote').textContent = note;
+  }
+
+  /* ---------- controls sync ---------- */
+  function syncControls() {
+    function segOn(id, attr, val) {
+      Array.prototype.forEach.call(document.querySelectorAll('#' + id + ' button'), function (b) {
+        b.classList.toggle('on', b.getAttribute(attr) === val);
+      });
+    }
+    segOn('themeSeg', 'data-theme', state.theme);
+    segOn('viewSeg', 'data-view', state.view);
+    var mode = state.jobs.length ? (state.expanded ? 'expanded' : 'collapsed') : 'none';
+    segOn('modeSeg', 'data-mode', mode);
+    segOn('countSeg', 'data-count', String(state.jobs.length || 2));
+    $('fabToggle').checked = state.showFab;
+    $('dockToggle').checked = state.dock;
+    $('oldToggle').checked = state.oldDot;
+    $('borderToggle').checked = state.borderSample;
+  }
+
+  function render() {
+    app.dataset.theme = state.theme;
+    stage.classList.toggle('phone', state.view === 'phone');
+    syncControls();
+    renderBadges();
+    renderChip();
+    layout();
+  }
+
+  /* ---------- events ---------- */
+  $('themeSeg').addEventListener('click', function (ev) {
+    var b = ev.target.closest('button[data-theme]');
+    if (!b) return;
+    state.theme = b.dataset.theme;
+    render();
+  });
+  $('viewSeg').addEventListener('click', function (ev) {
+    var b = ev.target.closest('button[data-view]');
+    if (!b) return;
+    state.view = b.dataset.view;
+    render();
+  });
+  $('modeSeg').addEventListener('click', function (ev) {
+    var b = ev.target.closest('button[data-mode]');
+    if (!b) return;
+    var m = b.dataset.mode;
+    if (m === 'none') {
+      state.jobs = [];
+      state.expanded = false;
+      addLog('场景', '无任务: 状态条与卡片角标隐藏');
+    } else {
+      if (!state.jobs.length) state.jobs = ['j1', 'j2'];
+      state.expanded = (m === 'expanded');
+      addLog('场景', state.expanded ? '展开后台任务面板' : '收起为圆形转圈');
+    }
+    render();
+  });
+  $('countSeg').addEventListener('click', function (ev) {
+    var b = ev.target.closest('button[data-count]');
+    if (!b) return;
+    var n = b.dataset.count;
+    state.jobs = n === '3' ? ['j1', 'j2', 'j3'] : (n === '2' ? ['j1', 'j2'] : ['j1']);
+    addLog('场景', '任务数量: ' + state.jobs.length + ' 个');
+    render();
+  });
+  $('fabToggle').addEventListener('change', function (ev) {
+    state.showFab = ev.target.checked;
+    addLog('对照', state.showFab ? '显示回到顶部按钮' : '隐藏回到顶部按钮');
+    render();
+  });
+  $('oldToggle').addEventListener('change', function (ev) {
+    state.oldDot = ev.target.checked;
+    addLog('对照', state.oldDot ? '旧版收起尺寸 32x30' : '新规则收起尺寸 52/46');
+    render();
+  });
+  $('borderToggle').addEventListener('change', function (ev) {
+    state.borderSample = ev.target.checked;
+    addLog('样例', state.borderSample ? '边界样例: 超长片名 + 准备中' : '恢复默认任务样例');
+    render();
+  });
+  $('dockToggle').addEventListener('change', function (ev) {
+    state.dock = ev.target.checked;
+    addLog('联动', state.dock ? '显示底部完成通知栏 (T-20261228-06 模拟)' : '隐藏底部完成通知栏');
+    render();
+  });
+  $('dockOpen').addEventListener('click', function () {
+    state.dock = false;
+    addLog('打开', '海边日落 已转好 - 模拟打开对应文件并移除该条');
+    render();
+  });
+  $('dockAck').addEventListener('click', function () {
+    state.dock = false;
+    addLog('已读', '海边日落 已转好 - 移除该条');
+    render();
+  });
+  $('resetBtn').addEventListener('click', function () {
+    state = clone(DEFAULTS);
+    logs = [];
+    $('log').innerHTML = '<div class="log-empty">操作后在这里显示记录</div>';
+    addLog('重置', '已恢复默认场景');
+    render();
+  });
+
+  dot.addEventListener('click', function () {
+    if (!activeJobs().length) return;
+    state.expanded = true;
+    addLog('展开', '展开后台任务面板');
+    render();
+    collapseBtn.focus();
+  });
+  collapseBtn.addEventListener('click', function () {
+    state.expanded = false;
+    addLog('收起', '收起为圆形转圈');
+    render();
+    dot.focus();
+  });
+  listEl.addEventListener('click', function (ev) {
+    var b = ev.target.closest('button[data-act]');
+    if (!b) return;
+    var id = b.getAttribute('data-job');
+    var job = JOBS[id];
+    if (!job) return;
+    job = viewJob(job);
+    if (b.getAttribute('data-act') === 'open') {
+      addLog('查看', '打开 ' + job.name + ' (跳到所在目录并打开)');
+      var card = document.querySelector('.card[data-card="' + job.card + '"]');
+      if (card) {
+        card.classList.add('opened');
+        setTimeout(function () { card.classList.remove('opened'); }, 1500);
+      }
+    } else {
+      var row = b.closest('.bgp-row');
+      var idx = row ? Array.prototype.indexOf.call(listEl.querySelectorAll('.bgp-row'), row) : -1;
+      state.jobs = state.jobs.filter(function (x) { return x !== id; });
+      addLog('取消', '已取消这个后台任务: ' + job.name);
+      if (!state.jobs.length) state.expanded = false;
+      render();
+      focusAfterCancel(idx);
+    }
+  });
+  listEl.addEventListener('scroll', updateScrollHint);
+  document.addEventListener('keydown', function (ev) {
+    if (ev.key === 'Escape' && state.expanded && activeJobs().length) {
+      state.expanded = false;
+      addLog('收起', 'Esc 收起为圆形转圈');
+      render();
+      dot.focus();
+    }
+  });
+
+  fab.addEventListener('click', function () {
+    addLog('回到顶部', '平滑滚回顶部 (样板仅记录)');
+  });
+
+  /* 窗口宽度变化时重新计算分列/叠放 (宽屏左右分列阈值: app 内宽 >= 1000px). */
+  window.addEventListener('resize', function () { layout(); });
+
+  /* ---------- boot ---------- */
+  renderCards();
+  render();
+})();
+</script>
+</body>
+</html>

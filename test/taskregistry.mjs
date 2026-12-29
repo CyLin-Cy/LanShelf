@@ -285,21 +285,60 @@ console.log('\n== playJobsSnapshot ==');
 {
   const { reg } = make();
   const now = Date.now();
-  reg.playJobs.set('k1', { startedAt: now - 10000, lastSeen: now - 2000, error: '', cancelled: '', rel: 'a.mkv', audioIdx: 1, force: true });
+  reg.playJobs.set('k1', { startedAt: now - 10000, lastSeen: now - 2000, error: '', cancelled: '', rel: 'a.mkv', audioIdx: 1, force: true, kind: 'remux' });
   reg.playProg.set('k1', { tier: 2, stage: 'encode', pct: 33, speed: '1.5x' });
   reg.playJobs.set('k2', { startedAt: now, lastSeen: now, error: '', cancelled: 'x', rel: 'b.mkv' });
   reg.playJobs.set('k3', { startedAt: now, lastSeen: now, error: 'bad', cancelled: '', rel: 'c.mkv' });
-  reg.playJobs.set('k4', { startedAt: now - 100, lastSeen: now - 9000, error: '', cancelled: '', rel: 'd.mkv' });
+  reg.playJobs.set('k4', { startedAt: now - 100, lastSeen: now - 9000, error: '', cancelled: '', rel: 'd.mkv', kind: 'transcode' });
   reg.playJobs.set('k5', { startedAt: now, lastSeen: now, error: '', cancelled: '', rel: 'e.mkv', owner: 'ownerA' });
   const snap = reg.playJobsSnapshot();
   ok(snap.jobs.length === 3, '只报未取消未失败的任务 (3 条)', JSON.stringify(snap.jobs.map((j) => j.rel)));
   ok(snap.jobs[0].rel === 'a.mkv' && snap.jobs[0].forced === true && !('background' in snap.jobs[0]) && snap.jobs[0].audioIdx === 1, '字段 rel/forced/audioIdx 正确, 不再含 background');
-  ok(snap.jobs[0].tier === 2 && snap.jobs[0].stage === 'encode' && snap.jobs[0].pct === 33 && snap.jobs[0].speed === '1.5x', '进度来自 playProg');
+  ok(snap.jobs[0].kind === 'transcode' && snap.jobs[0].tier === 2 && snap.jobs[0].stage === 'encode' && snap.jobs[0].pct === 33 && snap.jobs[0].speed === '1.5x', '进度来自 playProg; 已有实际 tier>=2 时 kind 按实际档位修正为 transcode');
   ok(snap.jobs[0].watching === true && snap.jobs[0].idleSec === 2 && snap.jobs[0].seconds === 10, 'watching/idleSec/seconds 按时间换算', JSON.stringify({ w: snap.jobs[0].watching, i: snap.jobs[0].idleSec, s: snap.jobs[0].seconds }));
-  ok(snap.jobs[1].rel === 'd.mkv' && snap.jobs[1].tier === null && snap.jobs[1].stage === '' && snap.jobs[1].pct === null && snap.jobs[1].speed === '', '无进度记录: tier/pct null, stage/speed 空串');
+  ok(snap.jobs[1].rel === 'd.mkv' && snap.jobs[1].kind === 'transcode' && snap.jobs[1].tier === null && snap.jobs[1].stage === '' && snap.jobs[1].pct === null && snap.jobs[1].speed === '', '无进度记录: kind 取计划值 transcode, tier/pct null, stage/speed 空串');
   ok(snap.jobs[1].watching === false && snap.jobs[1].idleSec === 9, '久未访问 watching false');
   ok(Object.keys(snap).join(',') === 'jobs,queue,active,max' && snap.queue === 0 && snap.active === 0 && snap.max === 20, '快照顶层 jobs/queue/active/max', Object.keys(snap).join(','));
-  ok(Object.keys(snap.jobs[0]).join(',') === 'rel,forced,audioIdx,tier,stage,pct,speed,seconds,idleSec,watching', '任务条目字段顺序 (T-27 去掉 background)', Object.keys(snap.jobs[0]).join(','));
+  ok(Object.keys(snap.jobs[0]).join(',') === 'rel,forced,audioIdx,kind,tier,stage,pct,speed,queued,seconds,idleSec,watching', '任务条目字段顺序 (T-27 去掉 background; T-20261228-08 加 queued; T-20261229-01 加 kind)', Object.keys(snap.jobs[0]).join(','));
+  /* T-20261228-08: queued = 仍在 playQueue 等槽位 (任务面板据此区分 排队中 / 准备中). */
+  {
+    const { reg: rq } = make();
+    const nowQ = Date.now();
+    rq.playJobs.set('q1', { startedAt: nowQ, lastSeen: nowQ, error: '', cancelled: '', rel: 'q1.mkv' });
+    rq.playJobs.set('q2', { startedAt: nowQ, lastSeen: nowQ, error: '', cancelled: '', rel: 'q2.mkv' });
+    let releaseQ = null;
+    const holdQ = new Promise((res) => { releaseQ = res; });
+    const pq1 = rq.withPlaySlot(() => holdQ, 'q1');
+    const pq2 = rq.withPlaySlot(() => Promise.resolve(true), 'q2');
+    const sq = rq.playJobsSnapshot();
+    const mapQ = {};
+    for (const j of sq.jobs) mapQ[j.rel] = j.queued;
+    ok(mapQ['q1.mkv'] === false && mapQ['q2.mkv'] === true, 'queued 标记: 在跑 false / 排队等待 true (T-20261228-08)', JSON.stringify(mapQ));
+    ok(sq.queue === 1 && sq.active === 1, 'queued 快照计数 queue 1 / active 1', JSON.stringify({ q: sq.queue, a: sq.active }));
+    releaseQ(true);
+    await pq1; await pq2;
+  }
+  /* T-20261229-01: 排队中的转码没有 playProg.tier, 类型取登记时的计划 kind; 缺 kind 不默认成转封装. */
+  {
+    const { reg: rk } = make();
+    const nowK = Date.now();
+    rk.playJobs.set('rk1', { startedAt: nowK, lastSeen: nowK, error: '', cancelled: '', rel: 'run-remux.mkv', kind: 'remux' });
+    rk.playJobs.set('rk2', { startedAt: nowK, lastSeen: nowK, error: '', cancelled: '', rel: 'queued-transcode.mp4', kind: 'transcode' });
+    rk.playJobs.set('rk3', { startedAt: nowK, lastSeen: nowK, error: '', cancelled: '', rel: 'unknown.mkv' });
+    rk.playProg.set('rk1', { tier: 0, stage: '换容器(无损)', pct: 38, speed: '12x' });
+    let releaseK = null;
+    const holdK = new Promise((res) => { releaseK = res; });
+    const pk1 = rk.withPlaySlot(() => holdK, 'rk1');
+    const pk2 = rk.withPlaySlot(() => Promise.resolve(true), 'rk2');
+    const sk = rk.playJobsSnapshot();
+    const byRel = {};
+    for (const j of sk.jobs) byRel[j.rel] = j;
+    ok(byRel['run-remux.mkv'].kind === 'remux' && byRel['run-remux.mkv'].tier === 0 && byRel['run-remux.mkv'].queued === false, '在跑转封装: kind=remux / tier=0 / queued=false', byRel['run-remux.mkv']);
+    ok(byRel['queued-transcode.mp4'].kind === 'transcode' && byRel['queued-transcode.mp4'].tier === null && byRel['queued-transcode.mp4'].queued === true, '排队转码: tier 尚无但 kind=transcode / queued=true', byRel['queued-transcode.mp4']);
+    ok(byRel['unknown.mkv'].kind === '' && byRel['unknown.mkv'].tier === null, '既无 tier 又无计划 kind: 回空串, 不默认转封装', byRel['unknown.mkv']);
+    releaseK(true);
+    await pk1; await pk2;
+  }
   const mine = reg.playJobsSnapshot((rec) => rec.owner === 'ownerA');
   ok(mine.jobs.length === 1 && mine.jobs[0].rel === 'e.mkv' && mine.queue === 0 && mine.active === 1 && mine.max === 20, '按 owner 过滤快照只返回自己的任务', JSON.stringify(mine));
 }

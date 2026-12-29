@@ -1217,11 +1217,19 @@ const BG_PROBE = `(async function(){
     out.badgesAfter = document.querySelectorAll('#' + hostId + ' .jbadge, #' + hostId + ' .jbadge-inline').length;
     out.vidRel = vidRel;
   }
-  // ④ 页面右下角状态条
-  syncJobs({ jobs: [{ rel: 'y.mp4', tier: 2, pct: 12, stage: '视频重编码', speed: '3x', background: true }], queue: 1, active: 1, max: 1 });
+  // ④ 右下角任务面板(#bgChip): 有任务才出现. T-20261228-07/08 起它由一条扁平状态条改成
+  //    收起圆点 + 展开面板, 标题就是 后台任务; 任务数/进行中/排队数/类型/进度全写在面板里.
+  //    这里摆一条在跑(带进度)和一条排队, 两种状态都得出现在面板文案里.
+  syncJobs({ jobs: [
+    { rel: 'y.mp4', tier: 2, pct: 12, stage: '视频重编码', speed: '3x', background: true },
+    { rel: 'w.mp4', tier: 1, queued: true, audioIdx: 0 },
+  ], queue: 1, active: 1, max: 1 });
   var chip = document.getElementById('bgChip');
   out.chipShown = !!(chip && chip.classList.contains('show'));
   out.chipTx = chip ? chip.textContent.replace(/\\s+/g, ' ').trim() : '';
+  out.chipCount = (function () { var c = document.querySelector('#bgChip #bgpCount'); return c ? String(c.textContent || '') : ''; })();
+  out.chipRows = document.querySelectorAll('#bgChip .bgp-row').length;
+  out.chipQueued = document.querySelectorAll('#bgChip .bgp-row.queued').length;
   syncJobs({ jobs: [] });
   out.chipAfter = !!(chip && chip.classList.contains('show'));
   // ④b ★ 状态条收起(2026-10-16):服务端那边取消了, 页面最晚 2 秒内要收掉
@@ -1253,7 +1261,7 @@ const BG_PROBE = `(async function(){
   syncJobs({ jobs: [{ rel: 'z.mp4', tier: 1, pct: 5, stage: '复制音轨', background: true }], queue: 0, active: 1, max: 1 });
   var chipC = document.getElementById('bgChip');
   out.chipBeforeSelf = !!(chipC && chipC.classList.contains('show'));
-  var cbtn = document.getElementById('bgcCancel');
+  var cbtn = document.querySelector('#bgChip .bgp-row[data-rel="z.mp4"] button[data-act="cancel"]');
   out.selfBtnFound = !!cbtn;
   if (cbtn) cbtn.click();
   out.chipAfterSelf = !!(chipC && chipC.classList.contains('show'));
@@ -1316,12 +1324,14 @@ const ADV_PROBE = `(async function(){
   var longE = (state.list || []).filter(function (e) { return /纪录片/.test(e.rel); })[0];
   VID2 = longE ? longE.rel : '';
 
-  /* ① 多任务排队:两个后台任务 + 排队 2 */
+  /* ① 多任务:一条在跑 + 一条排队. T-20261228-07/08 起面板按每条任务自己的 queued 计数,
+        不再读快照顶层的 queue/active; 这里让 B 带 queued:true, 与真服务 playJobsSnapshot 同口径. */
   var A = { rel: VID1, tier: 1, pct: 45, stage: '复制音轨', speed: '3.1x', background: true, audioIdx: 0 };
-  var B = { rel: VID2, tier: 2, pct: 12, stage: '视频重编码', speed: '1.2x', background: true, audioIdx: 0 };
-  await setJobs({ jobs: [A, B], queue: 2, active: 1, max: 1 });
+  var B = { rel: VID2, tier: 2, queued: true, background: true, audioIdx: 0 };
+  await setJobs({ jobs: [A, B], queue: 1, active: 1, max: 1 });
   out.q1shown = chipShown();
   out.q1chip = chipTx();
+  out.q1count = (function () { var c = document.querySelector('#bgChip #bgpCount'); return c ? String(c.textContent || '') : ''; })();
   out.q1badges = badgedRels();
 
   /* ② 排队中取消:排队那个(第二个)被取消 -> 状态条/角标自己收敛 */
@@ -1330,7 +1340,7 @@ const ADV_PROBE = `(async function(){
   out.q2ms = -1;
   while (performance.now() - t0 < 3200) {
     await sleep(100);
-    if (/1 个/.test(chipTx()) && !/排队/.test(chipTx())) { out.q2ms = Math.round(performance.now() - t0); break; }
+    if (/1 进行中/.test(chipTx()) && !/排队/.test(chipTx())) { out.q2ms = Math.round(performance.now() - t0); break; }
   }
   out.q2chip = chipTx();
   out.q2badges = badgedRels();
@@ -1360,30 +1370,41 @@ const ADV_PROBE = `(async function(){
   /* ③b 从状态条点"取消":请求必须打在**那条音轨**上并带上来源(音轨号在 server 侧是键的一部分) */
   clearToasts();
   await setJobs({ jobs: [{ rel: VID1, tier: 2, pct: 66, stage: '视频重编码', background: true, audioIdx: 1 }], queue: 0, active: 1, max: 1 });
-  var cb = document.getElementById('bgcCancel');
+  var cb = document.querySelector('#bgChip .bgp-row[data-rel="' + VID1 + '"] button[data-act="cancel"]');
   out.q3bBtn = !!cb;
   if (cb) cb.click();
   out.q3bChipGone = !chipShown();
 
-  /* ④ 完成提示:页面开着 vs 关着再打开 */
+  /* ④ 完成提示: T-20261228-06 起走底部常驻通知栏 (#doneDock), 不再是一次性 toast.
+     服务端未 ack 的事件一拉回来就进栏 (单条 = 一行标题 + 打开/已读; 多条 = 折叠面板);
+     同一个 rel 再问一次只占一行, 不重复加行. */
+  await sleep(300);      // 上一段点[取消]的 toast 在 fetch 回来后才弹, 先等它落地再清
   clearToasts();
-  try { localStorage.setItem('fb-play-done-seen', '2000'); } catch (e) {}
-  await fetch('/api/__test/playdone?name=' + encodeURIComponent('老片.mkv') + '&at=1000&now=2500');
-  await checkPlayDone();
-  out.d1oldToasted = toasts().some(function (s) { return /老片/.test(s); });
-  try { localStorage.setItem('fb-play-done-seen', '2000'); } catch (e) {}
+  try { await fetch('/api/__test/playdone?clear=1'); } catch (e) {}
+  doneAcked.clear(); doneEvs = []; doneMulti = false; doneOpen = false;
+  try { renderDoneDock(); } catch (e) {}
   await fetch('/api/__test/playdone?name=' + encodeURIComponent(VID2) + '&at=3000&now=4000');
   await checkPlayDone();
-  out.d2toasts = toasts().filter(function (s) { return /已转好/.test(s); });
-  try { out.d2seen = localStorage.getItem('fb-play-done-seen'); } catch (e) { out.d2seen = 'n/a'; }
-  await checkPlayDone();                          // 再问一次:同一条不许重复弹
-  out.d3count = toasts().filter(function (s) { return /已转好/.test(s); }).length;
+  out.d1dock = (function () { var d = document.getElementById('doneDock'); return !!(d && d.classList.contains('show')); })();
+  out.d1title = (function () { var e = document.querySelector('#doneDock .done-title'); return e ? String(e.textContent || '') : ''; })();
+  out.d1toast = document.querySelectorAll('#toast:not([hidden])').length;   // 不许再弹一次性 toast
+  await checkPlayDone();                          // 再问一次:同一个 rel 只占一行
+  out.d2rows = document.querySelectorAll('#doneDock .done-row, #doneDock .done-bar').length;
+  out.d2evs = doneEvs.length;
+  /* 已读: 收进 doneAcked, 之后同一 rel 再拉回来也不许重新入栏 (事件按 at 比较, 不是按“看过没”). */
+  var ackBtn = document.querySelector('#doneDock button[data-done-act="ack"]');
+  out.d3btn = !!ackBtn;
+  if (ackBtn) ackBtn.click();
+  out.d3dock = (function () { var d = document.getElementById('doneDock'); return !!(d && d.classList.contains('show')); })();
+  await checkPlayDone();
+  out.d3back = (function () { var d = document.getElementById('doneDock'); return !!(d && d.classList.contains('show')); })();
   clearToasts();
-  try { localStorage.setItem('fb-play-done-seen', '0'); } catch (e) {}
   await fetch('/api/__test/playdone?names=' + encodeURIComponent('无间道.mkv') + ',' + encodeURIComponent('金手指.mkv') + ',' + encodeURIComponent('无间道2.mkv') + ',' + encodeURIComponent('金手指2.mkv') + '&at=5000&now=6000');
   await checkPlayDone();
-  out.d4count = document.querySelectorAll('#toast:not([hidden])').length;
-  out.d4toasts = toasts();
+  out.d4title = (function () { var e = document.querySelector('#doneDock #doneHdTitle'); return e ? String(e.textContent || '') : ''; })();
+  out.d4multi = (function () { var d = document.getElementById('doneDock'); return !!(d && d.querySelector('.done-acc') && !d.querySelector('.bd:not([hidden])')); })();
+  out.d4evs = doneEvs.length;
+  out.d4toasts = document.querySelectorAll('#toast:not([hidden])').length;
   out.d4box = !!document.getElementById('toastBox');
 
   /* ⑤ 空目录 / 搜索结果:回包里**没有** jobs 键时不许把状态条和角标清掉 */
@@ -2168,10 +2189,13 @@ const RMX_PROBE = `(async function(){
     ck('状态条:自己点"取消"这一下本地立刻摘掉(不等下一轮轮询)',
       g.chipBeforeSelf === true && g.selfBtnFound === true && g.chipAfterSelf === false && g.cancelToast === true,
       JSON.stringify({ 点前: g.chipBeforeSelf, 按钮在: g.selfBtnFound, 点后: g.chipAfterSelf, 提示: g.cancelToast }));
-    ck('页面状态条:有任务时出现并写明档位/排队数,清空后自己收起(不再有"后台"字样)',
-      g.chipShown === true && /转码/.test(g.chipTx || '') && !/后台/.test(g.chipTx || '')
-      && /排队 1/.test(g.chipTx || '') && g.chipAfter === false,
-      g.chipShown + ' | ' + g.chipTx + ' | ' + g.chipAfter);
+    ck('任务面板:有任务时出现, 计数 2 与摘要(1 进行中 + 1 排队)都对, 清空后自己收起',
+      g.chipShown === true && g.chipCount === '2' && g.chipRows === 2 && g.chipQueued === 1
+      && /后台任务/.test(g.chipTx || '') && /转码/.test(g.chipTx || '')
+      && /1 进行中/.test(g.chipTx || '') && /1 排队/.test(g.chipTx || '')
+      && g.chipAfter === false,
+      JSON.stringify({ 显示: g.chipShown, 计数: g.chipCount, 行: g.chipRows, 排队: g.chipQueued,
+                       收起: g.chipAfter, 文案: g.chipTx }));
     ck('提示条 div.toast:出现后按时自己消失(名字截断由 truncMid 负责)',
       (g.toastNow || []).some((t) => /已转好/.test(t)) && g.toastLater === 0,
       JSON.stringify([g.toastNow, g.toastLater]));
@@ -2193,16 +2217,16 @@ const RMX_PROBE = `(async function(){
     ck('敌意:这一趟拿到的目录里确实有两部视频(否则下面的角标断言是空的)',
       /片段\.mp4/.test(JSON.stringify(av.listRels || [])) && /纪录片/.test(JSON.stringify(av.listRels || [])),
       JSON.stringify(av.listRels));
-    ck('排队:两个任务 + 排队 2 -> 状态条报"2 个 · 排队 2"并带上第一部的进度',
-      av.q1shown === true && /转封装 2 个/.test(av.q1chip || '') && /排队 2/.test(av.q1chip || '')
-      && /45%/.test(av.q1chip || ''),
-      av.q1chip);
+    ck('任务面板:两条任务 -> 计数 2, 摘要写 "1 进行中 · 1 排队", 在跑那条带 45% 进度',
+      av.q1shown === true && av.q1count === '2' && /1 进行中/.test(av.q1chip || '')
+      && /1 排队/.test(av.q1chip || '') && /45%/.test(av.q1chip || ''),
+      JSON.stringify({ 显示: av.q1shown, 计数: av.q1count, 文案: av.q1chip }));
     ck('排队:两颗角标各就各位(两个视频都在转, 不是只标了一个)',
       (av.q1badges || []).length === 2 && (av.q1badges || []).indexOf('片段.mp4') >= 0
       && (av.q1badges || []).some((r) => /纪录片/.test(r)),
       JSON.stringify(av.q1badges));
-    ck('排队中取消:≤2 秒收敛成"1 个",排队数消失,被取消那颗角标撤掉,正在跑那颗还在',
-      av.q2ms >= 0 && av.q2ms <= 2000 && /1 个/.test(av.q2chip || '') && !/排队/.test(av.q2chip || '')
+    ck('排队中取消:≤2 秒收敛成"1 进行中",排队数消失,被取消那颗角标撤掉,正在跑那颗还在',
+      av.q2ms >= 0 && av.q2ms <= 2000 && /1 进行中/.test(av.q2chip || '') && !/排队/.test(av.q2chip || '')
       && (av.q2badges || []).length === 1 && av.q2activeBadge === true,
       '收敛=' + av.q2ms + 'ms | ' + av.q2chip + ' | ' + JSON.stringify(av.q2badges));
     ck('切音轨:旧任务被取消 + 切到第 2 条音轨(不再有"后台标志"这一说)',
@@ -2217,18 +2241,20 @@ const RMX_PROBE = `(async function(){
     ck('取消请求打在**那条音轨**上并带上来源(from=chip)',
       hits.map((h) => decodeURIComponent(h)).some((h) => h === '/api/play/cancel?rel=片段.mp4&audio=1&from=chip'),
       JSON.stringify(hits.filter((h) => h.indexOf('/api/play/cancel') === 0).map((h) => decodeURIComponent(h)).slice(-3)));
-    ck('完成提示:页面**开着**时不补播比本页更老的完成事件(不然一刷新就弹旧账)',
-      av.d1oldToasted === false, '老片弹了吗=' + av.d1oldToasted);
-    ck('完成提示:页面**关着**时转好的,下次打开补一条(长名截断,后缀留住)',
-      (av.d2toasts || []).length === 1 && /已转好/.test(av.d2toasts[0] || '')
-      && /\.\.\./.test(av.d2toasts[0] || ''),
-      JSON.stringify(av.d2toasts));
-    ck('完成提示:补播后记下时间戳,同一条不会重复弹',
-      av.d2seen === '4000' && av.d3count === 1, 'seen=' + av.d2seen + ' 再问一次=' + av.d3count);
-    ck('多完成提示合并为一条现有 toast, 4 条事件全部计入且只显示前 3 个名字加"等", 不再出现多个 #toastBox 节点重叠',
-      av.d4count === 1 && av.d4box === false && (av.d4toasts || []).length === 1
-      && /4 个视频已转好/.test(av.d4toasts[0] || '') && /等/.test(av.d4toasts[0] || ''),
-      JSON.stringify({ count: av.d4count, toasts: av.d4toasts, toastBox: av.d4box }));
+    ck('完成提示:走底部常驻通知栏(单条 = 一行标题 + 打开/已读), 不再弹一次性 toast',
+      av.d1dock === true && /已转好/.test(av.d1title || '') && /\.\.\./.test(av.d1title || '')
+      && av.d1toast === 0,
+      JSON.stringify({ 栏: av.d1dock, 标题: av.d1title, 一次性toast: av.d1toast }));
+    ck('完成提示:同一个文件再拉一次仍只占一行, 不重复入栏',
+      av.d2rows === 1 && av.d2evs === 1,
+      JSON.stringify({ 行: av.d2rows, 事件: av.d2evs }));
+    ck('完成提示:点[已读]后收栏, 同一个 rel 再拉回来也不重新入栏',
+      av.d3btn === true && av.d3dock === false && av.d3back === false,
+      JSON.stringify({ 按钮: av.d3btn, 点后: av.d3dock, 再拉: av.d3back }));
+    ck('多条完成:折叠面板标题写"4 个视频已转好", 4 条全部入栏, 明细默认收起, 仍无 #toastBox',
+      av.d4evs === 4 && /4 个视频已转好/.test(av.d4title || '') && av.d4multi === true
+      && av.d4toasts === 0 && av.d4box === false,
+      JSON.stringify({ 事件: av.d4evs, 标题: av.d4title, 折叠: av.d4multi, toast: av.d4toasts, box: av.d4box }));
     ck('空目录 / 搜索结果的回包(**不带 jobs**)不许把状态条和角标清掉',
       av.e1chip === true && av.e2chip === true && av.e3chip === true
       && av.e1badges === 1 && av.e2badges === 1 && av.e3badges === 1 && av.e3tx === av.e1tx,
@@ -2409,9 +2435,9 @@ const RMX_PROBE = `(async function(){
     ck('直链面板:[关闭] 之后(没有可看的东西)灯箱要退出去, 不许留一个黑灯箱',
       (rp.afterClose || {}).panelHidden === true && (rp.afterClose || {}).viewerOpen === false,
       JSON.stringify(rp.afterClose));
-    /* ---------------- T-20261228-05: 任务归属与统一 toast 的真实页面回归 ----------------
+    /* ---------------- T-20261228-05: 任务归属与完成通知栏的真实页面回归 ----------------
        R1: 全新页面 (无本地任务) 首次加载必须拉一次 /api/play/jobs, 才能看到别人任务的只读文件角标;
-           A 在任务进行中重载后, 任务消失时要补查完成事件并弹一条 toast.
+           A 在任务进行中重载后, 任务消失时要补查完成事件并进底部通知栏 (#doneDock).
        N2: 非发起客户端跟随进度时没有取消按钮, 切音轨只停本地轮询, 不发 cancel, 不弹"已取消", 不落取消屏. */
     const stubBase = 'http://127.0.0.1:' + port;
     const setStubJobs = (jobs) => fetch(stubBase + '/api/__test/playjobs', {
@@ -2427,6 +2453,10 @@ const RMX_PROBE = `(async function(){
           if (e && nodes[i].querySelector('.jbadge, .jbadge-inline')) res.push(e.rel); }
         return res; })(),
       toast: (function(){ var t = document.getElementById('toast'); return (t && !t.hidden) ? String(t.textContent || '') : ''; })(),
+      dock: (function(){ var d = document.getElementById('doneDock');
+        if (!d || !d.classList.contains('show')) return '';
+        var t = d.querySelector('.done-title') || d.querySelector('#doneHdTitle');
+        return t ? String(t.textContent || '') : ''; })(),
       toastNodes: document.querySelectorAll('#toast').length,
       cid: playClientId()
     })`;
@@ -2434,6 +2464,8 @@ const RMX_PROBE = `(async function(){
       await S('Emulation.setUserAgentOverride', { userAgent: DESKTOP_UA });
       await S('Emulation.setDeviceMetricsOverride', { width: 1280, height: 900, deviceScaleFactor: 1, mobile: false });
       const out = {};
+      // 先清掉前几趟留在桩服务里的完成事件, 否则页面一打开就把旧账全拉进通知栏
+      await fetch(stubBase + '/api/__test/playdone?clear=1');
       // (a) 全新页面 (localStorage 为空), 服务端只有别人发起的任务 (mine:false)
       await setStubJobs([{ rel: '片段.mp4', tier: 1, pct: 45, stage: '复制音轨', audioIdx: 0, mine: false }]);
       await S('Page.navigate', { url });
@@ -2448,15 +2480,14 @@ const RMX_PROBE = `(async function(){
       let b = null;
       for (let i = 0; i < 24; i++) { await sleep(150); b = JSON.parse(await EV(OWNED_SNAP)); if (b.mine === 1 && b.chip) break; }
       out.b = b;
-      // (c) 任务完成: 从 jobs 消失 + 完成事件可查 -> 轮询发现自己的任务消失, 补查并弹一条完成 toast
-      await EV("localStorage.setItem('fb-play-done-seen','0')");
+      // (c) 任务完成: 从 jobs 消失 + 完成事件可查 -> 轮询发现自己的任务消失, 补查并进底部通知栏
       await fetch(stubBase + '/api/__test/playdone?name=' + encodeURIComponent('片段.mp4') + '&at=5000&now=6000');
       await setStubJobs([]);
       let c = null;
       for (let i = 0; i < 40; i++) {
         await sleep(150);
         c = JSON.parse(await EV(OWNED_SNAP));
-        if (/已转好/.test(c.toast)) break;
+        if (/已转好/.test(c.dock)) break;
       }
       out.c = c;
       return out;
@@ -2470,9 +2501,9 @@ const RMX_PROBE = `(async function(){
       (ov.b || {}).jobs === 1 && (ov.b || {}).mine === 1 && (ov.b || {}).chip === true
       && (ov.b || {}).cid === (ov.a || {}).cid,
       JSON.stringify({ a: { cid: (ov.a || {}).cid, mine: (ov.a || {}).mine }, b: ov.b }));
-    ck('任务归属 R1: A 重载后任务完成 -> 轮询发现自己的任务消失, 补查完成事件并弹一条 toast',
-      (ov.c || {}).jobs === 0 && (ov.c || {}).mine === 0 && /已转好/.test((ov.c || {}).toast || '')
-      && /片段/.test((ov.c || {}).toast || '') && (ov.c || {}).toastNodes === 1,
+    ck('任务归属 R1: A 重载后任务完成 -> 轮询发现自己的任务消失, 补查完成事件并入通知栏',
+      (ov.c || {}).jobs === 0 && (ov.c || {}).mine === 0 && /已转好/.test((ov.c || {}).dock || '')
+      && /片段/.test((ov.c || {}).dock || '') && (ov.c || {}).toastNodes === 1,
       JSON.stringify(ov.c));
     await setStubJobs([]);
     await fetch(stubBase + '/api/__test/playdone?clear=1');

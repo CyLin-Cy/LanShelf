@@ -527,6 +527,21 @@ async function ensurePlayable(abs, st, tkey) {
   return task;
 }
 
+/** 任务计划类型: transcode = 视频重编码, remux = 只换容器或音轨.
+ *  由播放计划与拒绝路径共用的判据决定, 在任务登记时就固定下来;
+ *  排队与准备阶段没有 playProg.tier, 不能从进度反推类型.
+ *  拿不到计划时返回空串, 由界面显示中性文案, 不默认成转封装. */
+function plannedJobKind(abs, st, audioIdx, force, supplied) {
+  if (supplied === 'transcode' || supplied === 'remux') return supplied;
+  if (force) return 'transcode';
+  try {
+    const why = playReason(abs, st, [], audioIdx);
+    return why && why.videoBad ? 'transcode' : 'remux';
+  } catch (_) {
+    return '';
+  }
+}
+
 /** 一个视频现在的转封装状态(前端轮询/取消/托盘都吃这一份).
  *  ⚠ 默认带副作用:没有缓存命中,也没有在跑的任务时, 它会**顺手开一个后台转封装**.
  *     HTTP 层只有 POST /api/play/start 传 start:true; GET /api/play/status 固定 start:false 只读.
@@ -633,7 +648,11 @@ function playStatus(abs, st, audioIdx = 0, opts) {
   // ★ 只读档到这儿必须**掉头**:下面那三行就是"起一个新任务"(登记 + 打日志 + 排队转).
   //   取消/状态条那两条路只是来问状态, 问状态不该产生工作.
   if (!mayStart) return { ready: false, converting: false };
-  const rec = { startedAt: Date.now(), lastSeen: Date.now(), error: '', cancelled: '', rel: toRel(abs), abs, audioIdx, force, owner };
+  const rec = {
+    startedAt: Date.now(), lastSeen: Date.now(), error: '', cancelled: '',
+    rel: toRel(abs), abs, audioIdx, force, owner,
+    kind: plannedJobKind(abs, st, audioIdx, force, opts && opts.kind),
+  };
   playJobs.set(t.key, rec);
   log(`开始后台转封装:${path.basename(abs)}(${fmtBytes(st.size)})`
     + `${force ? '(客户端报解不了,强制重编码)' : ''}${taskRegistry.getPlayWaiting() ? `,前面还有 ${taskRegistry.getPlayWaiting()} 个排队` : ''}`);
