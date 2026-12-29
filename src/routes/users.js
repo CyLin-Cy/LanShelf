@@ -33,7 +33,11 @@
        reloadUsers(); authCache.clear(); dropUserSessions(name, 'password-changed');
        log `${exact?已更新:已添加}用户:<name>(当前共 N 个)`; firstAccount = wasEmpty && list.length > 0;
        if firstAccount log 已添加第一个账号:<name>; 200 { users, ...(firstAccount ? { firstAccount:true,
-       foldersAllVisible: getRoots().filter(r => r.users === undefined).length } : {}) }. */
+       foldersAllVisible: getRoots().filter(r => r.users === undefined).length } : {}) }.
+   T-20261230-10 (A-05): after action/name parse sets req.__auditAction =
+   'users.' + action (set/role/delete) and req.__auditTarget = name, so the
+   generic sendJson audit hook records the target account and the concrete action.
+   GET and non-POST 405 branches return before these fields are set. */
 
 const route = {
   path: '/api/users',
@@ -54,6 +58,11 @@ const route = {
     try { body = await c.readJsonBody(req); } catch (e) { return c.sendError(res, 400, e.message); }
     const action = String((body && body.action) || 'set');
     const name = String((body && body.name) || '').trim();
+    const auditKind = action === 'role' ? 'role' : action === 'delete' ? 'delete' : 'set';
+    if (req) {
+      req.__auditAction = 'users.' + auditKind;
+      req.__auditTarget = name;
+    }
     if (!name) return c.sendError(res, 400, '用户名不能为空');
     const list = c.getUsers().slice();
     const ci = (s) => String(s).toLowerCase();

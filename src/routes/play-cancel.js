@@ -12,7 +12,11 @@ const playOwner = require('../play-owner');
      - word = 转码 when progress tier >= 2 or force, else 转封装;
      - why text by from (page/chip -> 你在网页取消了这次的<word>; nav -> 离开播放页时自动取消(这次没按过后台);
        else -> 你在设置页取消了这次的<word>);
-     - cancelPlayJob(...); 200 { rel, audioIdx, stopped, cancelled: stopped, ...playStatus(abs, st, audioIdx, {start:false, force}) }. */
+     - cancelPlayJob(...); 200 { rel, audioIdx, stopped, cancelled: stopped, ...playStatus(abs, st, audioIdx, {start:false, force}) }.
+   T-20261230-10 (A-05): the 200 exit (stopped true or false) writes one explicit
+   adminAudit action='play/cancel' target=rel user=content user via='content' ok:true
+   and sets req.__auditDetail so the admin-override path is not double-audited by
+   the generic sendJson hook. 403/400/404 exits add no audit. */
 
 const route = {
   path: '/api/play/cancel',
@@ -73,8 +77,17 @@ const route = {
       : from === 'nav' ? '离开播放页时自动取消(这次没按过后台)'
         : ('你在设置页取消了这次的' + word);
     const stopped = c.cancelPlayJob(abs, st, audioIdx, why, u.searchParams.get('force') === '1', from, tkey);
-    return c.sendJson(c.res, 200, Object.assign({ rel, audioIdx, taskKey: tkey, kind, stopped, cancelled: stopped },
-      c.playStatus(abs, st, audioIdx, { start: false, force: u.searchParams.get('force') === '1', owner })));
+    const body = Object.assign({ rel, audioIdx, taskKey: tkey, kind, stopped, cancelled: stopped },
+      c.playStatus(abs, st, audioIdx, { start: false, force: u.searchParams.get('force') === '1', owner }));
+    if (c.req) c.req.__auditDetail = true;
+    if (typeof c.adminAudit === 'function') {
+      c.adminAudit({
+        ip: typeof c.clientIp === 'function' ? c.clientIp(c.req) : '',
+        user: c.user, via: 'content', action: 'play/cancel', target: rel,
+        reason: (stopped ? 'stopped' : 'no-task') + ':' + kind, ok: true, status: 200,
+      });
+    }
+    return c.sendJson(c.res, 200, body);
   },
 };
 

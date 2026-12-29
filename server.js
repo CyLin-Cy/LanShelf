@@ -2945,8 +2945,9 @@ function auditToolPath(req, action, target, ok, status, reason) {
   req.__auditDetail = true;
 }
 
-/* 审计动作的中文名. 键就是 adminAudit 写进记录里的 action: 手写的几个(admin.* / session.*)
-   加上通用钩子按路径生成的(p.slice(5), 如 config / users / play-ack).
+/* 审计动作的中文名. 键就是 adminAudit 写进记录里的 action: 手写的几个
+   (admin.* / session.* / login / logout / play/start / play/cancel) 加上通用钩子按路径生成的
+   (p.slice(5), 如 config / roots) 与路由自定义的 users.set/users.role/users.delete.
    新接口忘了登记不影响记录本身 -- 找不到就原样显示 action, 只是不好读; 加写接口时顺手补一行. */
 const AUDIT_ACT = {
   'admin.challenge': '管理员登录挑战',
@@ -2958,6 +2959,9 @@ const AUDIT_ACT = {
   'admin.config': '改远程访问设置',
   config: '改配置',
   users: '改账号',
+  'users.set': '设置账号',
+  'users.role': '改账号角色',
+  'users.delete': '删除账号',
   roots: '改共享文件夹',
   covers: '改封面图',
   theme: '改主题',
@@ -2967,8 +2971,9 @@ const AUDIT_ACT = {
   'ffmpeg.path': '改 FFmpeg 路径',
   login: '内容登录',
   logout: '内容退出',
-  'play/ack': '播放确认',
+  'play/start': '开始播放任务',
   'play/cancel': '取消播放',
+  // ack 不审计: 不登记 play/ack.
 };
 
 /* 记录里的 ts 是 ISO(UTC). 页面上要跟运行日志同一把尺: 本地时间, 形如 2026-10-30 18:20:03 --
@@ -8288,7 +8293,9 @@ function sendJson(res, status, obj, opts) {
       res.__auditDone = true;
       const rec = {
         ip: clientIp(auditReq), user: a.user, via: a.viaLocal ? 'local' : 'remote',
-        action: auditPath.slice(5), status, ok: status < 400,
+        action: auditReq.__auditAction || auditPath.slice(5),
+        target: auditReq.__auditTarget || '',
+        status, ok: status < 400,
       };
       const failsBefore = auditHealth.writeFails;
       adminAudit(rec, { noQueue: true });
@@ -8641,11 +8648,19 @@ async function handleContentLogin(req, res) {
   const rec = findUser(name);
   if (!rec || !(await verifyUser(list, name, password))) {
     noteAuthFail(ip);
+    adminAudit({
+      ip, user: name, via: 'content', action: 'login', target: name,
+      reason: 'bad-credentials', ok: false, status: 401,
+    });
     return sendJson(res, 401, { error: '用户名或密码不正确' });
   }
   clearAuthFail(ip);
   const sid = createContentSession(rec, req);
   res.setHeader('Set-Cookie', contentCookie(sid, Math.floor(CONTENT_IDLE_MS / 1000)));
+  adminAudit({
+    ip, user: rec.name, via: 'content', action: 'login', target: rec.name,
+    ok: true, status: 200,
+  });
   return sendJson(res, 200, { ok: true, user: rec.name, role: normRole(rec.role) });
 }
 
@@ -8739,6 +8754,7 @@ async function handle(req, res) {
       return route.handler({
         req, res, evaluateSource, sendError, handleContentLogin, handleSyncEvents,
         dropContentSession, CONTENT_COOKIE, sendJson, beginShutdown,
+        adminAudit, clientIp, contentSessionFrom,
       });
     }
   }
@@ -8820,6 +8836,7 @@ async function handle(req, res) {
     if (route) {
       return route.handler({
         req, res, requireAdmin, sendAdminDenied, sendMethodNotAllowed, sendError, sendJson, snapshot: statsSnapshot,
+        adminAudit, clientIp,
         fsp, log,
         playJobsSnapshot, playDone, u,
         admPerm, readJsonBody, updateBrowseOpts, sendCfgSaveError, getBrowseOpts,

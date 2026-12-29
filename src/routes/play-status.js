@@ -33,7 +33,11 @@ const playOwner = require('../play-owner');
            refused:true, refuseReason:adm.reason, needBytes:adm.needBytes, capLimit:adm.capLimit,
            freeBytes:adm.freeBytes, margin:adm.margin, playBytes:adm.total };
      - otherwise 200 { rel, audioIdx, audios, ...reason,
-       ...playStatus(abs, st, audioIdx, {start:startTask, retry:wantRetry, force, kind}) }. */
+       ...playStatus(abs, st, audioIdx, {start:startTask, retry:wantRetry, force, kind}) }.
+   T-20261230-10 (A-05): only startRoute (startTask=true) writes one explicit
+   adminAudit action='play/start' on each 200 exit (native / refused / normal),
+   target=rel, user=content user, via='content', and sets req.__auditDetail.
+   GET/HEAD /api/play/status is read-only and never writes audit. */
 
 function makeHandler(startTask) {
   return async function handler(ctx) {
@@ -60,7 +64,19 @@ function makeHandler(startTask) {
     //   再回一句 native:true 就等于让前端原地打转(以前的表现正是"转封装也失败了"的假话).
     const force = u.searchParams.get('force') === '1';
     const owner = playOwner.ownerKey(user, u.searchParams.get('cid'));
+    const auditStart = (reason, ok) => {
+      if (!startTask) return;
+      if (c.req) c.req.__auditDetail = true;
+      if (typeof c.adminAudit === 'function') {
+        c.adminAudit({
+          ip: typeof c.clientIp === 'function' ? c.clientIp(c.req) : '',
+          user, via: 'content', action: 'play/start', target: rel,
+          reason: reason || '', ok: !!ok, status: 200,
+        });
+      }
+    };
     if (!force && c.rawPlayable(abs, st, audioIdx)) {
+      auditStart('native', true);
       return c.sendJson(res, 200, { ready: true, converting: false, native: true });
     }
     // 顺手把"为什么要转"给前端:它据此把提示写准(浏览器读不到音轨编码,只有服务端能说)
@@ -110,6 +126,7 @@ function makeHandler(startTask) {
              ⚠ 前端推不出来: 它手上只有 plan 那一次回包的 kind, 而用户可能在那之后
                换过音轨(选了浏览器不认的那条 -> 从 remux 变 transcode). 服务端此刻
                手里的 reason 才是对的. */
+        auditStart('refused:' + adm.reason, false);
         return c.sendJson(res, 200, {
           rel, audioIdx, audios, kind,
           ...reason,
@@ -125,6 +142,7 @@ function makeHandler(startTask) {
         });
       }
     }
+    auditStart(kind, true);
     return c.sendJson(res, 200, {
       rel, audioIdx, audios,
       ...reason,

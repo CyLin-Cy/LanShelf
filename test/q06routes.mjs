@@ -554,23 +554,35 @@ const ok = (cond, label, extra) => {
   ok(lt.match('/api/logout', 'POST') === contentLogoutRoute && lt.resolve('/api/logout', 'GET') === null, 'logout 表: 仅 POST 命中, GET 不消费');
   function mkLgOut(opt) {
     const o = opt || {};
-    const calls = { err: [], json: [], dropped: [], headers: {} };
+    const calls = { err: [], json: [], dropped: [], headers: {}, audits: [], order: [] };
     const ctx = {
       req: {}, res: { setHeader: (k, v) => { calls.headers[k] = v; } },
       evaluateSource: () => ({ hostAllowed: o.hostAllowed !== false, explicitCrossSite: !!o.crossSite }),
       sendError: (res, st, msg) => { calls.err.push([st, msg]); return 'err'; },
-      dropContentSession: (req) => { calls.dropped.push(1); },
+      contentSessionFrom: (req) => {
+        calls.order.push('session');
+        return o.session === undefined ? { user: 'alice' } : o.session;
+      },
+      dropContentSession: (req) => { calls.dropped.push(1); calls.order.push('drop'); },
+      adminAudit: (r) => { calls.audits.push(r); calls.order.push('audit'); },
+      clientIp: () => '10.0.0.8',
       CONTENT_COOKIE: 'fb-sid',
       sendJson: (res, st, obj) => { calls.json.push([st, obj]); return 'json'; },
     };
     return { calls, run: () => contentLogoutRoute.handler(ctx) };
   }
   let l = mkLgOut({ hostAllowed: false });
-  ok(l.run() === 'err' && l.calls.err[0][0] === 403 && l.calls.err[0][1] === '请求来源不受信任' && l.calls.dropped.length === 0, 'logout: 非法 Host -> 403 请求来源不受信任, 不删会话');
+  ok(l.run() === 'err' && l.calls.err[0][0] === 403 && l.calls.err[0][1] === '请求来源不受信任' && l.calls.dropped.length === 0 && l.calls.audits.length === 0, 'logout: 非法 Host -> 403 请求来源不受信任, 不删会话不写审计');
   l = mkLgOut({ crossSite: true });
-  ok(l.run() === 'err' && l.calls.err[0][0] === 403 && l.calls.dropped.length === 0, 'logout: 跨站 -> 403, 不删会话');
+  ok(l.run() === 'err' && l.calls.err[0][0] === 403 && l.calls.dropped.length === 0 && l.calls.audits.length === 0, 'logout: 跨站 -> 403, 不删会话不写审计');
   l = mkLgOut({});
   ok(l.run() === 'json' && l.calls.dropped.length === 1 && l.calls.headers['Set-Cookie'] === 'fb-sid=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0' && l.calls.json[0][0] === 200 && l.calls.json[0][1].ok === true, 'logout: 同源 -> 删内容会话, 清 fb-sid cookie, 200 { ok: true }', JSON.stringify(l.calls));
+  const lo = l.calls.audits[0];
+  ok(l.calls.audits.length === 1 && lo && lo.action === 'logout' && lo.target === 'alice' && lo.user === 'alice' && lo.via === 'content' && lo.ok === true && lo.status === 200 && lo.ip === '10.0.0.8', 'logout: 成功写 adminAudit logout target=<当前内容会话 user>, ok/status/ip/via 正确', JSON.stringify(lo));
+  ok(l.calls.order.join(',') === 'session,drop,audit', 'logout: 先读取内容会话 user 再 dropContentSession, 最后写审计', l.calls.order.join(','));
+  l = mkLgOut({ session: null });
+  const lo2 = (l.run() === 'json', l.calls.audits[0]);
+  ok(l.calls.dropped.length === 1 && l.calls.audits.length === 1 && lo2 && lo2.action === 'logout' && lo2.target === '' && lo2.user === '' && lo2.ok === true, 'logout: 无内容会话也写一条 logout 审计, target/user 为空串', JSON.stringify(lo2));
 
   ok(playJobsRoute.path === '/api/play/jobs' && playJobsRoute.methods.join(',') === '*' && playJobsRoute.auth === 'content' && playJobsRoute.perm === null, 'play/jobs 元数据: 任意方法, auth content');
   ok(playDoneRoute.path === '/api/play/done' && playDoneRoute.methods.join(',') === '*' && playDoneRoute.auth === 'content' && playDoneRoute.perm === null, 'play/done 元数据: 任意方法, auth content');
@@ -737,10 +749,11 @@ const ok = (cond, label, extra) => {
   ok(at.match('/api/play/ack', 'POST') === playAckRoute && at.resolve('/api/play/ack', 'GET') === null, 'play/ack 表: 仅 POST 命中');
   function mkAck(opt) {
     const o = opt || {};
-    const calls = { err: [], json: [], logs: [], deleted: [], findArgs: [], resolve: [] };
+    const calls = { err: [], json: [], logs: [], deleted: [], findArgs: [], resolve: [], audits: [] };
+    const req = o.req || {};
     const map = new Map([['K', { cancelled: 'x' }]]);
     const ctx = {
-      res: {}, u: new URL('http://x/api/play/ack' + (o.query || '')),
+      req, res: {}, u: new URL('http://x/api/play/ack' + (o.query || '')),
       user: o.user === undefined ? null : o.user,
       resolvePath: (rel, user) => { calls.resolve = [rel, user]; return o.abs === undefined ? 'X:\\media\\v.mp4' : o.abs; },
       fsp: { stat: async () => { if (o.statErr) throw new Error('gone'); return o.st || { isFile: () => true }; } },
@@ -749,10 +762,11 @@ const ok = (cond, label, extra) => {
       playJobs: map,
       pathBasename: (p) => String(p).split(/[\\/]/).pop(),
       log: (...a) => calls.logs.push(a.join(' ')),
+      adminAudit: (r) => { calls.audits.push(r); },
       sendError: (res, st, msg) => { calls.err.push([st, msg]); return 'err'; },
       sendJson: (res, st, obj) => { calls.json.push([st, obj]); return 'json'; },
     };
-    return { calls, map, run: () => playAckRoute.handler(ctx) };
+    return { calls, map, req, run: () => playAckRoute.handler(ctx) };
   }
   let a = mkAck({ abs: null, query: '?rel=dir%2Fv.mp4' });
   ok(await a.run() === 'err' && a.calls.err[0][0] === 404 && a.calls.err[0][1] === '这个文件不在列表里,或路径越界' && a.calls.resolve[0] === 'dir/v.mp4', 'play/ack: resolvePath 失败 -> 404');
@@ -764,12 +778,14 @@ const ok = (cond, label, extra) => {
   ok(await a.run() === 'err' && a.calls.err[0][0] === 400 && a.calls.err[0][1] === '这不是视频', 'play/ack: 非视频 -> 400 这不是视频');
   a = mkAck({ query: '?rel=dir%2Fv.mp4&audio=2&force=1', rec: { cancelled: '你在网页取消了这次的转封装' } });
   ok(await a.run() === 'json' && a.calls.findArgs[1] === 2 && a.calls.findArgs[2] === true, 'play/ack: audio 与 force 参数传入 findPlayJob');
-  ok(!a.map.has('K') && a.calls.json[0][0] === 200 && a.calls.json[0][1].cleared === true && a.calls.json[0][1].rel === 'dir/v.mp4' && a.calls.json[0][1].audioIdx === 2, 'play/ack: 已取消记录被删除并回 cleared:true');
+  ok(!a.map.has('K') && a.calls.json[0][0] === 200 && a.calls.json[0][1].cleared === true && a.calls.json[0][1].rel === 'dir/v.mp4' && a.calls.json[0][1].audioIdx === 2 && a.calls.audits.length === 0 && a.req.__auditDetail === undefined, 'play/ack: 已取消记录被删除并回 cleared:true, 不调用 adminAudit 不置 __auditDetail');
   ok(a.calls.logs[0] === '已确认取消:v.mp4(你在网页取消了这次的转封装)', 'play/ack: 删除日志 已确认取消:<basename>(<cancelled>)', a.calls.logs[0]);
   a = mkAck({ rec: { cancelled: '' } });
-  ok(await a.run() === 'json' && a.map.has('K') && a.calls.json[0][1].cleared === false && a.calls.logs.length === 0, 'play/ack: 运行中记录不删除, cleared:false');
+  ok(await a.run() === 'json' && a.map.has('K') && a.calls.json[0][1].cleared === false && a.calls.logs.length === 0 && a.calls.audits.length === 0, 'play/ack: 运行中记录不删除, cleared:false, 无审计');
   a = mkAck({ rec: null });
-  ok(await a.run() === 'json' && a.map.has('K') && a.calls.json[0][1].cleared === false, 'play/ack: 无记录 -> cleared:false');
+  ok(await a.run() === 'json' && a.map.has('K') && a.calls.json[0][1].cleared === false && a.calls.audits.length === 0, 'play/ack: 无记录 -> cleared:false, 无审计');
+  const ackSrc = fs.readFileSync(path.join(ROOT, 'src', 'routes', 'play-ack.js'), 'utf8');
+  ok(!/adminAudit|__auditDetail|__auditAction|__auditTarget|requireAdmin/.test(ackSrc), 'play/ack 路由源码不引用审计/管理员钩子 (ack 不审计)');
 }
 
 /* ---------- 3j. /api/covers and /api/play/cancel routes ---------- */
@@ -820,9 +836,10 @@ const ok = (cond, label, extra) => {
   ok(pct.match('/api/play/cancel', 'POST') === playCancelRoute && pct.resolve('/api/play/cancel', 'GET') === null, 'play/cancel 表: 仅 POST 命中');
   function mkCancel(opt) {
     const o = opt || {};
-    const calls = { err: [], json: [], clamp: null, cancel: null, status: null, targetKeys: [] };
+    const calls = { err: [], json: [], clamp: null, cancel: null, status: null, targetKeys: [], audits: [] };
+    const req = o.req || {};
     const ctx = {
-      req: {}, res: {}, u: new URL('http://x/api/play/cancel' + (o.query || '')),
+      req, res: {}, u: new URL('http://x/api/play/cancel' + (o.query || '')),
       user: o.user === undefined ? null : o.user,
       resolvePath: (rel, user) => (o.abs === undefined ? 'X:\\media\\v.mp4' : o.abs),
       fsp: { stat: async () => { if (o.statErr) throw new Error('gone'); return o.st || { isFile: () => true }; } },
@@ -836,13 +853,15 @@ const ok = (cond, label, extra) => {
       admPerm: () => o.adminPerm !== false,
       cancelPlayJob: (abs, st, audioIdx, why, force, from) => { calls.cancel = [abs, st, audioIdx, why, force, from]; return o.stopped === undefined ? true : o.stopped; },
       playStatus: (abs, st, audioIdx, opts) => { calls.status = [audioIdx, opts]; return { ready: false, converting: false }; },
+      adminAudit: (r) => { calls.audits.push(r); },
+      clientIp: () => '10.0.0.6',
       sendError: (res, st, msg) => { calls.err.push([st, msg]); return 'err'; },
       sendJson: (res, st, obj) => { calls.json.push([st, obj]); return 'json'; },
     };
-    return { calls, run: () => playCancelRoute.handler(ctx) };
+    return { calls, req, run: () => playCancelRoute.handler(ctx) };
   }
   let x = mkCancel({ abs: null, query: '?rel=a%2Fv.mp4' });
-  ok(await x.run() === 'err' && x.calls.err[0][0] === 404 && x.calls.err[0][1] === '这个文件不在列表里,或路径越界', 'play/cancel: resolvePath 失败 -> 404');
+  ok(await x.run() === 'err' && x.calls.err[0][0] === 404 && x.calls.err[0][1] === '这个文件不在列表里,或路径越界' && x.calls.audits.length === 0 && x.req.__auditDetail === undefined, 'play/cancel: resolvePath 失败 -> 404, 不新增审计');
   x = mkCancel({ statErr: true });
   ok(await x.run() === 'err' && x.calls.err[0][0] === 404 && x.calls.err[0][1] === '文件不存在', 'play/cancel: stat 失败 -> 404');
   x = mkCancel({ st: { isFile: () => false } });
@@ -853,25 +872,29 @@ const ok = (cond, label, extra) => {
   ok(await x.run() === 'json' && x.calls.clamp[0] === '1' && x.calls.clamp[1].length === 2, 'play/cancel: audio 参数与 probeAudioInfo 结果传入 clampAudioIdx');
   ok(x.calls.cancel[2] === 1 && x.calls.cancel[3] === '你在设置页取消了这次的转码' && x.calls.cancel[4] === false && x.calls.cancel[5] === 'sp', 'play/cancel: 默认 from=sp, tier>=2 用 转码 文案', JSON.stringify(x.calls.cancel));
   ok(x.calls.json[0][1].stopped === true && x.calls.json[0][1].cancelled === true && x.calls.json[0][1].rel === 'a/v.mp4' && x.calls.json[0][1].audioIdx === 1 && x.calls.status[1].start === false && x.calls.status[1].force === false, 'play/cancel: 回包 stopped/cancelled + 只读 playStatus (start:false)', JSON.stringify(x.calls.json[0][1]));
+  const cAudit = x.calls.audits[0];
+  ok(x.calls.audits.length === 1 && cAudit && cAudit.action === 'play/cancel' && cAudit.target === 'a/v.mp4' && cAudit.user === null && cAudit.via === 'content' && cAudit.ok === true && cAudit.status === 200 && cAudit.ip === '10.0.0.6' && cAudit.reason === 'stopped:transcode' && x.req.__auditDetail === true, 'play/cancel: 200 写一条显式 play/cancel 审计 (target=rel, ok:true, reason=stopped:<kind>) 并置 __auditDetail', JSON.stringify(cAudit));
   x = mkCancel({ query: '?from=page&force=1', audioIdx: 0 });
   ok(await x.run() === 'json' && x.calls.cancel[3] === '你在网页取消了这次的转码' && x.calls.cancel[4] === true && x.calls.cancel[5] === 'page' && x.calls.status[1].force === true, 'play/cancel: from=page + force=1 -> 转码文案, force 传 cancelPlayJob 与 playStatus');
   x = mkCancel({ query: '?from=nav', audioIdx: 0 });
   ok(await x.run() === 'json' && x.calls.cancel[3] === '离开播放页时自动取消(这次没按过后台)', 'play/cancel: from=nav 专用文案');
   x = mkCancel({ query: '?from=chip', audioIdx: 0 });
   ok(await x.run() === 'json' && x.calls.cancel[3] === '你在网页取消了这次的转封装', 'play/cancel: from=chip 无 tier/force 用 转封装 文案');
-  x = mkCancel({ query: '', audioIdx: 0, stopped: false });
+  x = mkCancel({ query: '', audioIdx: 0, stopped: false, user: 'alice' });
   ok(await x.run() === 'json' && x.calls.json[0][1].stopped === false && x.calls.json[0][1].cancelled === false, 'play/cancel: 无任务也回 200 stopped:false/cancelled:false');
+  ok(x.calls.audits.length === 1 && x.calls.audits[0].ok === true && x.calls.audits[0].status === 200 && x.calls.audits[0].reason === 'no-task:remux' && x.calls.audits[0].target === '' && x.calls.audits[0].user === 'alice' && x.req.__auditDetail === true, 'play/cancel: 无任务 stopped:false 也写一条 ok:true 审计 (reason=no-task:<kind>)', JSON.stringify(x.calls.audits[0]));
   const CID_A = '0123456789abcdef0123456789abcdef';
   const CID_B = 'fedcba9876543210fedcba9876543210';
   const ownerA = JSON.stringify([CID_A, '']);
   x = mkCancel({ query: '?rel=a%2Fv.mp4&cid=' + CID_B, rec: { owner: ownerA }, adminOk: false });
-  ok(await x.run() === 'err' && x.calls.err[0][0] === 403 && x.calls.cancel === null, 'play/cancel: 非发起客户端且非管理员 -> 403 且不调用取消');
+  ok(await x.run() === 'err' && x.calls.err[0][0] === 403 && x.calls.cancel === null && x.calls.audits.length === 0 && x.req.__auditDetail === undefined, 'play/cancel: 非发起客户端且非管理员 -> 403 且不调用取消不写审计');
   x = mkCancel({ query: '?rel=a%2Fv.mp4&cid=' + CID_A, rec: { owner: ownerA }, adminOk: false });
   ok(await x.run() === 'json' && x.calls.json[0][1].stopped === true && x.calls.cancel !== null, 'play/cancel: 发起客户端可取消自己的任务');
   x = mkCancel({ query: '?rel=a%2Fv.mp4&cid=' + CID_B, rec: { owner: ownerA }, adminOk: true, adminPerm: true });
   ok(await x.run() === 'json' && x.calls.json[0][1].stopped === true && x.calls.cancel !== null, 'play/cancel: 有 play 权限的管理员可取消其它客户端的任务');
+  ok(x.calls.audits.length === 1 && x.calls.audits[0].action === 'play/cancel' && x.calls.audits[0].target === 'a/v.mp4' && x.calls.audits[0].ok === true && x.req.__auditDetail === true, 'play/cancel: 管理员越权取消路径仅一条显式 play/cancel 审计且置 __auditDetail 防通用钩子重复', JSON.stringify(x.calls.audits));
   x = mkCancel({ query: '?rel=a%2Fv.mp4&cid=' + CID_B, rec: { owner: ownerA }, adminOk: true, adminPerm: false });
-  ok(await x.run() === 'err' && x.calls.err[0][0] === 403 && x.calls.cancel === null, 'play/cancel: 管理员无 play 权限仍被 403 拦住');
+  ok(await x.run() === 'err' && x.calls.err[0][0] === 403 && x.calls.cancel === null && x.calls.audits.length === 0, 'play/cancel: 管理员无 play 权限仍被 403 拦住且不写审计');
 }
 
 /* ---------- 3k. /api/login, /api/sync/events (pre-auth) and /api/play/plan routes ---------- */
@@ -2314,18 +2337,18 @@ const ok = (cond, label, extra) => {
       sendJson: (r, status, obj) => { calls.json.push([status, obj]); return 'json'; },
     };
     const out = () => (calls.json.length ? calls.json[calls.json.length - 1][1] : null);
-    return { calls, out, run: () => usersRoute.handler(ctx) };
+    return { calls, out, req, run: () => usersRoute.handler(ctx) };
   }
 
   let g = mkUsers({ adm: { ok: false } });
   ok(await g.run() === 'err' && g.calls.err[0][0] === 403 && g.calls.err[0][1] === '需要管理员(本机页面 / 托盘令牌 / 已登录的远程管理员)' && g.calls.pub.length === 0 && g.calls.write.length === 0, 'users: requireAdmin 失败 -> 403 原文案, 不列账号不写文件');
   g = mkUsers({ method: 'GET', adm: { ok: true, viaLocal: false } });
   let j = (await g.run(), g.out());
-  ok(g.calls.json[0][0] === 200 && j.users.length === 1 && j.users[0].name === 'pub' && g.calls.pub[0] === true && g.calls.perm.length === 0 && g.calls.write.length === 0, 'users: GET -> 200 {users: publicUsers(true)}, 不需要额外权限不写文件');
+  ok(g.calls.json[0][0] === 200 && j.users.length === 1 && j.users[0].name === 'pub' && g.calls.pub[0] === true && g.calls.perm.length === 0 && g.calls.write.length === 0 && g.req.__auditAction === undefined && g.req.__auditTarget === undefined, 'users: GET -> 200 {users: publicUsers(true)}, 不需要额外权限不写文件不设置审计目标');
   for (const m of ['HEAD', 'PUT', 'DELETE', 'PATCH']) {
     g = mkUsers({ method: m });
     const r = await g.run();
-    ok(r === 'err' && g.calls.err[0][0] === 405 && g.calls.err[0][1] === '只支持 GET / POST' && g.calls.pub.length === 0 && g.calls.write.length === 0, 'users: ' + m + ' -> handler 自己 405 只支持 GET / POST (无 Allow 头), 不列账号不写文件');
+    ok(r === 'err' && g.calls.err[0][0] === 405 && g.calls.err[0][1] === '只支持 GET / POST' && g.calls.pub.length === 0 && g.calls.write.length === 0 && g.req.__auditAction === undefined && g.req.__auditTarget === undefined, 'users: ' + m + ' -> handler 自己 405 只支持 GET / POST (无 Allow 头), 不列账号不写文件不改审计目标');
   }
   g = mkUsers({ bodyErr: 'bad json' });
   ok(await g.run() === 'err' && g.calls.err[0][0] === 400 && g.calls.err[0][1] === 'bad json' && g.calls.write.length === 0, 'users: POST readJsonBody 失败 -> 400 e.message');
@@ -2340,6 +2363,7 @@ const ok = (cond, label, extra) => {
   g = mkUsers({ users: [], roots, body: { name: ' alice ', password: '12345678' } });
   j = (await g.run(), g.out());
   ok(g.calls.mk[0] === 'alice' && g.calls.mk[1] === '12345678' && g.calls.mk[2] === 'viewer' && g.calls.write.length === 1 && g.calls.write[0].length === 1 && g.calls.write[0][0].role === 'viewer' && g.calls.reload === 1 && g.calls.authClear === 1 && g.calls.drop[0][0] === 'alice' && g.calls.drop[0][1] === 'password-changed', 'users: 新建首个账号 -> name trim, 记录角色 viewer, 写文件, reloadUsers, 清 authCache, 下线 password-changed');
+  ok(g.req.__auditAction === 'users.set' && g.req.__auditTarget === 'alice', 'users: set 解析后设置 __auditAction=users.set 与 __auditTarget=目标账号', JSON.stringify({ a: g.req.__auditAction, t: g.req.__auditTarget }));
   ok(g.calls.log.length === 2 && g.calls.log[0][0] === '已添加用户:alice(当前共 1 个)' && g.calls.log[1][0] === '已添加第一个账号:alice' && g.calls.json[0][0] === 200 && j.users[0].name === 'pub' && j.firstAccount === true && j.foldersAllVisible === 2 && g.calls.pub[0] === true, 'users: 第一个账号 -> 两条日志, 200 {users, firstAccount:true, foldersAllVisible: users===undefined 的根数量}');
 
   g = mkUsers({ users: [{ name: 'bob', role: 'viewer' }], roots, body: { action: 'set', name: 'alice', password: '12345678' } });
@@ -2369,6 +2393,7 @@ const ok = (cond, label, extra) => {
   g = mkUsers({ users: [{ name: 'bob', role: 'viewer' }], perms: { grantRole: true }, body: { action: 'role', name: 'bob', role: 'admin' } });
   j = (await g.run(), g.out());
   ok(g.calls.json[0][0] === 200 && g.calls.write[0][0].role === 'admin' && g.calls.reload === 1 && g.calls.drop.length === 0 && g.calls.log[0][0] === '已把 bob 的角色改为 admin' && g.calls.authClear === 0 && j.users[0].name === 'pub', 'users: role 提升 viewer->admin -> 写新角色, reload, 不下线会话不清理 authCache, 日志 已把 bob 的角色改为 admin, 200 {users}');
+  ok(g.req.__auditAction === 'users.role' && g.req.__auditTarget === 'bob', 'users: role 解析后设置 __auditAction=users.role 与 __auditTarget=目标账号');
   g = mkUsers({ users: [{ name: 'Bob', role: 'admin' }], perms: { grantRole: true }, body: { action: 'role', name: 'bob', role: 'viewer' } });
   j = (await g.run(), g.out());
   ok(g.calls.json[0][0] === 200 && g.calls.write[0][0].role === 'viewer' && g.calls.drop.length === 1 && g.calls.drop[0][0] === 'Bob' && g.calls.drop[0][1] === 'role-changed' && g.calls.log[0][0] === '已把 Bob 的角色改为 viewer', 'users: role 降级 admin->viewer 按大小写不敏感匹配原名 Bob -> 写 role viewer, 下线 role-changed, 日志用原名');
@@ -2384,6 +2409,7 @@ const ok = (cond, label, extra) => {
   g = mkUsers({ users: [{ name: 'bob', role: 'viewer' }, { name: 'Alice', role: 'viewer' }], adminCfg, body: { action: 'delete', name: 'alice' } });
   j = (await g.run(), g.out());
   ok(g.calls.write.length === 1 && g.calls.write[0].length === 1 && g.calls.write[0][0].name === 'bob' && g.calls.updAdmin === 1 && Object.keys(g.calls.adminDraft.userPerms).join(',') === 'bob' && g.calls.log[0][0] === '已清理账号的单独权限:alice, ALICE' && g.calls.reload === 1 && g.calls.authClear === 1 && g.calls.drop[0][1] === 'user-deleted' && g.calls.log[1][0] === '已删除用户:alice' && g.calls.json[0][0] === 200 && j.users[0].name === 'pub', 'users: delete 大小写不敏感删号 -> 写过滤后的表, 清理该账号全部大小写 userPerms 键并记日志, reload+清 authCache+下线 user-deleted+删除日志+200');
+  ok(g.req.__auditAction === 'users.delete' && g.req.__auditTarget === 'alice', 'users: delete 解析后设置 __auditAction=users.delete 与 __auditTarget=目标账号');
   g = mkUsers({ users: [{ name: 'bob', role: 'viewer' }, { name: 'alice', role: 'viewer' }], adminCfg: { userPerms: { bob: { c: 3 } } }, body: { action: 'delete', name: 'alice' } });
   await g.run();
   ok(g.calls.updAdmin === 1 && g.calls.log.length === 1 && g.calls.log[0][0] === '已删除用户:alice' && g.calls.drop[0][1] === 'user-deleted' && g.calls.reload === 1 && g.calls.authClear === 1, 'users: delete 目标无单独权限 -> updateAdminCfg 返回 skip, 不写清理日志, 其余删除流程照常');
@@ -3004,13 +3030,14 @@ const ok = (cond, label, extra) => {
   const ABSV = 'C:\\media\\v.mkv';
   function mkPlay(start, opt) {
     const o = opt || {};
-    const calls = { err: [], json: [], resolve: null, probeAudio: 0, clamp: null, raw: null, reason: null, status: [], admit: null, log: [], cacheDir: 0 };
+    const calls = { err: [], json: [], resolve: null, probeAudio: 0, clamp: null, raw: null, reason: null, status: [], admit: null, log: [], cacheDir: 0, audits: [] };
+    const req = o.req || {};
     const audios = o.audios || [{ codec: 'aac' }, { codec: 'ac3' }];
     const st = o.st || { isFile: () => true, size: 1000 };
     const abs = o.abs === undefined ? ABSV : o.abs;
     const audioIdx = o.audioIdx === undefined ? 0 : o.audioIdx;
     const ctx = {
-      res: {}, u: new URL('http://x' + (start ? '/api/play/start' : '/api/play/status') + (o.query || '')), user: o.user === undefined ? null : o.user,
+      req, res: {}, u: new URL('http://x' + (start ? '/api/play/start' : '/api/play/status') + (o.query || '')), user: o.user === undefined ? null : o.user,
       resolvePath: (rel, usr) => { calls.resolve = [rel, usr]; return abs; },
       fsp: { stat: async () => { calls.stat = true; if (o.statErr) throw new Error('gone'); return st; } },
       kindOf: () => (o.kind === undefined ? 'video' : o.kind),
@@ -3029,11 +3056,13 @@ const ok = (cond, label, extra) => {
       PLAY_CACHE_SUB: 'play',
       fmtBytes: (n) => 'FMT(' + n + ')',
       log: (...a) => { calls.log.push(a); },
+      adminAudit: (r) => { calls.audits.push(r); },
+      clientIp: () => '10.0.0.7',
       sendError: (r, status, msg) => { calls.err.push([status, msg]); return 'err'; },
       sendJson: (r, status, obj) => { calls.json.push([status, obj]); return 'json'; },
     };
     const out = () => (calls.json.length ? calls.json[calls.json.length - 1][1] : null);
-    return { calls, out, run: () => (start ? playStartRoute.handler(ctx) : playStatusRoute.handler(ctx)) };
+    return { calls, out, req, run: () => (start ? playStartRoute.handler(ctx) : playStatusRoute.handler(ctx)) };
   }
 
   let g = mkPlay(false, { abs: null, query: '?rel=secret.mkv' });
@@ -3048,6 +3077,7 @@ const ok = (cond, label, extra) => {
   g = mkPlay(false, { query: '?rel=v.mkv&audio=1', raw: true, audioIdx: 1 });
   let j = (await g.run(), g.out());
   ok(j.ready === true && j.converting === false && j.native === true && Object.keys(j).length === 3 && g.calls.probeAudio === 1 && g.calls.probeArgs[0] === ABSV && g.calls.clamp[0] === '1' && g.calls.raw.join('|') === ABSV + '|' + '[object Object]' + '|' + '1' && g.calls.reason === null && g.calls.status.length === 0 && g.calls.admit === null, 'play/status: 非 force 且 rawPlayable 真 -> 200 {ready:true, converting:false, native:true}, 不调 playReason/playStatus/admit');
+  ok(g.calls.audits.length === 0 && g.req.__auditDetail === undefined, 'play/status: GET 200 不写审计不置 __auditDetail');
   g = mkPlay(false, { query: '?force=1', raw: true });
   await g.run();
   ok(g.calls.reason !== null && g.calls.status.length === 2 && g.calls.admit !== null, 'play/status: force=1 即使 rawPlayable 真也跳过 native 直出, 进入 reason/playStatus/admit 流程');
@@ -3070,6 +3100,16 @@ const ok = (cond, label, extra) => {
   g = mkPlay(true, { query: '?rel=v.mkv&retry=1&force=1', raw: false, reason: { videoBad: false, plan: 'remux' }, statusSeq: [{ ready: false, converting: false }, { ready: false, converting: true, stage: 'x' }] });
   j = (await g.run(), g.out());
   ok(g.calls.status.length === 2 && g.calls.status[0][3].start === false && g.calls.status[0][3].retry === true && g.calls.status[0][3].force === true && g.calls.status[0][3].kind === 'transcode' && g.calls.status[1][3].start === true && g.calls.status[1][3].retry === true && g.calls.status[1][3].force === true && g.calls.status[1][3].kind === 'transcode' && g.calls.admit !== null && j.converting === true && j.stage === 'x', 'play/start: retry=1 仅对 start 生效; 先用 start:false 预读再 admit, 最后 playStatus start:true retry:true force:true; force 时 kind=transcode 随请求传入');
+  const sa = g.calls.audits[0];
+  ok(g.calls.audits.length === 1 && sa && sa.action === 'play/start' && sa.target === 'v.mkv' && sa.user === null && sa.via === 'content' && sa.ok === true && sa.status === 200 && sa.ip === '10.0.0.7' && sa.reason === 'transcode' && g.req.__auditDetail === true, 'play/start: 正常 200 出口写一条显式 play/start 审计 (target=rel, ok:true, reason=kind) 并置 __auditDetail', JSON.stringify(sa));
+  g = mkPlay(true, { query: '?rel=v.mkv', raw: true, user: 'alice' });
+  j = (await g.run(), g.out());
+  ok(j.native === true && g.calls.audits.length === 1 && g.calls.audits[0].action === 'play/start' && g.calls.audits[0].target === 'v.mkv' && g.calls.audits[0].user === 'alice' && g.calls.audits[0].via === 'content' && g.calls.audits[0].ok === true && g.calls.audits[0].status === 200 && g.calls.audits[0].reason === 'native' && g.calls.audits[0].ip === '10.0.0.7' && g.req.__auditDetail === true, 'play/start: native 200 出口写一条显式 play/start 审计 (target=rel, user, ok:true, reason=native) 并置 __auditDetail', JSON.stringify(g.calls.audits[0]));
+  g = mkPlay(true, { query: '?rel=dir%2Fv.mkv', user: 'alice', adm: { ok: false, reason: 'cap', capLimit: 1000000, freeBytes: 5000, margin: 77, needBytes: 2000000, total: 444 } });
+  j = (await g.run(), g.out());
+  ok(j.refused === true && g.calls.audits.length === 1 && g.calls.audits[0].action === 'play/start' && g.calls.audits[0].target === 'dir/v.mkv' && g.calls.audits[0].user === 'alice' && g.calls.audits[0].via === 'content' && g.calls.audits[0].ok === false && g.calls.audits[0].status === 200 && g.calls.audits[0].reason === 'refused:cap' && g.req.__auditDetail === true, 'play/start: 准入拒绝 200 出口写一条 play/start 审计 (ok:false, reason=refused:<reason>) 并置 __auditDetail', JSON.stringify(g.calls.audits[0]));
+  g = mkPlay(true, { abs: null, query: '?rel=missing.mkv', user: 'alice' });
+  ok(await g.run() === 'err' && g.calls.audits.length === 0 && g.req.__auditDetail === undefined, 'play/start: 404 出口不新增审计');
   g = mkPlay(true, { query: '?rel=v.mkv&retry=1', raw: false, reason: { videoBad: true, plan: 'transcode' }, statusSeq: [{ ready: false, converting: false }, { ready: false, converting: true, stage: 'encode' }] });
   j = (await g.run(), g.out());
   ok(g.calls.status.length === 2 && g.calls.status[1][3].start === true && g.calls.status[1][3].kind === 'transcode' && j.converting === true, 'play/start: videoBad 真时创建任务传入 kind=transcode');
@@ -3079,6 +3119,7 @@ const ok = (cond, label, extra) => {
   g = mkPlay(true, { query: '?retry=0', statusSeq: [{ ready: true }, { ready: true }] });
   await g.run();
   ok(g.calls.status[0][3].retry === false && g.calls.status[1][3].retry === false && g.calls.status[1][3].start === true && g.calls.admit === null, 'play/start: retry 非 1 不置 retry; settled 时跳过 admit 仍以 start:true 回最终状态');
+  ok(g.calls.audits.length === 1 && g.calls.audits[0].action === 'play/start' && g.calls.audits[0].ok === true && g.calls.audits[0].reason === 'remux' && g.calls.audits[0].target === '', 'play/start: settled 正常 200 出口也写一条 play/start 审计 (reason=remux)', JSON.stringify(g.calls.audits[0]));
 
   for (const stKey of ['ready', 'converting', 'cancelled', 'error']) {
     const settled = { ready: false, converting: false, cancelled: false, error: '' };
@@ -4039,6 +4080,21 @@ function invoke(method, opts) {
   ok(src.includes("require('./src/routes/thumbcache-post')") && src.includes('fs, spawn, clearCache, CLEAR_SCOPES, normalizePathKey, dirHasCache, invalidateCacheStat, invalidatePrevStat,'), 'server 引用 thumbcache-post 路由并注入 fs/spawn/清缓存/路径归一/缓存失效函数与常量');
   ok(src.includes('isLocalPageRequest, collectPrevFiles, cacheFreeBytes, prevCopyBytes, startPrevMove, AUTO_KEYS, AUTO_LABELS,') && src.includes('cleanOldThumbs, CAP_MODES, SOURCE_MAX_MB_MIN, SOURCE_MAX_MB_MAX, thumbSourceMaxMB, clearThumbFailures,') && src.includes('resetLegacyUsable, purgeVideoThumbs, BROWSE_SOURCES, IMAGE_ENGINES, THUMB_FORMATS, samePath, sharpActivePath,') && src.includes('inspectSharpCandidate, resetSharp, loadSharpFrom, isSharpLike,'), 'mainRouteTable 分派注入 thumbcache POST 旧位置/自动清理/上限/浏览/引擎/格式/sharp 依赖');
   ok(src.includes('setPrevMoveReserved: (v) => { taskRegistry.setPrevMoveReserved(v); },') && src.includes('setSharpSource: (v) => { sharpSource = v; },') && src.includes('setPrevJobError: (msg) => { taskRegistry.setPrevMoveJobError(msg); },') && src.includes('getThumbPostRuntime: () => ({ prevJob: taskRegistry.getPrevMoveJob(), prevMoveReserved: taskRegistry.isPrevMoveReserved(), sharpMod, sharpLoadedFrom, sharpSource }),'), 'mainRouteTable 分派注入 thumbcache POST 可变状态 getter 与三个 setter (prevMove 经 task-registry)');
+  /* T-20261230-10 (A-05): audit coverage wiring and AUDIT_ACT labels. */
+  ok(src.includes('dropContentSession, CONTENT_COOKIE, sendJson, beginShutdown,') && src.includes('adminAudit, clientIp, contentSessionFrom,'), 'preAuth 分派注入 adminAudit/clientIp/contentSessionFrom (logout 审计依赖)');
+  ok(/sendJson, snapshot: statsSnapshot,\n\s+adminAudit, clientIp,\n\s+fsp, log,/.test(src), 'mainRouteTable 分派注入 adminAudit/clientIp (play start/cancel 审计依赖)');
+  ok(src.includes('action: auditReq.__auditAction || auditPath.slice(5),') && src.includes("target: auditReq.__auditTarget || '',"), '通用审计钩子 action 用 __auditAction, target 用 __auditTarget (缺省 path 与空串)');
+  ok(src.includes("'play/start': '开始播放任务'") && src.includes("'users.set': '设置账号'") && src.includes("'users.role': '改账号角色'") && src.includes("'users.delete': '删除账号'") && !/'play\/ack'\s*:/.test(src) && src.includes('ack 不审计'), 'AUDIT_ACT 增加 play/start 与 users.set/role/delete 标签, 删除 play/ack 并注明 ack 不审计');
+  const loginBlock = /if \(!rec \|\| !\(await verifyUser\(list, name, password\)\)\) \{[\s\S]*?action: 'login', target: name,[\s\S]*?reason: 'bad-credentials', ok: false, status: 401,[\s\S]*?\}[\s\S]*?clearAuthFail\(ip\);[\s\S]*?action: 'login', target: rec\.name,[\s\S]*?ok: true, status: 200,/;
+  ok(loginBlock.test(src), 'handleContentLogin: 401 写 login ok:false/target=登录名/reason=bad-credentials, 200 写 login ok:true/target=rec.name');
+  const loSrc = fs.readFileSync(path.join(ROOT, 'src', 'routes', 'logout.js'), 'utf8');
+  ok(loSrc.includes('contentSessionFrom') && loSrc.includes("action: 'logout'") && loSrc.includes('dropContentSession') && loSrc.indexOf('contentSessionFrom') < loSrc.indexOf('dropContentSession'), 'logout 路由在 dropContentSession 前读内容会话并写 logout 审计');
+  const psSrc = fs.readFileSync(path.join(ROOT, 'src', 'routes', 'play-status.js'), 'utf8');
+  ok(psSrc.includes("action: 'play/start'") && psSrc.includes("auditStart('native', true)") && psSrc.includes("auditStart('refused:' + adm.reason, false)") && psSrc.includes('auditStart(kind, true)') && psSrc.includes('c.req.__auditDetail = true'), 'play-status startRoute 的 native/refused/正常三个 200 出口都写显式 play/start 审计并置 __auditDetail');
+  const pcSrc = fs.readFileSync(path.join(ROOT, 'src', 'routes', 'play-cancel.js'), 'utf8');
+  ok(pcSrc.includes("action: 'play/cancel'") && pcSrc.includes('c.req.__auditDetail = true'), 'play-cancel 200 出口写显式 play/cancel 审计并置 __auditDetail');
+  const usSrc = fs.readFileSync(path.join(ROOT, 'src', 'routes', 'users.js'), 'utf8');
+  ok(usSrc.includes("req.__auditAction = 'users.' + auditKind") && usSrc.includes('req.__auditTarget = name'), 'users 路由设置 __auditAction/__auditTarget 供通用钩子写目标账号与动作');
 }
 
 console.log('\n' + pass + ' 通过 / ' + fail + ' 失败');
