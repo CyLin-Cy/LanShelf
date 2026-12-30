@@ -21,6 +21,25 @@ function createThumbService(deps) {
 
   let lastGeneratedEngine = '';
 
+  /* M-04 (T-20261230-14): every metaCache write goes through metaCacheSet so .meta file
+     read-back and writeCacheMeta share one FIFO bound. Missing/invalid metaCache falls
+     back to a service-owned Map; invalid META_CACHE_MAX falls back to 4000. */
+  const META_CACHE_DEFAULT_MAX = 4000;
+  const metaStore = (metaCache && typeof metaCache.get === 'function' && typeof metaCache.set === 'function'
+    && typeof metaCache.delete === 'function' && typeof metaCache.keys === 'function'
+    && typeof metaCache.size === 'number') ? metaCache : new Map();
+  const metaCapRaw = Number(META_CACHE_MAX);
+  const metaStoreMax = (Number.isFinite(metaCapRaw) && metaCapRaw >= 1)
+    ? Math.floor(metaCapRaw) : META_CACHE_DEFAULT_MAX;
+  function metaCacheSet(out, rec) {
+    metaStore.set(out, rec);
+    while (metaStore.size > metaStoreMax) {
+      const oldest = metaStore.keys().next();
+      if (oldest.done) break;
+      metaStore.delete(oldest.value);
+    }
+  }
+
 /** 内容类型 -> 缓存桶名: 图片按输出格式分(jpg/webp), 视频单独一个桶. */
 function cacheMedia(media) {
   return media === 'video' ? THUMB_MEDIA.video : THUMB_MEDIA.image;
@@ -52,20 +71,19 @@ async function findCachedThumb(root, kind, slot) {
 /** 写一条缓存的旁路元数据(谁生成的). 异步写失败不影响请求, 只影响命中时报告的引擎精度. */
 function writeCacheMeta(out, info) {
   const rec = { ...info, at: Date.now() };
-  metaCache.set(out, rec);
-  if (metaCache.size > META_CACHE_MAX) metaCache.delete(metaCache.keys().next().value);
+  metaCacheSet(out, rec);
   fsp.writeFile(`${out}.meta`, JSON.stringify(rec)).catch(() => {});
 }
 /** 这条缓存实际是谁生成的: 内存 -> .meta 文件 -> 兜底.
  *  校验落在缓存文件本身非空; 命中后回填 metaCache. */
 async function readCacheEngine(out, fallback) {
-  const hit = metaCache.get(out);
+  const hit = metaStore.get(out);
   if (hit) return hit.engine || hit.attempted || fallback;
   try {
     const rec = JSON.parse(await fsp.readFile(`${out}.meta`, 'utf8'));
     const cs = await fsp.stat(out);
     if (!rec || !cs.size) return fallback;
-    metaCache.set(out, rec);
+    metaCacheSet(out, rec);
     return rec.engine || rec.attempted || fallback;
   } catch (_) { /* 还没有这个文件 */ }
   return fallback;

@@ -226,6 +226,42 @@ async function main() {
   const walk = (d, depth) => { for (const it of fs.readdirSync(d, { withFileTypes: true })) { if (it.isDirectory()) walk(path.join(d, it.name), depth + 1); else bucketDirs.push(it.name); } };
   walk(cRoot, 0);
   ok(!bucketDirs.some((n) => /\.tmp$/.test(n)), 'ensureThumb: 失败后 .tmp 被清理 (不残留半成品)', bucketDirs.join(','));
+
+  /* 8b. T-20261230-14 (M-04): metaCache 回填与写入共用有界淘汰, 不超过 META_CACHE_MAX */
+  {
+    const mRoot = path.join(tmp, 'metacache-root');
+    fs.mkdirSync(mRoot, { recursive: true });
+    const sharedMeta = new Map();       // 模拟 server.js 注入的同一个 Map
+    const dM = makeDeps({ cacheDir: () => mRoot, metaCache: sharedMeta, META_CACHE_MAX: 2 });
+    const sM = createThumbService(dM);
+    const mkImg = (name, bytes) => { const p = path.join(tmp, name); fs.writeFileSync(p, Buffer.alloc(bytes, 3)); return p; };
+    const imgs = [mkImg('mc1.png', 21), mkImg('mc2.png', 22), mkImg('mc3.png', 23)];
+    /* 首次生成 3 张: writeCacheMeta 写 metaCache, 上限 2, 应淘汰最旧 */
+    const outs = [];
+    for (let i = 0; i < imgs.length; i++) {
+      const r = await sM.ensureThumb('mc/' + i, imgs[i], 'image', 300, true, null);
+      outs.push(r.out);
+      ok(r.fresh === true && fs.existsSync(r.out + '.meta'), 'M-04 生成 ' + (i + 1) + ': .meta 写出', r.out);
+    }
+    await sleep(30);
+    ok(sharedMeta.size === 2, 'M-04 writeCacheMeta 后 metaCache 受 META_CACHE_MAX=2 约束', 'size=' + sharedMeta.size);
+    ok(!sharedMeta.has(outs[0]) && sharedMeta.has(outs[2]), 'M-04 超出上限时淘汰最旧条目 (第一张被淘汰, 最后一张保留)', JSON.stringify([...sharedMeta.keys()].map((k) => path.basename(k))));
+    /* 模拟重启: 清空内存 Map 但保留盘上缓存与 .meta; 重新命中 3 张缓存, readCacheEngine 回填也应受上限约束 */
+    sharedMeta.clear();
+    const dM2 = makeDeps({ cacheDir: () => mRoot, metaCache: sharedMeta, META_CACHE_MAX: 2 });
+    const sM2 = createThumbService(dM2);
+    for (let i = 0; i < imgs.length; i++) {
+      const r = await sM2.ensureThumb('mc/' + i, imgs[i], 'image', 300, true, null);
+      ok(r.fresh === false && r.engine === 'sharp', 'M-04 重启后命中缓存 ' + (i + 1) + ' 并回填 metaCache', JSON.stringify([r.fresh, r.engine]));
+    }
+    ok(sharedMeta.size === 2, 'M-04 readCacheEngine 回填后 metaCache 不超过 META_CACHE_MAX=2', 'size=' + sharedMeta.size);
+    /* 无效 META_CACHE_MAX 时回落默认 4000, 不抛错且仍可写 */
+    const badMeta = new Map();
+    const dB = makeDeps({ cacheDir: () => mRoot, metaCache: badMeta, META_CACHE_MAX: 0 });
+    const sB = createThumbService(dB);
+    const rB = await sB.ensureThumb('mc/0', imgs[0], 'image', 300, true, null);
+    ok(rB.fresh === false && badMeta.size === 1, 'M-04 META_CACHE_MAX 无效时回落默认上限并正常回填', 'size=' + badMeta.size);
+  }
 }
 
 main().catch((e) => { fail++; console.log('XX  unexpected: ' + (e && e.stack || e)); }).finally(() => {

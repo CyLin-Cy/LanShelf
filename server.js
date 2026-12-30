@@ -1201,6 +1201,10 @@ async function hwProbeEncoder(ff, enc) {
 }
 
 const hwProbe = new Map();
+/* T-20261230-14 (M-03): 负结果(预检失败)只保留短 TTL, 过期后重新探测; 成功结论继续长期缓存.
+   hwProbe 仍存布尔值给 ffmpegEncoderStatus 展示, 过期时间单独记在 hwProbeNegUntil. */
+const HW_PROBE_NEG_TTL_MS = 120000;
+const hwProbeNegUntil = new Map();
 
 /** 这台机器的编码器现状(给设置页那三选显示"哪个真能用"用).
  *  x264 走的是同一套探测(结论也被缓存在 x264Probe 里,不会每次重跑 -encoders).
@@ -1236,9 +1240,17 @@ function resolutionBucket(w, h) {
 /** 为"这段输入"预检硬件编码器:真跑一帧,**输出参数与第 3 档完全一致** --
  *  预检必须验证转码真正要用的那条链路(解码 -> 缩放 -> -pix_fmt yuv420p -> 编码 -> 封装),
  *  否则等于用另一条链路给硬编判"能用".1 帧的代价等于一次 seek,不是全片扫描.
- *  结论按(hwProbe 的键)缓存:同一个文件族只探一次,换档不会每部片都白跑一帧. */
+ *  成功结论按(hwProbe 的键)长期缓存; 失败结论只按 HW_PROBE_NEG_TTL_MS 做负缓存,
+ *  过期后重新探测(换驱动或临时故障恢复后不必重启), hwProbe.clear() 后立即重探. */
 async function hwEncoderPreflight(ff, enc, input, key) {
-  if (hwProbe.has(key)) return hwProbe.get(key);
+  const cached = hwProbe.get(key);
+  if (cached === true) return true;
+  if (cached === false) {
+    const exp = hwProbeNegUntil.get(key) || 0;
+    if (exp && Date.now() < exp) return false;
+    hwProbe.delete(key);
+    hwProbeNegUntil.delete(key);
+  }
   try {
     // ⚠ 参数顺序(踩过两次):
     //   1) `-f null -` 是**输出参数**,必须紧挨着输出文件 `-` 写在一起;
@@ -1250,11 +1262,13 @@ async function hwEncoderPreflight(ff, enc, input, key) {
       '-c:v', enc.codec, ...enc.opts, '-an', '-f', 'null', '-'],
     `ffmpeg(硬编预检 ${enc.codec})`, 60000);
     hwProbe.set(key, true);
+    hwProbeNegUntil.delete(key);
     return true;
   } catch (e) {
     // 日志里只说编码器名,别把整条命令吐出来(runChild 的 e.message 是整段 stderr)
     log(`硬编预检失败(${enc.codec}):`, String((e && e.message) || e).split(/\r?\n/).slice(0, 2).join(' | '));
     hwProbe.set(key, false);
+    hwProbeNegUntil.set(key, Date.now() + HW_PROBE_NEG_TTL_MS);
     return false;
   }
 }
@@ -1271,6 +1285,7 @@ function resetFfmpeg() {
   ffmpegShadowed = '';
   encoderProbe.reset();
   hwProbe.clear();
+  hwProbeNegUntil.clear();
   try { clearThumbFailures(); } catch (_) {}
   resetLegacyUsable();
 }

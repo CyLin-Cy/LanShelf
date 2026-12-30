@@ -308,11 +308,17 @@ ok('mkv spot 越界(长度撒谎)不抛异常',
    "转封装也失败了"让用户无从下手.抠真源码配两版假 ffmpeg 输出跑一遍.
    ====================================================================== */
 {
-  const runProbe = (encodersOut) => {
+  const runProbe = (encodersOut, opts) => {
     let calls = 0, lastArgs = null;
-    const execFileSync = (ff, args) => { calls++; lastArgs = args; return encodersOut; };
-    const probe = createEncoderProbe({ execFileSync });
-    return { fn: probe.ffmpegEncoderAvailable, reset: probe.reset, calls: () => calls, args: () => lastArgs };
+    const o = opts || {};
+    const clock = { t: typeof o.startAt === 'number' ? o.startAt : 1700000000000 };
+    const execFileSync = (ff, args) => {
+      calls++; lastArgs = args;
+      if (typeof o.impl === 'function') return o.impl(ff, args, calls);
+      return encodersOut;
+    };
+    const probe = createEncoderProbe({ execFileSync, now: () => clock.t, negTtlMs: o.negTtlMs });
+    return { fn: probe.ffmpegEncoderAvailable, reset: probe.reset, calls: () => calls, args: () => lastArgs, clock };
   };
   const withX264 = ' V..... libx264              libx264 H.264 / AVC (codec h264)\n'
     + ' V..... libx264rgb           libx264 H.264 RGB\n';
@@ -332,6 +338,135 @@ ok('mkv spot 越界(长度撒谎)不抛异常',
   p2.reset();
   p2.fn('X:\\ffmpeg.exe', 'libx264');
   ok('编码器-4b reset() 清空实例缓存后可重新探测 (换 ffmpeg 路径时 resetFfmpeg 用)', p2.calls() === 2, `calls=${p2.calls()}`);
+
+  // T-20261230-14 (M-03): 负结果(命令成功但没有该编码器)短 TTL, 过期后可恢复; 成功结果长期缓存.
+  let out5 = without;
+  const p3 = runProbe(null, { negTtlMs: 1000, impl: () => out5 });
+  ok('编码器-5 命令成功但没有 libx264 -> false', p3.fn('X:\\ffmpeg.exe', 'libx264') === false);
+  ok('编码器-6 负结果 TTL 内命中缓存不再起进程',
+    p3.fn('X:\\ffmpeg.exe', 'libx264') === false && p3.calls() === 1, `calls=${p3.calls()}`);
+  p3.clock.t += 999;
+  ok('编码器-7 负结果 TTL 边界内仍命中缓存',
+    p3.fn('X:\\ffmpeg.exe', 'libx264') === false && p3.calls() === 1, `calls=${p3.calls()}`);
+  out5 = withX264;
+  p3.clock.t += 2;
+  ok('编码器-8 负结果 TTL 过期后重探, fake 改成功即恢复 true',
+    p3.fn('X:\\ffmpeg.exe', 'libx264') === true && p3.calls() === 2, `calls=${p3.calls()}`);
+  p3.clock.t += 365 * 24 * 3600 * 1000;
+  ok('编码器-9 成功结果长期缓存 (一年后仍不重探)',
+    p3.fn('X:\\ffmpeg.exe', 'libx264') === true && p3.calls() === 2, `calls=${p3.calls()}`);
+
+  // execFileSync 抛错/超时: 返回 false 且短 TTL 负缓存, 过期后能重探恢复.
+  let mode4 = 'timeout';
+  const p4 = runProbe(null, { negTtlMs: 500, impl: () => {
+    if (mode4 === 'timeout') {
+      const err = new Error('spawnSync ffmpeg.exe ETIMEDOUT');
+      err.code = 'ETIMEDOUT';
+      throw err;
+    }
+    return mode4 === 'ok' ? withX264 : without;
+  } });
+  ok('编码器-10 execFileSync 超时抛错 -> 返回 false 不向外抛',
+    p4.fn('X:\\ffmpeg.exe', 'libx264') === false);
+  ok('编码器-11 异常负缓存 TTL 内不重复起进程',
+    p4.fn('X:\\ffmpeg.exe', 'libx264') === false && p4.calls() === 1, `calls=${p4.calls()}`);
+  mode4 = 'ok';
+  p4.clock.t += 501;
+  ok('编码器-12 异常负缓存过期后重探恢复 true',
+    p4.fn('X:\\ffmpeg.exe', 'libx264') === true && p4.calls() === 2, `calls=${p4.calls()}`);
+  p4.reset();
+  ok('编码器-13 reset() 后重新探测 (成功缓存也清)',
+    p4.fn('X:\\ffmpeg.exe', 'libx264') === true && p4.calls() === 3, `calls=${p4.calls()}`);
+
+  // reset() 在负缓存期间也能立即清掉, 无需等 TTL; 键仍按 exe|编码器 隔离.
+  let out6 = without;
+  const p5 = runProbe(null, { negTtlMs: 60000, impl: (ff) => (ff === 'X:\\ffmpeg.exe' ? out6 : withX264) });
+  p5.fn('X:\\ffmpeg.exe', 'libx264');
+  ok('编码器-14 不同 exe 的键互不影响负缓存',
+    p5.fn('Y:\\ffmpeg.exe', 'libx264') === true && p5.calls() === 2, `calls=${p5.calls()}`);
+  out6 = withX264;
+  p5.reset();
+  ok('编码器-15 reset() 清空负缓存后立即重探恢复 true',
+    p5.fn('X:\\ffmpeg.exe', 'libx264') === true && p5.calls() === 3, `calls=${p5.calls()}`);
+
+  // 默认 negTtlMs 为短 TTL (不注入时 1 秒内仍命中, 5 分钟后过期可恢复).
+  let out7 = without;
+  const p6 = runProbe(null, { impl: () => out7 });
+  p6.fn('X:\\ffmpeg.exe', 'libx264');
+  p6.clock.t += 1000;
+  ok('编码器-16 默认负 TTL 为短 TTL: 1 秒内命中负缓存',
+    p6.fn('X:\\ffmpeg.exe', 'libx264') === false && p6.calls() === 1, `calls=${p6.calls()}`);
+  out7 = withX264;
+  p6.clock.t += 5 * 60 * 1000;
+  ok('编码器-17 默认负 TTL 过期后可恢复',
+    p6.fn('X:\\ffmpeg.exe', 'libx264') === true && p6.calls() === 2, `calls=${p6.calls()}`);
+}
+
+/* ======================================================================
+   T-20261230-14 (M-03): hwEncoderPreflight 负缓存 TTL
+   从 server.js 切出真实函数, 注入 runChild/log 桩与假时钟, 验证:
+   失败 TTL 内不重跑, 过期后重跑可恢复, 成功长期缓存, hwProbe.clear() 立即重探.
+   ====================================================================== */
+{
+  const hwStart = src.indexOf('async function hwEncoderPreflight(');
+  const hwEnd = src.indexOf('\nfunction resetFfmpeg(', hwStart);
+  if (hwStart < 0 || hwEnd < 0 || hwEnd <= hwStart) throw new Error('server.js 里找不到 hwEncoderPreflight 区间');
+  const hwFnSrc = src.slice(hwStart, hwEnd);
+  const ttlMatch = src.match(/const HW_PROBE_NEG_TTL_MS = (\d+);/);
+  ok('硬预检-0 负 TTL 常量为短 TTL (60s-5min)',
+    !!ttlMatch && Number(ttlMatch[1]) >= 60000 && Number(ttlMatch[1]) <= 300000, ttlMatch && ttlMatch[1]);
+
+  const makeHw = (ttlMs) => {
+    let nowMs = 1700000000000;
+    let calls = 0;
+    let fail = true;
+    const logs = [];
+    const hwProbe = new Map();
+    const hwProbeNegUntil = new Map();
+    const runChild = async () => {
+      calls++;
+      if (fail) throw new Error('Device setup failed\nsecond line');
+      return '';
+    };
+    const log = (...a) => logs.push(a.map(String).join(' '));
+    const factory = new Function('runChild', 'log', 'hwProbe', 'hwProbeNegUntil', 'HW_PROBE_NEG_TTL_MS', 'Date',
+      hwFnSrc + '\nreturn hwEncoderPreflight;');
+    const fn = factory(runChild, log, hwProbe, hwProbeNegUntil, ttlMs, { now: () => nowMs });
+    return {
+      fn, hwProbe, hwProbeNegUntil, logs,
+      calls: () => calls,
+      setFail: (v) => { fail = v; },
+      advance: (ms) => { nowMs += ms; },
+    };
+  };
+  const enc = { codec: 'h264_nvenc', opts: ['-preset', 'p4'] };
+  const key = 'h264_nvenc|h264|yuv420p|hd';
+  const h1 = makeHw(1000);
+  ok('硬预检-1 首次失败返回 false 并写入带过期时间的负缓存',
+    (await h1.fn('ff', enc, 'in1.mp4', key)) === false && h1.hwProbe.get(key) === false && h1.hwProbeNegUntil.has(key),
+    JSON.stringify([h1.hwProbe.get(key), h1.hwProbeNegUntil.get(key)]));
+  ok('硬预检-2 TTL 内命中负缓存不重跑 runChild',
+    (await h1.fn('ff', enc, 'in2.mp4', key)) === false && h1.calls() === 1, `calls=${h1.calls()}`);
+  h1.setFail(false);
+  h1.advance(1001);
+  ok('硬预检-3 TTL 过期后重新探测并恢复 true',
+    (await h1.fn('ff', enc, 'in3.mp4', key)) === true && h1.calls() === 2
+    && h1.hwProbe.get(key) === true && !h1.hwProbeNegUntil.has(key), `calls=${h1.calls()}`);
+  h1.advance(30 * 24 * 3600 * 1000);
+  ok('硬预检-4 成功结果长期缓存 (30 天后仍不重跑)',
+    (await h1.fn('ff', enc, 'in4.mp4', key)) === true && h1.calls() === 2, `calls=${h1.calls()}`);
+  h1.hwProbe.clear();
+  ok('硬预检-5 hwProbe.clear() 立即清空, 下次重新探测',
+    (await h1.fn('ff', enc, 'in5.mp4', key)) === true && h1.calls() === 3, `calls=${h1.calls()}`);
+
+  const h2 = makeHw(60000);
+  await h2.fn('ff', enc, 'in6.mp4', key);
+  await h2.fn('ff', enc, 'in7.mp4', key);
+  const beforeClear = h2.calls();
+  h2.setFail(false);
+  h2.hwProbe.clear();
+  ok('硬预检-6 负缓存期间 hwProbe.clear() 后立即重探成功',
+    (await h2.fn('ff', enc, 'in8.mp4', key)) === true && h2.calls() === beforeClear + 1, `calls=${h2.calls()}`);
 }
 
 /* ======================================================================
