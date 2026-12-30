@@ -355,6 +355,12 @@ function Health-OnProbeResult([bool]$ok, [string]$errText) {
       $script:HealthFailCount = 0
       $script:HealthWasFailing = $false
       if (-not $script:HealthRestartHook) { try { & $script:SupUi.RestartBalloon } catch { Write-TrayLog "重启后气泡失败: $(Get-ErrText $_)" } }
+    } elseif ($fresh -and -not $script:Owned) {
+      # H-05: 重启调用成功但端口已被非本托盘的服务占用: 不当作"没起来"报错弹 Warning;
+      # 与退出重启路径一致不接管该端口, 停止本轮探活重启并清零健康计数.
+      Write-TrayLog '探活触发的自动重启停止: 端口已被非本托盘的服务占用, 不接管也不继续重启'
+      $script:HealthFailCount = 0
+      $script:HealthWasFailing = $false
     } else {
       Write-TrayLog '探活触发的自动重启失败: 服务没有起来'
       try { & $script:SupUi.Balloon 4000 'Lan Shelf - 服务没有响应' "连续 $max 次探活失败, 自动重启没有成功. 详情见 logs\tray.log." 'Warning' } catch { }
@@ -399,9 +405,10 @@ function Start-HealthWatch {
    服务进程非主动退出且退出码非 0 时自动重启, 退出码 0 视为外部正常关闭不重启.
    主动 Stop-Server/Restart-Server 窗口内由 $script:Stopping 屏蔽退出监听; 重启动作与
    健康探活共用 $script:SupervisorRestarting 互斥, 退出后延迟重启经 SupUi.NewTimer 调度.
-   快速退出定义: 进程存活不足 Get-ExitStableMs (默认 60s) 即再次退出; 连续快速退出
-   按 1s/2s/4s... 退避, 单次延迟上限 30s; 达到 Get-ExitMaxRestarts (默认 3) 次后停止
-   自动重启并弹一次 Warning 气泡. 进程稳定存活超过阈值或用户显式重启时才清零快速退出计数.
+   快速退出定义: 进程存活不足 Get-ExitStableMs (默认 60s) 即再次退出.
+   计数语义 (H-04): RapidExitCount = 已安排/已消耗的自动重启尝试序号; 快速退出或启动失败都让序号 +1,
+   每次失败的尝试只推进一次. 第 1..Get-ExitMaxRestarts (默认 3) 次尝试按 1s/2s/4s... 退避, 单次延迟上限 30s;
+   超过上限 (第 max+1 次需要重启时) 停止自动重启并弹一次 Warning 气泡. 进程稳定存活超过阈值或用户显式重启时才清零计数.
    环境变量: LANSHELF_EXIT_WATCH=0 关闭退出监督; LANSHELF_EXIT_POLL_MS / LANSHELF_EXIT_STABLE_MS /
    LANSHELF_EXIT_MAX / LANSHELF_EXIT_BACKOFF_MS 可覆盖 (验收用). #>
 function Get-ExitPollMs {
@@ -435,7 +442,8 @@ function Exit-Decide([int]$code, [bool]$stopped, [bool]$owned, [int]$rapidCount)
   if ($stopped) { return 'none' }
   if (-not $owned) { return 'none' }
   if ($code -eq 0) { return 'none' }
-  if ($rapidCount -ge (Get-ExitMaxRestarts)) { return 'giveup' }
+  # H-04: rapidCount 是"即将进行的自动重启尝试序号", 超过上限 (max+1) 才停止; 允许 1..max 共 max 次尝试.
+  if ($rapidCount -gt (Get-ExitMaxRestarts)) { return 'giveup' }
   return 'restart'
 }
 
@@ -558,16 +566,19 @@ function Invoke-ExitRestart {
     }
     if ($errText) { Write-TrayLog "退出后自动重启失败: $errText" } else { Write-TrayLog '退出后自动重启失败: 服务没有起来' }
     $max = Get-ExitMaxRestarts
+    # H-04: 快速退出发生时 Check-ServerExit 已把本次尝试计入 RapidExitCount; 这里只有"启动失败"再推进一次,
+    # 每次失败的尝试只计一次: 下一次尝试序号 = count+1, 超过 max 即达上限. 退避按序号 1s/2s/4s...
     $script:RapidExitCount++
-    if ($script:RapidExitCount -ge $max) {
-      Write-TrayLog "连续 $($script:RapidExitCount) 次启动或快速退出, 已达上限 $max, 停止自动重启; 详情见 logs\tray.log"
+    if ($script:RapidExitCount -gt $max) {
+      $script:RapidExitCount = $max
+      Write-TrayLog "连续 $max 次自动重启尝试均失败或快速退出, 已达上限 $max, 停止自动重启; 详情见 logs\tray.log"
       if (-not $script:ExitGiveUpWarned) {
         $script:ExitGiveUpWarned = $true
         try { & $script:SupUi.Balloon 4000 'Lan Shelf - 服务启动失败' "服务连续 $max 次快速退出或启动失败, 已停止自动重启. 详情见 logs\tray.log." 'Warning' } catch { }
       }
     } else {
       $delay = Get-ExitBackoffMs $script:RapidExitCount
-      Write-TrayLog "准备再次自动重启: 第 $($script:RapidExitCount) 次快速退出, 延迟 ${delay}ms"
+      Write-TrayLog "准备再次自动重启: 第 $($script:RapidExitCount) 次尝试, 延迟 ${delay}ms"
       Schedule-ExitRestart $delay
     }
   } finally {
@@ -617,7 +628,8 @@ function Check-ServerExit {
     return 'none'
   }
   if ($action -eq 'giveup') {
-    Write-TrayLog "连续 $rapid 次快速退出, 已达上限 $max, 停止自动重启; 详情见 logs\tray.log"
+    $script:RapidExitCount = $max
+    Write-TrayLog "连续 $max 次自动重启尝试均快速退出, 已达上限 $max, 停止自动重启; 详情见 logs\tray.log"
     if (-not $script:ExitGiveUpWarned) {
       $script:ExitGiveUpWarned = $true
       try { & $script:SupUi.Balloon 4000 'Lan Shelf - 服务启动失败' "服务连续 $max 次快速退出, 已停止自动重启. 详情见 logs\tray.log." 'Warning' } catch { }
