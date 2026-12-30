@@ -45,7 +45,7 @@ const route = {
     const wantFiles = u.searchParams.get('files') === '1';
     // hidden=1(2026-10-23): 设置页目录树的 [显示隐藏] 开关开着时, 这次请求放开两类过滤,
     //   并给条目注记 hidden:true(用户隐藏)/sys:true(系统目录)让前端做弱化渲染.
-    //   接口本身只认本机(requireLocalPage), 局域网用户碰不到, 泄露面为零;
+    //   接口要求 requireLocalPage 或 admPerm('browse') (远程管理员仅在显式开放 browse 权限时可读);
     //   /api/list(主界面)没有这个参数, 那边一个字都不动.
     const showHidden = u.searchParams.get('hidden') === '1';
     // 扩展名过滤(选 ffmpeg.exe 时用).空 = 不过滤.

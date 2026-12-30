@@ -291,3 +291,10 @@
 - 处置: `src/routes/list.js` 新增 `listEtagForBody(body)`, 对剔除 `jobs`/`queue`/`active`/`max` 后的稳定列表对象计算 SHA-256 并取 128 bit 十六进制摘要, 返回 `W/"list2-<hash>"`; `server.js` 的 `listCache` 记录保存 `{ body, etag }`, 命中复用, 未命中由 `listCachePut` 计算/返回, 字节预算与 RSS action 跳过写缓存时仍返回 ETag; 目录 mtime 与 TTL 只继续用于服务端内存缓存失效; 虚拟根分支保持原策略. [实测][读码]
 - 验证: `q06routes` 962/0, `admsec` 249/0 (新增 11 条含 304, hideSystem 切换, 父目录 mtime 不变子项变化), `q08methods` 83/0 (跳过写缓存仍带 ETag 且 304), `q10rss` 7/0, `dpcheck` 110/0, `statscheck` 30/0, `mp4async` 19/0, quick 9/9, doc 6/6; 完整门禁 `gate-full-2026-12-23.log` exit 0 (quick-static 9/9, doc 6/6, package-smoke 48/0, iso-full selected=96 passed=95 failed=0 skipped=1, 21m28s, 唯一 skip p1check 按设计缺 LS_PASS); 独立验收 `docs/work/T-20261223-01/verdict.md` `[PASS]`. 真实服务重启 (PID 2688 -> 6120) 后 `GET /api/list?dir=数据 (H:)` 返回 200, ETag `W/"list2-e25c4c07da9bb292465ead6db13cf57c"`, total 12 且不含 `Recovery`; 旧格式 ETag 条件请求返回 200, 新 ETag 条件请求返回 304 空正文. 产品提交 `283f501f2b330edce95cf36b83fc12b852bbcdf2`. [实测]
 - 残余: listCache TTL(默认 60s)内子项元数据变化仍先命中原缓存, TTL 到期重算后 ETag 立即随新内容变化; 虚拟根不新增 ETag; RSS action 跳过分支无单独运行时 ETag 断言. 本任务不改变 C-01..C-38 冲突状态.
+
+## T-20261230 整改批次记录 (A-05..A-14 / D-09..D-23 / M-12..M-19 / H-03..H-12)
+
+- 本批次按桌面 12.30 审查结论与整改任务计划执行, 逐任务证据见 docs/work/T-20261230-NN/ (brief/status/report/verdict). 已落地并关闭的条目: A-01/A-02/A-03/A-04/A-05/A-07/A-08/A-09/A-10/A-11/A-12/A-13/A-14, D-01..D-23, M-01..M-19, H-01..H-12 (H-09 为仓库行尾归一化, 无内容 diff). 行为口径以 docs/current/ARCHITECTURE.md 末尾 2026-12-30 批次摘要与对应测试为准.
+- 未完成残余: T17 (F-03/F-04/F-05 前端 held 门与 dirty 域) 与 T27 (F-09..F-12 前端同步状态与 CSS url 转义) 尚待实施, 详见任务包.
+- 已知取舍 (不阻塞): 退避表满降级后本次校验成本仍发生; 时限变更会重置存活会话 created/last (续期一次); SYS_DIR_NAMES 在 server.js 与 search-service.js 各一份需同步维护; /api/thumbcache 的 ffmpeg 路径字段仍对内容用户可见; listRecursive 权限过滤仍按原根逻辑 rel.
+- 未跑完整 --iso 全量门禁; 各任务定向回归与 quick/doc/fwlint 门禁均通过, 具体数字见任务包 report.md.

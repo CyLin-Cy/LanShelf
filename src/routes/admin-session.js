@@ -2,10 +2,10 @@
 
 /* T-20261218-12 (Q-06): DELETE /api/admin/session route module.
    Migrated from the inline branch in server.js handleAdminApi.
-   Three mutually exclusive kick granularities, checked in this order:
-     ?sid=<12 hex>   exact admin session (public id)
-     ?others=1       all sessions except self (remote: own name unless kickBatch)
-     ?user=<name>    all sessions of one account
+   Kick granularities are checked in precedence order sid > others > user:
+     ?sid=<12 hex>   exact admin session (public id); remote needs kickOthers unless it is own session/name
+     ?others=1       sessions matching (local ? all : own name or kickBatch); remote adds own name to content drops
+     ?user=<name>    all sessions of one account; remote without name kicks self, local requires the name
    Behavior and audit records are unchanged from the inline branch. */
 
 const route = {

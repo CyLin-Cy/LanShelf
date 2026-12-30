@@ -122,7 +122,7 @@ const publicRouteTable = createRouteTable([adminChallengeRoute, adminLoginRoute]
 
 const PORT = Number(process.env.PORT || 8787);
 // 监听地址:默认所有网卡(0.0.0.0) -- 保持原样,不再改成"只监听本机".
-// 说明:局域网来的请求要先过账号密码登录(checkAuth:本机 127.0.0.1/::1 免密;局域网没配账号直接拒),
+// 说明:局域网来的请求要先过账号密码登录(checkAuth:回环来源需回环 Host 且同源或托盘令牌才免密;其它来源未配账号返回 403 noaccount),
 // 所以放开网卡 != 放开权限.真想只给本机用,别改这里,给托盘进程设 HOST=127.0.0.1 即可.
 const HOST = process.env.HOST || '0.0.0.0';
 const BASE_DIR = __dirname;
@@ -2432,8 +2432,9 @@ async function verifyUser(list, name, password) {
  * 是 async 的:PBKDF2 不能同步跑在请求路径上.
  *
  * 规则(按需求定死):
- *   - **本机**(127.0.0.1 / ::1)永远免密:托盘,以及本机浏览器打开都不用登录;
- *   - **局域网 / 其它设备**必须用账号密码登录,一个账号都没配就一律拒绝
+ *   - **本机免密**需同时满足: TCP 来源为回环 (127.0.0.1 / ::1), Host 为回环别名,
+ *     且同源或携带有效托盘令牌 (Q-01); 仅有回环来源而无来源证据按匿名处理.
+ *   - **局域网 / 其它设备**必须用账号密码登录,一个账号都没配就一律返回 403 noaccount
  *     (以前"没配用户 = 谁都能看"的行为已经取消).
  */
 async function checkAuth(req, opts) {
@@ -2530,7 +2531,7 @@ const ADMIN_LIMITS = { idleMinutes: [1, 720], maxMinutes: [1, 10080] };
 
 /* 远程管理员权限项(2026-10-31 落码; 2026-11-16 扩充三项 + 加回 browseopts;
    2026-11-17 从 cache 拆出 play).
-   项数: 当前 ADMIN_PERM_DEFAULTS 共 19 项 (默认开 6, 默认关 13); 不再写固定历史分组数字.
+   项数: 当前 ADMIN_PERM_DEFAULTS 共 21 项 (默认开 6, 默认关 15); 不再写固定历史分组数字.
    10-31 那次是"look 拆出 cache(+1) / browseopts 移出面板(-1)", 一进一出抵消, 当时仍是 14;
    11-16 这次: browseopts 回来 + sessTtlCtl / kickBatch / perms 三个新项.
    def = 当前线上行为(升级迁移按这个, 不能按"全关"或"全开"):
@@ -3266,8 +3267,9 @@ function requireAdminInner(req) {
  *    本文件下面还留着一份**1.9 的严格版**同名定义, CJS 顶层同名函数以后者为准, 于是那次
  *    "管理接口由 requireLocalAdmin 换成 requireAdmin"被静默抵消了整整一版 -- 6 个配置接口的
  *    403 文案写着"已登录的远程管理员"可以, 实测远程一律 403, 设置页那句"你可以在这里改别的设置"
- *    也成了空话. 现在全文件只有 requireAdmin 一个入口; 真的要"只认本机"的接口(目前只有
- *    /api/browse, /api/users, /api/roots 这三条)走 requireLocalPage, 名字写明白, 不再靠同名覆盖来赌. */
+ *    也成了空话. 现在全文件只有 requireAdmin 一个入口; 真正只认本机的判定是 requireLocalPage
+ *    (目前 /api/browse 走 requireLocalPage || admPerm('browse'); /api/users 与 /api/roots 走
+ *    requireAdmin + 各自分项权限), 名字写明白, 不再靠同名覆盖来赌. */
 
 /** 管理接口的失败响应. 文案统一, 不透露"是没登录还是过期了还是 IP 不对". */
 function sendAdminDenied(res, out) {
@@ -3434,7 +3436,7 @@ function handleSyncEvents(req, res) {
   if (client.timer.unref) client.timer.unref();
 }
 
-/** 远程权限的统一闸; 权限项与默认值以 ADMIN_PERM_DEFAULTS 为准 (当前 19 项).
+/** 远程权限的统一闸; 权限项与默认值以 ADMIN_PERM_DEFAULTS 为准 (当前 21 项).
  *  本机(viaLocal: 同源页面 / 托盘令牌)永远放行; 远程管理员按 admin.json 的
  *  remotePerms[key] (或按账号的 userPerms) 放行. 调用前提: requireAdmin(req) 已经在本次请求里跑过 --
  *  它把结果记在 req.__adm 上, 这里只读, 不重复鉴权. */
@@ -8898,7 +8900,7 @@ async function handle(req, res) {
   /* /api/shutdown 已迁移到 src/routes/shutdown.js, 经 preAuthRouteTable 在 checkAuth 之前分派 (Q-06). */
 
   // 登录校验放在最前面:页面,接口,图片,视频一视同仁.
-  // 没有配置任何用户时 checkAuth 直接放行,维持原来的免登录行为.
+  // 没有配置任何用户时 checkAuth 返回 noaccount (403), 不再放行; 仅本机可信来源免密.
   //
   // 唯一的例外:/file 认一把**只对单个文件有效**的直链钥匙(?rel=...&k=...).
   // 手机上的 VLC / nPlayer,本机上的 PotPlayer 拿不到浏览器那份会话,让它们去做
@@ -9081,8 +9083,8 @@ async function handle(req, res) {
   // 指定 ffmpeg.exe"这几处浏览器**没有**等价物(托盘那套系统原生 IFileOpenDialog 已随设置窗口一起删除):
   // 页面拿不到服务器磁盘的目录树,只能由服务端列出来给它渲染.
   // ⚠ 安全边界(2026-10-21 收紧):这里走 requireLocalPage, **远程管理员也是 403** --
-  //   它暴露的是"这台电脑整块磁盘的目录名", 不是配置, 与 /api/users 和 /api/roots 归为一类
-  //   (那两条分别决定"谁能进门""能看到哪些文件", 也只认本机). 远程管理员能改的是纯显示 /
+  //   它暴露的是"这台电脑整块磁盘的目录名", 不是配置; 与 /api/users (requireAdmin + adminAcct/
+  //   grantRole 分项权限) 和 /api/roots (requireAdmin + roots 权限) 不同, 本接口默认只认本机. 远程管理员能改的是纯显示 /
   //   运维那一摊: 文件夹封面, 缩略图缓存, 主题, 搜索. 这里只回名字/路径/大小, 不回任何文件内容.
   /* /api/browse 已迁移到 src/routes/browse.js (Q-06). */
 
