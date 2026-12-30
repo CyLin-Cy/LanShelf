@@ -757,5 +757,61 @@ console.log('== 11. D-03: legacy no-sidecar old-index load failure stays unloade
     try { fs.rmSync(dir, { recursive: true, force: true }); } catch { /* */ }
   }
 }
+
+console.log('== 12. D-04: root renamed (same path, new display name) triggers real-server rebuild ==');
+{
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ls-idxrename-'));
+  const data = path.join(dir, 'data'), cache = path.join(dir, 'cache'), logs = path.join(dir, 'logs'), local = path.join(dir, 'local');
+  const media = path.join(dir, 'media');
+  for (const d of [data, cache, logs, local, media]) fs.mkdirSync(d, { recursive: true });
+  fs.writeFileSync(path.join(media, 'gamma_rename_probe.txt'), 'g');
+  const foldersFile = path.join(data, 'folders.json');
+  const setRoot = (name) => fs.writeFileSync(foldersFile, JSON.stringify({ folders: [{ name, path: media }], overrides: {} }), 'utf8');
+  setRoot('alpha');
+  const statusOf = async (port) => { const r = await req(port, 'GET', '/api/searchcfg', {}); return (r.json && r.json.status) || {}; };
+  const boot = async (port) => {
+    const sc = spawnTempServer({ data, cache, logs, local }, port, {});
+    const up = await waitFor(async () => { const r = await req(port, 'GET', '/api/config', {}); return { done: r.status === 200 }; }, 15000);
+    return { s: sc, up };
+  };
+  const stop = async (s, port) => {
+    const token = readText(path.join(local, 'LanShelf', 'local.token')).trim();
+    await req(port, 'POST', '/api/shutdown', { 'x-local-token': token, 'Content-Length': '0' }, '');
+    const end = Date.now() + 6000; while (Date.now() < end && !s.exited) await sleep(50);
+    return s.exited && s.code === 0;
+  };
+  try {
+    const port1 = await freePort();
+    const b1 = await boot(port1);
+    ok(b1.up && b1.up.done === true, '12a server started with root name alpha', b1.s.out.slice(-200));
+    const r1 = await waitFor(async () => {
+      const st = await statusOf(port1);
+      return { done: !!(st.ready === true && st.scanning === false && st.indexed === 1 && st.indexLoaded === true), st };
+    }, 20000);
+    ok(r1 && r1.done === true && r1.st.indexed === 1, '12a first scan indexes 1 file', JSON.stringify(r1 && r1.st || r1).slice(0, 240));
+    const meta1 = JSON.parse(readText(path.join(cache, 'search.idx.meta')));
+    ok(Array.isArray(meta1.roots) && meta1.roots[0] === 'alpha' && Array.isArray(meta1.rootPaths) && meta1.rootPaths[0] === media, '12a sidecar stores roots=[alpha] and rootPaths=[media]', JSON.stringify({ roots: meta1.roots, rootPaths: meta1.rootPaths }));
+    ok(await stop(b1.s, port1) === true, '12a server exits 0');
+
+    /* same path, renamed display name: index rel keys contain the root name, so coverage must be false and rebuild starts */
+    setRoot('beta');
+    const port2 = await freePort();
+    const b2 = await boot(port2);
+    ok(b2.up && b2.up.done === true, '12b server restarted with renamed root beta (same path)', b2.s.out.slice(-200));
+    const r2 = await waitFor(async () => {
+      const st = await statusOf(port2);
+      return { done: !!(st.ready === true && st.scanning === false && st.indexed === 1), st };
+    }, 20000);
+    ok(r2 && r2.done === true && r2.st.indexed === 1, '12b rebuild completes with indexed=1', JSON.stringify(r2 && r2.st || r2).slice(0, 240));
+    const meta2 = JSON.parse(readText(path.join(cache, 'search.idx.meta')));
+    ok(Array.isArray(meta2.roots) && meta2.roots[0] === 'beta' && meta2.rootPaths[0] === media, '12b rebuilt sidecar now records root name beta', JSON.stringify({ roots: meta2.roots, rootPaths: meta2.rootPaths }));
+    ok(/开始后台扫描/.test(b2.s.out), '12b root rename (same path) started a background rebuild', b2.s.out.split(/\r?\n/).filter((l) => l.includes('搜索索引')).slice(-2).join(' | '));
+    const sr = await req(port2, 'GET', '/api/search?q=gamma_rename_probe', {});
+    ok(sr.status === 200 && sr.json && sr.json.entries.some((e) => e.name === 'gamma_rename_probe.txt' && e.rel === 'beta/gamma_rename_probe.txt'), '12b search finds file under new root name prefix beta/', sr.status + ' ' + sr.text.slice(0, 240));
+    ok(await stop(b2.s, port2) === true, '12b server exits 0');
+  } finally {
+    try { fs.rmSync(dir, { recursive: true, force: true }); } catch { /* */ }
+  }
+}
 console.log(`\nsearchidxasync: ${pass} 通过 / ${fail} 失败`);
 process.exit(fail ? 1 : 0);

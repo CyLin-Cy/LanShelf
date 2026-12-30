@@ -279,7 +279,14 @@ const route = {
       });
     } catch (e) { return c.sendCfgSaveError(res, e); }
 
-    const coverOf = (list) => (list || []).map((r) => c.rootCmpKey(r.path)).filter(Boolean).sort().join('\u0000');
+    /* D-04: 索引 rel/key 含根显示名, 路径不变但名字变了旧索引同样失效.
+       覆盖键按 (路径, 显示名) 成对构造, 顺序无关. */
+    const coverOf = (list) => (list || []).map((r) => {
+      const p = c.rootCmpKey(r && r.path);
+      if (!p) return '';
+      const n = String((r && r.name) == null ? '' : r.name).trim().toLowerCase();
+      return p + '\u0001' + n;
+    }).filter(Boolean).sort().join('\u0000');
     const beforeCover = coverOf(upd.before && upd.before.folders);
     const afterCover = coverOf(upd.next && upd.next.folders);
     c.log(`文件夹清单已更新:${upd.next.folders.length} 个(权限覆盖 ${Object.keys(upd.next.overrides).length} 条)`);

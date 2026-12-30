@@ -237,7 +237,7 @@ async function main() {
   d8.base.roots = [{ name: 'Root', path: path.join(tmp, 'other-root') }];
   ok(s8.rootsCoveredByIndex() === false, 'D-02: 同名根不同路径 -> rootsCoveredByIndex false');
   d8.base.roots = [{ name: 'Renamed', path: mediaRoot }];
-  ok(s8.rootsCoveredByIndex() === true, 'D-02: 不同显示名但同路径 -> rootsCoveredByIndex true (按路径不按名)');
+  ok(s8.rootsCoveredByIndex() === false, 'D-04: 不同显示名同路径 -> rootsCoveredByIndex false (索引 rel 含根名, 改名后旧索引失效)');
   d8.base.roots = [{ name: 'Root', path: mediaRoot }];
   st8.scan.scanRootPaths = ['x:\\other'];
   ok(s8.rootsCoveredByIndex() === false && s8.searchIdxFresh() === false, 'searchIdxFresh: 根不覆盖 -> false, rootsCoveredByIndex false');
@@ -456,6 +456,129 @@ async function main() {
   ok(dT.logs.some((l) => l.includes('定时重建(每 3 小时一次)')), 'armSearchRebuildTimer: 空闲回调记日志并调用 startSearchScan');
   await waitFor(() => stT.scan.running === true || stT.scan.done === true, 2000);
   sT.abortSearchScan('收尾');
+
+  /* 13. T-20261230-12 (D-04 + D-05 + D-06): 根覆盖成对比较, 扫描去重计数, 失败根保留与全根失败不删盘 */
+  {
+    const t12 = path.join(tmp, 't12');
+    const rA = path.join(t12, 'A'), rB = path.join(t12, 'B');
+    fs.mkdirSync(path.join(rA, 'sub'), { recursive: true });
+    fs.mkdirSync(path.join(rB, 'sub'), { recursive: true });
+    fs.writeFileSync(path.join(rA, 'a1.txt'), 'a1');
+    fs.writeFileSync(path.join(rA, 'sub', 'a2.txt'), 'a2');
+    fs.writeFileSync(path.join(rB, 'b1.txt'), 'b1');
+    fs.writeFileSync(path.join(rB, 'sub', 'b2.txt'), 'b2');
+    const IDX12 = path.join(t12, 'idx', 'search.idx');
+    const META12 = path.join(t12, 'idx', 'search.idx.meta');
+    fs.mkdirSync(path.dirname(IDX12), { recursive: true });
+    fs.mkdirSync(path.join(t12, 'idx2'), { recursive: true });
+    const roots12 = [{ name: 'RA', path: rA }, { name: 'RB', path: rB }];
+    const base12 = { roots: roots12.slice() };
+    const cfg12 = { engine: 'index', scanLimit: 0, staleHours: 24 };
+    const toRel12 = (abs) => {
+      if (abs === rA || abs.startsWith(rA + path.sep)) { const s = path.relative(rA, abs).replace(/\\/g, '/'); return s ? 'RA/' + s : 'RA'; }
+      if (abs === rB || abs.startsWith(rB + path.sep)) { const s = path.relative(rB, abs).replace(/\\/g, '/'); return s ? 'RB/' + s : 'RB'; }
+      return path.basename(abs);
+    };
+    const rootFor12 = (abs) => base12.roots.find((r) => abs === r.path || abs.startsWith(r.path + path.sep)) || null;
+    const d12 = makeDeps({
+      SEARCH_IDX_FILE: IDX12, SEARCH_IDX_META: META12,
+      getRoots: () => base12.roots,
+      toRel: toRel12, rootFor: rootFor12,
+      searchCfgEffective: () => ({ scanLimit: cfg12.scanLimit, staleHours: cfg12.staleHours }),
+      getSearchCfg: () => cfg12,
+    });
+    const s12 = createSearchService(d12), st12 = s12.state;
+    const waitScan12 = () => waitFor(() => st12.scan.running === false && (st12.scan.done === true || !!st12.scan.error), 8000);
+    s12.startSearchScan();
+    await waitScan12();
+    ok(st12.scan.done === true && st12.scan.hitLimit === false && st12.scan.files === 4 && st12.scan.dirs === 2 && st12.idx.size === 6, 'T12 基线扫描: 2 根 4 文件 2 子目录 (根目录不进索引), 6 条', JSON.stringify({ files: st12.scan.files, dirs: st12.scan.dirs, size: st12.idx.size, err: st12.scan.error }));
+    ok(st12.scan.scanRoots.join(',') === 'RA,RB' && st12.scan.scanRootPaths.length === 2 && s12.rootsCoveredByIndex() === true, 'T12 D-04: 扫描后覆盖元数据含 (RA,RB), rootsCoveredByIndex true');
+
+    /* D-04: 同路径改名 -> 不覆盖; 仅旧 sidecar 有路径无名字时回退按路径比 */
+    base12.roots = [{ name: 'RA_X', path: rA }, { name: 'RB', path: rB }];
+    ok(s12.rootsCoveredByIndex() === false, 'T12 D-04: 同路径根改名 -> rootsCoveredByIndex false (索引 rel 含根名)');
+    const keepRoots = st12.scan.scanRoots.slice(); st12.scan.scanRoots = [];
+    ok(s12.rootsCoveredByIndex() === true, 'T12 D-04: 旧 sidecar 只有路径 (scanRoots 空) 时回退按路径比较 true');
+    base12.roots = roots12.slice();
+    ok(s12.rootsCoveredByIndex() === true, 'T12 D-04: 旧 sidecar 回退路径比较, 原路径原名 true');
+    st12.scan.scanRoots = keepRoots;
+
+    /* D-05: 重复根 -> 同一文件/目录按 key 去重计数, scanLimit 按去重后文件数判断 (不提前触顶) */
+    base12.roots = [roots12[0], roots12[0], roots12[1], roots12[1]];
+    cfg12.scanLimit = 8;
+    ok(st12.scan.running === false, 'T12 D-05 前提: 上一轮扫描已结束');
+    s12.startSearchScan();
+    await waitScan12();
+    ok(st12.scan.done === true && st12.scan.hitLimit === false && st12.scan.files === 4 && st12.scan.dirs === 2 && st12.idx.size === 6, 'T12 D-05: 根重复两遍后仍按唯一 key 计数 (files 4, dirs 2, 不触顶)', JSON.stringify({ files: st12.scan.files, dirs: st12.scan.dirs, size: st12.idx.size, hit: st12.scan.hitLimit, err: st12.scan.error }));
+    ok(st12.idx.get('ra/a1.txt') && st12.idx.get('ra/a1.txt')[0] === 2 && st12.idx.get('ra/sub') && st12.idx.get('ra/sub')[0] === -1, 'T12 D-05: 去重后条目值正确 (文件 size, 目录 -1)');
+    /* 根内目录/文件同名冲突: 计数按最终类型迁移, files + dirs === idx.size */
+    const cA = path.join(t12, 'C_A'), cB = path.join(t12, 'C_B');
+    fs.mkdirSync(path.join(cA, 'node'), { recursive: true });
+    fs.mkdirSync(cB, { recursive: true });
+    fs.writeFileSync(path.join(cB, 'node'), 'file-node');
+    fs.mkdirSync(path.join(cA, 'slot'), { recursive: true });
+    fs.writeFileSync(path.join(cB, 'slot'), 'slot-file');
+    fs.writeFileSync(path.join(cA, 'onlyfile'), 'x');
+    fs.mkdirSync(path.join(cB, 'onlydir'), { recursive: true });
+    const cRoots = [{ name: 'C', path: cA }, { name: 'C', path: cB }];
+    const cBase = { roots: cRoots };
+    const d13 = makeDeps({
+      SEARCH_IDX_FILE: path.join(t12, 'idx2', 'search.idx'), SEARCH_IDX_META: path.join(t12, 'idx2', 'search.idx.meta'),
+      getRoots: () => cBase.roots,
+      toRel: (abs) => {
+        if (abs === cA || abs.startsWith(cA + path.sep)) { const s = path.relative(cA, abs).replace(/\\/g, '/'); return s ? 'C/' + s : 'C'; }
+        if (abs === cB || abs.startsWith(cB + path.sep)) { const s = path.relative(cB, abs).replace(/\\/g, '/'); return s ? 'C/' + s : 'C'; }
+        return path.basename(abs);
+      },
+      rootFor: (abs) => cBase.roots.find((r) => abs === r.path || abs.startsWith(r.path + path.sep)) || null,
+      searchCfgEffective: () => ({ scanLimit: 0, staleHours: 24 }),
+      getSearchCfg: () => ({ engine: 'index', scanLimit: 0, staleHours: 24 }),
+    });
+    const s13 = createSearchService(d13), st13 = s13.state;
+    s13.startSearchScan();
+    await waitFor(() => st13.scan.running === false && st13.scan.done === true, 8000);
+    let nf13 = 0, nd13 = 0;
+    for (const v of st13.idx.values()) { if (v[0] < 0) nd13++; else nf13++; }
+    ok(st13.scan.files === nf13 && st13.scan.dirs === nd13 && st13.scan.files + st13.scan.dirs === st13.idx.size && st13.idx.has('c/node') && st13.idx.has('c/slot') && st13.idx.has('c/onlyfile') && st13.idx.has('c/onlydir'), 'T12 D-05: 同名目录/文件冲突 -> 计数按最终类型一致 (files+dirs=idx.size)', JSON.stringify({ files: st13.scan.files, dirs: st13.scan.dirs, size: st13.idx.size, node: st13.idx.get('c/node') }));
+
+    /* D-06 部分失败: 恢复到 [RA,RB] 先做一次完整扫描, 再删除 rA/a1.txt 且让 rB 读不到 */
+    base12.roots = roots12.slice();
+    cfg12.scanLimit = 0;
+    s12.startSearchScan();
+    await waitScan12();
+    ok(st12.scan.files === 4 && st12.idx.has('ra/a1.txt') && st12.idx.has('rb/b1.txt'), 'T12 D-06 前提: 2 根完整扫描 4 文件');
+    const rBgone = rB + '_gone';
+    fs.renameSync(rB, rBgone);
+    fs.rmSync(path.join(rA, 'a1.txt'), { force: true });
+    s12.startSearchScan();
+    await waitScan12();
+    ok(st12.scan.running === false && st12.scan.error.includes('部分文件夹读取失败'), 'T12 D-06: 混合成败 -> scan.error 记录失败根', st12.scan.error);
+    ok(!st12.idx.has('ra/a1.txt') && st12.idx.has('ra/sub/a2.txt'), 'T12 D-06: 成功根 RA 已更新 (删除的 a1 不再索引, a2 在)');
+    ok(st12.idx.has('rb/b1.txt') && st12.idx.has('rb/sub/b2.txt') && st12.idx.has('rb/sub'), 'T12 D-06: 失败根 RB 的旧条目从旧索引保留进新索引', JSON.stringify([...st12.idx.keys()]));
+    ok(st12.scan.scanRoots.join(',') === 'RA' && st12.scan.scanRootPaths.length === 1 && s12.rootsCoveredByIndex() === false, 'T12 D-06: 覆盖元数据只含成功根 RA, rootsCoveredByIndex false', JSON.stringify([st12.scan.scanRoots, st12.scan.scanRootPaths]));
+    ok(st12.scan.files === 3 && st12.scan.dirs === 2 && st12.idx.size === 5, 'T12 D-06: 混合后计数含保留旧条目 (files 3, dirs 2, size 5)', JSON.stringify({ files: st12.scan.files, dirs: st12.scan.dirs, size: st12.idx.size }));
+
+    /* D-06 全根失败: rA 也读不到 -> 不删盘上索引, 内存旧索引保留 */
+    const rAgone = rA + '_gone';
+    fs.renameSync(rA, rAgone);
+    const diskBefore = fs.readFileSync(IDX12);
+    const statBefore = fs.statSync(IDX12);
+    const keysBefore = [...st12.idx.keys()].sort().join(',');
+    await sleep(20);
+    s12.startSearchScan();
+    await waitScan12();
+    const diskAfter = fs.readFileSync(IDX12);
+    const statAfter = fs.statSync(IDX12);
+    ok(st12.scan.running === false && st12.scan.error.includes('全部 2 个文件夹读取失败'), 'T12 D-06: 全根失败 -> scan.error 记录全部失败', st12.scan.error);
+    ok(diskAfter.equals(diskBefore) && statAfter.mtimeMs === statBefore.mtimeMs && fs.existsSync(META12), 'T12 D-06: 全根失败 -> 盘上 search.idx 字节与 mtime 不变, sidecar 保留 (不走 0 条删盘)');
+    ok([...st12.idx.keys()].sort().join(',') === keysBefore && st12.scan.files === 3 && st12.scan.dirs === 2 && st12.loaded === true, 'T12 D-06: 全根失败 -> 内存旧索引与计数保留, loaded 不变', JSON.stringify({ files: st12.scan.files, dirs: st12.scan.dirs, size: st12.idx.size }));
+    /* 恢复目录后再次扫描应正常更新 */
+    fs.renameSync(rBgone, rB);
+    fs.renameSync(rAgone, rA);
+    s12.startSearchScan();
+    await waitScan12();
+    ok(st12.scan.done === true && st12.scan.error === '' && st12.scan.files === 3 && st12.scan.dirs === 2 && st12.idx.size === 5 && !st12.idx.has('ra/a1.txt') && st12.idx.has('ra/sub/a2.txt') && st12.idx.has('rb/b1.txt') && st12.idx.has('rb/sub/b2.txt') && s12.rootsCoveredByIndex() === true, 'T12 D-06: 根恢复后重新扫描成功, 覆盖恢复 true (已删的 a1 不复活)', JSON.stringify({ files: st12.scan.files, dirs: st12.scan.dirs, size: st12.idx.size, err: st12.scan.error }));
+  }
 }
 
 main().catch((e) => { fail++; console.log('XX  unexpected: ' + (e && e.stack || e)); }).finally(() => {

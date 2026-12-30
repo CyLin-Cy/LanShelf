@@ -316,22 +316,58 @@ function startSearchScan() {
   // 0 = 不限,换成 Infinity 让下面那个比较照常工作.
   const cfgLimit = searchCfgEffective().scanLimit;
   const scanLimit = cfgLimit > 0 ? cfgLimit : Infinity;
+  /* D-06: 保留扫描前的状态与根覆盖元数据. 全部配置根失败时要原样恢复, 不能把旧索引/旧状态冲掉. */
+  const prevScan = { ...S.scan };
+  const prevRootNames = Array.isArray(prevScan.scanRoots) ? prevScan.scanRoots.slice() : [];
+  const prevRootPaths = Array.isArray(prevScan.scanRootPaths) ? prevScan.scanRootPaths.slice() : [];
+  const roots = (getRoots() || []).filter((r) => r && r.path);
   S.scan = {
     running: true, done: false, files: 0, dirs: 0,
-    startedAt: Date.now(), finishedAt: 0, savedAt: S.scan.savedAt, error: '',
+    startedAt: Date.now(), finishedAt: 0, savedAt: prevScan.savedAt, error: '',
     hitLimit: false, limitUsed: cfgLimit,
     // 从哪个根开始扫的也记下来:扫完写进旁边的小文件,窗口据此说明"这份索引是按哪些根建的"
     dirsDone: 0, pendingDirs: 0,
-    scanRoots: getRoots().map((r) => r.name), scanMs: 0,
+    scanRoots: roots.map((r) => r.name), scanMs: 0,
     // 根**路径**(比对用;显示名可能重名,路径不会)
-    scanRootPaths: getRoots().map((r) => r.path).filter(Boolean),
+    scanRootPaths: roots.map((r) => r.path),
   };
   const next = new Map();
-  const stack = getRoots().map((r) => r.path).filter(Boolean);
+  /* D-06: 每个配置根独立记成败; keys 记该根遍历产出的索引 key, 用于根失败时撤回半截结果. */
+  const rootState = roots.map(() => ({ failed: false, error: '', keys: new Set() }));
+  const ownerCount = new Map();
+  const stack = roots.map((r, i) => ({ dir: r.path, rootIdx: i }));
   const skip = new Set(['$recycle.bin', 'system volume information']);
   let dirsDone = 0;
   let nFiles = 0, nDirs = 0;
   let lastLog = Date.now();
+  /* D-05: 按最终索引 key 去重计数. 同 key 后见条目覆盖旧值; 文件/目录类型改变时在计数间迁移. */
+  const putEntry = (key, val, rootIdx) => {
+    const isDir = val[0] < 0;
+    const old = next.get(key);
+    if (old === undefined) {
+      if (isDir) nDirs++; else nFiles++;
+    } else {
+      const wasDir = old[0] < 0;
+      if (wasDir !== isDir) {
+        if (wasDir) { nDirs--; nFiles++; } else { nFiles--; nDirs++; }
+      }
+    }
+    next.set(key, val);
+    if (rootIdx !== undefined) {
+      const ks = rootState[rootIdx] && rootState[rootIdx].keys;
+      if (ks && !ks.has(key)) {
+        ks.add(key);
+        ownerCount.set(key, (ownerCount.get(key) || 0) + 1);
+      }
+    }
+  };
+  /* D-06: 根内任一 readdir 失败都按整根失败处理, 避免把半截结果当成完整索引. */
+  const failRoot = (rootIdx, dir, e) => {
+    const rs = rootState[rootIdx];
+    if (!rs) return;
+    if (!rs.failed) rs.error = path.basename(dir) + ': ' + String(e && e.message || e);
+    rs.failed = true;
+  };
   /* Q-10 E3: 异步扫描状态. partial = 当前正在处理的目录 (dir/items/pos/pending).
      readdir 用 fsp.readdir (libuv 线程池), 文件大小/时间用 fsp.stat 小批并发 (STAT_CHUNK),
      其余 CPU 工作按 60ms 切片; 每次 await 回来都核对世代号, 中止/接管后旧链不再碰任何状态. */
@@ -362,11 +398,22 @@ function startSearchScan() {
       // partial 存在时即使 nFiles 已到上限, 也把当前目录的剩余条目收完再收尾.
       while ((partial || (stack.length && nFiles < scanLimit)) && (Date.now() - sliceStart) < 60) {
         if (!partial) {
-          const dir = stack.pop();
+          let item = null;
+          while (stack.length) {
+            const cand = stack.pop();
+            if (!rootState[cand.rootIdx].failed) { item = cand; break; }
+          }
+          if (!item) break;
+          const dir = item.dir;
           let items;
-          try { items = await fsp.readdir(dir, { withFileTypes: true }); } catch { continue; }
+          try { items = await fsp.readdir(dir, { withFileTypes: true }); }
+          catch (e) {
+            if (myGen !== S.scanGen) return;
+            failRoot(item.rootIdx, dir, e);
+            continue;
+          }
           if (myGen !== S.scanGen) return;
-          partial = { dir, items, pos: 0, pending: [] };
+          partial = { dir, rootIdx: item.rootIdx, items, pos: 0, pending: [] };
         }
         const cur = partial;
         while (cur.pos < cur.items.length && cur.pending.length < STAT_CHUNK && (Date.now() - sliceStart) < 60) {
@@ -378,14 +425,14 @@ function startSearchScan() {
             if (skip.has(name.toLowerCase())) continue;
             // 文件夹也收进索引(-1 当标记),搜索框上的文件夹图标就是靠这些条目工作的
             const dkey = idxKey(toRel(full));
-            if (dkey) { next.set(dkey, [-1, 0]); nDirs++; }
-            stack.push(full);
+            if (dkey) putEntry(dkey, [-1, 0], cur.rootIdx);
+            stack.push({ dir: full, rootIdx: cur.rootIdx });
           } else if (it.isFile()) {
             const key = idxKey(toRel(full));
             if (!key) continue;
             // Dirent 只有类型, 大小/时间要另取. 注意: 大小/时间只是为了排序和显示,
             // 拿不到就用 0(不能因为单个 stat 失败丢掉整条索引).
-            cur.pending.push({ key, full });
+            cur.pending.push({ key, full, rootIdx: cur.rootIdx });
           }
         }
         if (cur.pending.length) {
@@ -398,8 +445,7 @@ function startSearchScan() {
             const s = st ? st.size : 0;
             const t = st ? st.mtimeMs : 0;
             // 有个别坏文件的 size 会是负数(-1 是"目录"标记),夹到 0 免得混进目录里
-            next.set(batch[i].key, [s > 0 ? s : 0, t]);
-            nFiles++;
+            putEntry(batch[i].key, [s > 0 ? s : 0, t], batch[i].rootIdx);
           }
         }
         if (cur.pos >= cur.items.length && cur.pending.length === 0) { dirsDone++; partial = null; }
@@ -421,6 +467,85 @@ function startSearchScan() {
     // B:兜底.上面 A 那道检查正常会挡住它(同一片里引擎不可能被改:JS 单线程,改设置只能在片与
     // 片之间跑),这里防的是"以后有人把扫描改成能跨 tick 的写法".真到这一步也一律不写盘,不留内存.
     if (searchEngineMode() === 'everything') { abortSearchScan('扫描收尾时引擎已是"只用 Everything"'); return; }
+    /* D-06: 汇总每个配置根的成败. failed 只含 readdir 失败的根, 未因上限走到的根不算失败. */
+    const failedIdx = [];
+    for (let i = 0; i < rootState.length; i++) if (rootState[i].failed) failedIdx.push(i);
+    if (roots.length > 0 && failedIdx.length === roots.length) {
+      /* 全部配置根失败: 不替换 S.idx, 不调用 saveSearchIdx (0 条分支会删盘上索引).
+         盘上文件与内存里的旧索引/旧状态原样保留, 只记录错误供诊断. */
+      const detail = failedIdx.map((i) => roots[i].name + ' (' + rootState[i].error + ')').join('; ');
+      S.scan = {
+        ...prevScan,
+        running: false, finishedAt: Date.now(),
+        dirsDone: 0, pendingDirs: 0,
+        error: '全部 ' + roots.length + ' 个文件夹读取失败, 未更新索引: ' + detail,
+      };
+      S.scanDirty = false;
+      log('搜索索引:' + S.scan.error);
+      return;
+    }
+    let partialErr = '';
+    if (failedIdx.length) {
+      /* D-06: 混合成败. 先撤回只由失败根贡献的半截条目, 再把失败根的旧条目补回 next. */
+      for (const i of failedIdx) {
+        for (const k of rootState[i].keys) {
+          const n = (ownerCount.get(k) || 0) - 1;
+          if (n > 0) { ownerCount.set(k, n); continue; }
+          ownerCount.delete(k);
+          const v = next.get(k);
+          if (v) {
+            next.delete(k);
+            if (v[0] < 0) nDirs--; else nFiles--;
+          }
+        }
+      }
+      let oldMap = S.idx;
+      if (!(oldMap && oldMap.size) && !S.loaded) {
+        /* 旧索引尚未载入内存时, 从盘上读一份只用于取回失败根的旧条目; 不改 S.idx/S.loaded. */
+        try {
+          const r = await loadIndexFile(SEARCH_IDX_FILE, {
+            prefix: SEARCH_IDX_PREFIX,
+            yieldMs: SEARCH_IDX_YIELD_MS,
+            shouldAbort: () => myGen !== S.scanGen,
+          });
+          if (myGen !== S.scanGen) return;
+          if (r && r.ok && r.map && r.map.size) oldMap = r.map;
+        } catch (_) { /* 旧索引读不到时只能保留成功根的新结果 */ }
+      }
+      if (oldMap && oldMap.size) {
+        for (const i of failedIdx) {
+          const root = roots[i];
+          const segs = new Set();
+          const own = idxKey(root.name);
+          if (own) segs.add(own);
+          /* 根在扫描前改过名时, 旧条目可能还在旧显示名前缀下, 按路径对上旧名字也一并保留. */
+          for (let j = 0; j < prevRootPaths.length; j++) {
+            if (rootCmpKey(prevRootPaths[j]) !== rootCmpKey(root.path)) continue;
+            const nm = idxKey(prevRootNames[j]);
+            if (nm) segs.add(nm);
+          }
+          for (const [k, v] of oldMap) {
+            let hit = false;
+            for (const seg of segs) {
+              if (k === seg || k.startsWith(seg + '/')) { hit = true; break; }
+            }
+            if (!hit || next.has(k)) continue;
+            putEntry(k, [v[0], v[1]], undefined);
+          }
+        }
+      }
+      partialErr = '部分文件夹读取失败, 已保留旧条目: ' + failedIdx.map((i) => roots[i].name + ' (' + rootState[i].error + ')').join('; ');
+    }
+    /* 覆盖元数据只记成功根: 失败根不在新覆盖集里, rootsCoveredByIndex 判 false. */
+    const okRoots = roots.filter((r, i) => !rootState[i].failed);
+    S.scan.scanRoots = okRoots.map((r) => r.name);
+    S.scan.scanRootPaths = okRoots.map((r) => r.path);
+    if (partialErr) S.scan.error = S.scan.error ? (S.scan.error + '; ' + partialErr) : partialErr;
+    /* 最终计数一律按 next 里去重后的条目类型重算 (含失败根补回的旧条目). */
+    nFiles = 0; nDirs = 0;
+    for (const v of next.values()) { if (v[0] < 0) nDirs++; else nFiles++; }
+    S.scan.files = nFiles;
+    S.scan.dirs = nDirs;
     S.idx = next;
     S.epoch++;            // 新扫描结果落地: 在途的旧载入作废
     S.loaded = true;      // 刚扫出来的这份就是内存里的那份,不用再去读盘
@@ -477,12 +602,32 @@ function abortSearchScan(reason) {
 }
 
 function rootsCoveredByIndex() {
-  const nowPaths = getRoots().map((r) => r.path).filter(Boolean).map(rootCmpKey).sort();
-  const hadPaths = (S.scan.scanRootPaths || []).map(rootCmpKey).sort();
-  if (hadPaths.length) return hadPaths.join('\u0000') === nowPaths.join('\u0000');
-  const hadNames = (S.scan.scanRoots || []).slice().sort();
+  /* D-04: 索引 rel/key 含根显示名. 新 sidecar 同时有 rootPaths 与 roots, 按 (路径, 显示名) 成对比较;
+     路径或显示名任一变化都算不覆盖. 索引 key 统一小写, 显示名也按 idxKey 归一. */
+  const roots = (getRoots() || []).filter((r) => r && r.path);
+  const nameKey = (n) => idxKey(n);
+  const nowPairs = roots.map((r) => rootCmpKey(r.path) + '\u0001' + nameKey(r.name)).sort();
+  const hadPathsRaw = Array.isArray(S.scan.scanRootPaths) ? S.scan.scanRootPaths : [];
+  const hadRootsRaw = Array.isArray(S.scan.scanRoots) ? S.scan.scanRoots : [];
+  if (hadPathsRaw.length) {
+    if (hadRootsRaw.length) {
+      const hadPairs = [];
+      for (let i = 0; i < hadPathsRaw.length; i++) {
+        const pk = rootCmpKey(hadPathsRaw[i]);
+        if (!pk) continue;
+        hadPairs.push(pk + '\u0001' + nameKey(hadRootsRaw[i]));
+      }
+      hadPairs.sort();
+      return hadPairs.join('\u0000') === nowPairs.join('\u0000');
+    }
+    /* 旧 sidecar 只有 rootPaths 没有名字: 退回按路径比, 保持兼容. */
+    const nowPaths = roots.map((r) => rootCmpKey(r.path)).sort();
+    const hadPaths = hadPathsRaw.map((p) => rootCmpKey(p)).sort();
+    return hadPaths.join('\u0000') === nowPaths.join('\u0000');
+  }
+  const hadNames = hadRootsRaw.slice().sort();
   if (!hadNames.length) return true;         // 不知道这份索引是照哪个范围建的,就别硬说它不新鲜
-  const nowNames = getRoots().map((r) => r.name).slice().sort();
+  const nowNames = roots.map((r) => r.name).slice().sort();
   return hadNames.join('\u0000') === nowNames.join('\u0000');
 }
 
