@@ -108,6 +108,12 @@ async function waitUp(ms = 15000) {
 }
 const outText = () => { try { return fs.readFileSync(outFile, 'utf8'); } catch { return ''; } };
 const countIn = (re) => (outText().match(re) || []).length;
+/* Log lines go through the async log queue; poll briefly instead of reading once right after the response. */
+const waitCount = async (re, want, ms) => {
+  const t0 = Date.now();
+  while (Date.now() - t0 < ms && countIn(re) < want) await sleep(50);
+  return countIn(re);
+};
 
 try {
   ok(await waitUp(), '实例启动');
@@ -143,7 +149,7 @@ try {
   const beforeExt = countIn(/外挂字幕已抽出:ext\.mp4/g);
   const extTwo = await Promise.all([req('GET', extUrl), req('GET', extUrl)]);
   ok(extTwo.every((x) => x.status === 200 && x.json && x.json.ready === true), '两个并发请求都 ready', JSON.stringify(extTwo.map((x) => [x.status, x.json])));
-  const afterExt = countIn(/外挂字幕已抽出:ext\.mp4/g);
+  const afterExt = await waitCount(/外挂字幕已抽出:ext\.mp4/g, beforeExt + 1, 3000);
   ok(afterExt - beforeExt === 1, '外挂 ASS 只转换/记录一次', `${beforeExt} -> ${afterExt}`);
   const extFile = await req('GET', '/api/subtitle/ext/file?rel=' + q('media/ext.mp4') + '&name=' + q('ext.ass'));
   ok(extFile.status === 200 && /hello ass subtitle/.test(extFile.text), '外挂字幕文件可读且内容正确', extFile.text.slice(0, 120));
@@ -153,7 +159,7 @@ try {
   const beforeEmb = countIn(/字幕已抽出:withsub\.mkv/g);
   const embTwo = await Promise.all([req('GET', embUrl), req('GET', embUrl)]);
   ok(embTwo.every((x) => x.status === 200 && x.json && x.json.ready === true), '两个并发请求都 ready', JSON.stringify(embTwo.map((x) => [x.status, x.json])));
-  const afterEmb = countIn(/字幕已抽出:withsub\.mkv/g);
+  const afterEmb = await waitCount(/字幕已抽出:withsub\.mkv/g, beforeEmb + 1, 3000);
   ok(afterEmb - beforeEmb === 1, '内嵌字幕只提取/记录一次', `${beforeEmb} -> ${afterEmb}`);
   const embFile = await req('GET', '/api/subtitle/file?rel=' + q('media/withsub.mkv') + '&track=0');
   ok(embFile.status === 200 && /hello embedded subtitle/.test(embFile.text), '内嵌字幕文件可读且内容正确', embFile.text.slice(0, 120));

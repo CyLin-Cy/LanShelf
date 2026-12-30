@@ -407,12 +407,10 @@ try {
     const bt = ch.btns || [];
     ok(bt.length === 2, '选择屏两颗按钮', JSON.stringify(bt.map((b) => b.t)));
     ok(prep.headerHit && prep.headerHit.blockedByOverlay === false, '选择屏在场时顶栏按钮仍可点(没被遮罩吃掉)', JSON.stringify(prep.headerHit));
+    /* T-20261230-26 (F-07): 视频/音频灯箱 (#viewer.media) 两侧翻页热区 display:none; 选择屏属媒体灯箱,
+       箭头按设计不在场(键盘方向键/滚轮/左右滑仍可用). 旧断言按媒体灯箱箭头可见已不成立. */
     const navs = [prep.navPrev, prep.navNext].filter((x) => x && !x.missing && !x.hidden);
-    ok(navs.length >= 1, '翻页箭头在场(至少一个)', JSON.stringify([prep.navPrev, prep.navNext]));
-    // ⚠ 只要求"没被遮罩吃掉"; 是否被**卡片自己**挡住要看几何(卡片占了大半屏宽),
-    //   那是产品取舍, 不是 bug -- 这里把两种情况分别记下来.
-    navs.forEach((x) => ok(x.blockedByOverlay === false, '选择屏在场时' + x.label + '没被遮罩吃掉', JSON.stringify(x)));
-    navs.forEach((x) => { if (x.reaches === false) console.log('  .. ' + x.label + ' 被卡片压住(几何重叠, 非遮罩问题): ' + JSON.stringify(x)); });
+    ok(navs.length === 0, 'F-07: 媒体灯箱选择屏在场时两侧翻页热区已收掉(不可见)', JSON.stringify([prep.navPrev, prep.navNext]));
     ok(prep.chooseBg === 'rgba(0, 0, 0, 0)', '选择屏不再压暗画面(遮罩已去掉, 三张卡统一)', String(prep.chooseBg));
     // ---- 音轨按钮(2026-10-18 第二轮: 一行一个按钮, 可点选, 预选默认轨) ----
     const au = ch.rows || [];

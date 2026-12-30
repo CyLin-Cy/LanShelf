@@ -580,14 +580,12 @@ try {
   await moveMouse(topR.l + 40, topR.t + Math.min(24, topR.h / 2)); await sleep(3450);
   st = await snap();
   ok(st.vchromeHidden === true, 'hovering blank top-bar space only resets timer, does not hold chrome', { hidden: st.vchromeHidden, hover: st.dbg.chromeHover });
-  await moveMouse(vc.l + vc.w / 2, vc.t + vc.h / 2); await sleep(200);
-  let navC = await centerOf('#vNext');
-  await moveMouse(navC.x, navC.y); await sleep(3450);
-  st = await snap();
-  ok(st.vchromeHidden === false && st.dbg.chromeHover === true, 'hover nav button keeps whole chrome visible', { hidden: st.vchromeHidden, hover: st.dbg.chromeHover });
+  /* T-20261230-26 (F-07): media lightbox (#viewer.media) hides side nav hotspots, so they no longer hold chrome. */
+  const navDispB1 = await EV(`(function(){var e=document.getElementById('vNext'); return e ? getComputedStyle(e).display : 'missing';})()`);
+  ok(navDispB1 === 'none', 'F-07 media fullscreen: side nav hotspot is display:none', navDispB1);
   await moveMouse(vc.l + vc.w / 2, vc.t + vc.h / 2); await sleep(3450);
   st = await snap();
-  ok(st.vchromeHidden === true, 'leaving nav button restarts timer and hides chrome', { hidden: st.vchromeHidden });
+  ok(st.vchromeHidden === true, 'after idle chrome hides without nav hover (media nav removed)', { hidden: st.vchromeHidden });
 
   /* dragging progress bar holds chrome; release + move away restarts timer */
   await moveMouse(vc.l + vc.w / 2, vc.t + vc.h / 2); await sleep(250);
@@ -926,48 +924,15 @@ try {
   if (st.vchromeHidden === false) { await tapAt(mid.x, mid.y); await sleep(250); st = await snap(); }
   ok(st.vchromeHidden === true, 'pseudo: precondition hidden before nav settings overlay', { hidden: st.vchromeHidden });
 
-  /* nav settings x unified hide: hidden, off, big, reversed */
-  const hitAt = async (sel) => J(`(function(){var e=document.querySelector(${JSON.stringify(sel)}); if(!e) return 'null'; var r=e.getBoundingClientRect(); var h=document.elementFromPoint(r.left+r.width/2, r.top+r.height/2); return JSON.stringify({hit:h?(h.id||h.tagName):null, cls:h?String(h.className||''):''});})()`);
-  /* default hidden chrome: nav cannot intercept clicks */
-  let hit = await hitAt('#vNext');
-  ok(hit.hit !== 'vNext', 'default hidden chrome: elementFromPoint at nav center is not the nav button', hit);
-  /* lbnv-hidden: visible chrome keeps clickable invisible nav; hidden chrome blocks it */
-  await EV(`(function(){state.lbNavMode='hidden'; applyLbSettings(); return true;})()`);
-  await tapAt(mid.x, mid.y); await sleep(300);
-  st = await snap();
-  hit = await hitAt('#vNext');
-  ok(st.vchromeHidden === false && st.navN.op === '0' && st.navN.vis === 'visible' && st.navN.pe !== 'none' && st.navN.inert === false && hit.hit === 'vNext', 'lbnv-hidden + chrome shown: nav invisible but still clickable (setting semantics kept)', { op: st.navN.op, vis: st.navN.vis, pe: st.navN.pe, hit: hit.hit });
-  await tapAt(mid.x, mid.y); await sleep(300);
-  st = await snap();
-  hit = await hitAt('#vNext');
-  ok(st.vchromeHidden === true && st.navN.op === '0' && st.navN.vis === 'hidden' && st.navN.pe === 'none' && st.navN.inert === true && hit.hit !== 'vNext', 'lbnv-hidden + chrome hidden: overall hide overrides clickable invisible nav', { vis: st.navN.vis, pe: st.navN.pe, inert: st.navN.inert, hit: hit.hit });
-  /* lbnv-off: disabled and not clickable in both states */
-  await EV(`(function(){state.lbNavMode='off'; applyLbSettings(); return true;})()`);
-  await tapAt(mid.x, mid.y); await sleep(300);
-  st = await snap();
-  ok(st.vchromeHidden === false && st.navN.disabled === true && st.navN.op === '0' && st.navN.pe === 'none' && st.navP.disabled === true, 'lbnv-off + chrome shown: nav disabled, hidden, no pointer events', { disabled: st.navN.disabled, pe: st.navN.pe });
-  await tapAt(mid.x, mid.y); await sleep(300);
-  st = await snap();
-  hit = await hitAt('#vNext');
-  ok(st.vchromeHidden === true && st.navN.disabled === true && st.navN.vis === 'hidden' && st.navN.pe === 'none' && st.navN.inert === true && hit.hit !== 'vNext', 'lbnv-off + chrome hidden: disabled and non-intercepting', { disabled: st.navN.disabled, inert: st.navN.inert, hit: hit.hit });
-  /* lbnb big: nav height fills viewer when shown; hidden still non-intercepting */
-  await EV(`(function(){state.lbNavMode='show'; state.lbNavSize='l'; applyLbSettings(); return true;})()`);
-  await tapAt(mid.x, mid.y); await sleep(300);
-  st = await snap();
-  ok(st.vchromeHidden === false && near(st.navP.rect.h, st.viewerRect.h, 2) && near(st.navP.rect.t, st.viewerRect.t, 2), 'lbnb + chrome shown: big nav fills viewer height', { nav: st.navP.rect, viewer: st.viewerRect });
-  await tapAt(mid.x, mid.y); await sleep(300);
-  st = await snap();
-  hit = await hitAt('#vNext');
-  ok(st.vchromeHidden === true && st.navN.pe === 'none' && st.navN.vis === 'hidden' && st.navN.inert === true && hit.hit !== 'vNext', 'lbnb + chrome hidden: big nav does not intercept clicks', { pe: st.navN.pe, hit: hit.hit });
-  /* lbrv reversed: prev on right, next on left when shown; hidden keeps inert/pointer-events none */
-  await EV(`(function(){state.lbNavSize='s'; state.lbNavRev='on'; applyLbSettings(); return true;})()`);
-  await tapAt(mid.x, mid.y); await sleep(300);
-  st = await snap();
-  ok(st.vchromeHidden === false && st.navP.rect.l > st.navN.rect.l && st.navP.rect.r > st.navN.rect.r, 'lbrv + chrome shown: prev on right, next on left', { prev: st.navP.rect, next: st.navN.rect });
-  await tapAt(mid.x, mid.y); await sleep(300);
-  st = await snap();
-  hit = await hitAt('#vPrev');
-  ok(st.vchromeHidden === true && st.navP.pe === 'none' && st.navP.vis === 'hidden' && st.navP.inert === true && hit.hit !== 'vPrev', 'lbrv + chrome hidden: reversed nav does not intercept clicks', { pe: st.navP.pe, hit: hit.hit });
+  /* T-20261230-26 (F-07): media lightbox (#viewer.media) hides side nav hotspots for every nav setting. */
+  const navDisp = async () => J(`(function(){var a=document.getElementById('vPrev'), b=document.getElementById('vNext'); return JSON.stringify({p:a?getComputedStyle(a).display:'missing', n:b?getComputedStyle(b).display:'missing'});})()`);
+  const navModes = [['hidden', 's', 'off'], ['off', 's', 'off'], ['show', 'l', 'off'], ['show', 's', 'on']];
+  for (const [nm, sz, rv] of navModes) {
+    await EV(`(function(){state.lbNavMode=${JSON.stringify(nm)}; state.lbNavSize=${JSON.stringify(sz)}; state.lbNavRev=${JSON.stringify(rv)}; applyLbSettings(); return true;})()`);
+    await sleep(250);
+    const nd = await navDisp();
+    ok(nd && nd.p === 'none' && nd.n === 'none', 'F-07 media viewer wins over lbNavMode=' + nm + '/' + sz + '/' + rv, JSON.stringify(nd));
+  }
   await EV(`(function(){state.lbNavRev='off'; state.lbNavMode='show'; state.lbNavSize='s'; applyLbSettings(); return true;})()`);
 
   /* exit pseudo fullscreen by Escape: windowed mobile composition and normal top bar return */
@@ -994,6 +959,25 @@ try {
   await EV(`(function(){closeViewer(); return true;})()`); await sleep(500);
   st = await snap();
   ok(!st.open && !/vfs-video|vchrome-hidden|vfs-pseudo/.test(st.viewerCls) && !st.top.inert && !st.navP.inert && st.bodyCursor !== 'none', 'mobile close cleanup: no stage/hidden classes, inert or hidden pointer left', { cls: st.viewerCls });
+
+  /* T-20261230-26 (F-07): nav settings still apply outside media; verify on the image fixture (no #viewer.media). */
+  ok(await openImage('browse/f-image.png'), 'mobile: open image fixture for nav settings');
+  await sleep(300);
+  const imgHit = async (sel) => J(`(function(){var e=document.querySelector(${JSON.stringify(sel)}); if(!e) return 'null'; var r=e.getBoundingClientRect(); var h=document.elementFromPoint(r.left+r.width/2, r.top+r.height/2); return JSON.stringify({hit:h?(h.id||h.tagName):null});})()`);
+  await EV(`(function(){state.lbNavMode='hidden'; applyLbSettings(); return true;})()`); await sleep(300);
+  st = await snap(); let imgH = await imgHit('#vNext');
+  ok(st.vchromeHidden === false && st.navN.op === '0' && st.navN.vis === 'visible' && st.navN.pe !== 'none' && st.navN.inert === false && imgH.hit === 'vNext', 'image lbnv-hidden: nav invisible but still clickable (setting semantics kept)', { op: st.navN.op, vis: st.navN.vis, pe: st.navN.pe, hit: imgH.hit });
+  await EV(`(function(){state.lbNavMode='off'; applyLbSettings(); return true;})()`); await sleep(300);
+  st = await snap();
+  ok(st.navN.disabled === true && st.navN.op === '0' && st.navN.pe === 'none' && st.navP.disabled === true, 'image lbnv-off: nav disabled, hidden, no pointer events', { disabled: st.navN.disabled, pe: st.navN.pe });
+  await EV(`(function(){state.lbNavMode='show'; state.lbNavSize='l'; applyLbSettings(); return true;})()`); await sleep(300);
+  st = await snap();
+  ok(near(st.navP.rect.h, st.viewerRect.h, 2) && near(st.navP.rect.t, st.viewerRect.t, 2), 'image lbnb: big nav fills viewer height', { nav: st.navP.rect, viewer: st.viewerRect });
+  await EV(`(function(){state.lbNavSize='s'; state.lbNavRev='on'; applyLbSettings(); return true;})()`); await sleep(300);
+  st = await snap();
+  ok(st.navP.rect.l > st.navN.rect.l && st.navP.rect.r > st.navN.rect.r, 'image lbrv: prev on right, next on left', { prev: st.navP.rect, next: st.navN.rect });
+  await EV(`(function(){state.lbNavRev='off'; state.lbNavMode='show'; state.lbNavSize='s'; applyLbSettings(); return true;})()`);
+  await EV(`(function(){closeViewer(); return true;})()`); await sleep(400);
 
   /* ============================================================ B3. T-20261228-02 D1 regression */
   console.log('--- B3. scrim vs subtitle layering: white full-bleed fullscreen (1920x1080) ---');

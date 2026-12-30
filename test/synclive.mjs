@@ -266,11 +266,15 @@ try {
       && !skipKeys.includes('sridx:lastQuery.at') && !skipKeys.includes('adm:permLog.at'),
       '排除表不误伤 lastQuery.at / permLog.at', skipKeys.join(','));
 
-    // 4) spFetch 写方法成功只清本次提交域 dirty, GET 不清; Q-07 不再全站清.
-    //    T-20261229-07 起按细粒度域清理 (spSyncClearDirtyDomain), 保留分区级回退.
-    ok(/o\.method \|\| 'GET'[\s\S]{0,120}!== 'GET'[\s\S]{0,1600}spSyncClearDirtyDomain\(domain\)/.test(html),
-      'spFetch 写方法成功只清本次提交域 dirty (细粒度域优先)');
-    ok(/spSyncClearAllDirty\(clearSec\)/.test(html), 'spFetch 保留分区级 dirty 清理回退');
+    // 4) spFetch 写方法成功只清本次提交域/字段 dirty, GET 不清; Q-07 不再全站清.
+    //    T-20261230-17 (F-04): 按细粒度域 (spSyncClearDirtyDomain) 或字段 (spSyncClearDirtyFields) 清理,
+    //    未映射写只释放挂起 (spSyncRenderRelease), 不再分区级全清.
+    ok(/o\.method \|\| 'GET'[\s\S]{0,120}!== 'GET'[\s\S]{0,4000}spSyncClearDirtyDomain\(domain\)/.test(html)
+      && /spSyncClearDirtyFields\(clearSec, clearFields\)/.test(html)
+      && /else spSyncRenderRelease\(\);/.test(html),
+      'spFetch 写方法成功按域/字段清 dirty, 其余只释放挂起');
+    ok(!/spSyncClearAllDirty\(clearSec\)/.test(html) && /function spSyncClearDirtyFields\(sec, fields\)/.test(html),
+      'spFetch 不再分区级清全部 dirty (字段级 helper 存在)');
     const dirtyCallCount = (html.match(/spSyncClearAllDirty\(/g) || []).length;
     ok(dirtyCallCount <= 3, 'dirty 清除单点收口 (调用点 <= 3)', dirtyCallCount);
 
