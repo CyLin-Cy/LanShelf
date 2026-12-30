@@ -40,7 +40,7 @@ function makeDeps(over) {
   const cfg = { engine: 'index', scanLimit: 0, staleHours: 24 };
   const guard = { level: 'ok' };
   const logs = [];
-  const base = { cfg, guard, logs };
+  const base = { cfg, guard, logs, roots: [{ name: 'Root', path: mediaRoot }] };
   const deps = {
     fs, fsp, path,
     log: (...a) => logs.push(a.map(String).join(' ')),
@@ -49,7 +49,7 @@ function makeDeps(over) {
     SEARCH_IDX_META: path.join(tmp, 'idx', 'search.idx.meta'),
     SEARCH_IDX_PREFIX: '#fbsi2',
     SEARCH_IDX_YIELD_MS: 2,
-    getRoots: () => [{ name: 'Root', path: mediaRoot }],
+    getRoots: () => base.roots,
     toRel: (abs) => path.relative(mediaRoot, abs).replace(/\\/g, '/'),
     rootFor: (abs) => (abs === mediaRoot || abs.startsWith(mediaRoot + path.sep) ? { name: 'Root', path: mediaRoot } : null),
     searchCfgEffective: () => ({ scanLimit: cfg.scanLimit, staleHours: cfg.staleHours }),
@@ -74,7 +74,7 @@ async function main() {
   const d = makeDeps();
   const svc = createSearchService(d);
   const st = svc.state;
-  ok(st.idx instanceof Map && st.idx.size === 0 && st.loaded === false && st.epoch === 0, '初始状态: idx 空 Map / loaded false / epoch 0');
+  ok(st.idx instanceof Map && st.idx.size === 0 && st.loaded === false && st.tried === false && st.triedEpoch === -1 && st.epoch === 0, '初始状态: idx 空 Map / loaded false / tried false / triedEpoch -1 / epoch 0');
   eq([st.loadPromise, st.loadEpoch, st.scan.running, st.scan.done, st.scan.files, st.scan.dirs, st.scan.savedAt, st.scan.hitLimit, st.scanGen, st.scanDirty, st.scanTimer], [null, -1, false, false, 0, 0, 0, false, 0, false, null], '初始状态: scan/单飞/世代字段');
   ok(typeof svc.loadSearchIdx === 'function' && typeof svc.startSearchScan === 'function' && typeof svc.ensureSearchIdxLoaded === 'function' && typeof svc.saveSearchIdx === 'function' && typeof svc.searchIndexed === 'function', 'service 导出索引生命周期函数');
 
@@ -87,9 +87,15 @@ async function main() {
   fs.writeFileSync(IDX, '#fbsi2\nmovies/a.mkv\t1000\t1700000000000\nmovies/\t-1\t0\nmusic/b.mp3\t500\t1700000000001\n', 'utf8');
   svc.writeIdxSidecar(3, 1, 9000, true, ['Root'], ['X:\\Media']);
   const meta = svc.readIdxMeta();
-  ok(meta && meta.files === 3 && meta.dirs === 1 && meta.limit === 9000 && meta.hit === true && meta.roots[0] === 'Root' && meta.rootPaths.length === 0 && meta.savedAt > 0 && meta.scanMs === 0, 'readIdxMeta: 读头 + sidecar 字段 (files/dirs/limit/hit/roots/rootPaths/savedAt)', JSON.stringify(meta));
+  ok(meta && meta.files === 3 && meta.dirs === 1 && meta.limit === 9000 && meta.hit === true && meta.roots[0] === 'Root' && meta.rootPaths.length === 1 && meta.rootPaths[0] === 'X:\\Media' && meta.savedAt > 0 && meta.scanMs === 0, 'readIdxMeta: 读头 + sidecar 字段 (files/dirs/limit/hit/roots/rootPaths/savedAt)', JSON.stringify(meta));
   const stFile = fs.statSync(IDX);
-  ok(svc.readIdxSidecar(stFile).files === 3, 'readIdxSidecar: size+mtime 匹配时返回 sidecar');
+  const sideNow = svc.readIdxSidecar(stFile);
+  ok(sideNow.files === 3 && sideNow.rootPaths.length === 1 && sideNow.rootPaths[0] === 'X:\\Media', 'readIdxSidecar: size+mtime 匹配时返回 sidecar 含 rootPaths');
+  /* D-02: 旧版 sidecar 没有 rootPaths 字段 -> 回退空数组, 其余字段照读 */
+  fs.writeFileSync(META, JSON.stringify({ bytes: stFile.size, mtime: Math.round(stFile.mtimeMs), files: 4, dirs: 2, limit: 100, hit: false, roots: ['Legacy'], scanMs: 7 }) + '\n', 'utf8');
+  const sideLegacy = svc.readIdxSidecar(stFile);
+  const metaLegacy = svc.readIdxMeta();
+  ok(sideLegacy && sideLegacy.files === 4 && sideLegacy.roots[0] === 'Legacy' && Array.isArray(sideLegacy.rootPaths) && sideLegacy.rootPaths.length === 0 && metaLegacy && metaLegacy.files === 4 && metaLegacy.scanMs === 7 && Array.isArray(metaLegacy.rootPaths) && metaLegacy.rootPaths.length === 0, '旧 sidecar 缺 rootPaths -> 回退 [] 且其余字段照读', JSON.stringify({ sideLegacy, metaLegacy }));
   ok(svc.readIdxSidecar({ size: stFile.size + 1, mtimeMs: stFile.mtimeMs }) === null, 'readIdxSidecar: size 不符 -> null');
   fs.writeFileSync(IDX, '#wrong\n', 'utf8');
   ok(svc.readIdxMeta() === null, 'readIdxMeta: 文件头不是 #fbsi2 -> null');
@@ -101,10 +107,10 @@ async function main() {
   Object.assign(st.scan, { files: 7, dirs: 2, limitUsed: 5, hitLimit: true, scanRoots: ['R1'], scanRootPaths: ['P1'], scanMs: 42 });
   svc.writeIdxSidecar();
   const m2 = svc.readIdxMeta();
-  ok(m2.files === 7 && m2.dirs === 2 && m2.limit === 5 && m2.hit === true && m2.scanMs === 42, 'writeIdxSidecar(): 无参时取 scan 当前字段', JSON.stringify(m2));
+  ok(m2.files === 7 && m2.dirs === 2 && m2.limit === 5 && m2.hit === true && m2.scanMs === 42 && m2.rootPaths[0] === 'P1', 'writeIdxSidecar(): 无参时取 scan 当前字段 (含 rootPaths)', JSON.stringify(m2));
   st.scan.files = 0; st.scan.done = false;
   svc.applyIdxMeta(m2);
-  ok(st.scan.done === true && st.scan.files === 7 && st.scan.dirs === 2 && st.scan.hitLimit === true && st.scan.limitUsed === 5 && st.scan.scanRoots[0] === 'R1' && st.scan.dirsDone === 0 && st.scan.pendingDirs === 0, 'applyIdxMeta: 填 scan (done/files/dirs/hitLimit/limitUsed/roots/dirsDone/pendingDirs)');
+  ok(st.scan.done === true && st.scan.files === 7 && st.scan.dirs === 2 && st.scan.hitLimit === true && st.scan.limitUsed === 5 && st.scan.scanRoots[0] === 'R1' && st.scan.scanRootPaths[0] === 'P1' && st.scan.dirsDone === 0 && st.scan.pendingDirs === 0, 'applyIdxMeta: 填 scan (done/files/dirs/hitLimit/limitUsed/roots/scanRootPaths/dirsDone/pendingDirs)');
 
   /* 5. dropSearchIdxFiles */
   const dropped = svc.dropSearchIdxFiles();
@@ -165,18 +171,74 @@ async function main() {
   await s6.ensureSearchIdxLoaded();
   eq([d6.logs.length, st6.idx.size], [before, 1], 'ensureSearchIdxLoaded: 已 loaded 直接返回不再读盘/打日志');
   freshIndexDir();
-  const d7 = makeDeps(); const s7 = createSearchService(d7); const st7 = s7.state;
+  let loadCalls7 = 0;
+  const d7 = makeDeps({ loadIndexFile: (...a) => { loadCalls7++; return loadIndexFile(...a); } }); const s7 = createSearchService(d7); const st7 = s7.state;
   await s7.ensureSearchIdxLoaded();
-  ok(st7.loaded === true && st7.idx.size === 0 && d7.logs.some((l) => l.includes('没有可用的 search.idx')), 'ensureSearchIdxLoaded: 没有索引也置 loaded 并记日志 (避免每次搜索重试)');
+  ok(st7.loaded === false && st7.tried === true && st7.triedEpoch === st7.epoch && st7.idx.size === 0 && loadCalls7 === 1 && d7.logs.some((l) => l.includes('没有可用的 search.idx')), 'ensureSearchIdxLoaded: 没有索引 -> loaded 保持 false, tried=true 并记日志', JSON.stringify({ loaded: st7.loaded, tried: st7.tried, triedEpoch: st7.triedEpoch, calls: loadCalls7 }));
+  const logsBefore7 = d7.logs.length;
+  await s7.ensureSearchIdxLoaded();
+  ok(loadCalls7 === 1 && d7.logs.length === logsBefore7 && st7.loaded === false && st7.idx.size === 0, 'ensureSearchIdxLoaded: 失败后再次 ensure 不重复读盘/打日志 (tried 生效)', JSON.stringify({ calls: loadCalls7, logs: d7.logs.length - logsBefore7 }));
+  await s7.idxNoteDir(mediaRoot, [{ name: 'residual_probe.txt', size: 5, mtime: 1 }]);
+  ok(st7.idx.size === 0 && st7.loaded === false, 'ensure 失败后 idxNoteDir 不写任何条目 (无残索引)', JSON.stringify([...st7.idx.keys()]));
+  const emptyHits = await s7.searchIndexed('residual_probe', '', null, 10, '', null);
+  ok(emptyHits.length === 0 && st7.idx.size === 0 && st7.tried === true, 'ensure 失败后搜索返回空且不产生残索引', JSON.stringify(emptyHits));
+  fs.writeFileSync(IDX, '#fbsi2\nmovies/a.mkv\t1000\t1700000000000\n', 'utf8');
+  const directLoaded = await s7.loadSearchIdx();
+  ok(directLoaded === true && st7.loaded === true && st7.tried === false && st7.triedEpoch === -1 && st7.idx.size === 1, 'loadSearchIdx 成功: loaded=true 且 tried 复位', JSON.stringify({ loaded: st7.loaded, tried: st7.tried, size: st7.idx.size }));
+
+  /* 8a. server.js 切引擎时只做 idx=空/loaded=false/epoch++ (不碰 tried): 世代变化后仍可重试 */
+  freshIndexDir();
+  const dE = makeDeps(); const sE = createSearchService(dE); const stE = sE.state;
+  await sE.ensureSearchIdxLoaded();
+  ok(stE.tried === true && stE.triedEpoch === 0 && stE.epoch === 0 && stE.loaded === false, '8a 前置: 无索引 ensure 失败 -> tried 绑定 epoch 0');
+  fs.writeFileSync(IDX, '#fbsi2\nmovies/a.mkv\t1000\t1700000000000\n', 'utf8');
+  stE.idx = new Map(); stE.loaded = false; stE.epoch++;
+  const okE = await sE.ensureSearchIdxLoaded();
+  ok(okE === stE.idx && stE.loaded === true && stE.tried === false && stE.triedEpoch === -1 && stE.idx.size === 1, '8a epoch 变化后旧 tried 不再阻止重试 (server.js 切引擎路径)', JSON.stringify({ loaded: stE.loaded, tried: stE.tried, size: stE.idx.size }));
+
+  /* 8b. D-03: tried 在 delete/reindex/abort/扫描完成时复位, 后续可恢复 */
+  freshIndexDir();
+  const dR = makeDeps(); const sR = createSearchService(dR); const stR = sR.state;
+  await sR.ensureSearchIdxLoaded();
+  ok(stR.tried === true && stR.loaded === false && stR.idx.size === 0, '8b 前置: 无索引 ensure 失败 -> tried=true/loaded=false');
+  sR.startSearchScan();
+  const scanDoneR = await waitFor(() => stR.scan.done === true && stR.scan.running === false, 6000);
+  ok(scanDoneR && stR.tried === false && stR.triedEpoch === -1 && stR.loaded === true && stR.idx.size > 0, 'startSearchScan 收尾成功: loaded=true 且 tried 复位', JSON.stringify({ done: stR.scan.done, loaded: stR.loaded, tried: stR.tried, size: stR.idx.size }));
+  const delR = sR.deleteSearchIdx();
+  ok(delR.ok === true && stR.loaded === false && stR.tried === false && stR.triedEpoch === -1 && stR.idx.size === 0, 'deleteSearchIdx: loaded=false 且 tried 复位', JSON.stringify(delR));
+  await sR.ensureSearchIdxLoaded();
+  ok(stR.tried === true && stR.loaded === false, 'delete 后 ensure 会重试一次并重新进入失败态');
+  const rrR = sR.reindexSearch();
+  ok(rrR.had === 0 && stR.loaded === false && stR.tried === false && stR.triedEpoch === -1, 'reindexSearch: 立即复位 loaded/tried', JSON.stringify(rrR));
+  const reDoneR = await waitFor(() => stR.scan.done === true && stR.scan.running === false, 6000);
+  ok(reDoneR && stR.loaded === true && stR.tried === false && stR.idx.size > 0, 'reindexSearch 重建完成: loaded=true 且 tried 复位', JSON.stringify({ done: stR.scan.done, loaded: stR.loaded, tried: stR.tried, size: stR.idx.size }));
+  sR.startSearchScan();
+  await sleep(2);
+  sR.abortSearchScan('tried 复位测试');
+  ok(stR.loaded === false && stR.tried === false && stR.triedEpoch === -1 && stR.idx.size === 0, 'abortSearchScan: loaded=false 且 tried 复位', JSON.stringify({ loaded: stR.loaded, tried: stR.tried, size: stR.idx.size }));
+  const afterAbortHits = await sR.searchIndexed('movies', '', null, 10, 'dir', null);
+  ok(stR.loaded === true && stR.tried === false && stR.idx.size > 0 && afterAbortHits.length > 0, 'abort 后 ensure 能按盘上索引恢复 (tried 不卡死重试)', JSON.stringify({ loaded: stR.loaded, tried: stR.tried, size: stR.idx.size, hits: afterAbortHits.length }));
 
   /* 9. searchIdxFresh + rootsCoveredByIndex */
   const d8 = makeDeps(); const s8 = createSearchService(d8); const st8 = s8.state;
   Object.assign(st8.scan, { running: false, files: 0, savedAt: 0, scanRootPaths: [], scanRoots: [] });
   ok(s8.searchIdxFresh() === false, 'searchIdxFresh: files=0 -> false');
   st8.scan.files = 10; st8.scan.savedAt = 0;
-  ok(s8.searchIdxFresh() === true, 'searchIdxFresh: 有内容但 savedAt=0 -> true (不知道年龄)');
+  ok(s8.searchIdxFresh() === false, 'searchIdxFresh: 有内容但 savedAt=0 -> false (年龄未知不算新鲜)');
   st8.scan.savedAt = Date.now() - 1000; st8.scan.scanRootPaths = [rootCmpKey(mediaRoot)];
   ok(s8.rootsCoveredByIndex() === true && s8.searchIdxFresh() === true, 'searchIdxFresh: 新近 + 根覆盖 -> true');
+  /* D-02: sidecar rootPaths 往返 -> readIdxMeta -> applyIdxMeta 恢复 scanRootPaths -> 路径级覆盖判定 */
+  s8.writeIdxSidecar(10, 3, 0, false, ['Root'], [mediaRoot]);
+  const metaPath = s8.readIdxMeta();
+  ok(metaPath && metaPath.rootPaths.length === 1 && metaPath.rootPaths[0] === mediaRoot, 'D-02: rootPaths 经 sidecar 往返后 readIdxMeta 读回真实路径', JSON.stringify(metaPath && metaPath.rootPaths));
+  st8.scan.scanRootPaths = [];
+  s8.applyIdxMeta(metaPath);
+  ok(st8.scan.scanRootPaths.length === 1 && st8.scan.scanRootPaths[0] === mediaRoot && s8.rootsCoveredByIndex() === true, 'D-02: applyIdxMeta 恢复 scanRootPaths 后按真实路径判覆盖', JSON.stringify(st8.scan.scanRootPaths));
+  d8.base.roots = [{ name: 'Root', path: path.join(tmp, 'other-root') }];
+  ok(s8.rootsCoveredByIndex() === false, 'D-02: 同名根不同路径 -> rootsCoveredByIndex false');
+  d8.base.roots = [{ name: 'Renamed', path: mediaRoot }];
+  ok(s8.rootsCoveredByIndex() === true, 'D-02: 不同显示名但同路径 -> rootsCoveredByIndex true (按路径不按名)');
+  d8.base.roots = [{ name: 'Root', path: mediaRoot }];
   st8.scan.scanRootPaths = ['x:\\other'];
   ok(s8.rootsCoveredByIndex() === false && s8.searchIdxFresh() === false, 'searchIdxFresh: 根不覆盖 -> false, rootsCoveredByIndex false');
   st8.scan.scanRootPaths = []; st8.scan.scanRoots = ['Root'];
@@ -317,7 +379,7 @@ async function main() {
   sA.startSearchScan();
   ok(stA.scanGen === 1, 'startSearchScan: 已在扫描时重复调用直接返回 (不另起链)');
   const doneScan = await waitFor(() => stA.scan.done === true && stA.scan.running === false, 6000);
-  ok(doneScan && stA.loaded === true && stA.idx.size >= 32 && stA.scan.files >= 31 && stA.scan.dirs >= 2, 'startSearchScan: 扫描完成 done/running/loaded, idx 含文件与目录', JSON.stringify({ done: stA.scan.done, running: stA.scan.running, files: stA.scan.files, dirs: stA.scan.dirs, size: stA.idx.size }));
+  ok(doneScan && stA.loaded === true && stA.tried === false && stA.idx.size >= 32 && stA.scan.files >= 31 && stA.scan.dirs >= 2, 'startSearchScan: 扫描完成 done/running/loaded/tried 复位, idx 含文件与目录', JSON.stringify({ done: stA.scan.done, running: stA.scan.running, files: stA.scan.files, dirs: stA.scan.dirs, size: stA.idx.size, tried: stA.tried }));
   ok(fs.existsSync(IDX) && fs.existsSync(META), 'startSearchScan: 完成后写出 search.idx + sidecar');
   ok(dA.logs.some((l) => l.includes('开始后台扫描')) && dA.logs.some((l) => l.includes('扫描完成')), 'startSearchScan: 开始/完成日志');
   /* reindex */
@@ -325,11 +387,11 @@ async function main() {
   const rr = sA.reindexSearch();
   ok(rr.had === 1 && stA.epoch === 6 && stA.scanGen === 2, 'reindexSearch: 删盘上文件, epoch+1, 重新起链 scanGen=2', JSON.stringify(rr));
   const reDone = await waitFor(() => stA.scan.done === true && stA.scan.running === false, 6000);
-  ok(reDone && stA.idx.size >= 32 && stA.loaded === true, 'reindexSearch: 重建完成, idx 恢复');
+  ok(reDone && stA.idx.size >= 32 && stA.loaded === true && stA.tried === false, 'reindexSearch: 重建完成, idx 恢复且 tried 复位');
   /* delete idle */
   const epochBeforeDel = stA.epoch;
   const dr = sA.deleteSearchIdx();
-  ok(dr.ok === true && dr.had === 1 && dr.freed > 0 && !fs.existsSync(IDX) && !fs.existsSync(META) && stA.idx.size === 0 && stA.loaded === false && stA.epoch === epochBeforeDel + 1 && stA.scan.done === false, 'deleteSearchIdx: 删文件清内存, epoch+1, scan.done=false', JSON.stringify(dr));
+  ok(dr.ok === true && dr.had === 1 && dr.freed > 0 && !fs.existsSync(IDX) && !fs.existsSync(META) && stA.idx.size === 0 && stA.loaded === false && stA.tried === false && stA.triedEpoch === -1 && stA.epoch === epochBeforeDel + 1 && stA.scan.done === false, 'deleteSearchIdx: 删文件清内存, epoch+1, tried 复位, scan.done=false', JSON.stringify(dr));
   /* delete while running is refused */
   stA.scan.running = true;
   const dr2 = sA.deleteSearchIdx();
@@ -340,7 +402,7 @@ async function main() {
   sA.startSearchScan();
   await sleep(2);
   sA.abortSearchScan('测试中止');
-  ok(stA.scan.running === false && stA.scan.done === false && stA.scan.files === 0 && stA.idx.size === 0 && stA.loaded === false && stA.scanDirty === false && stA.scanTimer === null, 'abortSearchScan: 清 timer/状态/内存表/dirty, epoch+1');
+  ok(stA.scan.running === false && stA.scan.done === false && stA.scan.files === 0 && stA.idx.size === 0 && stA.loaded === false && stA.tried === false && stA.triedEpoch === -1 && stA.scanDirty === false && stA.scanTimer === null, 'abortSearchScan: 清 timer/状态/内存表/dirty, epoch+1, tried 复位');
   ok(dA.logs.some((l) => l.includes('测试中止') && l.includes('本次扫描结果丢弃')), 'abortSearchScan: 日志含原因与丢弃说明');
   const genAfterAbort = stA.scanGen;
   await sleep(30);

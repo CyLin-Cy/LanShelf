@@ -558,5 +558,204 @@ console.log('== 8. incremental index: mixed-case keys, rename, delete, counts (F
     try { fs.rmSync(dir, { recursive: true, force: true }); } catch { /* */ }
   }
 }
+
+console.log('== 9. D-02: sidecar rootPaths roundtrip + real server restart root coverage ==');
+{
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ls-idxroot-'));
+  const data = path.join(dir, 'data'), cache = path.join(dir, 'cache'), logs = path.join(dir, 'logs'), local = path.join(dir, 'local');
+  const mediaA = path.join(dir, 'media-a'), mediaB = path.join(dir, 'media-b');
+  for (const d of [data, cache, logs, local, mediaA, mediaB]) fs.mkdirSync(d, { recursive: true });
+  fs.writeFileSync(path.join(mediaA, 'alpha_root_a.txt'), 'a');
+  fs.writeFileSync(path.join(mediaB, 'beta_root_b.txt'), 'b');
+  const foldersFile = path.join(data, 'folders.json');
+  const setRoots = (p) => fs.writeFileSync(foldersFile, JSON.stringify({ folders: [{ name: 'media', path: p }], overrides: {} }), 'utf8');
+  setRoots(mediaA);
+  const statusOf = async (port) => { const r = await req(port, 'GET', '/api/searchcfg', {}); return (r.json && r.json.status) || {}; };
+  const boot = async (port) => {
+    const s = spawnTempServer({ data, cache, logs, local }, port, {});
+    const up = await waitFor(async () => { const r = await req(port, 'GET', '/api/config', {}); return { done: r.status === 200 }; }, 15000);
+    return { s, up };
+  };
+  const stop = async (s, port) => {
+    const token = readText(path.join(local, 'LanShelf', 'local.token')).trim();
+    await req(port, 'POST', '/api/shutdown', { 'x-local-token': token, 'Content-Length': '0' }, '');
+    const end = Date.now() + 6000; while (Date.now() < end && !s.exited) await sleep(50);
+    return s.exited && s.code === 0;
+  };
+  try {
+    /* 9a. first boot: scan writes rootPaths into the sidecar */
+    const port1 = await freePort();
+    const b1 = await boot(port1);
+    ok(b1.up && b1.up.done === true, '9a server started (media-a root)', b1.s.out.slice(-200));
+    const ready1 = await waitFor(async () => {
+      const st = await statusOf(port1);
+      return { done: !!(st.ready === true && st.scanning === false && st.indexed >= 1 && st.indexLoaded === true), st };
+    }, 20000);
+    ok(ready1 && ready1.done === true && ready1.st.indexed === 1, '9a first scan indexes media-a', JSON.stringify(ready1 && ready1.st || ready1).slice(0, 240));
+    const meta1 = JSON.parse(readText(path.join(cache, 'search.idx.meta')));
+    ok(Array.isArray(meta1.rootPaths) && meta1.rootPaths.length === 1 && meta1.rootPaths[0] === mediaA && Array.isArray(meta1.roots) && meta1.roots[0] === 'media', '9a sidecar carries roots and real rootPaths', JSON.stringify({ roots: meta1.roots, rootPaths: meta1.rootPaths }));
+    ok(await stop(b1.s, port1) === true, '9a server exits 0');
+
+    /* 9b. restart unchanged: sidecar only, lazy load on search restores scanRootPaths */
+    const port2 = await freePort();
+    const b2 = await boot(port2);
+    ok(b2.up && b2.up.done === true, '9b server restarted with sidecar', b2.s.out.slice(-200));
+    const ready2 = await waitFor(async () => {
+      const st = await statusOf(port2);
+      return { done: !!(st.ready === true && st.scanning === false && st.indexed === 1 && st.indexLoaded === false), st };
+    }, 10000);
+    ok(ready2 && ready2.done === true, '9b restart uses sidecar only (indexLoaded=false, indexed=1, no rebuild)', JSON.stringify(ready2 && ready2.st || ready2).slice(0, 240));
+    ok(!/开始后台扫描/.test(b2.s.out), '9b same root set judged covered, no startup scan', b2.s.out.split(/\r?\n/).filter((l) => l.includes('搜索索引')).slice(-2).join(' | '));
+    let sr = await req(port2, 'GET', '/api/search?q=alpha_root_a', {});
+    ok(sr.status === 200 && sr.json && sr.json.entries.some((e) => e.name === 'alpha_root_a.txt'), '9b lazy search loads the index and hits the old root file', sr.status + ' ' + sr.text.slice(0, 220));
+    const st2 = await statusOf(port2);
+    ok(st2.indexLoaded === true && st2.indexed === 1, '9b indexLoaded=true after lazy load', JSON.stringify({ loaded: st2.indexLoaded, indexed: st2.indexed }));
+    ok(await stop(b2.s, port2) === true, '9b server exits 0');
+
+    /* 9c. same display name, different path: restored rootPaths must trigger a rebuild */
+    setRoots(mediaB);
+    const port3 = await freePort();
+    const b3 = await boot(port3);
+    ok(b3.up && b3.up.done === true, '9c server restarted with same root name/new path', b3.s.out.slice(-200));
+    const ready3 = await waitFor(async () => {
+      const st = await statusOf(port3);
+      return { done: !!(st.ready === true && st.scanning === false && st.indexed >= 1), st };
+    }, 20000);
+    ok(ready3 && ready3.done === true && ready3.st.indexed === 1, '9c rebuilt index for media-b', JSON.stringify(ready3 && ready3.st || ready3).slice(0, 240));
+    sr = await req(port3, 'GET', '/api/search?q=beta_root_b', {});
+    ok(sr.status === 200 && sr.json && sr.json.entries.some((e) => e.name === 'beta_root_b.txt'), '9c search hits the new root file', sr.status + ' ' + sr.text.slice(0, 220));
+    sr = await req(port3, 'GET', '/api/search?q=alpha_root_a', {});
+    ok(sr.status === 200 && sr.json && sr.json.entries.length === 0, '9c search for old root file is empty (index was rebuilt, not name-compared)', sr.status + ' ' + sr.text.slice(0, 220));
+    const meta3 = JSON.parse(readText(path.join(cache, 'search.idx.meta')));
+    ok(Array.isArray(meta3.rootPaths) && meta3.rootPaths.length === 1 && meta3.rootPaths[0] === mediaB, '9c rebuilt sidecar rootPaths points at media-b', JSON.stringify(meta3.rootPaths));
+    ok(/开始后台扫描/.test(b3.s.out), '9c root coverage mismatch started a background rebuild', b3.s.out.split(/\r?\n/).filter((l) => l.includes('搜索索引')).slice(-2).join(' | '));
+    ok(await stop(b3.s, port3) === true, '9c server exits 0');
+  } finally {
+    try { fs.rmSync(dir, { recursive: true, force: true }); } catch { /* */ }
+  }
+}
+
+console.log('== 10. D-03: failed lazy load stays unloaded, no residual index, reindex recovers ==');
+{
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ls-idxfail-'));
+  const data = path.join(dir, 'data'), cache = path.join(dir, 'cache'), logs = path.join(dir, 'logs'), local = path.join(dir, 'local');
+  const media = path.join(dir, 'media');
+  for (const d of [data, cache, logs, local, media]) fs.mkdirSync(d, { recursive: true });
+  fs.writeFileSync(path.join(media, 'visible_xyz.txt'), 'visible');
+  fs.writeFileSync(path.join(data, 'folders.json'), JSON.stringify({ folders: [{ name: 'media', path: media }], overrides: {} }), 'utf8');
+  const idxFile = path.join(cache, 'search.idx');
+  fs.writeFileSync(idxFile, PREFIX + '\n', 'utf8');
+  const ist = fs.statSync(idxFile);
+  fs.writeFileSync(path.join(cache, 'search.idx.meta'), JSON.stringify({
+    bytes: ist.size, mtime: Math.round(ist.mtimeMs), files: 3, dirs: 1, limit: 0, hit: false,
+    roots: ['media'], rootPaths: [media], scanMs: 1,
+  }), 'utf8');
+  const port = await freePort();
+  const s = spawnTempServer({ data, cache, logs, local }, port, {});
+  const statusOf = async () => { const r = await req(port, 'GET', '/api/searchcfg', {}); return (r.json && r.json.status) || {}; };
+  try {
+    const up = await waitFor(async () => { const r = await req(port, 'GET', '/api/config', {}); return { done: r.status === 200 }; }, 15000);
+    ok(up && up.done === true, '10 server started with header-only index + sidecar', s.out.slice(-200));
+    const st0 = await waitFor(async () => {
+      const st = await statusOf();
+      return { done: !!(st.ready === true && st.scanning === false && st.indexed === 3 && st.indexLoaded === false), st };
+    }, 10000);
+    ok(st0 && st0.done === true, '10 startup trusts sidecar only (indexed=3, indexLoaded=false)', JSON.stringify(st0 && st0.st || st0).slice(0, 240));
+    ok(!/开始后台扫描/.test(s.out), '10 fresh sidecar does not start a startup scan', s.out.split(/\r?\n/).filter((l) => l.includes('搜索索引')).slice(-2).join(' | '));
+    let r = await req(port, 'GET', '/api/search?q=visible_xyz', {});
+    ok(r.status === 200 && r.json && r.json.engine === 'index' && Array.isArray(r.json.entries) && r.json.entries.length === 0, '10 lazy load failure returns empty search', r.status + ' ' + r.text.slice(0, 220));
+    let st = await statusOf();
+    ok(st.indexLoaded === false && st.indexed === 3, '10 failed load keeps loaded=false (not disguised as loaded)', JSON.stringify({ loaded: st.indexLoaded, indexed: st.indexed }));
+    ok(/没有可用的 search\.idx/.test(s.out), '10 failure logged as missing index', s.out.split(/\r?\n/).filter((l) => l.includes('搜索索引')).slice(-2).join(' | '));
+    r = await req(port, 'GET', '/api/list?dir=media', {});
+    ok(r.status === 200 && r.json && r.json.entries.some((e) => e.name === 'visible_xyz.txt'), '10 list succeeds while index is not loaded', r.status + ' ' + r.text.slice(0, 160));
+    r = await req(port, 'GET', '/api/search?q=visible_xyz', {});
+    ok(r.status === 200 && r.json && r.json.entries.length === 0, '10 idxNoteDir after failed load writes no residual entries (still empty)', r.status + ' ' + r.text.slice(0, 220));
+    r = await req(port, 'POST', '/api/searchcfg', {}, JSON.stringify({ action: 'reindex' }));
+    ok(r.status === 200 && r.json && r.json.removed >= 1, '10 reindex accepted after failed load', r.status + ' ' + r.text.slice(0, 160));
+    const rebuilt = await waitFor(async () => {
+      const c = await statusOf();
+      return { done: !!(c.ready === true && c.scanning === false && c.indexed >= 1 && c.indexLoaded === true), st: c };
+    }, 20000);
+    ok(rebuilt && rebuilt.done === true && rebuilt.st.indexed === 1, '10 reindex rebuilds after failure (tried reset)', JSON.stringify(rebuilt && rebuilt.st || rebuilt).slice(0, 240));
+    r = await req(port, 'GET', '/api/search?q=visible_xyz', {});
+    ok(r.status === 200 && r.json && r.json.entries.some((e) => e.name === 'visible_xyz.txt'), '10 search hits the rebuilt index', r.status + ' ' + r.text.slice(0, 220));
+    const meta = JSON.parse(readText(path.join(cache, 'search.idx.meta')));
+    ok(Array.isArray(meta.rootPaths) && meta.rootPaths[0] === media, '10 rebuilt sidecar keeps the real rootPaths', JSON.stringify(meta.rootPaths));
+    const token = readText(path.join(local, 'LanShelf', 'local.token')).trim();
+    await req(port, 'POST', '/api/shutdown', { 'x-local-token': token, 'Content-Length': '0' }, '');
+    const end = Date.now() + 6000; while (Date.now() < end && !s.exited) await sleep(50);
+    ok(s.exited && s.code === 0, '10 scenario exits cleanly', 'exited=' + s.exited + ' code=' + s.code);
+  } finally {
+    if (!s.exited) { try { s.child.kill(); } catch { /* */ } await sleep(300); }
+    try { fs.rmSync(dir, { recursive: true, force: true }); } catch { /* */ }
+  }
+}
+
+console.log('== 11. D-03: legacy no-sidecar old-index load failure stays unloaded until rebuild ==');
+{
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ls-idxlegacy-'));
+  const data = path.join(dir, 'data'), cache = path.join(dir, 'cache'), logs = path.join(dir, 'logs'), local = path.join(dir, 'local');
+  const media = path.join(dir, 'media');
+  const probeDir = path.join(media, 'probe_dir');
+  const marker = 'marker_probe_legacy.txt';
+  for (const d of [data, cache, logs, local, probeDir]) fs.mkdirSync(d, { recursive: true });
+  fs.writeFileSync(path.join(probeDir, marker), 'marker');
+  /* 大量填充文件让启动重建持续一段时间, 以便在扫描进行中观察 loaded=false 与无残索引. */
+  let fillers = 0;
+  for (let i = 0; i < 160; i++) {
+    const sub = path.join(media, 'filler', 'd' + i);
+    fs.mkdirSync(sub, { recursive: true });
+    for (let j = 0; j < 100; j++) { fs.writeFileSync(path.join(sub, 'f' + j + '.txt'), 'x'); fillers++; }
+  }
+  fs.writeFileSync(path.join(data, 'folders.json'), JSON.stringify({ folders: [{ name: 'media', path: media }], overrides: {} }), 'utf8');
+  /* 旧版索引: 只有文件头和内容, 旁边没有 search.idx.meta; loadSearchIdx 会失败. */
+  fs.writeFileSync(path.join(cache, 'search.idx'), PREFIX + '\n', 'utf8');
+  const port = await freePort();
+  const s = spawnTempServer({ data, cache, logs, local }, port, {});
+  const statusOf = async () => { const r = await req(port, 'GET', '/api/searchcfg', {}); return (r.json && r.json.status) || {}; };
+  try {
+    const up = await waitFor(async () => { const r = await req(port, 'GET', '/api/config', {}); return { done: r.status === 200 }; }, 15000);
+    ok(up && up.done === true, '11 server started with legacy header-only index (no sidecar)', s.out.slice(-200));
+    let stDuring = null;
+    const deadline = Date.now() + 15000;
+    while (Date.now() < deadline && !s.exited) {
+      const st = await statusOf();
+      if (st.scanning === true) { stDuring = st; break; }
+      await sleep(5);
+    }
+    ok(stDuring !== null, '11 legacy load failure started the background rebuild', s.out.split(/\r?\n/).filter((l) => l.includes('搜索索引')).slice(-2).join(' | '));
+    ok(stDuring && stDuring.indexLoaded === false && /旧索引读不出内容/.test(s.out), '11 while rebuild runs indexLoaded stays false (failure not disguised as loaded)', JSON.stringify({ loaded: stDuring && stDuring.indexLoaded, scanning: stDuring && stDuring.scanning, out: s.out.split(/\r?\n/).filter((l) => l.includes('旧索引读不出内容')).slice(-1) }));
+    let r = await req(port, 'GET', '/api/list?dir=' + encodeURIComponent('media/probe_dir'), {});
+    ok(r.status === 200 && r.json && r.json.entries.some((e) => e.name === marker), '11 listing works during rebuild', r.status + ' ' + r.text.slice(0, 160));
+    r = await req(port, 'GET', '/api/search?q=marker_probe_legacy', {});
+    ok(r.status === 200 && r.json && Array.isArray(r.json.entries) && r.json.entries.length === 0, '11 idxNoteDir during rebuild writes no residual entries (search empty)', r.status + ' ' + r.text.slice(0, 220));
+    const stAfterProbe = await statusOf();
+    ok(stAfterProbe.scanning === true && stAfterProbe.indexLoaded === false, '11 rebuild still running after residual probe', JSON.stringify({ loaded: stAfterProbe.indexLoaded, scanning: stAfterProbe.scanning }));
+    const done = await waitFor(async () => {
+      const st = await statusOf();
+      return { done: !!(st.ready === true && st.scanning === false && st.indexLoaded === true && st.indexed >= fillers + 1), st };
+    }, 40000);
+    ok(done && done.done === true, '11 startup rebuild completes and loads the full index', JSON.stringify(done && done.st || done).slice(0, 260));
+    r = await req(port, 'GET', '/api/search?q=marker_probe_legacy', {});
+    ok(r.status === 200 && r.json && r.json.entries.some((e) => e.name === marker), '11 rebuilt index finds the marker file (recovered, no stuck tried)', r.status + ' ' + r.text.slice(0, 220));
+    r = await req(port, 'POST', '/api/searchcfg', {}, JSON.stringify({ action: 'reindex' }));
+    ok(r.status === 200 && r.json && r.json.removed >= 1, '11 explicit reindex accepted after legacy recovery', r.status + ' ' + r.text.slice(0, 160));
+    const reDone = await waitFor(async () => {
+      const st = await statusOf();
+      return { done: !!(st.ready === true && st.scanning === false && st.indexLoaded === true && st.indexed >= fillers + 1), st };
+    }, 40000);
+    ok(reDone && reDone.done === true, '11 explicit reindex rebuild completes', JSON.stringify(reDone && reDone.st || reDone).slice(0, 260));
+    r = await req(port, 'GET', '/api/search?q=marker_probe_legacy', {});
+    ok(r.status === 200 && r.json && r.json.entries.some((e) => e.name === marker), '11 search hits marker after explicit reindex', r.status + ' ' + r.text.slice(0, 220));
+    const token = readText(path.join(local, 'LanShelf', 'local.token')).trim();
+    await req(port, 'POST', '/api/shutdown', { 'x-local-token': token, 'Content-Length': '0' }, '');
+    const end = Date.now() + 6000; while (Date.now() < end && !s.exited) await sleep(50);
+    ok(s.exited && s.code === 0, '11 scenario exits cleanly', 'exited=' + s.exited + ' code=' + s.code);
+  } finally {
+    if (!s.exited) { try { s.child.kill(); } catch { /* */ } await sleep(300); }
+    try { fs.rmSync(dir, { recursive: true, force: true }); } catch { /* */ }
+  }
+}
 console.log(`\nsearchidxasync: ${pass} 通过 / ${fail} 失败`);
 process.exit(fail ? 1 : 0);

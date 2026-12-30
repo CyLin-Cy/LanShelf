@@ -9732,8 +9732,9 @@ async function main() {
           // 读进来之后会补写小文件,所以**只有这一次**要整读,以后启动都是惰性载入 --
           // 这一点很关键:用户如果把自动重建关掉了,旧索引否则会永远整读一次.
           log('搜索索引:旁边还没有 search.idx.meta(旧版本建的索引),本次先整个读进来;之后即可惰性载入');
-          /* Q-10 E3: 载入是异步的 (分片解析 + 时间片让出), 放进自执行异步块; 失败保持旧行为
-             (置 loaded 避免每次搜索重读, 并开始后台重建). 期间若已被重置/接管则不再动状态. */
+          /* Q-10 E3: 载入是异步的 (分片解析 + 时间片让出), 放进自执行异步块. 失败不能置 loaded:
+             空 S.idx 被当成已载入会让目录增量写进空表形成残索引. 失败只记录 tried/triedEpoch
+             (与 search-service 的按需载入语义一致) 并开始后台重建. 期间若已被重置/接管则不再动状态. */
           (async () => {
             const epoch = sSt().epoch;
             let ok = false;
@@ -9742,8 +9743,9 @@ async function main() {
                这次失败不反映当前状态: 直接放弃, 不得置 loaded 或自动重建去撤销刚做的删除. */
             if (epoch !== sSt().epoch) return;
             if (!ok) {
+              sSt().tried = true;
+              sSt().triedEpoch = epoch;
               if (!sSt().scan.running) {
-                sSt().loaded = true;
                 log('搜索索引:旧索引读不出内容,开始后台重建');
                 startSearchScan();
               }

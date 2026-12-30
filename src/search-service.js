@@ -1,7 +1,7 @@
 'use strict';
 
 /* Q-06 C3 (T-20261218-12): search index domain service extracted from server.js.
-   Owns the built-in search index state (idx Map, loaded flag, generation epoch, single-flight
+   Owns the built-in search index state (idx Map, loaded flag, tried flag, generation epoch, single-flight
    load promise, scan progress object, timer, dirty flag, scan generation) and the lifecycle
    functions around it: metadata sidecar, meta reader, load/ensure/save, drop files, incremental
    note, background scan/abort, freshness/root-coverage checks, rebuild scheduling, indexed search,
@@ -24,7 +24,7 @@ function createSearchService(deps) {
 
   /* 状态对象命名为 S: 模块内多个函数有局部变量 st (文件 stat 等), 避免遮蔽. */
   const S = {
-    idx: new Map(), loaded: false, epoch: 0, loadPromise: null, loadEpoch: -1,
+    idx: new Map(), loaded: false, tried: false, triedEpoch: -1, epoch: 0, loadPromise: null, loadEpoch: -1,
     scan: {
       running: false, done: false, files: 0, dirs: 0,
       startedAt: 0, finishedAt: 0, savedAt: 0, error: '',
@@ -51,6 +51,8 @@ function readIdxSidecar(st) {
       hit: !!j.hit,
       // 根清单和扫描用时是后加的字段:老的小文件里没有 → 空数组/0,窗口那边就当"不知道"
       roots: Array.isArray(j.roots) ? j.roots.map((x) => String(x)) : [],
+      // 根路径同样是后加字段:老 sidecar 缺它时回退空数组,由 rootsCoveredByIndex 退回按显示名比较
+      rootPaths: Array.isArray(j.rootPaths) ? j.rootPaths.map((x) => String(x)) : [],
       scanMs: Number(j.scanMs) || 0,
     };
   } catch { return null; }
@@ -129,6 +131,8 @@ async function loadSearchIdx() {
     if (!res.ok || !res.map || !res.map.size) return false;
     S.idx = res.map;
     S.loaded = true;
+    S.tried = false;
+    S.triedEpoch = -1;
     try { S.scan.savedAt = fs.statSync(SEARCH_IDX_FILE).mtimeMs; } catch { S.scan.savedAt = 0; }
     S.scan.done = true;
     S.scan.files = res.files;
@@ -138,8 +142,8 @@ async function loadSearchIdx() {
     // 不能拿当前设置里那个数字冒充"这份索引当时是按它扫的".
     // **已经有一个有效的小文件时不要动它**:里面还记着"按哪些根扫的",覆盖掉反而丢信息.
     try {
-      if (!readIdxSidecar(fs.statSync(SEARCH_IDX_FILE))) writeIdxSidecar(res.files, res.dirs, 0, false, null);
-    } catch (_) { writeIdxSidecar(res.files, res.dirs, 0, false, null); }
+      if (!readIdxSidecar(fs.statSync(SEARCH_IDX_FILE))) writeIdxSidecar(res.files, res.dirs, 0, false, null, null);
+    } catch (_) { writeIdxSidecar(res.files, res.dirs, 0, false, null, null); }
     log(`搜索索引:已载入 ${res.files} 个文件 + ${res.dirs} 个文件夹(${(res.bytes / 1048576).toFixed(1)} MB)`);
     return true;
   })();
@@ -184,12 +188,21 @@ async function saveSearchIdx(shouldAbort) {
 
 async function ensureSearchIdxLoaded() {
   if (S.loaded) return S.idx;
+  /* tried 只在同一世代内挡住重复读盘. server.js 切引擎时会直接 epoch++ 并清 loaded,
+     世代变了就允许再试一次, 不能让一次旧世代的载入失败卡住后续搜索/重建. */
+  if (S.tried && S.triedEpoch === S.epoch) return S.idx;
   const t0 = Date.now();
   const epoch = S.epoch;
   let ok = false;
   try { ok = await loadSearchIdx(); } catch { ok = false; }
   if (epoch !== S.epoch) return S.idx;   // 在途状态被重置/接管: 不冒充成功
-  if (!ok) S.loaded = true;
+  S.tried = true;
+  S.triedEpoch = epoch;
+  if (ok) {
+    S.loaded = true;
+    S.tried = false;
+    S.triedEpoch = -1;
+  }
   log(ok
     ? `搜索索引:按需载入 ${S.scan.files} 个文件 + ${S.scan.dirs} 个文件夹(用时 ${Date.now() - t0} ms)`
     : `搜索索引:没有可用的 search.idx,按需载入跳过(用时 ${Date.now() - t0} ms)`);
@@ -411,6 +424,8 @@ function startSearchScan() {
     S.idx = next;
     S.epoch++;            // 新扫描结果落地: 在途的旧载入作废
     S.loaded = true;      // 刚扫出来的这份就是内存里的那份,不用再去读盘
+    S.tried = false;
+    S.triedEpoch = -1;
     S.scan.finishedAt = Date.now();
     S.scan.scanMs = S.scan.finishedAt - S.scan.startedAt;
     // 撞到上限 = 这份索引**不完整**.这个标记一路报到"设置搜索索引"窗口去染黄提醒 --
@@ -452,6 +467,8 @@ function abortSearchScan(reason) {
   S.scanDirty = false;      // "扫完再来一遍"那件事也一起作废:这个模式下不该再扫
   S.idx = new Map();
   S.loaded = false;
+  S.tried = false;
+  S.triedEpoch = -1;
   S.epoch++;
   const meta = readIdxMeta();
   if (meta && meta.files !== null) applyIdxMeta(meta);
@@ -487,7 +504,7 @@ function searchIdxFresh() {
   // 于是每次启动都白重建一遍.
   if (S.scan.running) return S.scan.savedAt > 0;    // 正在重建:盘上那份还在用,先算够用
   if (!S.scan.files) return false;
-  if (!S.scan.savedAt) return true;
+  if (!S.scan.savedAt) return false;                // 没落盘/年龄未知不等于新鲜
   // **根变了也算不新鲜**:以前这里只看时间,于是"加完文件夹重启服务"不会重建
   // (索引才建了 1 小时,时间上完全够新),新加的文件夹就一直搜不到.
   if (!rootsCoveredByIndex()) return false;
@@ -518,6 +535,8 @@ function reindexSearch() {
   const { had, freed } = dropSearchIdxFiles();
   S.idx = new Map();
   S.loaded = false;        // 盘上那份已经删了:下次搜索/重建时再按需读(见 ensureSearchIdxLoaded)
+  S.tried = false;
+  S.triedEpoch = -1;
   S.epoch++;
   // running 必须先归零:startSearchScan 看到"正在扫"会直接返回,那样就再也不重建了
   S.scan = { ...S.scan, running: false, done: false, files: 0, dirs: 0, savedAt: 0, error: '' };
@@ -530,6 +549,8 @@ function deleteSearchIdx() {
   const { had, freed } = dropSearchIdxFiles();
   S.idx = new Map();
   S.loaded = false;
+  S.tried = false;
+  S.triedEpoch = -1;
   S.epoch++;
   S.scan = { ...S.scan, running: false, done: false, files: 0, dirs: 0, savedAt: 0, error: '' };
   return { ok: true, running: false, had, freed };
