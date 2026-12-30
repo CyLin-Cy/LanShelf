@@ -46,7 +46,7 @@ function logicalListRel(rel, getRoots) {
    Only GET/HEAD reach this handler; other methods fall through to that guard and get
    405 Allow: GET, HEAD (kept by not opting in to onMethodMismatch).
    Behavior kept identical:
-     - rel=dir||'', kind, recursive=recursive==='1', mediaKind = kind image/video ? kind : null;
+     - rel=dir||'', kind = image/video ? requested kind : '', recursive=recursive==='1', mediaKind = kind || null;
      - virtual root (rel stripped of backslashes/leading slashes === ''):
        recursive -> iterate rootsFor(user), stop when all.length >= RECURSIVE_LIMIT, try
        listRecursive(r.path, mediaKind, undefined, user, r.name) (errors skip), sortEntries(all),
@@ -90,9 +90,12 @@ const route = {
     const u = c.u;
     const user = c.user;
     const rel = u.searchParams.get('dir') || '';
-    const kind = u.searchParams.get('kind') || '';
+    /* T-20261230-22 (D-11): 响应/ETag 与缓存键使用同一规范值; 非 image/video 一律视为无过滤,
+       不再让不同原始 kind 共享缓存却回显各自不同的值. */
+    const requestedKind = u.searchParams.get('kind') || '';
+    const kind = (requestedKind === 'image' || requestedKind === 'video') ? requestedKind : '';
     const recursive = u.searchParams.get('recursive') === '1';
-    const mediaKind = (kind === 'image' || kind === 'video') ? kind : null;
+    const mediaKind = kind || null;
 
     // --- 虚拟根 ---
     if (String(rel).replace(/\\/g, '/').replace(/^\/+/, '') === '') {

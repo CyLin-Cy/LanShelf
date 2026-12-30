@@ -104,6 +104,12 @@ const ok = (cond, label, extra) => {
   const table2 = createRouteTable([optIn]);
   ok(table2.resolve('/api/c', 'GET') === optIn && table2.resolve('/api/c', 'POST') === optIn, 'resolve: onMethodMismatch=405 的路由非匹配方法也交给 handler 发 405');
   ok(table2.match('/api/c', 'POST') === null, 'match 仍严格按方法返回 null');
+  const rGet = { path: '/api/split', methods: ['GET', 'HEAD'], handler() {} };
+  const rDelete = { path: '/api/split', methods: ['DELETE'], handler() {} };
+  const rPost = { path: '/api/split', methods: ['POST', 'GET'], handler() {} };
+  const split = createRouteTable([rGet, rDelete, rPost]);
+  ok(split.allowed('/api/split').join(',') === 'GET,HEAD,DELETE,POST', 'D-14: allowed() 合并同路径多条目方法并按首次出现顺序去重');
+  ok(split.allowed('/api/none') === null, 'D-14: 不存在的路径 allowed 仍为 null');
 }
 
 /* ---------- 3. admin sessions route metadata ---------- */
@@ -2432,8 +2438,9 @@ const ok = (cond, label, extra) => {
   await g.run();
   ok(g.calls.updAdmin === 1 && g.calls.log.length === 1 && g.calls.log[0][0] === '已删除用户:alice' && g.calls.drop[0][1] === 'user-deleted' && g.calls.reload === 1 && g.calls.authClear === 1, 'users: delete 目标无单独权限 -> updateAdminCfg 返回 skip, 不写清理日志, 其余删除流程照常');
   g = mkUsers({ users: [{ name: 'bob', role: 'viewer' }, { name: 'alice', role: 'viewer' }], adminCfg, adminErr: true, body: { action: 'delete', name: 'alice' } });
-  await g.run();
-  ok(g.calls.write.length === 1 && g.calls.log[0][0] === '清理账号权限失败:admin disk' && g.calls.log[1][0] === '已删除用户:alice' && g.calls.reload === 1 && g.calls.authClear === 1 && g.calls.drop[0][1] === 'user-deleted', 'users: delete 清理权限抛错 -> 只记 清理账号权限失败:<msg>, 删除账号流程继续');
+  const cleanupFailRet = await g.run();
+  const cleanupFailBody = g.out();
+  ok(cleanupFailRet === 'json' && g.calls.json[0][0] === 500 && cleanupFailBody.code === 'perm-cleanup-failed' && /用户已删除, 但清理单独权限失败: admin disk/.test(cleanupFailBody.error) && g.calls.write.length === 1 && g.calls.log[0][0] === '清理账号权限失败:admin disk' && g.calls.log[1][0] === '已删除用户:alice' && g.calls.reload === 1 && g.calls.authClear === 1 && g.calls.drop[0][1] === 'user-deleted', 'D-17: delete 清理权限抛错 -> 完成删号/会话清理但回 500 perm-cleanup-failed, 不再静默 200');
   g = mkUsers({ users: [{ name: 'alice', role: 'viewer' }], body: { action: 'delete', name: 'nobody' } });
   ok(await g.run() === 'err' && g.calls.err[0][0] === 404 && g.calls.err[0][1] === '没有这个用户' && g.calls.write.length === 0 && g.calls.updAdmin === 0, 'users: delete 目标不存在 -> 404 没有这个用户, 不写文件不清理权限');
   g = mkUsers({ users: [{ name: 'alice', role: 'viewer' }], writeErr: true, body: { action: 'delete', name: 'alice' } });
@@ -2841,6 +2848,14 @@ const ok = (cond, label, extra) => {
     ok(g.calls.cacheKeyArgs.join('|') === 'C:\\media\\sub|true|image' && g.calls.rec.length === 1 && g.calls.rec[0][0] === 'C:\\media\\sub' && g.calls.rec[0][1] === 'image' && g.calls.rec[0][3] === 'alice' && g.calls.rec[0][4] === 'movies/sub' && g.calls.idx.length === 0 && g.calls.put[0] === 'KEY|R:alice|c7|b:movies/sub|hs1', 'list: 缓存未命中递归 -> listRecursive(abs, mediaKind, mark, user, rel); 不调 idxNoteDir; 远程用户缓存键段 |R:alice');
   ok(j.recursive === true && j.limit === 2 && j.total === 2 && j.truncated === true && j.absPath === undefined && 'absPath' in j && j.entries.length === 2 && j.dir === 'movies/sub' && j.parent === 'movies', 'list: 递归恰好等于上限 -> truncated true; 远程用户 absPath undefined; body.dir=逻辑 rel, parent=逻辑父路径');
   ok(g.calls.put[2].truncated === true && g.calls.put[2].absPath === undefined && g.calls.put[2].jobs === undefined && g.extra().etag === 'FRESH-ETAG', 'list: 递归 body 同样不含 jobs 且保留 truncated/absPath 语义, 响应带内容 etag');
+
+  g = mkList({ query: '?dir=movies&kind=bogus' });
+  j = (await g.run(), g.out());
+  ok(j.kind === '' && g.calls.cacheKeyArgs[2] === null && g.calls.put[2].kind === '', 'D-11: 非 image/video kind 规范为空, body 与缓存键一致');
+  const bogusEtag = listEtagForBody(g.calls.put[2]);
+  g = mkList({ query: '?dir=movies&kind=other' });
+  j = (await g.run(), g.out());
+  ok(j.kind === '' && g.calls.get[0] === g.calls.put[0] && listEtagForBody(g.calls.put[2]) === bogusEtag, 'D-11: bogus/other 共享规范缓存键且生成同一内容 ETag');
 
   g = mkList({ query: '?dir=linkroot%2FSub', getRoots: [{ name: 'LinkRoot', path: 'X:\\link' }], entries: exact });
   j = (await g.run(), g.out());

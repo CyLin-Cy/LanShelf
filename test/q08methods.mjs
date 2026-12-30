@@ -157,6 +157,7 @@ const child = spawn(process.execPath, [path.join(ROOT, 'server.js')], {
     PORT: String(port), HOST: '127.0.0.1', LANSHELF_DATA: dataDir, LANSHELF_CACHE: cacheDir,
     LANSHELF_LOG_DIR: dir, LOCALAPPDATA: path.join(dir, 'localappdata'), BROWSE_ROOT: path.join(dir, 'root'),
     SEARCH_ENGINE: 'index', SHARP_DISABLE: '1', LIST_CACHE_MAX_BYTES: '2048', LIST_CACHE_ENTRY_MAX_BYTES: '1536',
+    LIST_CACHE_TTL_MS: 'not-a-number', LIST_CACHE_MAX: 'NaN',
     LANSHELF_TLS_PFX: 'C:\\not-a-real-cert.pfx', LANSHELF_TLS_CERT: 'C:\\not-a-real-cert.pem',
   }),
   stdio: ['ignore', outFd, errFd],
@@ -262,7 +263,7 @@ try {
     '/api/stats 暴露列表缓存字节记账', JSON.stringify(stt.json && stt.json.cacheBytes));
   ok(stt.json && stt.json.search && typeof stt.json.search.entries === 'number' && typeof stt.json.search.loaded === 'boolean',
     '/api/stats 暴露搜索索引条目与载入状态', JSON.stringify(stt.json && stt.json.search));
-  ok(stt.json && stt.json.limits && stt.json.limits.listCacheEntries >= 8, '/api/stats 暴露列表缓存条目上限', JSON.stringify(stt.json && stt.json.limits));
+  ok(stt.json && stt.json.limits && stt.json.limits.listCacheEntries === 200, 'D-12: 非法 LIST_CACHE_MAX 环境值回退默认上限 200 (不产生 NaN)', JSON.stringify(stt.json && stt.json.limits));
   ok(stt.json && stt.json.cacheBytes && stt.json.cacheBytes.listCacheMax === 2048 && stt.json.cacheBytes.listCacheEntryMax === 1536
     && stt.json.limits && stt.json.limits.listCacheBytes === 2048 && stt.json.limits.listCacheEntryBytes === 1536,
     '/api/stats 暴露列表缓存字节预算与单条上限 (环境覆盖)', JSON.stringify({ bytes: stt.json && stt.json.cacheBytes, limits: stt.json && stt.json.limits }));

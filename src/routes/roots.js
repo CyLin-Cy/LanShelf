@@ -186,7 +186,13 @@ const route = {
             const curVal = cur[ch.field];
             if (sameField(ch.field, curVal, ch.value)) continue;   // 已是目标值: 幂等
             if (!sameField(ch.field, curVal, ch.baseVal)) conflict(); // 已被别的请求改成别的值
-            if (ch.field === 'name') cur.name = ch.value;
+            if (ch.field === 'name') {
+              /* T-20261230-22 (D-16): 改名也要在 updater 锁内查重, 否则两个并发请求可把不同根
+                 改成同一个名字, 后续 rel/权限解析产生歧义. 大小写口径与新增根一致. */
+              const seg = c.normRelKey(ch.value);
+              if (seg && d.folders.some((r, idx) => idx !== i && c.normRelKey(r.name) === seg)) conflict();
+              cur.name = ch.value;
+            }
             else if (ch.field === 'users') {
               if (ch.value === undefined) delete cur.users;
               else cur.users = ch.value.slice();
@@ -195,6 +201,13 @@ const route = {
               else cur.hidden = ch.value.slice();
             }
           }
+        }
+        /* 锁内最终校验: 覆盖只改一个字段或并发新增等路径, 都不允许留下重名根. */
+        const rootNames = new Set();
+        for (const r of d.folders) {
+          const seg = c.normRelKey(r.name);
+          if (seg && rootNames.has(seg)) conflict();
+          if (seg) rootNames.add(seg);
         }
         /* 2. 顺序: 只调整本请求基线内仍存在的根; 并发新增的根排在后面. */
         if (orderChanged) {

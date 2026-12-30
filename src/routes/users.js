@@ -125,6 +125,7 @@ const route = {
       /* 2026-11-16: 账号没了, 它那份单独权限也跟着走 -- 留着就是一条永远匹配不上的孤儿,
          以后同名账号再建出来会"继承"到一份谁都没设过的清单, 比没有更糟.
          大小写一起清(users.json 用 ci() 比对, 两套规则不一致会漏删). */
+      let permCleanupError = null;
       try {
         const upd = await c.updateAdminCfg((d) => {
           const keys = Object.keys(d.userPerms || {}).filter((k) => k.toLowerCase() === ci(name));
@@ -135,11 +136,22 @@ const route = {
           const keys = Object.keys(upd.before.userPerms || {}).filter((k) => k.toLowerCase() === ci(name));
           c.log(`已清理账号的单独权限:${keys.join(', ')}`);
         }
-      } catch (e) { c.log('清理账号权限失败:' + e.message); }
+      } catch (e) {
+        permCleanupError = e;
+        c.log('清理账号权限失败:' + e.message);
+      }
       c.reloadUsers();
       c.authCache.clear();
       c.dropUserSessions(name, 'user-deleted');
       c.log(`已删除用户:${name}`);
+      /* T-20261230-22 (D-17): 账号删除已落盘, 但单独权限清理失败必须让调用方知道.
+         同名重建会继承旧 userPerms, 不能静默回 200. 仍完成会话/缓存清理, 再回 500 供界面提示修复. */
+      if (permCleanupError) {
+        return c.sendJson(res, 500, {
+          error: '用户已删除, 但清理单独权限失败: ' + (permCleanupError.message || permCleanupError) + '; 请修复管理员配置后重新设置该账号权限',
+          code: 'perm-cleanup-failed',
+        });
+      }
       return c.sendJson(res, 200, { users: c.publicUsers(true) });
     }
     const password = String((body && body.password) || '');

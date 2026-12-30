@@ -561,8 +561,17 @@ const GZIP_MIN_BYTES = Math.max(0, Number(process.env.GZIP_MIN_BYTES || 1024));
 // ⚠ 目录 mtime 只在"这一层变了"时才会动:**把一个同名文件原地覆盖写**
 // (下载器续写,脚本重新生成)不会改目录 mtime,所以 TTL 别调大 -- 默认 60 秒是
 // "这段时间里 size/mtime 可能是上一次的"这个已知代价的上限.
-const LIST_CACHE_TTL_MS = Math.max(0, Number(process.env.LIST_CACHE_TTL_MS || 60000));
-const LIST_CACHE_MAX = Math.max(8, Number(process.env.LIST_CACHE_MAX || 200));
+/* T-20261230-22 (D-12): 非法环境值不能产生 NaN, 否则 TTL/容量失效. 空值仍按默认处理. */
+const LIST_CACHE_TTL_MS = (() => {
+  const raw = process.env.LIST_CACHE_TTL_MS;
+  const n = Number(raw);
+  return raw == null || raw === '' || !Number.isFinite(n) ? 60000 : Math.max(0, n);
+})();
+const LIST_CACHE_MAX = (() => {
+  const raw = process.env.LIST_CACHE_MAX;
+  const n = Number(raw);
+  return raw == null || raw === '' || !Number.isFinite(n) ? 200 : Math.max(8, Math.floor(n));
+})();
 /* Q-10: 列表缓存字节预算 (序列化 UTF-8 字节估算). 0 = 不限制该项预算. */
 const LIST_CACHE_MAX_BYTES = (() => {
   if (process.env.LIST_CACHE_MAX_BYTES == null || process.env.LIST_CACHE_MAX_BYTES === '') return 32 * 1024 * 1024;

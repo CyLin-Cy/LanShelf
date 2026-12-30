@@ -53,8 +53,17 @@ function createRouteTable(routes) {
   }
 
   function allowed(pathname) {
-    const r = pathOf(pathname);
-    return r ? r.methods.slice() : null;
+    /* T-20261230-22 (D-14): 同一路径可由多个条目按方法拆分, Allow 必须合并去重. */
+    const p = String(pathname || '');
+    const out = [];
+    let found = false;
+    for (const r of list) {
+      if (r.path !== p) continue;
+      found = true;
+      if (r.methods.includes('*')) return ['*'];
+      for (const m of r.methods) if (!out.includes(m)) out.push(m);
+    }
+    return found ? out : null;
   }
 
   /* Raw-method resolution used by the server dispatch: an exact method match

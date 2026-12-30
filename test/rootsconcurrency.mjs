@@ -314,6 +314,18 @@ console.log('\n== 10. 单请求行为与响应字段 ==');
   ok(rDel.status === 200 && h2.state().folders.length === 1 && rDel.json && rDel.json.folders.length === 1, '单请求删除根 200 且响应 folders 为剩余根', rDel.status + ' ' + JSON.stringify(rDel.json && rDel.json.folders));
 }
 
+console.log('\n== 11. T-20261230-22 (D-16) 并发把不同根改成同名 ==');
+{
+  const h = makeHarness({ folders: ROOTS, overrides: {} });
+  const bodyA = { folders: [{ name: 'Same', path: S }, { name: 'Media', path: M }] };
+  const bodyB = { folders: [{ name: 'Share', path: S }, { name: 'same', path: M }] };
+  const [rA, rB] = await postConcurrent(h, bodyA, bodyB);
+  const st = h.state();
+  ok(rA.status === 200 && rB.status === 409, 'D-16: 两个不同根并发改成同一名字 -> 先写 200, 后写 409', rA.status + '/' + rB.status + ' ' + rA.msg + ' ' + rB.msg);
+  ok(rB.msg === '共享文件夹清单正在被并发修改, 请重试', 'D-16: 重名冲突使用并发修改 409 文案', rB.msg);
+  ok(st.folders.length === 2 && st.folders[0].name === 'Same' && st.folders[1].name === 'Media' && same(h.disk(), st), 'D-16: 锁内重名校验阻止第二根改名, 内存与磁盘均无重名', JSON.stringify(st));
+}
+
 console.log('\n== 结果: ' + pass + ' 通过 / ' + fail + ' 失败 ==');
 try { fs.rmSync(tmpRoot, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 }); } catch {}
 process.exit(fail ? 1 : 0);
