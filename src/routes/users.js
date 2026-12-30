@@ -53,7 +53,9 @@ const route = {
     const adm = c.requireAdmin(req);
     if (!adm.ok) return c.sendError(res, 403, '需要管理员(本机页面 / 托盘令牌 / 已登录的远程管理员)');
     if (req.method === 'GET') return c.sendJson(res, 200, { users: c.publicUsers(true) });
-    if (req.method !== 'POST') return c.sendError(res, 405, '只支持 GET / POST');
+    /* A-10 (T-20261230-20): 405 统一经 sendMethodNotAllowed 带 Allow 头 (文案保持 只支持 GET / POST); 旧 mock 无该函数时回退. */
+    if (req.method !== 'POST') return (typeof c.sendMethodNotAllowed === 'function')
+      ? c.sendMethodNotAllowed(res, ['GET', 'POST']) : c.sendError(res, 405, '只支持 GET / POST');
     let body;
     try { body = await c.readJsonBody(req); } catch (e) { return c.sendError(res, 400, e.message); }
     const action = String((body && body.action) || 'set');

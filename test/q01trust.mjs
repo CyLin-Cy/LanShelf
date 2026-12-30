@@ -160,6 +160,13 @@ try {
   ok(r.status === 200 && r.json && r.json.me && r.json.me.viaLocal === true, '托盘令牌无 Origin 也可用', r.status);
   r = await req({ path: '/api/config', headers: { 'x-local-token': token + 'x' } });
   ok(r.status === 401, '错误托盘令牌 401', r.status);
+  /* A-13 (T-20261230-20): 裸 IPv6 Host ::1 与 [::1]:port 归一化: 不再被 /:\\d+$/ 截成 ':' */
+  r = await req({ path: '/api/config?full=1', host: '::1', headers: { 'x-local-token': token } });
+  ok(r.status === 200 && r.json && r.json.me && r.json.me.viaLocal === true, 'A-13: 裸 IPv6 Host ::1 + 托盘令牌 200 viaLocal (不再截成冒号)', r.status + ' ' + r.text.slice(0, 120));
+  r = await req({ path: '/api/config?full=1', host: '[::1]:' + PORT, headers: { 'x-local-token': token } });
+  ok(r.status === 200 && r.json && r.json.me && r.json.me.viaLocal === true, 'A-13: [::1]:port 保留方括号 + 托盘令牌 200 viaLocal', r.status);
+  r = await req({ path: '/api/config?full=1', host: '::2', headers: { 'x-local-token': token } });
+  ok(r.status === 401 || r.status === 403, 'A-13: 非回环裸 IPv6 Host ::2 + 托盘令牌被拒', r.status);
   r = await req({ path: '/api/config', src: '127.0.0.2', host: LAN_HOST, headers: { 'x-local-token': token } });
   ok(r.status === 401 || r.status === 403, '局域网来源带托盘令牌不免密', r.status);
 

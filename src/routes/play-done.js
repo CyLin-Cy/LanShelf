@@ -4,20 +4,27 @@ const playOwner = require('../play-owner');
 
 /* T-20261218-12 (Q-06): /api/play/done (recent play-done events since timestamp).
    Migrated from the inline branch in server.js handle() (after checkAuth).
-   The original branch accepted any method; methods ['*'] preserves that. */
+   T-20261230-20 (A-10): methods narrowed to GET/HEAD/POST; GET/HEAD are read-only
+   (events list), only POST with ?ack=1 may acknowledge/remove events. */
 
 const route = {
   path: '/api/play/done',
-  methods: ['*'],
+  methods: ['GET', 'HEAD', 'POST'],
   auth: 'content',
   perm: null,
-  note: 'recent play-done events filtered by ?since= (any method, same as original branch)',
+  note: 'recent play-done events filtered by ?since= (GET/HEAD/POST; only POST may ack)',
   handler(ctx) {
     const c = ctx || {};
     const u = c.u;
     const rawCid = (u && u.searchParams) ? u.searchParams.get('cid') : '';
     const owner = playOwner.ownerKey(c.user, rawCid);
     if (u && u.searchParams && u.searchParams.get('ack') === '1') {
+      const method = (c.req && c.req.method) || 'GET';
+      if (method !== 'POST') {
+        return (typeof c.sendMethodNotAllowed === 'function')
+          ? c.sendMethodNotAllowed(c.res, ['GET', 'HEAD', 'POST'])
+          : c.sendError(c.res, 405, '只支持 GET / HEAD / POST');
+      }
       const rel = u.searchParams.get('rel') || '';
       const taskKey = u.searchParams.get('taskKey') || '';
       if (!taskKey && !rel) {

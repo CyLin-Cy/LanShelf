@@ -25,7 +25,9 @@ const route = {
       const cv = c.getCovers();
       return c.sendJson(c.res, 200, { covers: cv.list, auto: cv.auto });
     }
-    if (c.req.method !== 'POST') return c.sendError(c.res, 405, '只支持 GET / POST');
+    /* A-10 (T-20261230-20): 405 带 Allow 头 (文案不变); 旧 mock 无该函数时回退. */
+    if (c.req.method !== 'POST') return (typeof c.sendMethodNotAllowed === 'function')
+      ? c.sendMethodNotAllowed(c.res, ['GET', 'POST']) : c.sendError(c.res, 405, '只支持 GET / POST');
     if (!c.admPerm(c.req, 'look')) return c.sendError(c.res, 403, '未开放[封面图]操作权限');
     let body;
     try { body = await c.readJsonBody(c.req); } catch (e) { return c.sendError(c.res, 400, e.message); }

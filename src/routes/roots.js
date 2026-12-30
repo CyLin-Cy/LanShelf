@@ -73,7 +73,9 @@ const route = {
     if (req.method === 'GET') {
       return c.sendJson(res, 200, { folders: c.getRoots(), overrides: c.getOverrides() });
     }
-    if (req.method !== 'POST') return c.sendError(res, 405, '只支持 GET / POST');
+    /* A-10 (T-20261230-20): 405 带 Allow 头 (文案不变); 旧 mock 无该函数时回退. */
+    if (req.method !== 'POST') return (typeof c.sendMethodNotAllowed === 'function')
+      ? c.sendMethodNotAllowed(res, ['GET', 'POST']) : c.sendError(res, 405, '只支持 GET / POST');
     // 共享文件夹写入口的权限闸是 roots (默认关): 规则(overrides)/隐藏名单/改名/排序/可见用户/移除
     // 全走这一个写入口 (writeRootsFile 唯一的请求侧调用点就是这里).
     let body;

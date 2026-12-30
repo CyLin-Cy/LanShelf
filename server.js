@@ -2371,7 +2371,8 @@ function authBackoffMs(ip) {
 }
 
 function noteAuthFail(ip) {
-  authFails.note(ip);
+  /* A-09: 返回 false = 退避表满且本次未能登记 (调用方登录路径据此降级为 429). */
+  return authFails.note(ip);
 }
 
 function clearAuthFail(ip) { authFails.clear(ip); }
@@ -2444,9 +2445,9 @@ async function checkAuth(req, opts) {
   if (!hdr.startsWith('Basic ')) return { ok: false, reason: 'denied', principal };
   let decoded;
   try { decoded = Buffer.from(hdr.slice(6).trim(), 'base64').toString('utf8'); }
-  catch { noteAuthFail(ip); return { ok: false, reason: 'denied', principal }; }
+  catch { return { ok: false, reason: noteAuthFail(ip) === false ? 'wait' : 'denied', principal }; }
   const i = decoded.indexOf(':');
-  if (i < 0) { noteAuthFail(ip); return { ok: false, reason: 'denied', principal }; }
+  if (i < 0) { return { ok: false, reason: noteAuthFail(ip) === false ? 'wait' : 'denied', principal }; }
   const who = decoded.slice(0, i);
   if (await verifyUser(list, who, decoded.slice(i + 1))) {
     clearAuthFail(ip);
@@ -2461,8 +2462,8 @@ async function checkAuth(req, opts) {
     req.__principal = out;
     return { ok: true, user: name, principal: out };
   }
-  noteAuthFail(ip);
-  return { ok: false, reason: 'denied', principal };
+  /* A-09: Basic 路径同样处理退避表满: noteAuthFail 返回 false 时按 wait 返回 429, 不静默放行无限重试. */
+  return { ok: false, reason: noteAuthFail(ip) === false ? 'wait' : 'denied', principal };
 }
 
 /* ============================================================ 远程管理员通道
@@ -2831,12 +2832,13 @@ function adminWaitMs(req, user) {
 
 function noteAdminFail(req, user) {
   const ip = clientIp(req);
-  adminIpFails.note(ip);
+  let stored = adminIpFails.note(ip);
 
   // 用户名这一份是跨 IP 的: 分布式撞库时每个 IP 都只错几次, 只看 IP 拦不住.
   const un = rateLimitName(user);
-  if (!un) return;
-  adminUserFails.note(un);
+  if (un && adminUserFails.note(un) === false) stored = false;
+  /* A-09: 任一退避表满导致本次失败未能登记时返回 false, 调用方降级为 429. */
+  return stored !== false;
 }
 
 function clearAdminFail(req, user) {
@@ -2926,6 +2928,7 @@ function adminAudit(rec, opts) {
     }
     if (auditRetryQueue.length) flushAuditRetry();
     if (syncReady) broadcastInvalidate(['audit']);
+    return true;
   } catch (e) {
     // 审计写不进去不能让管理操作失败, 但必须累计失败, 保留待重试记录并让健康状态可见.
     auditHealth.writeFails++;
@@ -2936,14 +2939,15 @@ function adminAudit(rec, opts) {
     try { log('警告:管理审计日志写不进去(管理操作仍然生效): ' + auditHealth.lastError); } catch { /* ignore */ }
     try { diag(`audit write failed errno=${(e && e.code) || ''} pending=${auditHealth.pending}`); } catch { /* ignore */ }
     scheduleAuditRetry();
+    return false;
   }
 }
 
 /** 严格审计: 成功记录写失败时不入重试队列, 改记失败审计 (ok:false, reason:audit-failed) 并返回 false. */
 function adminAuditStrict(rec) {
-  const before = auditHealth.writeFails;
-  adminAudit(rec, { noQueue: true });
-  if (auditHealth.writeFails > before) {
+  /* A-07: 只看本次 adminAudit 的返回值 (本次 append 是否成功); 重试队列 flush 失败会改全局 writeFails, 不能用来判定本次. */
+  const wrote = adminAudit(rec, { noQueue: true });
+  if (wrote === false) {
     adminAudit(Object.assign({}, rec, { status: 500, ok: false, reason: 'audit-failed' }));
     return false;
   }
@@ -3113,7 +3117,10 @@ function evaluateSource(req) {
   const ip = clientIp(req);
   const loopback = isLoopbackIp(ip);
   const host = String(req.headers.host || '').toLowerCase();
-  const hostName = host.replace(/:\d+$/, '');
+  /* A-13: 只剥 host:port 的端口; 裸 IPv6 (::1 等多冒号) 不可按 /:\d+$/ 截断; [::1]:port 保留方括号. */
+  let hostName = host;
+  if (host.startsWith('[')) hostName = host.replace(/:\d+$/, '');
+  else if ((host.match(/:/g) || []).length === 1) hostName = host.replace(/:\d+$/, '');
   const hostLoopback = hostName === '127.0.0.1' || hostName === 'localhost' || hostName === '[::1]' || hostName === '::1';
   const hostAllowed = adminHostNames().has(hostName);
   const site = String(req.headers['sec-fetch-site'] || '').toLowerCase();
@@ -8382,9 +8389,9 @@ function sendJson(res, status, obj, opts) {
         target: auditReq.__auditTarget || '',
         status, ok: status < 400,
       };
-      const failsBefore = auditHealth.writeFails;
-      adminAudit(rec, { noQueue: true });
-      if (auditHealth.writeFails > failsBefore && status < 400) {
+      /* A-07: 按本次 append 是否成功判定, 不再用全局 writeFails 差值 (重试队列 flush 失败会误判). */
+      const auditOk = adminAudit(rec, { noQueue: true });
+      if (auditOk === false && status < 400) {
         adminAudit(Object.assign({}, rec, { status: 500, ok: false, reason: 'audit-failed' }));
         status = 500;
         obj = { error: '管理审计写入失败: ' + (auditHealth.lastError || '未知错误') + '; 操作可能已生效但未留痕', code: 'audit-failed' };
@@ -8732,11 +8739,13 @@ async function handleContentLogin(req, res) {
 
   const rec = findUser(name);
   if (!rec || !(await verifyUser(list, name, password))) {
-    noteAuthFail(ip);
+    const noted = noteAuthFail(ip);
     adminAudit({
       ip, user: name, via: 'content', action: 'login', target: name,
       reason: 'bad-credentials', ok: false, status: 401,
     });
+    /* A-09: IP 退避表满 (无法登记新键) 时降级: 不发出可无限重试的 401, 改为 429. */
+    if (noted === false) return sendJson(res, 429, { error: '尝试过于频繁, 请稍后再试' });
     return sendJson(res, 401, { error: '用户名或密码不正确' });
   }
   clearAuthFail(ip);
@@ -8802,7 +8811,15 @@ async function handle(req, res) {
     res.setHeader('Connection', 'close');
     return sendJson(res, 503, { error: '服务正在关闭', code: 'draining' });
   }
-  const u = new URL(req.url, `http://${req.headers.host || 'localhost'}`);
+  /* A-13: 裸 IPv6 Host (如 ::1) 直接拼成 base 会抛 Invalid URL -> 500; 多冒号且未加方括号时补方括号,
+     仍解析失败则退回 localhost base (此处只使用 pathname/searchParams, 不需要 Host 来源信息). */
+  const rawHost = String(req.headers.host || 'localhost');
+  const urlHost = rawHost.startsWith('[') || (rawHost.match(/:/g) || []).length <= 1 ? rawHost : '[' + rawHost + ']';
+  let u;
+  try { u = new URL(req.url, `http://${urlHost}`); }
+  catch {
+    try { u = new URL(req.url, 'http://localhost'); } catch { return sendError(res, 400, '请求路径不合法'); }
+  }
   // 路径里的非法百分号转义(/%zz)会让 decodeURIComponent 抛错,
   // 那是客户端的错,不该变成 500
   let p;

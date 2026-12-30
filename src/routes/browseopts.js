@@ -7,11 +7,12 @@
      - POST requires admPerm(req, 'browseopts') (403 specific message);
      - POST body parse errors -> 400 message; updateBrowseOpts field-level update
        of hideSystem when boolean; save error -> sendCfgSaveError; 200 upd.next;
-     - non-POST (any method, original returned 200) -> 200 getBrowseOpts(). */
+       - GET/HEAD -> 200 getBrowseOpts(); other methods -> 405 with Allow: GET, HEAD, POST.
+       T-20261230-20 (A-10): methods narrowed from ['*'] to GET/HEAD/POST. */
 
 const route = {
   path: '/api/browseopts',
-  methods: ['*'],
+  methods: ['GET', 'HEAD', 'POST'],
   auth: 'admin',
   perm: 'browseopts (POST only)',
   note: 'browse options: GET returns getBrowseOpts(); POST updates hideSystem under browseopts permission',
@@ -19,6 +20,12 @@ const route = {
     const c = ctx || {};
     const adm = c.requireAdmin(c.req);
     if (!adm.ok) return c.sendError(c.res, 403, '需要管理员');
+    const method = (c.req && c.req.method) || 'GET';
+    if (method !== 'GET' && method !== 'HEAD' && method !== 'POST') {
+      return (typeof c.sendMethodNotAllowed === 'function')
+        ? c.sendMethodNotAllowed(c.res, ['GET', 'HEAD', 'POST'])
+        : c.sendError(c.res, 405, '只支持 GET / HEAD / POST');
+    }
     if (c.req.method === 'POST') {
       if (!c.admPerm(c.req, 'browseopts')) {
         return c.sendError(c.res, 403, '当前账号没有[隐藏系统文件夹]操作权限, 请联系管理员开放');

@@ -420,7 +420,7 @@ const ok = (cond, label, extra) => {
       sendJson: (res, st, obj) => { calls.json.push([st, obj]); return 'json'; },
       getAdminCfg: () => ({ remoteEnabled: o.remoteEnabled !== false }),
       adminLoginVerify: (b) => { calls.verifyUsers.push(b && b.user); return o.verify || { ok: false, code: 'bad-proof' }; },
-      noteAdminFail: (req, user) => { calls.notes.push(user); },
+      noteAdminFail: (req, user) => { calls.notes.push(user); return o.noteResult; },
       clearAdminFail: (req, user) => { calls.clears.push(user); },
       adminAudit: (r) => { calls.audits.push(r); },
       createAdminSession: (rec, req) => {
@@ -444,6 +444,10 @@ const ok = (cond, label, extra) => {
   ok(await t.run() === 'json' && t.calls.json[0][0] === 401 && t.calls.json[0][1].code === 'login-failed' && t.calls.json[0][1].error === '用户名或密码不正确,或这个账号不是管理员', 'login: 校验失败 -> 401 统一文案');
   ok(t.calls.notes.join(',') === 'root' && t.calls.clears.length === 0 && t.calls.sessions.length === 0, 'login: 失败记 noteAdminFail, 不清失败计数, 不建会话');
   ok(t.calls.audits[0].ok === false && t.calls.audits[0].reason === 'bad-proof' && t.calls.audits[0].action === 'admin.login', 'login: 失败审计 ok false + reason');
+  t = mkLg({ verify: { ok: false, code: 'bad-proof' }, noteResult: false });
+  ok(await t.run() === 'json' && t.calls.json[0][0] === 429 && t.calls.json[0][1].code === 'wait' && t.calls.audits.length === 1 && t.calls.audits[0].ok === false && t.calls.sessions.length === 0, 'login (A-09): 退避表满 noteAdminFail 返回 false -> 429 wait 且仍写失败审计, 不建会话', JSON.stringify(t.calls.json));
+  t = mkLg({ verify: { ok: false, code: 'bad-proof' }, noteResult: true });
+  ok(await t.run() === 'json' && t.calls.json[0][0] === 401 && t.calls.json[0][1].code === 'login-failed', 'login (A-09): noteAdminFail 返回 true -> 保持 401 统一文案');
   t = mkLg({ body: { user: '  root  ' } });
   ok(await t.run() === 'json' && t.calls.waits[0] === 'root' && t.calls.verifyUsers[0] === 'root' && t.calls.notes.join(',') === 'root' && t.calls.audits[0].user === 'root',
     'login: 用户名 trim 后传给限速/校验/noteAdminFail/审计', JSON.stringify({ wait: t.calls.waits[0], verify: t.calls.verifyUsers[0], notes: t.calls.notes, audit: t.calls.audits[0].user }));
@@ -585,9 +589,9 @@ const ok = (cond, label, extra) => {
   ok(l.calls.dropped.length === 1 && l.calls.audits.length === 1 && lo2 && lo2.action === 'logout' && lo2.target === '' && lo2.user === '' && lo2.ok === true, 'logout: 无内容会话也写一条 logout 审计, target/user 为空串', JSON.stringify(lo2));
 
   ok(playJobsRoute.path === '/api/play/jobs' && playJobsRoute.methods.join(',') === '*' && playJobsRoute.auth === 'content' && playJobsRoute.perm === null, 'play/jobs 元数据: 任意方法, auth content');
-  ok(playDoneRoute.path === '/api/play/done' && playDoneRoute.methods.join(',') === '*' && playDoneRoute.auth === 'content' && playDoneRoute.perm === null, 'play/done 元数据: 任意方法, auth content');
+  ok(playDoneRoute.path === '/api/play/done' && playDoneRoute.methods.join(',') === 'GET,HEAD,POST' && playDoneRoute.auth === 'content' && playDoneRoute.perm === null, 'play/done 元数据 (A-10): GET/HEAD/POST, auth content');
   const pjt = createRouteTable([playJobsRoute, playDoneRoute]);
-  ok(pjt.match('/api/play/jobs', 'POST') === playJobsRoute && pjt.match('/api/play/done', 'GET') === playDoneRoute, 'play 表: 任意方法命中各自路由');
+  ok(pjt.match('/api/play/jobs', 'POST') === playJobsRoute && pjt.match('/api/play/done', 'GET') === playDoneRoute && pjt.match('/api/play/done', 'POST') === playDoneRoute && pjt.match('/api/play/done', 'DELETE') === null, 'play 表: done 仅 GET/HEAD/POST 命中, DELETE 不命中');
 
   const jcalls = { json: [] };
   const jr = playJobsRoute.handler({ res: {}, sendJson: (res, st, obj) => { jcalls.json.push([st, obj]); return 'json'; }, playJobsSnapshot: () => ({ jobs: [{ rel: 'a' }], queue: 0, active: 1, max: 20 }) });
@@ -661,7 +665,7 @@ const ok = (cond, label, extra) => {
   ok(xo.jobs.length === 3 && plainJob && plainJob.mine === true && forceJob && forceJob.mine === false, 'play/jobs: 同 rel 普通任务 mine:true, 他人强制任务 mine:false (按 taskKey 而非 rel)', JSON.stringify(xo.jobs));
   ok(xo.active === 2 && xo.jobs.length === 3, 'play/jobs: 顶层 active 只算本人任务 (2 条), 全局列表仍 3 条');
 
-  function runDone(query, user) {
+  function runDone(query, user, method) {
     const calls = { json: [], err: [], ack: [], forOwner: [] };
     const list = [{ rel: 'a', at: 50 }, { rel: 'b', at: 150 }, { rel: 'c', at: 100 }];
     const facade = {
@@ -676,8 +680,9 @@ const ok = (cond, label, extra) => {
         return n - list.length;
       },
     };
-    const r = playDoneRoute.handler({ res: {}, u: new URL('http://x/api/play/done' + query), user: user === undefined ? null : user,
+    const r = playDoneRoute.handler({ res: {}, req: { method: method || 'GET' }, u: new URL('http://x/api/play/done' + query), user: user === undefined ? null : user,
       sendError: (res, st, msg) => { calls.err.push([st, msg]); return 'err'; },
+      sendMethodNotAllowed: (res, allow) => { calls.err.push([405, allow.join(',')]); return 'allow'; },
       sendJson: (res, st, obj) => { calls.json.push([st, obj]); return 'json'; }, playDone: facade });
     return { r, calls, list };
   }
@@ -691,33 +696,38 @@ const ok = (cond, label, extra) => {
   ok(d.calls.json[0][1].events.length === 0 && d.calls.forOwner.length === 0, 'play/done: 无 cid 不返回任何完成事件');
   d = runDone('?since=0&cid=' + CID, 'alice');
   ok(d.calls.forOwner[0][0] === JSON.stringify([CID, 'alice']), 'play/done: 归属键带当前登录用户');
-  d = runDone('?ack=1&cid=' + CID);
+  d = runDone('?ack=1&cid=' + CID, undefined, 'POST');
   ok(d.r === 'err' && d.calls.err[0][0] === 400 && d.calls.ack.length === 0 && d.list.length === 3 && d.calls.json.length === 0, 'play/done: ack=1 缺 rel -> 400, 不调用 ack, 事件保持');
-  d = runDone('?ack=1&rel=a&cid=' + CID);
+  d = runDone('?ack=1&rel=a&cid=' + CID, undefined, 'POST');
   ok(d.r === 'json' && d.calls.json[0][0] === 200 && d.calls.json[0][1].ok === true && d.calls.json[0][1].removed === 1 && d.calls.ack[0][0] === ownerA && d.calls.ack[0][1] === 'a' && d.list.length === 2 && d.calls.forOwner.length === 0, 'play/done: ack=1&rel -> 只清本人指定 rel 并回 removed');
-  d = runDone('?ack=1&rel=a');
+  d = runDone('?ack=1&rel=a', undefined, 'POST');
   ok(d.r === 'json' && d.calls.json[0][1].removed === 0 && d.calls.ack.length === 0 && d.list.length === 3, 'play/done: ack 无 cid -> removed 0, 不清任何事件');
-  d = runDone('?ack=1&rel=a&cid=' + CID, 'alice');
+  d = runDone('?ack=1&rel=a&cid=' + CID, 'alice', 'POST');
   ok(d.calls.ack[0][0] === JSON.stringify([CID, 'alice']) && d.calls.json[0][1].removed === 1, 'play/done: ack 归属键带登录用户');
-  d = runDone('?ack=1&rel=a&cid=' + CID_B);
+  d = runDone('?ack=1&rel=a&cid=' + CID_B, undefined, 'POST');
   ok(d.calls.ack[0][0] === JSON.stringify([CID_B, '']) && d.calls.ack[0][0] !== ownerA, 'play/done: 另一 cid 的 ack 归属键不同');
-  d = runDone('?ack=1&taskKey=tk-force&rel=a&cid=' + CID);
+  d = runDone('?ack=1&taskKey=tk-force&rel=a&cid=' + CID, undefined, 'POST');
   ok(d.r === 'json' && d.calls.ack[0][0] === ownerA && d.calls.ack[0][2] === 'tk-force', 'play/done: ack 带 taskKey 时把任务键传给 ack (优先按任务键确认)');
-  d = runDone('?ack=1&taskKey=tk-force&cid=' + CID);
+  d = runDone('?ack=1&taskKey=tk-force&cid=' + CID, undefined, 'POST');
   ok(d.r === 'json' && d.calls.ack[0][2] === 'tk-force' && d.calls.json[0][1].ok === true, 'play/done: 只带 taskKey 也可确认 (rel 可选)');
+  d = runDone('?ack=1&rel=a&cid=' + CID);
+  ok(d.r === 'allow' && d.calls.err.length === 1 && d.calls.err[0][0] === 405 && d.calls.err[0][1] === 'GET,HEAD,POST' && d.calls.ack.length === 0 && d.calls.json.length === 0 && d.list.length === 3, 'play/done (A-10): GET ack=1 -> 405 Allow: GET, HEAD, POST, 不调用 ack 不改状态');
+  d = runDone('?ack=1&rel=a&cid=' + CID, undefined, 'PUT');
+  ok(d.r === 'allow' && d.calls.err[0][1] === 'GET,HEAD,POST' && d.calls.ack.length === 0, 'play/done (A-10): PUT ack=1 -> 405, 不调用 ack');
 }
 
 /* ---------- 3i. /api/browseopts and /api/play/ack routes ---------- */
 {
-  ok(browseoptsRoute.path === '/api/browseopts' && browseoptsRoute.methods.join(',') === '*' && browseoptsRoute.auth === 'admin', 'browseopts 元数据: 任意方法, auth admin');
+  ok(browseoptsRoute.path === '/api/browseopts' && browseoptsRoute.methods.join(',') === 'GET,HEAD,POST' && browseoptsRoute.auth === 'admin', 'browseopts 元数据 (A-10): GET/HEAD/POST, auth admin');
   const bt = createRouteTable([browseoptsRoute]);
-  ok(bt.resolve('/api/browseopts', 'GET') === browseoptsRoute && bt.resolve('/api/browseopts', 'POST') === browseoptsRoute, 'browseopts: GET/POST 均命中');
+  ok(bt.resolve('/api/browseopts', 'GET') === browseoptsRoute && bt.resolve('/api/browseopts', 'HEAD') === browseoptsRoute && bt.resolve('/api/browseopts', 'POST') === browseoptsRoute && bt.resolve('/api/browseopts', 'DELETE') === null, 'browseopts: GET/HEAD/POST 命中, DELETE 不命中');
   function mkBrowse(opt) {
     const o = opt || {};
     const calls = { err: [], json: [], mut: null, updated: 0 };
     const ctx = {
       req: { method: o.method || 'GET' }, res: {},
       requireAdmin: () => ({ ok: o.adminOk !== false }),
+      sendMethodNotAllowed: (res, allow) => { calls.err.push([405, allow.join(',')]); return 'allow'; },
       sendError: (res, st, msg) => { calls.err.push([st, msg]); return 'err'; },
       sendJson: (res, st, obj) => { calls.json.push([st, obj]); return 'json'; },
       admPerm: (req, k) => { calls.perm = k; return o.perm !== false; },
@@ -732,6 +742,12 @@ const ok = (cond, label, extra) => {
   ok(await b.run() === 'err' && b.calls.err[0][0] === 403 && b.calls.err[0][1] === '需要管理员', 'browseopts: 非管理员 -> 403 需要管理员');
   b = mkBrowse({ method: 'GET' });
   ok(await b.run() === 'json' && b.calls.json[0][0] === 200 && b.calls.json[0][1].hideSystem === true && b.calls.updated === 0, 'browseopts: GET -> 200 getBrowseOpts()');
+  b = mkBrowse({ method: 'HEAD' });
+  ok(await b.run() === 'json' && b.calls.json[0][0] === 200 && b.calls.updated === 0, 'browseopts (A-10): HEAD -> 200 只读');
+  b = mkBrowse({ method: 'PUT' });
+  ok(await b.run() === 'allow' && b.calls.err.length === 1 && b.calls.err[0][0] === 405 && b.calls.err[0][1] === 'GET,HEAD,POST' && b.calls.updated === 0 && b.calls.json.length === 0, 'browseopts (A-10): PUT 直调 handler -> 405 Allow: GET, HEAD, POST, 不读不写');
+  b = mkBrowse({ method: 'DELETE' });
+  ok(await b.run() === 'allow' && b.calls.err[0][0] === 405 && b.calls.updated === 0, 'browseopts (A-10): DELETE 直调 handler -> 405, 不读不写');
   b = mkBrowse({ method: 'POST', perm: false });
   ok(await b.run() === 'err' && b.calls.err[0][0] === 403 && b.calls.err[0][1] === '当前账号没有[隐藏系统文件夹]操作权限, 请联系管理员开放' && b.calls.perm === 'browseopts' && b.calls.updated === 0, 'browseopts: POST 无 browseopts 权限 -> 403 指定文案');
   b = mkBrowse({ method: 'POST', bodyErr: 'bad json' });
@@ -799,6 +815,7 @@ const ok = (cond, label, extra) => {
     const ctx = {
       req: { method: o.method || 'GET' }, res: {},
       requireAdmin: () => ({ ok: o.adminOk !== false }),
+      sendMethodNotAllowed: (res, allow) => { calls.err.push([405, '只支持 ' + allow.join(' / ')]); calls.allow = allow.join(','); return 'err'; },
       sendError: (res, st, msg) => { calls.err.push([st, msg]); return 'err'; },
       sendJson: (res, st, obj) => { calls.json.push([st, obj]); return 'json'; },
       getCovers: () => ({ list: ['1'], auto: true }),
@@ -815,7 +832,7 @@ const ok = (cond, label, extra) => {
   v = mkCovers({ method: 'GET' });
   ok(await v.run() === 'json' && v.calls.json[0][0] === 200 && v.calls.json[0][1].covers[0] === '1' && v.calls.json[0][1].auto === true, 'covers: GET -> 200 { covers, auto }');
   v = mkCovers({ method: 'PUT' });
-  ok(await v.run() === 'err' && v.calls.err[0][0] === 405 && v.calls.err[0][1] === '只支持 GET / POST', 'covers: 非 GET/POST -> 405 只支持 GET / POST');
+  ok(await v.run() === 'err' && v.calls.err[0][0] === 405 && v.calls.err[0][1] === '只支持 GET / POST' && v.calls.allow === 'GET,POST', 'covers (A-10): 非 GET/POST -> sendMethodNotAllowed 405 只支持 GET / POST + Allow: GET, POST');
   v = mkCovers({ method: 'POST', perm: false });
   ok(await v.run() === 'err' && v.calls.err[0][0] === 403 && v.calls.err[0][1] === '未开放[封面图]操作权限' && v.calls.perm === 'look' && v.calls.updated === 0, 'covers: POST 无 look 权限 -> 403 未开放[封面图]操作权限');
   v = mkCovers({ method: 'POST', bodyErr: 'bad json' });
@@ -2333,6 +2350,7 @@ const ok = (cond, label, extra) => {
       authCache: { clear: () => { calls.authClear++; } },
       makeUserRecord: (name, password, role) => { calls.mk = [name, password, role]; return { name, password, role }; },
       getRoots: () => o.roots || [],
+      sendMethodNotAllowed: (r, allow) => { calls.err.push([405, '只支持 ' + allow.join(' / ')]); calls.allow = allow.join(','); return 'err'; },
       sendError: (r, status, msg, code) => { calls.err.push([status, msg, code]); return 'err'; },
       sendJson: (r, status, obj) => { calls.json.push([status, obj]); return 'json'; },
     };
@@ -2348,7 +2366,7 @@ const ok = (cond, label, extra) => {
   for (const m of ['HEAD', 'PUT', 'DELETE', 'PATCH']) {
     g = mkUsers({ method: m });
     const r = await g.run();
-    ok(r === 'err' && g.calls.err[0][0] === 405 && g.calls.err[0][1] === '只支持 GET / POST' && g.calls.pub.length === 0 && g.calls.write.length === 0 && g.req.__auditAction === undefined && g.req.__auditTarget === undefined, 'users: ' + m + ' -> handler 自己 405 只支持 GET / POST (无 Allow 头), 不列账号不写文件不改审计目标');
+    ok(r === 'err' && g.calls.err[0][0] === 405 && g.calls.err[0][1] === '只支持 GET / POST' && g.calls.allow === 'GET,POST' && g.calls.pub.length === 0 && g.calls.write.length === 0 && g.req.__auditAction === undefined && g.req.__auditTarget === undefined, 'users (A-10): ' + m + ' -> sendMethodNotAllowed 405 文案 只支持 GET / POST + Allow: GET, POST, 不列账号不写文件不改审计目标');
   }
   g = mkUsers({ bodyErr: 'bad json' });
   ok(await g.run() === 'err' && g.calls.err[0][0] === 400 && g.calls.err[0][1] === 'bad json' && g.calls.write.length === 0, 'users: POST readJsonBody 失败 -> 400 e.message');
@@ -3328,6 +3346,7 @@ const ok = (cond, label, extra) => {
     const ctx = {
       req, res,
       requireAdmin: (r) => { calls.admin++; return o.adm || { ok: true }; },
+      sendMethodNotAllowed: (r, allow) => { calls.err.push([405, '只支持 ' + allow.join(' / ')]); calls.allow = allow.join(','); return 'err'; },
       sendError: (r, status, msg) => { calls.err.push([status, msg]); return 'err'; },
       sendJson: (r, status, obj) => { calls.json.push([status, clone(obj)]); return 'json'; },
       getRoots: () => { calls.getRoots++; return clone(o.rootsList || DEF_ROOTS); },
@@ -3371,7 +3390,7 @@ const ok = (cond, label, extra) => {
   for (const m of ['HEAD', 'DELETE', 'PUT', 'PATCH']) {
     g = mkRoots({ method: m });
     const r = await g.run();
-    ok(r === 'err' && g.calls.err[0][0] === 405 && g.calls.err[0][1] === '只支持 GET / POST' && g.calls.read === 0 && g.calls.getRoots === 0 && g.calls.perm.length === 0, 'roots: ' + m + ' -> 405 只支持 GET / POST, 不读 body 不查权限');
+    ok(r === 'err' && g.calls.err[0][0] === 405 && g.calls.err[0][1] === '只支持 GET / POST' && g.calls.allow === 'GET,POST' && g.calls.read === 0 && g.calls.getRoots === 0 && g.calls.perm.length === 0, 'roots (A-10): ' + m + ' -> sendMethodNotAllowed 405 只支持 GET / POST + Allow: GET, POST, 不读 body 不查权限');
   }
   g = mkRoots({ bodyErr: 'bad json' });
   ok(await g.run() === 'err' && g.calls.err[0][0] === 400 && g.calls.err[0][1] === 'bad json' && g.calls.perm.length === 0 && g.calls.getRoots === 0, 'roots: readJsonBody 失败 -> 400 e.message, 不查 roots 权限不读磁盘根');
@@ -4110,6 +4129,12 @@ function invoke(method, opts) {
   ok(src.includes("'play/start': '开始播放任务'") && src.includes("'users.set': '设置账号'") && src.includes("'users.role': '改账号角色'") && src.includes("'users.delete': '删除账号'") && !/'play\/ack'\s*:/.test(src) && src.includes('ack 不审计'), 'AUDIT_ACT 增加 play/start 与 users.set/role/delete 标签, 删除 play/ack 并注明 ack 不审计');
   const loginBlock = /if \(!rec \|\| !\(await verifyUser\(list, name, password\)\)\) \{[\s\S]*?action: 'login', target: name,[\s\S]*?reason: 'bad-credentials', ok: false, status: 401,[\s\S]*?\}[\s\S]*?clearAuthFail\(ip\);[\s\S]*?action: 'login', target: rec\.name,[\s\S]*?ok: true, status: 200,/;
   ok(loginBlock.test(src), 'handleContentLogin: 401 写 login ok:false/target=登录名/reason=bad-credentials, 200 写 login ok:true/target=rec.name');
+  /* T-20261230-20: A-07 本次返回值判定, A-09 满表降级 429, A-13 裸 IPv6 Host 归一化. */
+  ok(src.includes('const wrote = adminAudit(rec, { noQueue: true });') && src.includes('if (wrote === false) {') && src.includes('const auditOk = adminAudit(rec, { noQueue: true });') && src.includes('if (auditOk === false && status < 400) {') && !src.includes('auditHealth.writeFails > before') && !src.includes('auditHealth.writeFails > failsBefore'), 'A-07: adminAuditStrict 与通用钩子按本次 adminAudit 返回值判定, 不再比较 writeFails 差值');
+  ok(src.includes('const noted = noteAuthFail(ip);') && src.includes("if (noted === false) return sendJson(res, 429, { error: '尝试过于频繁, 请稍后再试' });"), 'A-09: 内容登录 noteAuthFail 返回 false (满表) 时降级 429');
+  ok(src.includes("reason: noteAuthFail(ip) === false ? 'wait' : 'denied'"), 'A-09: Basic 校验路径 noteAuthFail 返回 false 时按 wait 返回 429');
+  ok(src.includes('let stored = adminIpFails.note(ip);') && src.includes('if (un && adminUserFails.note(un) === false) stored = false;') && src.includes('return stored !== false;'), 'A-09: noteAdminFail 任一退避表满返回 false');
+  ok(src.includes("else if ((host.match(/:/g) || []).length === 1) hostName = host.replace(/:\\d+$/, '');") && src.includes('const urlHost = rawHost.startsWith(\'[\') || (rawHost.match(/:/g) || []).length <= 1 ? rawHost : \'[\' + rawHost + \']\';'), 'A-13: Host 归一化仅单冒号去端口, 裸 IPv6 保留且 request URL base 补方括号');
   const loSrc = fs.readFileSync(path.join(ROOT, 'src', 'routes', 'logout.js'), 'utf8');
   ok(loSrc.includes('contentSessionFrom') && loSrc.includes("action: 'logout'") && loSrc.includes('dropContentSession') && loSrc.indexOf('contentSessionFrom') < loSrc.indexOf('dropContentSession'), 'logout 路由在 dropContentSession 前读内容会话并写 logout 审计');
   const psSrc = fs.readFileSync(path.join(ROOT, 'src', 'routes', 'play-status.js'), 'utf8');

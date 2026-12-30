@@ -36,8 +36,11 @@ const route = {
     const r = c.adminLoginVerify(Object.assign({}, body, { user }), c.req);
     if (!r.ok) {
       // 失败文案一律相同: 不告诉对方"用户不存在"还是"密码错"还是"不是管理员"
-      if (user.length <= nameMax) c.noteAdminFail(c.req, user);
+      /* A-09 (T-20261230-20): 退避表满导致本次失败未能登记时降级为 429; mock 未返回值 (undefined) 视为已登记. */
+      let failNoted = true;
+      if (user.length <= nameMax) failNoted = c.noteAdminFail(c.req, user) !== false;
       c.adminAudit({ ip: c.clientIp(c.req), user: auditUser, via: isLocal ? 'local' : 'remote', action: 'admin.login', ok: false, reason: r.code });
+      if (!failNoted) return c.sendJson(res, 429, { error: '尝试过于频繁, 请稍后再试', code: 'wait' });
       return c.sendJson(res, 401, { error: '用户名或密码不正确,或这个账号不是管理员', code: 'login-failed' });
     }
     c.clearAdminFail(c.req, user);
