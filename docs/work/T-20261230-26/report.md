@@ -42,3 +42,9 @@
 - [实测]: fwlint / themelint / q07syncfail / q07behavior 输出; node --check.
 - [读码]: public/app.css 既有窄档 .sp-navbar 规则 (4558-4559), 灯箱 .nav 规则段 (1041-1099), .sp-warn (3546); public/sp-shell.js notice 元素 class/data-kind 设置 (75, 88-89).
 - [推断]: 残余风险中的极窄屏宽度与主题对比度.
+
+## 5. 2026-12-31 全量门禁跟进
+
+- `node tools/dev/gate.mjs --full` 首轮暴露: T26 F-07 的 `#viewer.media .nav{display:none}` 使旧用例 mobilecheck (45/1) 与 playerstage (235/4) 失败 -- 两者仍假设视频/音频灯箱中翻页箭头可见或可悬停.
+- 按 F-07 契约更新测试: mobilecheck 在选择屏 (媒体灯箱) 断言 navs.length === 0; playerstage B1 断言媒体灯箱 #vNext display:none, B2 断言 4 种 nav 设置下媒体灯箱箭头均 display:none, 并在 B2 末尾新增图片夹具灯箱 (无 .media) 继续覆盖 lbnv-hidden/off/lbnb/lbrv 四种设置.
+- 单跑 selftest 289 PASS / 0 FAIL, playerstage 239/0; 最终全量门禁 iso-full 117/118 (1 skip) 通过. 跟进提交 b3b5a12; 完整记录见 docs/work/T-20261231-01/.

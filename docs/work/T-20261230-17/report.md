@@ -58,3 +58,9 @@
 - [实测]: 上表命令输出与 q07behavior 播放保存场景.
 - [读码]: public/index.html spFetch/spSyncClearDirtyFields/spSyncHoldOnLoad/spSecRender/spLoadSec/spAuthClear; public/sp-shell.js createSyncWiring.
 - [推断]: 无.
+
+## 5. 2026-12-31 全量门禁跟进
+
+- `node tools/dev/gate.mjs --full` 首轮暴露 test/synclive.mjs 的 0a 静态自检仍按 T17 之前的 spFetch 形态 (1600 字符窗口找 spSyncClearDirtyDomain, 并要求 spSyncClearAllDirty(clearSec) 回退).
+- 已把该断言更新为 T17 字段级契约: 写成功按域 (spSyncClearDirtyDomain) 或字段 (spSyncClearDirtyFields) 清 dirty, 其余只 spSyncRenderRelease; 不再要求分区级全清. 单跑 synclive 121/0, 最终全量门禁 iso-full 117/118 (1 skip) 通过.
+- 跟进提交 b3b5a12; 完整门禁记录见 docs/work/T-20261231-01/.
