@@ -1097,6 +1097,9 @@
      是两码事,所以单独给一个类,不去动 disabled 属性(改属性会和 showCurrent()
      里按播放位置算的可用状态打架). */
   #viewer.seeking .nav{opacity:.18;pointer-events:none}
+  /* F-07 (T-20261230-26): 灯箱里是视频/音频 (#viewer.media) 时两侧翻页热区收掉, 避免与原生播放控件/全屏手势抢触点;
+     键盘方向键/滚轮/左右滑仍可用. 特异性 (1,2,0) 高于 body.lbnb/.lbnv-hidden 等 (0,2,1). */
+  #viewer.media .nav{display:none}
   .spin{position:absolute;width:34px;height:34px;border:3px solid rgba(255,255,255,.2);border-top-color:var(--acc);
     border-radius:50%;animation:sp .8s linear infinite;display:none}
   .spin.show{display:block}
@@ -3544,6 +3547,15 @@
   /* .sp-chks 2026-10-24 随旧"可见用户"对话框(radio+checkbox)一起删, 不留死规则;
      新对话框的样式是下面 .sp-u 那一组. */
   .sp-warn{font-size:11.5px;color:var(--warn);line-height:1.6;margin:6px 0 0}
+  /* F-08 (T-20261230-26): 分区状态条 (sp-shell notice): 首次失败 kind=error 用警示色, 刷新失败 kind=stale 用中性色,
+     两者视觉可区分; 条内 [重试] 按钮靠右. [hidden] 必须显式压回 display:none (作者规则优先于 UA 的 [hidden]). */
+  .sp-sec-notice{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin:0 0 12px;
+    padding:8px 12px;border:1px solid var(--line);border-radius:10px;background:var(--bg3);
+    font-size:12px;line-height:1.5;color:var(--fg2)}
+  .sp-sec-notice[data-kind="error"]{border-color:rgba(255,176,32,.45);background:rgba(255,176,32,.10);color:var(--warn)}
+  .sp-sec-notice[data-kind="stale"]{border-color:var(--line);background:var(--bg3);color:var(--fg2)}
+  .sp-sec-notice button{margin-left:auto;flex:0 0 auto}
+  .sp-sec-notice[hidden]{display:none}
   /* 2026-11-16 用户点单: [远程管理] 下那段说明与开关隔太远(实测 17px), 又几乎贴着下一行的分界线(2.4px).
      上: 该行 padding-bottom 是 10px, 这里吃掉 4px -> 盒距 6, 加上行高留白约 7px;
      下: 给 12px, 与分界线拉开. 只限 chan 面板, 不动别处的 .sp-warn / .sp-note 用例.
@@ -4557,6 +4569,8 @@
        现在给胶囊 max-width + ellipsis 后不再越界, 可以真居中. max-width 公式见下. */
     .sp-navbar{display:flex;flex:0 1 auto;justify-content:center;min-width:0;
       position:absolute;left:50%;transform:translateX(-50%);max-width:calc(100vw - 244px)}
+    /* F-06 (T-20261230-26): 本机免密态 (body.sp-local) 右侧登录胶囊隐藏, 中间的分区胶囊可用全宽并保持页面正中. */
+    body.sp-local .sp-navbar{max-width:calc(100vw - 32px)}
     /* 上面 absolute 已把胶囊抬出 flex 流, 本机态那条规则不再需要 */
     /* 登录胶囊靠右且不被压缩; 名字上限 96 + ellipsis, 上限是中间胶囊 max-width 公式的前提 */
     .sp-auth{flex-shrink:0}
