@@ -212,10 +212,13 @@ function Get-LocalToken {
 # 自己算一份,不依赖接口.
 function Get-LanUrl {
   try {
-    $ip = (Get-NetIPAddress -AddressFamily IPv4 -ErrorAction SilentlyContinue |
-           Where-Object { $_.IPAddress -ne '127.0.0.1' -and $_.PrefixOrigin -ne 'WellKnown' } |
-           Select-Object -First 1 -ExpandProperty IPAddress)
-    if (-not $ip) { $ip = $env:COMPUTERNAME }
+    # H-12: 过滤回环与 169.254 链路本地 (APIPA/部分 VPN 虚拟网卡), 私网地址 (10/8, 172.16-31/12, 192.168/16) 优先;
+    # 与 server.js lanUrls() 的私网优先口径一致. 取不到候选时退回计算机名.
+    $all = @(Get-NetIPAddress -AddressFamily IPv4 -ErrorAction SilentlyContinue |
+             Where-Object { $_.IPAddress -notlike '127.*' -and $_.IPAddress -notlike '169.254.*' -and $_.PrefixOrigin -ne 'WellKnown' })
+    $priv = @($all | Where-Object { $_.IPAddress -match '^(192\.168\.|10\.|172\.(1[6-9]|2[0-9]|3[01])\.)' })
+    $pick = if ($priv.Count -gt 0) { $priv[0] } elseif ($all.Count -gt 0) { $all[0] } else { $null }
+    $ip = if ($pick) { $pick.IPAddress } else { $env:COMPUTERNAME }
     return "http://${ip}:$($script:Port)/"
   } catch { return '' }
 }
@@ -752,8 +755,12 @@ try {
     [System.Windows.Forms.Application]::Run($ctx)
   } finally {
     try { if ($script:HealthTimer) { $script:HealthTimer.Stop(); $script:HealthTimer.Dispose(); $script:HealthTimer = $null } } catch { }
+    # H-08: 退出时同样停掉并释放自检/定时退出定时器, 避免消息循环结束后残留计时器对象.
+    try { if ($script:SelftestTimer) { $script:SelftestTimer.Stop(); $script:SelftestTimer.Dispose(); $script:SelftestTimer = $null } } catch { }
+    try { if ($script:ExitTimer) { $script:ExitTimer.Stop(); $script:ExitTimer.Dispose(); $script:ExitTimer = $null } } catch { }
     try { Stop-ExitWatch } catch { }
-    Stop-Server
+    # H-07: Stop-Server 自身出错(进程已异常消失/句柄失效)不能让后续图标/互斥体清理与'托盘已退出'日志被跳过.
+    try { Stop-Server } catch { Write-TrayLog "退出清理 Stop-Server 异常: $(Get-ErrText $_)" }
     $ni.Visible = $false
     $ni.Dispose()
     if ($script:IconBmp) { $script:IconBmp.Dispose() }
