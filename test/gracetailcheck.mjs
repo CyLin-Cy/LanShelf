@@ -22,7 +22,7 @@
       (函数只看文件名里的 pid 与缓存目录, 不看它是不是真由本进程创建, 这正是判据要验的).
 
    ⚠ 自起实例 + 临时目录, 不碰 8787; 浏览器段用 headless Chrome + 临时 profile.
-   用法: node test/gracetailcheck.mjs   (GTPORT 可覆盖, 默认 8813; GT_CDP 默认 9361)   */
+   用法: node test/gracetailcheck.mjs   (GTPORT / GT_CDP 可覆盖; 未给时自动选空闲端口, 避免与同机其它进程的瞬时端口冲突)   */
 if (process.env.NODE_TEST_CONTEXT) {
   console.log('SKIP: 本套件需手动跑 (node test/' + 'gracetailcheck.mjs' + '), 见 test/README.md 的"并行污染"一节');
   process.exit(0);
@@ -36,8 +36,16 @@ import os from 'node:os';
 import path from 'node:path';
 
 const ROOT = path.resolve(import.meta.dirname, '..');
-const PORT = Number(process.env.GTPORT || 8813);
-const CDP = Number(process.env.GT_CDP || 9361);
+/* T-20261231: 默认端口改为自动选空闲端口; GTPORT / GT_CDP 显式给出时仍以 env 为准.
+   固定 8813/9361 会与同机其它进程 (IDE/agent 的 Chrome 等) 的瞬时端口冲突. */
+const freePort = () => new Promise((resolve, reject) => {
+  const s = net.createServer();
+  s.unref();
+  s.on('error', reject);
+  s.listen(0, '127.0.0.1', () => { const p = s.address().port; s.close(() => resolve(p)); });
+});
+const PORT = process.env.GTPORT ? Number(process.env.GTPORT) : await freePort();
+const CDP = process.env.GT_CDP ? Number(process.env.GT_CDP) : await freePort();
 const CHROME = process.env.CHROME_PATH || [
   'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe',
   'C:\\Program Files (x86)\\Google\\Chrome\\Application\\chrome.exe',
