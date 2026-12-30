@@ -579,6 +579,85 @@ async function main() {
     await waitScan12();
     ok(st12.scan.done === true && st12.scan.error === '' && st12.scan.files === 3 && st12.scan.dirs === 2 && st12.idx.size === 5 && !st12.idx.has('ra/a1.txt') && st12.idx.has('ra/sub/a2.txt') && st12.idx.has('rb/b1.txt') && st12.idx.has('rb/sub/b2.txt') && s12.rootsCoveredByIndex() === true, 'T12 D-06: 根恢复后重新扫描成功, 覆盖恢复 true (已删的 a1 不复活)', JSON.stringify({ files: st12.scan.files, dirs: st12.scan.dirs, size: st12.idx.size, err: st12.scan.error }));
   }
+
+  /* 14. T-20261230-21 (D-19): saveSearchIdx 用 Map 快照写盘, 并发活表修改不混入本次盘上索引/sidecar */
+  {
+    const t21 = path.join(tmp, 't21');
+    fs.mkdirSync(path.join(t21, 'idx'), { recursive: true });
+    const IDX21 = path.join(t21, 'idx', 'search.idx');
+    const META21 = path.join(t21, 'idx', 'search.idx.meta');
+    let enterResolve = null; const entered = new Promise((r) => { enterResolve = r; });
+    let release = null; const gate = new Promise((r) => { release = r; });
+    let passedMap = null;
+    const d21 = makeDeps({
+      SEARCH_IDX_FILE: IDX21, SEARCH_IDX_META: META21,
+      saveIndexFile: async (file, map, opts) => {
+        passedMap = map;
+        enterResolve();
+        await gate;
+        return saveIndexFile(file, map, opts);
+      },
+    });
+    const s21 = createSearchService(d21); const st21 = s21.state;
+    st21.idx.set('movies/a.mkv', [10, 123]);
+    st21.idx.set('movies', [-1, 0]);
+    Object.assign(st21.scan, { files: 1, dirs: 1, limitUsed: 0, hitLimit: false, scanRoots: ['Root'], scanRootPaths: [rootCmpKey(mediaRoot)], scanMs: 1 });
+    const pSave = s21.saveSearchIdx();
+    await entered;
+    st21.idx.set('movies/extra.mkv', [77, 456]);
+    st21.scan.files = 2;
+    release();
+    const sr21 = await pSave;
+    const disk21 = fs.readFileSync(IDX21, 'utf8');
+    const meta21 = s21.readIdxMeta();
+    ok(sr21.ok === true && sr21.entries === 2 && passedMap && passedMap !== st21.idx, 'D-19: saveSearchIdx 传入写盘的是 Map 快照 (非活 S.idx), 只含快照时刻 2 条', JSON.stringify({ ok: sr21.ok, entries: sr21.entries, same: passedMap === st21.idx }));
+    ok(!disk21.includes('movies/extra.mkv') && disk21.includes('movies/a.mkv') && st21.idx.has('movies/extra.mkv'), 'D-19: 写盘让出期间活表新增条目未混入本次盘上索引, 内存仍保留该条目');
+    ok(meta21 && meta21.files === 1 && meta21.dirs === 1 && st21.scan.files === 2, 'D-19: sidecar 计数取写盘开始时的快照值 (files=1/dirs=1), 不随并发修改漂移', JSON.stringify({ meta: meta21 && { files: meta21.files, dirs: meta21.dirs }, liveFiles: st21.scan.files }));
+  }
+
+  /* 14b. T-20261230-21 (D-10): reindexSearch 清 scanDirty, 重建完成后不连扫第二遍 */
+  {
+    freshIndexDir();
+    const d10 = makeDeps(); const s10 = createSearchService(d10); const st10 = s10.state;
+    s10.startSearchScan();
+    const dirtyR = s10.scheduleSearchRebuild('测试 dirty');
+    ok(dirtyR === false && st10.scanDirty === true && st10.scan.running === true, 'D-10 前提: 扫描中再点重建 -> scanDirty=true, running=true');
+    const rr10 = s10.reindexSearch();
+    ok(st10.scanDirty === false && st10.scanGen === 2 && st10.scan.running === true, 'D-10: reindexSearch 清 scanDirty 并立即起新扫描链 (scanGen=2)', JSON.stringify({ dirty: st10.scanDirty, gen: st10.scanGen, running: st10.scan.running, rr: rr10.had }));
+    const done10 = await waitFor(() => st10.scan.done === true && st10.scan.running === false, 6000);
+    const genAfter10 = st10.scanGen;
+    await sleep(80);
+    ok(done10 && st10.scanGen === genAfter10 && st10.scanDirty === false && !d10.logs.some((l) => l.includes('扫描期间文件夹清单变过')), 'D-10: 重建完成后不再自动补扫第二遍 (scanGen 不变, 无再扫日志)', JSON.stringify({ gen: st10.scanGen, after: genAfter10, dirty: st10.scanDirty }));
+  }
+
+  /* 14c. T-20261230-21 (D-18): 旧扫描链异常 (世代已变) 不写新扫描的 S.scan.error/日志 */
+  {
+    freshIndexDir();
+    let armed = true;
+    let s18 = null;
+    const trapFsp = Object.create(fsp);
+    trapFsp.readdir = async (dir, opts) => {
+      if (armed) {
+        armed = false;
+        return [{
+          name: 'trap-entry',
+          isDirectory() {
+            s18.abortSearchScan('旧链作废');
+            s18.startSearchScan();
+            throw new Error('old-chain-boom');
+          },
+          isFile() { return false; },
+        }];
+      }
+      return fsp.readdir(dir, opts);
+    };
+    const d18 = makeDeps({ fsp: trapFsp });
+    s18 = createSearchService(d18); const st18 = s18.state;
+    s18.startSearchScan();
+    const done18 = await waitFor(() => st18.scan.done === true && st18.scan.running === false, 6000);
+    ok(done18 && st18.scanGen === 3 && st18.scan.error === '' && st18.idx.size > 0, 'D-18: 旧链在世代变更后抛错 -> 不污染新扫描的 S.scan.error, 新扫描正常完成', JSON.stringify({ done: st18.scan.done, gen: st18.scanGen, err: st18.scan.error, size: st18.idx.size }));
+    ok(!d18.logs.some((l) => l.includes('扫描出错 old-chain-boom')), 'D-18: 旧链异常不写 扫描出错 日志', JSON.stringify(d18.logs.filter((l) => l.includes('扫描出错'))));
+  }
 }
 
 main().catch((e) => { fail++; console.log('XX  unexpected: ' + (e && e.stack || e)); }).finally(() => {

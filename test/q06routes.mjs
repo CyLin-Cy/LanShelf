@@ -3033,6 +3033,14 @@ const ok = (cond, label, extra) => {
   });
   j = (await g.run(), g.out());
   ok(j.dropped === 1 && g.calls.deleted.length === 0 && swappedDeletes.length === 0, 'search: 条目转换期间索引被替换 -> 只计 dropped, 不误删新索引中的条目');
+  const swapInDeletes = [], swapOldDeletes = [];
+  g = mkSearch({
+    query: '?q=x', mode: 'index', indexed: [{ rel: 'bad' }],
+    searchIdx: { delete: (k) => { swapOldDeletes.push(k); } },
+    idxMutate: (live) => { live.searchIdx = { delete: (k) => { swapInDeletes.push(k); } }; },
+  });
+  j = (await g.run(), g.out());
+  ok(j.dropped === 1 && swapOldDeletes.length === 0 && swapInDeletes.length === 0 && g.calls.deleted.length === 0, 'search (D-09): searchIndexed 返回前索引被替换 -> 快照在命中前捕获, 失败命中既不在旧表也不在新表误删');
 }
 
 /* ---------- 4c. /api/play/status and /api/play/start routes ---------- */

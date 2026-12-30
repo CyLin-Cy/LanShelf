@@ -133,9 +133,11 @@ const route = {
       } else {
         engine = 'index';
         fellBack = evWanted && evConfigured;    // 组合索引:本来是问 Everything 的,这回落到了索引
+        /* T-20261230-21 (D-09): 快照必须在命中查询前捕获 -- 命中的来源就是发起查询时的这张表;
+           若在 searchIndexed 返回后才取, 期间索引被替换 (重建/载入) 时失败命中会从新索引里误删. */
+        const idxSnapshot = c.getSearchLive().searchIdx;
         const hits = await c.searchIndexed(q, scope === 'dir' ? relDir : '', kind, limit, what, user);
         hitCount = hits.length;
-        const idxSnapshot = c.getSearchLive().searchIdx;
         const resolved = await mapHitsOrdered(hits, (h) => c.searchEntryFromIndex(h.rel, what, user));
         for (let i = 0; i < hits.length; i++) {
           const e = resolved[i];

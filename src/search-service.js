@@ -173,7 +173,11 @@ async function saveSearchIdx(shouldAbort) {
     if (r.had) log(`搜索索引:这次扫出来是 0 条,盘上那份旧的已删掉(腾出 ${(r.freed / 1048576).toFixed(1)} MB),不留空壳`);
     return { ok: true, removedEmpty: true };
   }
-  const map = S.idx;
+  /* T-20261230-21 (D-19): 写盘异步让出事件循环期间 idxNoteDir 等可能修改活的 S.idx 与计数;
+     先取 Map 快照并记下此刻的 files/dirs, 写盘与 sidecar 均以快照为准, 避免遍历活 Map 与落盘不一致. */
+  const map = new Map(S.idx);
+  const filesAtSave = S.scan.files;
+  const dirsAtSave = S.scan.dirs;
   const res = await saveIndexFile(SEARCH_IDX_FILE, map, {
     prefix: SEARCH_IDX_PREFIX,
     tmpFile: SEARCH_IDX_FILE + '.tmp',
@@ -182,7 +186,7 @@ async function saveSearchIdx(shouldAbort) {
   });
   if (!res.ok) return res;
   try { S.scan.savedAt = fs.statSync(SEARCH_IDX_FILE).mtimeMs; } catch { S.scan.savedAt = 0; }
-  writeIdxSidecar();
+  writeIdxSidecar(filesAtSave, dirsAtSave);
   return res;
 }
 
@@ -274,6 +278,8 @@ async function idxNoteDir(dirAbs, entries) {
       }
       if ((i & 255) === 255 && (Date.now() - sliceStart) >= SEARCH_IDX_YIELD_MS) {
         await new Promise((r) => setImmediate(r));
+        /* D-19: 让出期间索引或扫描状态可能已被替换; 旧表不再是在线索引时就停止修改, 防计数漂移. */
+        if (S.idx !== map || S.scan !== scan) return;
         sliceStart = Date.now();
       }
     }
@@ -290,6 +296,7 @@ async function idxNoteDir(dirAbs, entries) {
       let names = null;
       try {
         const raw = await fsp.readdir(dirAbs);
+        if (S.idx !== map || S.scan !== scan) return;
         names = new Set(raw.map((n) => String(n).toLowerCase()));
       } catch (_) { names = null; }
       for (const k of direct) {
@@ -298,6 +305,7 @@ async function idxNoteDir(dirAbs, entries) {
         if (names) exists = names.has(name);
         else {
           try { await fsp.stat(path.join(dirAbs, name)); exists = true; } catch (_) { exists = false; }
+          if (S.idx !== map || S.scan !== scan) return;
         }
         if (exists) continue;
         const cur = map.get(k);
@@ -450,7 +458,12 @@ function startSearchScan() {
         }
         if (cur.pos >= cur.items.length && cur.pending.length === 0) { dirsDone++; partial = null; }
       }
-    } catch (e) { S.scan.error = String(e && e.message || e); log('搜索索引:扫描出错 ' + S.scan.error); }
+    } catch (e) {
+      /* T-20261230-21 (D-18): 旧扫描链 (世代已被中止/接管) 的异常不得写入新扫描的 S.scan.error. */
+      if (myGen !== S.scanGen) return;
+      S.scan.error = String(e && e.message || e);
+      log('搜索索引:扫描出错 ' + S.scan.error);
+    }
     if (myGen !== S.scanGen) return;
     S.scan.files = nFiles;
     S.scan.dirs = nDirs;
@@ -685,6 +698,8 @@ function reindexSearch() {
   S.epoch++;
   // running 必须先归零:startSearchScan 看到"正在扫"会直接返回,那样就再也不重建了
   S.scan = { ...S.scan, running: false, done: false, files: 0, dirs: 0, savedAt: 0, error: '' };
+  /* T-20261230-21 (D-10): 手动重建已取代"扫完再来一遍"的旧账, 清掉 scanDirty 防止新扫描完成后连扫第二遍. */
+  S.scanDirty = false;
   startSearchScan();
   return { had, freed };
 }
