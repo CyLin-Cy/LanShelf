@@ -10,7 +10,7 @@
      - GET -> 200 getAdminCfg() (Q-08: no tls capability claimed).
      - non-POST -> sendMethodNotAllowed(res, ['GET','HEAD','POST']).
      - readJsonBody fail -> 400 e.message.
-     - permTarget = body.permTarget string trim slice 0..20 else '';
+      - permTarget = body.permTarget string trim (full value, used for account matching); permTargetDisplay = slice(0,20) for permLog.target / adminCfgDiff / audit text (T-20261230-19 A-14);
        permReset = body.permReset===true && Boolean(permTarget); hasPerms = perms!==undefined || permReset;
        hasRemote = remoteEnabled!==undefined; hasTtl = sessTtl/idleMinutes/maxMinutes any !==undefined;
        hasUnits = uiUnits!==undefined.
@@ -44,7 +44,10 @@
          ...(hasPerms ? { permLog: { at: Date.now(), note: typeof body.permNote==='string' ? body.permNote.slice(0,60) : '',
            by: who.viaLocal ? '' : (String(who.user||'') + '@' + clientIp(req)).slice(0,60), target: permTarget } } : {}) };
        Object.assign(d, next).
-       updateAdminCfg throw -> sendCfgSaveError.
+        updateAdminCfg throw -> sendCfgSaveError.
+      - T-20261230-19 (A-08): when sessTtl/idleMinutes/maxMinutes changed vs beforeSaved, call
+        applyAdminTtl() so online admin sessions get the new limits (idleMs/maxMs recomputed, timers
+        reset to change time, already-idle sessions dropped with session.drop target=ttl-changed).
      - beforeSaved = upd.before; saved = getAdminCfg();
        if saved.remoteEnabled !== beforeSaved.remoteEnabled:
          if !saved.remoteEnabled: for each s of clearAdminSessions() adminAudit({ip:s.ip,user:s.user,via:'remote',action:'session.drop',target:'remote-disabled',ok:true});
@@ -81,7 +84,10 @@ const route = {
        ⚠ "取消单独设置"(permReset) 也在这道闸里: 它同样改清单, 漏掉就是一个没有 perms
          也能删别人清单的后门(2026-11-16 复核抓到).
        ⚠ 拆闸之后"只有 chanCtl"不再能改时长 -- 这是有意收窄, 不是漏配. */
-    const permTarget = typeof body.permTarget === 'string' ? body.permTarget.trim().slice(0, 20) : '';
+    /* T-20261230-19 (A-14): 匹配账号用 trim 后的完整值 (截到 20 会让 20 字符前缀账号被误命中,
+       长账号名永远设不了单独权限); 展示/留痕另存 20 字符截断值. */
+    const permTarget = typeof body.permTarget === 'string' ? body.permTarget.trim() : '';
+    const permTargetDisplay = permTarget.slice(0, 20);
     const permReset = body.permReset === true && Boolean(permTarget);
     const hasPerms = body.perms !== undefined || permReset;
     const hasRemote = body.remoteEnabled !== undefined;
@@ -169,7 +175,7 @@ const route = {
               at: Date.now(),
               note: typeof body.permNote === 'string' ? body.permNote.slice(0, 60) : '',
               by: c.who.viaLocal ? '' : (String(c.who.user || '') + '@' + c.clientIp(req)).slice(0, 60),
-              target: permTarget,
+              target: permTargetDisplay,
             } }
             : {}),
         };
@@ -188,6 +194,13 @@ const route = {
       }
       c.log(saved.remoteEnabled ? '已开启远程管理(局域网管理员可登录)' : '已关闭远程管理');
     }
+    /* T-20261230-19 (A-08): 时限字段变更后把新 idleMs/maxMs 应用到全部在线管理会话
+       (此前只在 createAdminSession 快照, 从关到开后旧会话保留 Infinity 永不过期).
+       放在远程管理关闭清会话之后: 同时关远程管理时以 remote-disabled 清场为准. */
+    const ttlChanged = saved.sessTtl !== beforeSaved.sessTtl
+      || saved.idleMinutes !== beforeSaved.idleMinutes
+      || saved.maxMinutes !== beforeSaved.maxMinutes;
+    if (ttlChanged && typeof c.applyAdminTtl === 'function') c.applyAdminTtl();
     /* P0(2026-11-16): 这里是全站唯一一处把主体写死成 user:null / via:'local' 的地方 --
        远程改配置会记成本机操作, 新增的 perms 与 sessTtlCtl 就等于无痕.
        target 也从"整份配置的 JSON"(被 auditFmt 截到 200 字符, 权限项增加之后只剩半截)
@@ -197,7 +210,7 @@ const route = {
       user: c.who.user || null,
       via: c.who.viaLocal ? 'local' : 'remote',
       action: 'admin.config',
-      target: c.adminCfgDiff(beforeSaved, saved, permTarget, permDelta, permReset),
+      target: c.adminCfgDiff(beforeSaved, saved, permTargetDisplay, permDelta, permReset),
       ok: true,
     })) {
       return c.sendError(res, 500, '管理员配置已保存但审计写入失败: ' + (c.auditHealth.lastError || '未知错误'));

@@ -3046,7 +3046,7 @@ const {
   contentCookie, contentSweep, createContentSession, contentSessionFrom, dropContentSession,
   dropContentSessionsFor, adminSweep, dropUserSessions, sessPub, findSessionByPub,
   createAdminSession, adminSessionFrom, peekAdminSession, removeAdminSession,
-  listAdminSessions, dropAdminSessions, clearAdminSessions,
+  listAdminSessions, dropAdminSessions, clearAdminSessions, applyAdminTtl,
   addChallenge, getChallenge, deleteChallenge,
 } = sessionStore;
 
@@ -3229,12 +3229,16 @@ function requireAdminInner(req) {
   if (p.kind === 'local') {
     return { ok: true, viaLocal: true, user: null, role: ROLE_ADMIN, auth: p.auth };
   }
-  // 回环来源(即使 Host/来源不可信)不走远程管理员通道, 与旧的 isLocalRequest 分支一致.
-  if (p.source.loopback) return { ok: false, reason: 'denied' };
-  if (!getAdminCfg().remoteEnabled) return { ok: false, reason: 'remote-off' };
-  if (p.kind === 'account' && p.auth === 'admin-session') {
+  /* T-20261230-19 (A-12): 回环 TCP 上带有效 X-Admin-Sid 的管理会话也放行 (此前被 loopback 短路
+     提前拒绝, 出现登录 200 后 API 401 且无法 logout). resolvePrincipal 已按 hostAllowed 与
+     非跨站过滤; 远程管理开关仍要求开启. 无会话凭据的回环来源保持 denied. */
+  const hasAdminSession = p.kind === 'account' && p.auth === 'admin-session';
+  if (hasAdminSession) {
+    if (!getAdminCfg().remoteEnabled) return { ok: false, reason: 'remote-off' };
     return { ok: true, viaLocal: false, user: p.user, role: p.role, session: p.session, auth: p.auth };
   }
+  if (p.source.loopback) return { ok: false, reason: 'denied' };
+  if (!getAdminCfg().remoteEnabled) return { ok: false, reason: 'remote-off' };
   return { ok: false, reason: 'denied' };
 }
 
@@ -3556,7 +3560,7 @@ async function handleAdminApi(req, res, p, u) {
         auditHealthInfo, clampInt, auditFmt, redactLogSecrets,
         getAdminCfg, readJsonBody, updateAdminCfg, sendCfgSaveError, readUsersFile, ROLE_ADMIN,
         lookupUserPerms, normAdminPerms, permListDelta, clampAdminNum, normUiUnits, clearAdminSessions,
-        adminCfgDiff,
+        applyAdminTtl, adminCfgDiff,
       });
     }
   }

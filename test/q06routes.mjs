@@ -3190,7 +3190,7 @@ const ok = (cond, label, extra) => {
   const DEF_CFG = { remoteEnabled: false, sessTtl: false, idleMinutes: 15, maxMinutes: 120, uiUnits: { size: 1 }, remotePerms: { log: true, logRaw: false, other: true }, userPerms: {} };
   function mkAC(opt) {
     const o = opt || {};
-    const calls = { err: [], json: [], mna: [], perm: [], read: 0, getCfg: 0, update: 0, norm: [], delta: [], clamp: [], units: [], lookup: [], readUsers: 0, clearSessions: 0, adminAudit: [], strict: [], diff: [], log: [], cfgErr: null, draft: null };
+    const calls = { err: [], json: [], mna: [], perm: [], read: 0, getCfg: 0, update: 0, norm: [], delta: [], clamp: [], units: [], lookup: [], readUsers: 0, clearSessions: 0, ttlApply: 0, adminAudit: [], strict: [], diff: [], log: [], cfgErr: null, draft: null };
     const state = { saved: clone(o.cfg || DEF_CFG) };
     const req = o.req || { method: o.method || 'POST', headers: {} };
     const res = {};
@@ -3222,6 +3222,7 @@ const ok = (cond, label, extra) => {
       clampAdminNum: (v, key) => { calls.clamp.push([v, key]); if (typeof v !== 'number') throw Error('bad ' + key); return v; },
       normUiUnits: (src) => { calls.units.push(clone(src)); return Object.assign({}, src); },
       clearAdminSessions: () => { calls.clearSessions++; return o.cleared || []; },
+      applyAdminTtl: () => { calls.ttlApply++; return { updated: 3, dropped: 1 }; },
       adminAudit: (e) => { calls.adminAudit.push(clone(e)); },
       adminAuditStrict: (e) => { calls.strict.push(clone(e)); return o.strictOk === undefined ? true : o.strictOk; },
       auditHealth: { lastError: o.auditErr === undefined ? '' : o.auditErr },
@@ -3292,9 +3293,17 @@ const ok = (cond, label, extra) => {
   g = mkAC({ who: { viaLocal: true, user: null }, cfg: Object.assign({}, DEF_CFG, { sessTtl: false, idleMinutes: 10, maxMinutes: 60, uiUnits: { size: 1 } }), body: { sessTtl: true, idleMinutes: 7, maxMinutes: 45, uiUnits: { size: 3 } } });
   j = (await g.run(), g.out());
   ok(j.sessTtl === true && j.idleMinutes === 7 && j.maxMinutes === 45 && j.uiUnits.size === 3 && g.calls.clamp.length === 2 && g.calls.clamp[0][0] === 7 && g.calls.clamp[0][1] === 'idleMinutes' && g.calls.clamp[1][0] === 45 && g.calls.clamp[1][1] === 'maxMinutes' && g.calls.units.length === 1, 'admin/config: sessTtl/idleMinutes/maxMinutes/uiUnits 写入, idle/max 经 clampAdminNum, uiUnits 经 normUiUnits 合并 cur 默认 (cur 已有值调一次)');
-  g = mkAC({ who: { viaLocal: true, user: null }, cfg: Object.assign({}, DEF_CFG, { idleMinutes: 10, maxMinutes: 60, uiUnits: { size: 4 } }), body: { sessTtl: true } });
+  ok(g.calls.ttlApply === 1, 'admin/config (A-08): sessTtl/idle/max 有变化 -> 保存成功后调用 applyAdminTtl 一次');
+  g = mkAC({ who: { viaLocal: true, user: null }, cfg: Object.assign({}, DEF_CFG, { sessTtl: true, idleMinutes: 10, maxMinutes: 60, uiUnits: { size: 4 } }), body: { sessTtl: true } });
   j = (await g.run(), g.out());
   ok(j.sessTtl === true && j.idleMinutes === 10 && j.maxMinutes === 60 && j.uiUnits.size === 4 && g.calls.clamp.length === 0 && g.calls.units.length === 0 && !('permLog' in j), 'admin/config: 未提供 idle/max/uiUnits -> 保留 cur 值不调 clamp/normUiUnits; 非 hasPerms 不带 permLog 键');
+  ok(g.calls.ttlApply === 0, 'admin/config (A-08): 时限字段值都未变 -> 不调用 applyAdminTtl');
+  g = mkAC({ who: { viaLocal: true, user: null }, cfg: Object.assign({}, DEF_CFG, { idleMinutes: 10, maxMinutes: 60, uiUnits: { size: 4 } }), body: { idleMinutes: 11 } });
+  j = (await g.run(), g.out());
+  ok(j.idleMinutes === 11 && g.calls.ttlApply === 1, 'admin/config (A-08): 仅 idleMinutes 变化 -> 调用 applyAdminTtl');
+  g = mkAC({ who: { viaLocal: true, user: null }, cfg: Object.assign({}, DEF_CFG, { uiUnits: { idle: 'minute', max: 'minute' } }), body: { uiUnits: { idle: 'hour' } } });
+  j = (await g.run(), g.out());
+  ok(j.uiUnits.idle === 'hour' && g.calls.ttlApply === 0, 'admin/config (A-08): 仅 uiUnits 变化 (时限字段未变) -> 不调用 applyAdminTtl');
 
   g = mkAC({ perms: { perms: true }, cfg: Object.assign({}, DEF_CFG, { userPerms: { Bob: { log: true, logRaw: true, other: false }, other: { log: true } }, remotePerms: { log: true, logRaw: false, other: true } }), body: { permTarget: ' bob ', perms: { log: false }, permNote: 'x' } });
   j = (await g.run(), g.out());
@@ -3313,9 +3322,11 @@ const ok = (cond, label, extra) => {
   g = mkAC({ perms: { perms: true }, cfg: Object.assign({}, DEF_CFG, { remotePerms: { log: true, logRaw: false, other: true } }), body: { permTarget: 123, perms: { other: false } } });
   j = (await g.run(), g.out());
   ok(g.calls.readUsers === 0 && g.calls.lookup.length === 0 && j.remotePerms.other === false && j.permLog.target === '' && g.calls.json[0][0] === 200, 'admin/config: 非字符串 permTarget 视为空 -> 走全局清单修改, 不读用户文件');
-  g = mkAC({ perms: { perms: true }, usersFile: { list: [{ name: 'x'.repeat(20), role: 'admin' }] }, body: { permTarget: 'x'.repeat(30), perms: {} } });
+  g = mkAC({ perms: { perms: true }, usersFile: { list: [{ name: 'x'.repeat(20), role: 'admin' }, { name: 'x'.repeat(30), role: 'admin' }] }, body: { permTarget: ' ' + 'x'.repeat(30) + ' ', perms: {} } });
   j = (await g.run(), g.out());
-  ok(g.calls.readUsers === 1 && j.permLog.target.length === 20 && j.permLog.target === 'x'.repeat(20) && g.calls.lookup[0][1] === 'x'.repeat(20), 'admin/config: permTarget trim 后截 20 字符作为查找键与审计 target');
+  ok(g.calls.readUsers === 1 && g.calls.lookup.length === 1 && g.calls.lookup[0][1] === 'x'.repeat(30) && j && j.userPerms && j.userPerms['x'.repeat(30)] && !j.userPerms['x'.repeat(20)] && j.permLog.target === 'x'.repeat(20) && g.calls.diff[0][2] === 'x'.repeat(20), 'admin/config (A-14): permTarget trim 后按完整 30 字符匹配 30 字符账号 (不误中 20 字符前缀), permLog/diff 展示仍截 20');
+  g = mkAC({ perms: { perms: true }, usersFile: { list: [{ name: 'x'.repeat(20), role: 'admin' }] }, body: { permTarget: 'x'.repeat(30), perms: {} } });
+  ok(await g.run() === 'cfgErr' && g.calls.cfgErr && g.calls.cfgErr.httpStatus === 400 && g.calls.cfgErr.message === '没有这个账号' && g.calls.strict.length === 0 && g.calls.lookup.length === 0, 'admin/config (A-14): 只有 20 字符前缀账号时 30 字符 permTarget -> 400 没有这个账号, 不静默命中前缀');
   g = mkAC({ who: { viaLocal: true, user: null }, body: { permTarget: 'Bob', perms: { other: false } } });
   j = (await g.run(), g.out());
   ok(g.calls.perm.length === 0 && g.calls.readUsers === 1 && j.permLog.target === 'Bob' && j.permLog.by === '' && j.userPerms.Bob.other === false && g.calls.json[0][0] === 200, 'admin/config: 本机也可对账号级清单发 permTarget, 不查 perms 闸, by 为空');

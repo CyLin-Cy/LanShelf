@@ -330,6 +330,37 @@ function createSessionStore(deps) {
     return removed;
   }
 
+  /** T-20261230-19 (A-08): 管理员配置的时限字段 (sessTtl/idleMinutes/maxMinutes) 变更后,
+   *  对全部在线管理会话应用新时限.
+   *  - 新时限取自当前 adminCfg(): sessTtl 关 -> Infinity; 开 -> 分钟 * 60000.
+   *  - 先按会话既有 last 判定已空闲时长 now - last: 已超过新 idleMs 的立即删除并审计
+   *    session.drop target=ttl-changed (不续命); 其余会话写入新 idleMs/maxMs, 并把 created/last
+   *    计时起点重置为变更时刻 now, 新时限从此刻起算.
+   *  - 对所有在线会话生效 (含此前为 Infinity 的会话), 不再保留旧快照.
+   *  返回 { updated, dropped } 供调用方日志与测试. */
+  function applyAdminTtl() {
+    const cfg = adminCfg();
+    const now = nowFn();
+    const idleMs = cfg.sessTtl === false ? Infinity : cfg.idleMinutes * 60000;
+    const maxMs = cfg.sessTtl === false ? Infinity : cfg.maxMinutes * 60000;
+    let updated = 0;
+    let dropped = 0;
+    for (const [k, s] of [...adminSessions]) {
+      if (now - s.last > idleMs) {
+        adminSessions.delete(k);
+        audit({ ip: s.ip, user: s.user, via: 'remote', action: 'session.drop', target: 'ttl-changed', ok: true });
+        dropped++;
+        continue;
+      }
+      s.idleMs = idleMs;
+      s.maxMs = maxMs;
+      s.created = now;
+      s.last = now;
+      updated++;
+    }
+    return { updated, dropped };
+  }
+
   /* ---------------- SCRAM 挑战记录 ---------------- */
   /** 保存一次挑战记录. 全局硬上限 1000; rec.ip 非空时另有每 IP 活跃上限 20.
    *  达到上限先清扫过期记录 (每 IP 检查前也清扫), 仍满则拒绝新增.
@@ -383,7 +414,7 @@ function createSessionStore(deps) {
     contentCookie, contentSweep, createContentSession, contentSessionFrom, dropContentSession,
     dropContentSessionsFor, adminSweep, dropUserSessions, sessPub, findSessionByPub,
     createAdminSession, adminSessionFrom, peekAdminSession, removeAdminSession,
-    listAdminSessions, dropAdminSessions, clearAdminSessions,
+    listAdminSessions, dropAdminSessions, clearAdminSessions, applyAdminTtl,
     addChallenge, getChallenge, deleteChallenge, stopTimers,
   };
 }

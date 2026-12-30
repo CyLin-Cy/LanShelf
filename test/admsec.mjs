@@ -697,6 +697,23 @@ try {
   const R13 = (o) => req(Object.assign({ src: '127.0.0.11', host: LAN_HOST,
     headers: Object.assign({ 'X-Admin-Sid': sid13 }, H) }, o));
 
+  /* T-20261230-19 (A-12): 回环 TCP + 局域网 Host + 有效 X-Admin-Sid 的管理会话应被 requireAdmin 放行. */
+  const L12 = await login('boss', 'bosspass123', '127.0.0.1', { headers: Object.assign({ Host: LAN_HOST }, H) });
+  ok(L12.status === 200 && Boolean(L12.sid), 'A-12: 回环 TCP 来源 + Host 局域网地址 + 有效凭据的管理登录 200', L12.status);
+  const H12 = Object.assign({ 'X-Admin-Sid': L12.sid }, H);
+  r = await req({ path: '/api/admin/sessions', src: '127.0.0.1', host: LAN_HOST, headers: H12 });
+  ok(r.status === 200 && r.json && Array.isArray(r.json.sessions), 'A-12: 回环来源携带有效 X-Admin-Sid 访问管理 API 200 (此前 loopback 短路 401)', r.status + ' ' + r.text.slice(0, 120));
+  r = await req({ path: '/api/config?full=1', src: '127.0.0.1', host: LAN_HOST, headers: H12 });
+  ok(r.status === 200 && r.json && r.json.me && r.json.me.viaLocal === false && r.json.me.user === 'boss', 'A-12: 该会话按远程管理员身份计 (viaLocal=false, user=boss), 不升级为本机免密', JSON.stringify(r.json && r.json.me));
+  r = await req({ path: '/api/admin/sessions', src: '127.0.0.1', host: 'evil.example:' + PORT, headers: H12 });
+  ok(r.status === 401 || r.status === 403, 'A-12: 同会话配错误 Host 仍被拒 (hostAllowed 闸保留)', r.status);
+  r = await req({ path: '/api/admin/sessions', src: '127.0.0.1', host: LAN_HOST, headers: Object.assign({}, H12, { Origin: 'http://evil.example' }) });
+  ok(r.status === 401 || r.status === 403, 'A-12: 同会话配跨站 Origin 仍被拒 (explicitCrossSite 闸保留)', r.status);
+  r = await req({ method: 'POST', path: '/api/admin/logout', src: '127.0.0.1', host: LAN_HOST, headers: H12 });
+  ok(r.status === 200 && r.json && r.json.ok === true, 'A-12: 回环来源管理会话可正常 logout 200', r.status + ' ' + r.text.slice(0, 120));
+  r = await req({ path: '/api/admin/sessions', src: '127.0.0.1', host: LAN_HOST, headers: H12 });
+  ok(r.status === 401 || r.status === 403, 'A-12: logout 后旧 sid 失效', r.status);
+
   // --- 闸的两腿: 远程改 perms 必须 403(不能给自己加权限), 本机随时可以 ---
   r = await R13({ method: 'POST', path: '/api/admin/config', body: { perms: { roots: true } } });
   ok(r.status === 403 && /当前账号没有\[远程管理员权限\]操作权限/.test((r.json && r.json.error) || ''),
@@ -992,10 +1009,13 @@ try {
     body: { perms: { kickBatch: false, kickOthers: true } } });
 
   // --- 会话时限关掉之后: 新会话不过期(2026-11-16) ---
-  /* 只改"新登录"的那条会: 已在线会话保持原时限(与 20452 的确认口径一致).
-     所以必须新登一次才验得到 -- 拿旧 sid 去读只会得到旧值. */
+  /* T-20261230-19 (A-08): 时限字段变化后对全部在线会话应用新时限 (计时起点重置为变更时刻).
+     关掉时已在线会话同样变为 Infinity; 重新开启时此前 Infinity 会话也变为有限值. */
   r = await req({ method: 'POST', path: '/api/admin/config', headers: H, body: { sessTtl: false } });
   ok(r.status === 200 && r.json.sessTtl === false, '会话时限: 本机关掉 200', r.text.slice(0, 120));
+  r = await R13({ path: '/api/admin/sessions' });
+  const offSelf = (((r.json && r.json.sessions) || []).filter((s) => s.self)[0]) || {};
+  ok(r.status === 200 && offSelf.idleUntil === null && offSelf.expiresAt === null, 'A-08: 关闭时限后此前已在线会话也应用 Infinity (idleUntil/expiresAt null)', JSON.stringify(offSelf));
   const LT = await login('carol', 'carolpass1', '127.0.0.15');
   r = await req({ path: '/api/admin/sessions', src: '127.0.0.15', host: LAN_HOST,
     headers: Object.assign({ 'X-Admin-Sid': LT.sid }, H) });
@@ -1017,6 +1037,12 @@ try {
   ok(r.status === 200 && Number.isFinite(ttlSelf2.idleUntil) && Number.isFinite(ttlSelf2.expiresAt),
     '会话时限: 开回来之后新会话重新有时限(不是关掉就永久失效)',
     JSON.stringify({ idleUntil: ttlSelf2.idleUntil, expiresAt: ttlSelf2.expiresAt }));
+  r = await req({ path: '/api/admin/sessions', src: '127.0.0.15', host: LAN_HOST,
+    headers: Object.assign({ 'X-Admin-Sid': LT.sid }, H) });
+  const backOld = (((r.json && r.json.sessions) || []).filter((s) => s.self)[0]) || {};
+  ok(r.status === 200 && Number.isFinite(backOld.idleUntil) && Number.isFinite(backOld.expiresAt),
+    'A-08: 重新开启时限后关时限期间登录的旧会话也变为有限 (不再保留 Infinity)',
+    JSON.stringify(backOld));
 
   // --- perms 这道元权限: 开了之后远程才能改清单(2026-11-16) ---
   r = await R13({ method: 'POST', path: '/api/admin/config', body: { perms: { kickBatch: true } } });

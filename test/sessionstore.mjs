@@ -397,6 +397,103 @@ console.log('\n== SCRAM 挑战记录每 IP 上限 ==');
   ok(noIp === s2.ADMIN_CHALLENGE_PER_IP + 1, 'rec.ip 为空时跳过每 IP 检查 (可超过 20 条)', noIp);
 }
 
+/* ---------- 11b. T-20261230-19 (A-08) applyAdminTtl 重算/撤销 ---------- */
+console.log('\n== applyAdminTtl (A-08) ==');
+{
+  // 空闲超新 idle -> 立即撤销并审计 session.drop target=ttl-changed
+  const e = env({ cfg: { sessTtl: true, idleMinutes: 30, maxMinutes: 120 } });
+  e.addUser('alice', { role: 'admin' }); e.addUser('bob', { role: 'admin' });
+  const s = e.make();
+  const a = s.createAdminSession(e.users.get('alice'), reqOf({ ip: '10.0.0.5' })).sid;
+  const b = s.createAdminSession(e.users.get('bob'), reqOf({ ip: '10.0.0.6' })).sid;
+  e.advance(20 * 60000);
+  e.cfg.idleMinutes = 10; e.cfg.maxMinutes = 60;
+  const r = s.applyAdminTtl();
+  ok(r.dropped === 2 && r.updated === 0, '空闲已超新 idle (20m > 10m) 的在线会话全部立即撤销', JSON.stringify(r));
+  ok(s.adminSessionFrom(reqOf({ ip: '10.0.0.5', headers: { 'x-admin-sid': a } })) === null && s.adminSessionFrom(reqOf({ ip: '10.0.0.6', headers: { 'x-admin-sid': b } })) === null, '被撤销的两个 sid 都失效');
+  ok(e.audits.length === 2 && e.audits.every((x) => x.action === 'session.drop' && x.target === 'ttl-changed' && x.ok === true) && e.audits[0].user === 'alice' && e.audits[0].ip === '10.0.0.5', '每个被撤销会话写一条 session.drop target=ttl-changed 审计', JSON.stringify(e.audits));
+}
+{
+  // 未超新 idle -> 更新新时限并把 created/last 重置为变更时刻
+  const e = env({ cfg: { sessTtl: true, idleMinutes: 30, maxMinutes: 120 } });
+  e.addUser('alice', { role: 'admin' });
+  const s = e.make();
+  const sid = s.createAdminSession(e.users.get('alice'), reqOf({ ip: '10.0.0.5' })).sid;
+  const t0 = e.now();
+  e.advance(20 * 60000);
+  const changedAt = e.now();
+  e.cfg.idleMinutes = 40; e.cfg.maxMinutes = 150;
+  const r = s.applyAdminTtl();
+  const rec = s.peekAdminSession(sid);
+  ok(r.updated === 1 && r.dropped === 0 && rec.idleMs === 40 * 60000 && rec.maxMs === 150 * 60000, '时限变宽/变更后更新 idleMs/maxMs', JSON.stringify({ r, idleMs: rec && rec.idleMs, maxMs: rec && rec.maxMs }));
+  ok(rec.created === changedAt && rec.last === changedAt && changedAt !== t0, 'created/last 起点重置为变更时刻', JSON.stringify({ created: rec.created, last: rec.last, changedAt }));
+  e.advance(25 * 60000);
+  ok(s.adminSessionFrom(reqOf({ ip: '10.0.0.5', headers: { 'x-admin-sid': sid } })) !== null, '重置后 25m (旧 idle 30m / 新 idle 40m) 内仍有效');
+}
+{
+  // 绝对时限也从变更时刻重新计算 (旧 max 120m 已过, 新 max 150m 从变更时起算)
+  const e = env({ cfg: { sessTtl: true, idleMinutes: 600, maxMinutes: 120 } });
+  e.addUser('alice', { role: 'admin' });
+  const s = e.make();
+  const sid = s.createAdminSession(e.users.get('alice'), reqOf({ ip: '10.0.0.5' })).sid;
+  e.advance(100 * 60000);
+  e.cfg.maxMinutes = 150;
+  s.applyAdminTtl();
+  e.advance(130 * 60000); // 距最初 230m (>旧 120m), 距变更 130m (<新 150m)
+  ok(s.adminSessionFrom(reqOf({ ip: '10.0.0.5', headers: { 'x-admin-sid': sid } })) !== null, 'maxMs 按变更时刻重算: 旧绝对时限过后仍按新 max 有效');
+}
+{
+  // Infinity -> 有限 (A-08 原始缺陷): 关时限期间的会话在重新开启后不再永不过期
+  const e = env({ cfg: { sessTtl: false, idleMinutes: 10, maxMinutes: 30 } });
+  e.addUser('alice', { role: 'admin' });
+  const s = e.make();
+  const sid = s.createAdminSession(e.users.get('alice'), reqOf({ ip: '10.0.0.5' })).sid;
+  const rec0 = s.peekAdminSession(sid);
+  ok(rec0.idleMs === Infinity && rec0.maxMs === Infinity, 'sessTtl=false 时新会话 idleMs/maxMs 为 Infinity');
+  e.advance(5 * 60000);
+  e.cfg.sessTtl = true;
+  const r = s.applyAdminTtl();
+  const rec = s.peekAdminSession(sid);
+  ok(r.updated === 1 && r.dropped === 0 && rec.idleMs === 10 * 60000 && rec.maxMs === 30 * 60000 && Number.isFinite(rec.idleMs) && Number.isFinite(rec.maxMs), '重新开启时限后旧的 Infinity 会话改为有限值 (不再保留 Infinity)', JSON.stringify({ idleMs: rec.idleMs, maxMs: rec.maxMs }));
+  e.advance(11 * 60000);
+  ok(s.adminSessionFrom(reqOf({ ip: '10.0.0.5', headers: { 'x-admin-sid': sid } })) === null, '重新开启后已空闲超过新 idle 的旧会话失效');
+  // 另一条: 重新开启时 idle 尚未超 -> 保留并从变更时刻起算
+  const e2 = env({ cfg: { sessTtl: false, idleMinutes: 10, maxMinutes: 30 } });
+  e2.addUser('carol', { role: 'admin' });
+  const s2 = e2.make();
+  const sid2 = s2.createAdminSession(e2.users.get('carol'), reqOf({ ip: '10.0.0.7' })).sid;
+  e2.advance(5 * 60000);
+  e2.cfg.sessTtl = true;
+  const r2 = s2.applyAdminTtl();
+  const rec2 = s2.peekAdminSession(sid2);
+  ok(r2.updated === 1 && rec2 && rec2.idleMs === 10 * 60000 && rec2.last === e2.now(), '重新开启且未超新 idle -> 应用新时限并重置起点');
+  e2.advance(6 * 60000);
+  ok(s2.adminSessionFrom(reqOf({ ip: '10.0.0.7', headers: { 'x-admin-sid': sid2 } })) !== null, '开启后 6m (<新 idle 10m) 仍有效');
+  e2.advance(11 * 60000);
+  ok(s2.adminSessionFrom(reqOf({ ip: '10.0.0.7', headers: { 'x-admin-sid': sid2 } })) === null, '开启后累计 17m (>新 idle 10m) 失效');
+}
+{
+  // 有限 -> Infinity (关闭时限): 旧有限会话同样放开
+  const e = env({ cfg: { sessTtl: true, idleMinutes: 10, maxMinutes: 20 } });
+  e.addUser('alice', { role: 'admin' });
+  const s = e.make();
+  const sid = s.createAdminSession(e.users.get('alice'), reqOf({ ip: '10.0.0.5' })).sid;
+  e.advance(60000);
+  e.cfg.sessTtl = false;
+  const r = s.applyAdminTtl();
+  const rec = s.peekAdminSession(sid);
+  ok(r.updated === 1 && r.dropped === 0 && rec.idleMs === Infinity && rec.maxMs === Infinity, '关闭时限后全部在线会话 idleMs/maxMs 变为 Infinity', JSON.stringify(r));
+  e.advance(100 * 86400000);
+  ok(s.adminSessionFrom(reqOf({ ip: '10.0.0.5', headers: { 'x-admin-sid': sid } })) !== null, '关闭时限后旧会话不再按原有限时限过期');
+}
+{
+  // 空表边界
+  const e = env();
+  const s = e.make();
+  const r = s.applyAdminTtl();
+  ok(r.updated === 0 && r.dropped === 0, '无在线管理会话时 applyAdminTtl 返回 0/0', JSON.stringify(r));
+}
+
 /* ---------- 12. 定时器默认创建且 unref, timers=false 不创建 ---------- */
 console.log('\n== 清扫定时器 ==');
 {
