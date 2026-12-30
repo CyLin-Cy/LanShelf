@@ -4880,25 +4880,42 @@ async function searchViaEverything(q, kind, limit, what, user) {
     rows.push({ abs, name, k, rank: wantDir ? 0 : (KIND_RANK[k] === undefined ? 3 : KIND_RANK[k]), at: at < 0 ? 9999 : at, len: name.length });
   }
   rows.sort((a, b) => (a.rank - b.rank) || (a.at - b.at) || (a.len - b.len) || (a.abs < b.abs ? -1 : 1));
+  /* D-07 (T-20261230-13): Everything 只按字面路径返回命中. 根内 junction 可以指向受限子树
+     或根外, 上面的 rootFor/canAccess 只看逻辑 rel, 挡不住这种命中. 这里逐条走与 /file, 列表
+     同一条边界: resolvePathAsync 做 realpath + 根越界 + canAccessReal, 返回映射回配置根的
+     路径; 失败(null) 的命中丢弃. 按批并发, 排序不变, 满 limit 即停. */
   const entries = [];
-  for (const r of rows) {
-    if (entries.length >= limit) break;
-    let st;
-    try { st = fs.statSync(r.abs); } catch { continue; }   // 库里可能还留着已删的东西
-    if (wantDir) {
-      if (!st.isDirectory()) continue;
-      entries.push({
-        name: r.name, rel: toRel(r.abs), dir: true, kind: 'dir', ext: '',
-        size: 0, mtime: st.mtimeMs, absPath: (user === null) ? r.abs : undefined,
-      });
-      continue;
+  const CHECK_BATCH = 16;
+  for (let i = 0; i < rows.length && entries.length < limit; i += CHECK_BATCH) {
+    const batch = rows.slice(i, i + CHECK_BATCH);
+    const checked = await Promise.all(batch.map(async (r) => {
+      let mapped = null;
+      try { mapped = await resolvePathAsync(toRel(r.abs), user); } catch (_) { mapped = null; }
+      if (!mapped) return null;
+      let st;
+      try { st = await fsp.stat(mapped); } catch (_) { return null; }   // 库里可能还留着已删的东西
+      const name = path.basename(mapped);
+      const k = wantDir ? 'dir' : kindOf(name);
+      if (!wantDir && kind && k !== kind) return null;
+      if (wantDir) {
+        if (!st.isDirectory()) return null;
+        return {
+          name, rel: toRel(mapped), dir: true, kind: 'dir', ext: '',
+          size: 0, mtime: st.mtimeMs, absPath: (user === null) ? mapped : undefined,
+        };
+      }
+      if (!st.isFile()) return null;
+      return {
+        name, rel: toRel(mapped), dir: false, kind: k,
+        ext: path.extname(name).slice(1).toLowerCase(),
+        size: st.size, mtime: st.mtimeMs, absPath: (user === null) ? mapped : undefined,
+      };
+    }));
+    for (const e of checked) {
+      if (!e) continue;
+      if (entries.length >= limit) break;
+      entries.push(e);
     }
-    if (!st.isFile()) continue;
-    entries.push({
-      name: r.name, rel: toRel(r.abs), dir: false, kind: r.k,
-      ext: path.extname(r.name).slice(1).toLowerCase(),
-      size: st.size, mtime: st.mtimeMs, absPath: (user === null) ? r.abs : undefined,
-    });
   }
   return { entries, scanned: rows.length, ms: j.ms };
 }
