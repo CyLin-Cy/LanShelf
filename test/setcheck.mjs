@@ -6836,8 +6836,10 @@ ok(/仅 sharp 引擎支持生成/.test(HTML_SRC)
 {
   /* Q-06: /api/browse 已迁入 src/routes/browse.js, 形状断言读路由模块 (上下文注入用 c. 前缀). */
   const SRV_C = fs.readFileSync(new URL('../src/routes/browse.js', import.meta.url), 'utf8');
+  /* T-20261230-23: hideSystem is hoisted once per batch; hideSys = hideSystem && isSys stays equivalent. */
   const split = SRV_C.indexOf('const isSys = c.isSysDirName(d.name);') >= 0
-    && SRV_C.indexOf('const hideSys = c.getBrowseOpts().hideSystem && isSys;') >= 0
+    && SRV_C.indexOf('const hideSystem = c.getBrowseOpts().hideSystem;') >= 0
+    && SRV_C.indexOf('const hideSys = hideSystem && isSys;') >= 0
     && SRV_C.indexOf('if (isSys) cell.sys = true;') >= 0;
   const oldGone = SRV_C.indexOf('const sys = getBrowseOpts().hideSystem && isSysDirName(d.name);') < 0;
   const oldRowCss = HTML_SRC.indexOf('.sp-fcell.sysonly .sp-fcard,.sp-frow.sysonly{border-style:dashed}') < 0;
