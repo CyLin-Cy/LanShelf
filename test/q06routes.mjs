@@ -1224,6 +1224,8 @@ const ok = (cond, label, extra) => {
       getThumbCfg: () => ({ videoSecond: o.videoSecond === undefined ? 3 : o.videoSecond }),
       thumbFailed: o.thumbFailed || new Map(),
       thumbFailReason: o.thumbFailReason || new Map(),
+      fsp: { stat: async () => (o.statErr ? Promise.reject(new Error('gone')) : (o.srcStat || { size: 5, mtimeMs: 1000 })) },
+
       ensureThumb: async (rel, abs, kind, size, webpOk, token) => {
         calls.ensure.push([rel, abs, kind, size, webpOk, token]);
         if (o.onEnsure) await o.onEnsure(token, api);
@@ -1261,11 +1263,12 @@ const ok = (cond, label, extra) => {
   await t.run();
   ok(t.calls.ensure[0][2] === 'video' && t.calls.ensure[0][3] === 320 && t.calls.ensure[0][4] === true && t.calls.webp.length === 1, 'thumb: 视频宽度钳到 VIDEO_THUMB_SIZE, webp 走 clientWantsWebp');
 
-  const key = `${ABS}|96|image`;
+  const STAMP = '5|1000';
+  const key = `${ABS}|96|image|${STAMP}`;
   const neg = new Map([[key, Date.now() + 60000]]);
   t = mkThumb({ query: '?rel=a.jpg&w=96', thumbFailed: neg });
   ok(await t.run() === 'json' && t.calls.json[0][0] === 415 && t.calls.json[0][1].error === '这个文件生成缩略图失败过,稍后再试' && t.calls.json[0][1].fallback === 'client' && t.calls.ensure.length === 0, 'thumb: 负缓存未过期 -> 415 fallback client 且不调用 ensureThumb');
-  const vkey = `${ABS}|320|video|7`;
+  const vkey = `${ABS}|320|video|${STAMP}|7`;
   t = mkThumb({ query: '?rel=a.mp4', kind: 'video', videoSecond: 7, thumbFailed: new Map([[vkey, Date.now() + 60000]]) });
   ok(await t.run() === 'json' && t.calls.json[0][0] === 415, 'thumb: 视频负缓存键含 videoSecond');
   t = mkThumb({ query: '?rel=a.jpg&w=96', thumbFailed: new Map([[key, Date.now() - 1]]) });
@@ -1289,8 +1292,8 @@ const ok = (cond, label, extra) => {
   t = mkThumb({ throws: new Error('boom\r\nline2'), thumbFailed: fm, thumbFailReason: rm });
   const before = Date.now();
   ok(await t.run() === 'err' && t.calls.err[0][0] === 500 && t.calls.err[0][1] === '缩略图生成失败' && t.calls.log.length === 1 && t.calls.log[0][0] === 'thumb failed [sharp]:' && t.calls.log[0][1] === '' && t.calls.log[0][2] === 'boom  line2', 'thumb: 一般异常 -> log thumb failed [引擎] + 500 缩略图生成失败, 原因单行化');
-  const fv = fm.get(`${ABS}|480|image`);
-  const rv = rm.get(`${ABS}|480|image`);
+  const fv = fm.get(`${ABS}|480|image|${STAMP}`);
+  const rv = rm.get(`${ABS}|480|image|${STAMP}`);
   ok(typeof fv === 'number' && fv >= before + 600000 && fv <= Date.now() + 600000, 'thumb: 负缓存写入 failKey -> now + THUMB_FAIL_TTL_MS');
   ok(rv && rv.engine === 'sharp' && rv.reason === 'boom  line2' && rv.rel === '' && rv.at >= before, 'thumb: thumbFailReason 记录 engine/reason/rel/at');
 
@@ -4199,6 +4202,13 @@ function invoke(method, opts) {
   ok(pvSrc.includes('const getTracks = () =>') && (pvSrc.match(/c\.mediaTracks\(/g) || []).length === 1 && pvSrc.includes("const isAdmin = (typeof c.requireAdmin === 'function' && c.req)") && pvSrc.includes("ffmpeg: isAdmin ? (ff || '') : ''"), 'D-22/D-23: probe mediaTracks 只调用一处 (缓存复用), 非管理员对 ffmpeg 路径置空');
   ok(svSrc.includes('const SYS_DIR_NAMES = new Set([') && !svSrc.includes("name.startsWith('$')") && svSrc.includes('visitedReal.add(') && svSrc.includes('it.isSymbolicLink()') && svSrc.includes('underAny(linkReal, cur.rootIdx)'), 'D-20: 扫描索引时 junction/符号链接目录跟随 + realpath 环检测 + 根边界, 不再无条件跳过 $ 开头条目');
   ok(src.includes("const dirKey = (p) => (process.platform === 'win32' ? String(p).toLowerCase() : String(p));") && src.includes('const seenDirs = new Set([dirKey(baseReal)]);') && src.includes('owner: rootFor(abs) || owner'), 'D-21: listRecursive seenDirs 预置 baseReal, 子目录 owner 按当前层 rootFor 重算 (嵌套根 hidden)');
+  /* T-20261230-24 (M-16/M-13). */
+  ok(src.includes('const PLAY_CONCURRENCY_MAX = 16;') && src.includes('if (!Number.isFinite(n) || n < 1) return 1;') && src.includes('return Math.min(PLAY_CONCURRENCY_MAX, Math.floor(n));'), 'M-16: PLAY_CONCURRENCY 夹到 [1, 16] 整数, 非法值回退 1 (0/负数不再让队列停滞)');
+  {
+    const m13Sweep = src.split('\n').find((l) => l.includes('await wipe(subCacheDir(),'));
+    const m13Clear = src.split('\n').find((l) => l.includes('是写盘残留'));
+    ok(Boolean(m13Sweep) && m13Sweep.includes('/\\.(vtt|json)\\.tmp$/i.test(n)') && Boolean(m13Clear) && src.includes('字幕侧 writeFileAtomic 的半成品'), 'M-13: 字幕 .vtt.tmp/.json.tmp 纳入 sweepCacheTmps 与 clearCache');
+  }
 }
 
 console.log('\n' + pass + ' 通过 / ' + fail + ' 失败');

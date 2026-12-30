@@ -129,8 +129,8 @@ console.log('\n== planTrim 计划 ==');
 {
   // 不限/非法上限 -> 空计划
   const empty = await make({ cfg: { capMode: 'unlimited' }, files: [playFile(H('a'), 10 * MB, 60)] }).p.planTrim('root', 5 * MB);
-  ok(JSON.stringify(empty) === JSON.stringify({ need: 0, freeable: 0, victims: [], over: false, blocked: 0, total: 0, limit: null }), 'unlimited 返回空计划且不扫桶', JSON.stringify(empty));
-  ok((await make().p.planTrim('root', 0, null)).limit === null, '显式 null 上限 -> 空计划');
+  ok(JSON.stringify(empty) === JSON.stringify({ need: 0, freeable: 0, victims: [], over: false, blocked: 0, total: 10 * MB, limit: null }), 'M-12: unlimited 仍给出 total (拒绝卡要显示当前占用), need/freeable/victims 为空', JSON.stringify(empty));
+  ok((await make().p.planTrim('root', 0, null)).limit === null, '显式 null 上限 -> 空计划 (limit 保持 null)');
   ok((await make().p.planTrim('root', 0, 0)).need === 0 && (await make().p.planTrim('root', 0, 0)).total === 0, '显式 0 上限 -> 空计划 (不当作 0 上限去删)');
   ok((await make().p.planTrim('root', 0, NaN)).need === 0 && (await make().p.planTrim('root', 0, Infinity)).need === 0, 'NaN/Infinity 上限 -> 空计划');
   ok((await make().p.planTrim('root', 0, -5)).need === 0, '负上限 -> 空计划');
@@ -168,7 +168,10 @@ console.log('\n== planTrim 计划 ==');
   const d1 = await make({ cfg: { capMode: 'manual', capFixed: 1 }, files: [playFile(H('a'), 1 * MB, 60), playFile(H('b'), 1 * MB, 50)] }).p.planTrim('root', 0);
   ok(d1.limit === 1 * GB && d1.total === 2 * MB && d1.need === 0, '缺省 limit 走 effectiveCapLimit (手动 1GB)');
   const d2 = await make({ cfg: { capMode: 'unlimited' }, files: [playFile(H('a'), 1 * MB, 60)] }).p.planTrim('root', 0);
-  ok(d2.limit === null && d2.total === 0, '缺省 limit 且不限模式 -> 空计划');
+  ok(d2.limit === null && d2.total === 1 * MB, 'M-12: 缺省 limit 且不限模式 -> limit null 但 total 如实给出');
+  const d3 = await make({ cfg: { capMode: 'auto', capRatio: 10, capCeil: 0 }, files: [playFile(H('a'), 1 * MB, 60)] });
+  const lim3 = d3.p.effectiveCapLimit(undefined);
+  ok(Number.isFinite(lim3) || lim3 === null, 'M-12: effectiveCapLimit(undefined) 不再产生 NaN (按未传参处理, 读实时可用空间)', String(lim3));
   // 非 .mp4 干扰文件不参与
   const r9 = await make({ files: [playFile(H('a'), 10 * MB, 60), { p: 'X:\\cache\\play\\junk.tmp', size: 99 * MB, mtime: Date.now() - 3600000 }] }).p.planTrim('root', 0, 1 * MB);
   ok(r9.total === 10 * MB && r9.victims.length === 1, '非播放缓存文件名不参与统计');

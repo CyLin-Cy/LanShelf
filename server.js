@@ -525,7 +525,15 @@ const LIST_LIMIT = Number(process.env.LIST_LIMIT || 5000);
 // 缩略图/转封装的并发.转封装单独一套(而且只有 1 个槽位):
 // 一个几百 MB 的 MKV 重编码可能几十分钟,跟缩略图共用队列会把全站图片封面拖死.
 const GEN_CONCURRENCY = 3;
-const PLAY_CONCURRENCY = Number(process.env.PLAY_CONCURRENCY || 1);
+/* T-20261230-24 (M-16): 转封装并发数必须夹在 [1, 上限] 的整数上.
+   非法值 (空串/abc/0/负数/小数/Infinity) 一律回退 1, 否则 0 会让 pumpPlay 永不推进, 负数让
+   槽位判断恒假, 队列表现为永久停滞. 上限取 16: 每个槽位背后是一次 ffmpeg 重编码, 再多只会互相拖慢. */
+const PLAY_CONCURRENCY_MAX = 16;
+const PLAY_CONCURRENCY = (() => {
+  const n = Number(process.env.PLAY_CONCURRENCY);
+  if (!Number.isFinite(n) || n < 1) return 1;
+  return Math.min(PLAY_CONCURRENCY_MAX, Math.floor(n));
+})();
 // 版本号:托盘 / 前端可以据此判断接口是否齐全(/api/config 会带出去)
 // 1.9.0 (2026-10-21): 托盘那 15 个设置窗口搬到网页 #setPage; 托盘只剩宿主与 OS 级菜单.
 //   配套新增 /api/browse 与 /api/log, 管理接口改为"令牌 OR 本机同源页面"放行.
@@ -6030,6 +6038,8 @@ async function clearCache(root, scope) {
     try { names = await fsp.readdir(subRoot); } catch { names = []; }
     for (const n of names) {
       const isVtt = /\.vtt$/i.test(n);
+      /* M-13: <x>.vtt.tmp / <x>.json.tmp 是写盘残留, 一律清掉 (不计入 removed, 与 .mock 无关). */
+      if (/\.(vtt|json)\.tmp$/i.test(n)) { try { await fsp.rm(path.join(subRoot, n), { force: true }); } catch (_) { /* ignore */ } continue; }
       if (!isVtt && !/\.json$/i.test(n)) continue;
       const p = path.join(subRoot, n);
       let size = 0;
@@ -6140,7 +6150,9 @@ async function sweepCacheTmps(opts) {
   // 按正则匹配就够了(不必先知道当前用的是哪个格式桶).
   await wipe(root, (n) => CACHE_TMP_RE.test(n));
   await wipe(path.join(root, PLAY_CACHE_SUB), (n) => CACHE_PLAY_TMP_RE.test(n));
-  await wipe(subCacheDir(), (n) => /\.(vtt\.part|in\.ass|part)$/i.test(n));
+  /* T-20261230-24 (M-13): 字幕侧 writeFileAtomic 的半成品是固定形态 <文件>.tmp, 强杀进程后会留下孤儿;
+     与 .vtt.part / .in.ass / .part 一起纳入启动全清与超 24 小时清理. */
+  await wipe(subCacheDir(), (n) => /\.(vtt\.part|in\.ass|part)$/i.test(n) || /\.(vtt|json)\.tmp$/i.test(n));
   if (removed) {
     log(`清掉 ${removed} 个缓存半成品(${all ? '启动清理:一律清' : '超 24 小时'} / ${fmtBytes(freed)})`);
     invalidateCacheStat();

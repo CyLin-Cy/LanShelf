@@ -177,10 +177,19 @@ async function cacheStat(root) {
      口径: 个数只数 .vtt(与 cleanOldThumbs 的 removed 一致, 否则界面上"清掉 N 个"
      和日志对不上); 字节含配对的 .json(那两个文件是一套的, 少算会让"占用"偏小). */
   let subFiles = 0, subBytes = 0;
+  /* T-20261230-24 (M-13): 字幕目录里 <x>.vtt.tmp / <x>.json.tmp 的半成品个数与字节. */
+  let subTmpFiles = 0, subTmpBytes = 0;
   {
     const subRoot = path.join(root, 'subs');
     let names = [];
     try { names = await fsp.readdir(subRoot); } catch { names = []; }
+    const tmpNames = names.filter((n) => /\.(vtt|json)\.tmp$/i.test(n));
+    if (tmpNames.length) {
+      const tmpSizes = await mapLimit(tmpNames.map((n) => path.join(subRoot, n)), 24, async (p) => {
+        try { return (await fsp.stat(p)).size; } catch { return 0; }
+      });
+      for (let i = 0; i < tmpNames.length; i++) { subTmpFiles++; subTmpBytes += tmpSizes[i] || 0; }
+    }
     const vtts = names.filter((n) => /\.vtt$/i.test(n));
     const pairs = new Set(vtts.map((n) => n.replace(/\.vtt$/i, '.json')));
     const counted = names.filter((n) => /\.vtt$/i.test(n) || pairs.has(n));
@@ -194,7 +203,7 @@ async function cacheStat(root) {
   }
   if (statFailed) log(`缓存统计:${statFailed}/${paths.length} 个文件读不到大小(按 0 计, 数字会偏小)`);
   return { files, bytes, metaFiles, metaBytes, playFiles, playBytes, playTmpFiles, playTmpBytes,
-    imgFiles, imgBytes, vidFiles, vidBytes, subFiles, subBytes,
+    imgFiles, imgBytes, vidFiles, vidBytes, subFiles, subBytes, subTmpFiles, subTmpBytes,
     tmpStaleFiles, tmpStaleBytes, convActive,
     thumbTmpFiles, thumbTmpBytes, thumbTmpStaleFiles, thumbTmpStaleBytes };
 }

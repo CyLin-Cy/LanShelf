@@ -41,7 +41,11 @@ const route = {
     // **只有 sharp 和 PowerShell 两个引擎都失败之后才会记到这里**(见 runImageThumb):
     // 要是 sharp 一报错就拉黑,兜底那条路就没机会走了.
     // 键要带上"第几秒":在设置页把视频缩略图改成另一秒之后,旧的失败记录不能继续挡住新设置.
-    const failKey = `${abs}|${size}|${kind}`
+    /* T-20261230-24 (M-14): 负缓存键带上源文件的 size 与 mtime, 源文件被替换/修复后立刻不再被旧失败拦住. */
+    let srcStat = null;
+    try { srcStat = await c.fsp.stat(abs); } catch (_) { srcStat = null; }
+    const srcStamp = srcStat ? `${srcStat.size}|${Math.round(srcStat.mtimeMs)}` : 'nostat';
+    const failKey = `${abs}|${size}|${kind}|${srcStamp}`
       + (kind === 'video' ? `|${c.getThumbCfg().videoSecond}` : '');
     const failedUntil = c.thumbFailed.get(failKey);
     if (failedUntil && failedUntil > Date.now()) {

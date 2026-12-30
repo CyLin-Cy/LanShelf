@@ -214,8 +214,12 @@ function mkvFindTracks(buf) {
     const sz = ebmlSize(buf, p + id.len);
     if (!sz) return null;
     const start = p + id.len + sz.len;
-    const end = sz.value < 0 ? buf.length : start + sz.value;
-    if (end > buf.length) return null;            // 头 8MB 没读完这个元素,Tracks 可能还在后面
+    const declaredEnd = sz.value < 0 ? buf.length : start + sz.value;
+    /* T-20261230-24 (M-17): 声明长度越过窗口时按窗口结尾截断遍历, 不再一律返回 null.
+       此前大 MKV 的 Segment 声明长度超出 8MB 窗口会直接放弃结构化解析而回退字节扫描;
+       截断后子元素仍可能越界, 由 cstart > end 的提前 break 与 Math.min 共同兜住. */
+    const end = Math.min(declaredEnd, buf.length);
+    if (end <= start) return null;
     if (id.value === MKV_SEGMENT) {
       let q = start;
       while (q < end) {
@@ -224,13 +228,15 @@ function mkvFindTracks(buf) {
         const csz = ebmlSize(buf, q + cid.len);
         if (!csz) break;
         const cstart = q + cid.len + csz.len;
-        const csize = csz.value < 0 ? end - cstart : csz.value;
-        if (csize < 0) break;
-        if (cid.value === MKV_TRACKS) return { start: cstart, size: Math.min(csize, end - cstart) };
+        if (cstart >= end) break;              // 子元素头已经越过窗口: 不再有可读的负载
+        const csize = csz.value < 0 ? end - cstart : Math.min(csz.value, end - cstart);
+        if (csize <= 0) break;
+        if (cid.value === MKV_TRACKS) return { start: cstart, size: csize };
         q = cstart + csize;
       }
-      return null;                                // Segment 里没有(或在 8MB 之外)
+      return null;                             // Segment 里没有(或在窗口之外)
     }
+    if (declaredEnd > buf.length) return null; // 非 Segment 顶层元素跨出窗口: 后面已无边界可循
     p = end;
   }
   return null;

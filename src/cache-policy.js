@@ -96,6 +96,9 @@ function createCachePolicy(deps) {
    *    比例生效    下限 < 比例算出的值 < 最大值  -> 就是比例算出的值
    *    下限生效    比例算出的值 < 下限          -> 受下限限制 */
   function effectiveCapLimit(freeOverride) {
+    /* T-20261230-24 (M-12): 显式传 undefined 时按"没传"处理, 否则 auto 模式会把 undefined 当可用空间
+       算出 NaN 并让上限恒为 NaN (当前无调用方这样传, 但这层保护要守住). */
+    if (arguments.length > 0 && freeOverride === undefined) freeOverride = null;
     const mode = effectiveCapMode();
     if (mode === 'unlimited') return null;
     if (PLAY_CACHE_MAX > 0) return PLAY_CACHE_MAX;
@@ -135,13 +138,16 @@ function createCachePolicy(deps) {
    *  环境变量优先, 网页手动/自动与不限模式都经过同一入口. 不限时返回空计划. */
   async function planTrim(root, needBytes, limitIn) {
     const empty = { need: 0, freeable: 0, victims: [], over: false, blocked: 0, total: 0, limit: null };
+    /* T-20261230-24 (M-12): 不限模式 (limit 为 null/非有限) 也要给出 total, 拒绝卡才能说清当前占用;
+       只有 need/freeable/victims 等"清理"字段保持空计划. */
     const limit = arguments.length >= 3 ? limitIn : effectiveCapLimit();
-    if (!Number.isFinite(limit) || limit <= 0) return empty;
+    const unlimited = !Number.isFinite(limit) || limit <= 0;
     const files = [];
     await eachCacheFile(root, (n) => CACHE_PLAY_RE.test(n), async (p) => {
       try { const st = await fsp.stat(p); files.push({ p, size: st.size, mtime: st.mtimeMs }); } catch { /* ignore */ }
     });
     const total = files.reduce((s, f) => s + f.size, 0);
+    if (unlimited) return { ...empty, total, limit: null };
     const need = Math.max(0, total + (needBytes || 0) - limit);
     if (!need) return { ...empty, total, limit };
     files.sort((a, b) => a.mtime - b.mtime);                       // 最旧的先删
