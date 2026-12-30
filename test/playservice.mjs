@@ -382,6 +382,15 @@ async function main() {
     ok(ps8.error && /matches no streams/.test(ps8.error) && h8.forgot()[0] === 1 && h8.forgot()[1] === 1, 'M-08 playStatus: 读取失败记录时自愈 (清字幕/音轨缓存)', JSON.stringify({ err: ps8.error, f: h8.forgot().slice(0, 2) }));
     ok(h8.svc.healStaleProbes(abs8, st8, 'other') === false && h8.svc.healStaleProbes(abs8, st8, 'matches no streams') === true, 'M-08 healStaleProbes 导出: 仅流不匹配消息返回 true');
   }
+
+  /* 11. T-20261230-25 (M-15): play-owner owns 允许双方空串 (无 cid 的默认客户端归属自己) */
+  {
+    const po = require(path.join(ROOT, 'src', 'play-owner.js'));
+    ok(po.owns('', '') === true && po.owns(null, undefined) === true, 'M-15 owns: 双方空串/null 视为同一默认客户端 true');
+    ok(po.owns('', JSON.stringify(['0123456789abcdef0123456789abcdef', ''])) === false && po.owns(JSON.stringify(['0123456789abcdef0123456789abcdef', '']), '') === false, 'M-15 owns: 一方空串另一方非空仍 false');
+    ok(po.owns('a', 'a') === true && po.owns('a', 'b') === false, 'M-15 owns: 非空相等语义不变');
+    ok(po.ownerKey(null, '') === '' && po.ownerKey('alice', 'bad') === '' && /^\["0123456789abcdef0123456789abcdef",""\]$/.test(po.ownerKey(null, '0123456789ABCDEF0123456789abcdef')), 'M-15 ownerKey: 无效/缺失 cid 返回空串, 合法 cid 规范化小写');
+  }
 }
 
 main().catch((e) => { fail++; console.log('XX  unexpected: ' + (e && e.stack || e)); }).finally(() => {

@@ -20,7 +20,11 @@ function ownerKey(user, rawCid) {
 }
 
 function owns(recOwner, owner) {
-  return !!(owner && recOwner && recOwner === owner);
+  /* T-20261230-25 (M-15): 双方都是空串 = 都没有 cid 的默认客户端, 视为同一归属放行 (无 cid 时也能取消/管理自己发起的任务);
+     一方为空方非空仍不匹配; 非空 owner 的相等语义不变. */
+  const a = String(recOwner == null ? '' : recOwner);
+  const b = String(owner == null ? '' : owner);
+  return a === b;
 }
 
 module.exports = { normClientId, ownerKey, owns };

@@ -46,7 +46,9 @@ function makeHandler(startTask) {
     const u = c.u;
     const user = c.user;
     /* Q-08: GET/HEAD /api/play/status 只读快照; 只有 POST /api/play/start 可以登记任务/写缓存.
-       retry 仅对显式启动生效, GET 带 retry=1 不再清除取消/失败记录. */
+       retry 仅对显式启动生效, GET 带 retry=1 不再清除取消/失败记录.
+       T-20261230-25 (M-19): 该快照允许的副作用仅两项: 缓存命中时 LRU touch 与准入拒绝日志 (见 ARCHITECTURE 第 6 节);
+       除此之外不登记任务/不写缓存产物/不应用 retry. */
     const wantRetry = startTask && u.searchParams.get('retry') === '1';
     const rel = u.searchParams.get('rel') || '';
     const abs = c.resolvePath(rel, user);
@@ -99,10 +101,13 @@ function makeHandler(startTask) {
        ⚠ reason === 'trim' 表示"清了缓存就够", 这条**放行**:
          腾地方由 convertPlayable 里那一处 trimPlayCache 负责(它本来就做这件事).
          只有 'cap' / 'disk' 才是真拒绝. */
-    const ro = c.playStatus(abs, st, audioIdx, { start: false, retry: wantRetry, force, owner, kind });
-    /* 已有结论(转好了 / 正在转 / 已取消 / 上次失败)就照原样回, 不做准入:
-       这四种情况下这次请求都不会起新任务, 判准入没有意义. */
-    const settled = ro.ready || ro.converting || ro.cancelled || ro.error;
+    /* T-20261230-25 (M-18): 只读预读一律 retry:false -- 不能在这里把 cancelled/error 记录删掉,
+       否则随后准入拒绝时旧状态已丢失. 需要 retry 的记录不短路: 先过准入, 通过了才在最后的
+       start 调用里带 retry:true 删除旧记录并重开. */
+    const ro = c.playStatus(abs, st, audioIdx, { start: false, retry: false, force, owner, kind });
+    /* 已有结论(转好了 / 正在转 / 非重试时的已取消或上次失败)就照原样回, 不做准入:
+       这几种情况下这次请求都不会起新任务, 判准入没有意义. */
+    const settled = ro.ready || ro.converting || (!wantRetry && (ro.cancelled || ro.error));
     if (!settled) {
       const adm = await c.admitPlay(c.path.join(c.cacheDir(), c.PLAY_CACHE_SUB), st.size);
       if (!adm.ok && adm.reason !== 'trim') {
