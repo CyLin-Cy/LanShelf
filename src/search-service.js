@@ -344,7 +344,42 @@ function startSearchScan() {
   const rootState = roots.map(() => ({ failed: false, error: '', keys: new Set() }));
   const ownerCount = new Map();
   const stack = roots.map((r, i) => ({ dir: r.path, rootIdx: i }));
-  const skip = new Set(['$recycle.bin', 'system volume information']);
+  /* D-20 (T-20261230-23): 跳过规则与列表 (server.js listSingle/listRecursive) 保持一致:
+     点开头条目与 Windows 垃圾文件永远跳过, 系统目录按名字跳过 (名单镜像 server.js SYS_DIR_NAMES);
+     `$` 开头的普通文件/目录不再无条件跳过. */
+  const SKIP_FILE_NAMES = new Set(['desktop.ini', 'thumbs.db', '.ds_store']);
+  const SYS_DIR_NAMES = new Set([
+    '$recycle.bin', 'system volume information', 'recovery', 'boot', 'documents and settings',
+    '$winreagent', '$windows.~bt', '$windows.~ws', '$sysreset', 'config.msi',
+  ]);
+  /* D-20: 跟随 junction/符号链接目录时的环检测 (realpath 集合) 与根边界校验.
+     普通目录仍走 it.isDirectory() 快路径, 不调用 realpath; 只有链接才 stat + realpath. */
+  const canonReal = (p) => (process.platform === 'win32' ? String(p).toLowerCase() : String(p));
+  const normBound = (p) => {
+    const s = String(p).replace(/[\\/]+/g, '/').replace(/\/+$/g, '');
+    return process.platform === 'win32' ? s.toLowerCase() : s;
+  };
+  const underAny = (p, rootIdx) => {
+    const q = normBound(p);
+    const cands = [roots[rootIdx] && roots[rootIdx].path, realRootPaths && realRootPaths[rootIdx]].filter(Boolean);
+    return cands.some((c) => {
+      const n = normBound(c);
+      return q === n || q.startsWith(n + '/');
+    });
+  };
+  const realRootPaths = [];
+  const visitedReal = new Set();
+  let realRootsReady = false;
+  const ensureRealRoots = async () => {
+    if (realRootsReady) return;
+    realRootsReady = true;
+    for (const r of roots) {
+      let rp = r.path;
+      try { rp = await fsp.realpath(r.path); } catch (_) { /* 根不可达时按字面路径 */ }
+      realRootPaths.push(rp);
+      visitedReal.add(canonReal(rp));
+    }
+  };
   let dirsDone = 0;
   let nFiles = 0, nDirs = 0;
   let lastLog = Date.now();
@@ -384,6 +419,8 @@ function startSearchScan() {
   const step = async () => {
     // 号对不上 = 这条链已经不是"当前这条"了(被中止,或被 reindex 新起的一条接管):
     // 立刻退出,别再用旧的范围往下扫,更别在收尾时把旧数据写盘.
+    if (myGen !== S.scanGen) return;
+    await ensureRealRoots();
     if (myGen !== S.scanGen) return;
     /* Q-10: RSS 到 action 软阈值时中止本次索引扫描 (不继续占内存; 已收条目与盘上已有索引按原清理/回读路径处理). */
     const rssGuard = memoryGuard.evaluate(process.memoryUsage().rss);
@@ -427,15 +464,35 @@ function startSearchScan() {
         while (cur.pos < cur.items.length && cur.pending.length < STAT_CHUNK && (Date.now() - sliceStart) < 60) {
           const it = cur.items[cur.pos++];
           const name = it.name;
-          if (!name || name.startsWith('.') || name.startsWith('$')) continue;
+          if (!name || name.startsWith('.') || SKIP_FILE_NAMES.has(name.toLowerCase())) continue;
           const full = path.join(cur.dir, name);
-          if (it.isDirectory()) {
-            if (skip.has(name.toLowerCase())) continue;
+          let isDir = it.isDirectory();
+          let isFile = it.isFile();
+          let linkReal = '';
+          if (!isDir && !isFile && it.isSymbolicLink()) {
+            /* D-20: junction/符号链接 (Dirent.isDirectory 为 false) 用 stat 判类型, realpath 判环与边界. */
+            try {
+              const lst = await fsp.stat(full);
+              linkReal = await fsp.realpath(full);
+              if (myGen !== S.scanGen) return;
+              isDir = lst.isDirectory();
+              isFile = lst.isFile();
+            } catch (_) { continue; }
+            // 与列表的 entryKindOf 同口径: 目标必须仍在当前根的配置路径或真实路径之下.
+            if (!underAny(linkReal, cur.rootIdx)) continue;
+          }
+          if (isDir) {
+            if (SYS_DIR_NAMES.has(name.toLowerCase())) continue;
             // 文件夹也收进索引(-1 当标记),搜索框上的文件夹图标就是靠这些条目工作的
             const dkey = idxKey(toRel(full));
+            if (linkReal) {
+              const ck = canonReal(linkReal);
+              if (visitedReal.has(ck)) continue;   // 绕回已走过的目录: 防 AppData\Local\Application Data 这类自指
+              visitedReal.add(ck);
+            }
             if (dkey) putEntry(dkey, [-1, 0], cur.rootIdx);
             stack.push({ dir: full, rootIdx: cur.rootIdx });
-          } else if (it.isFile()) {
+          } else if (isFile) {
             const key = idxKey(toRel(full));
             if (!key) continue;
             // Dirent 只有类型, 大小/时间要另取. 注意: 大小/时间只是为了排序和显示,

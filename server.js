@@ -5674,6 +5674,8 @@ async function listSingle(absDir, mark, user, baseRel) {
      同时通过逻辑 rel 与真实目标权限判定, 否则指向允许祖先的链接会暴露受限子树. */
   let realDir = absDir;
   if (needFilter) { try { realDir = await fsp.realpath(absDir); } catch (_) { realDir = absDir; } }
+  /* T-20261230-23 (D-22): 浏览选项每批只取一次 (内部要 statSync 配置文件), 不在每条目上重复取. */
+  const hideSystem = getBrowseOpts().hideSystem;
   // 子条目的 rel 一律由"本次请求的 rel"往下拼,不回头调 toRel(abs):
   // 根要是 junction / 映射盘,abs 会被解析成真实目标,toRel 就认不出这是哪个根了.
   const head = String(baseRel || '').replace(/\\/g, '/').replace(/^\/+|\/+$/g, '');
@@ -5701,7 +5703,7 @@ async function listSingle(absDir, mark, user, baseRel) {
     const k = await entryKindOf(it, abs, owner);
     if (!k) continue;
     // junction 的 Dirent.isDirectory() 为 false, 必须先经 entryKindOf 判出目录再过滤.
-    if (k === 'dir' && getBrowseOpts().hideSystem && isSysDirName(it.name)) continue;
+    if (k === 'dir' && hideSystem && isSysDirName(it.name)) continue;
     kept.push({ it, abs, dir: k === 'dir', childRel });
   }
   // stat 走并发上限:盘符根可能有几千个条目,Promise.all 一次性全发出去会 EMFILE
@@ -5731,17 +5733,24 @@ async function listRecursive(absDir, kind, mark, user, baseRel) {
   const needFilter = user !== null;   // 同 listSingle:本机不用逐条判定
   let baseReal = absDir;
   if (needFilter) { try { baseReal = await fsp.realpath(absDir); } catch (_) { baseReal = absDir; } }
+  /* T-20261230-23 (D-21): 环检测集合预置本次递归起点 (此前漏了初始目录, junction 指回起点会绕一圈);
+     Windows 路径大小写不敏感, 统一小写比较. */
+  const dirKey = (p) => (process.platform === 'win32' ? String(p).toLowerCase() : String(p));
+  const seenDirs = new Set([dirKey(baseReal)]);
   // 栈里带一份 rel:子条目的 rel 由它往下拼(同 listSingle,别用 toRel(abs) 反推)
   // 同时带一份真实目录路径: 每层的普通子条目用它构造真实目标做权限判定.
-  const stack = [{ dir: absDir, realDir: baseReal, rel: String(baseRel || '').replace(/\\/g, '/').replace(/^\/+|\/+$/g, '') }];
-  const owner = rootFor(absDir);
-  const seenDirs = new Set();     // 跟随 junction 时防自指(AppData\Local\Application Data 这类)
+  const stack = [{ dir: absDir, realDir: baseReal, rel: String(baseRel || '').replace(/\\/g, '/').replace(/^\/+|\/+$/g, ''), owner: rootFor(absDir) }];
+  // 栈项 owner 每层重算: 递归进入嵌套根时用该子根自己的 hidden 名单 (D-21).
   while (stack.length && out.length < RECURSIVE_LIMIT) {
     const top = stack.pop();
     const dir = top.dir;
     const realDir = top.realDir || dir;
+    const owner = top.owner || rootFor(dir);
+    seenDirs.add(dirKey(realDir));
     let items;
     try { items = await fsp.readdir(dir, { withFileTypes: true }); } catch { continue; }
+    /* D-22: 浏览选项每批 (每个目录) 只取一次, 不在每条目上重复 statSync. */
+    const hideSystem = getBrowseOpts().hideSystem;
     // 本层的文件先收集起来,最后一次性并发 stat:
     // 逐个 await(每个一次 stat + toRel)在几百个文件的目录上会慢好几倍.
     const batch = [];
@@ -5765,17 +5774,18 @@ async function listRecursive(absDir, kind, mark, user, baseRel) {
       const k = await entryKindOf(it, abs, owner);
       if (!k) continue;
       // junction 的 Dirent.isDirectory() 为 false, 必须先经 entryKindOf 判出目录再过滤.
-      if (k === 'dir' && getBrowseOpts().hideSystem && isSysDirName(it.name)) continue;
+      if (k === 'dir' && hideSystem && isSysDirName(it.name)) continue;
       if (k === 'dir') {
         let dirReal = realChild;
         if (it.isSymbolicLink()) {
           if (!dirReal) { try { dirReal = await fsp.realpath(abs); } catch (_) { continue; } }
-          if (seenDirs.has(dirReal)) continue;
-          seenDirs.add(dirReal);
+          const dk = dirKey(dirReal);
+          if (seenDirs.has(dk)) continue;
+          seenDirs.add(dk);
         } else if (!dirReal) {
           dirReal = path.join(realDir, it.name);
         }
-        stack.push({ dir: abs, realDir: dirReal, rel: childRel });
+        stack.push({ dir: abs, realDir: dirReal, rel: childRel, owner: rootFor(abs) || owner });
         continue;
       }
       const kk = kindOf(it.name);

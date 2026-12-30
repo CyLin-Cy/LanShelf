@@ -48,6 +48,8 @@ const route = {
     if (wantFull && !adm.ok) {
       return c.sendError(res, 403, '需要管理员: 本机页面,托盘令牌,或已登录的远程管理员');
     }
+    /* T-20261230-23 (D-23): 与 A-01 的 searchcfg 口径一致, 非管理员不给索引路径/扫描错误/上次查询. */
+    const admOk = !!(adm && adm.ok);
     const cs = c.getCovers();
     const folderList = c.getRoots();          // 读一次,顺带刷新 rootsBroken(handle 开头也读过一次,这里是缓存命中)
     // 这个用户看得见的那些文件夹(本机 / full = 全量)
@@ -162,11 +164,11 @@ const route = {
         engineApplied: searchEngineApplied,
         enginePendingRestart: !!searchEngineApplied && c.searchEngineMode() !== searchEngineApplied,
         // 下面这几个是"设置搜索索引"窗口要的:扫描上限,撞顶标记,索引文件本身,上次搜索走的哪条路
-        indexFile: c.SEARCH_IDX_FILE,
+        indexFile: admOk ? c.SEARCH_IDX_FILE : '',
         scanLimit: c.searchCfgEffective().scanLimit,
         hitLimit: searchScan.hitLimit,
         limitUsed: searchScan.limitUsed,
-        scanError: searchScan.error || '',
+        scanError: admOk ? (searchScan.error || '') : '',
         // 索引是不是已经在内存里(惰性载入):没载入不代表不可用,只代表"还没被搜到过"
         indexLoaded: searchIdxLoaded,
         // 扫描进度(文件数会卡在上限上不动,目录数才看得出还在推进)
@@ -181,7 +183,9 @@ const route = {
         // 加/删文件夹后服务端会自己重建,这个字段给页面判断"要不要提示".
         indexCoversRoots: c.rootsCoveredByIndex(),
         indexScanMs: searchScan.scanMs || 0,
-        lastQuery: { engine: searchLast.engine, ms: searchLast.ms, at: searchLast.at, q: searchLast.q, err: searchLast.err || '', fellBack: !!searchLast.fellBack, fails: searchLast.fails || 0 },
+        lastQuery: admOk
+          ? { engine: searchLast.engine, ms: searchLast.ms, at: searchLast.at, q: searchLast.q, err: searchLast.err || '', fellBack: !!searchLast.fellBack, fails: searchLast.fails || 0 }
+          : null,
         ...c.indexStat(),
         everything: c.evStatus(),
       },

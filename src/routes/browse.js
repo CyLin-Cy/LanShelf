@@ -77,6 +77,8 @@ const route = {
     const dirs = [];
     const files = [];
     let truncated = false;
+    /* T-20261230-23 (D-22): 浏览选项每批只取一次 (内部要 statSync 配置文件), 不在每条目上重复取. */
+    const hideSystem = c.getBrowseOpts().hideSystem;
     for (const d of ents) {
       if (dirs.length + files.length >= 2000) { truncated = true; break; }
       let isDir = d.isDirectory();
@@ -97,7 +99,7 @@ const route = {
         /* 2026-11-22: 身份与查看偏好拆开. isSys 是目录名的客观属性, 与开关无关;
            hideSys 只是"这次要不要过滤掉它". 关掉开关时仍要发 sys:true, 前端才能标系统. */
         const isSys = c.isSysDirName(d.name);
-        const hideSys = c.getBrowseOpts().hideSystem && isSys;
+        const hideSys = hideSystem && isSys;
         const hid = c.isHiddenUnder(c.rootFor(full) || c.rootFor(abs), full);
         if (hideSys && !showHidden) continue;
         if (hid && !showHidden) continue;

@@ -1077,11 +1077,12 @@ const ok = (cond, label, extra) => {
 
   function mkProbe(opt) {
     const o = opt || {};
-    const calls = { err: [], json: [], tracks: 0, dims: 0, dur: 0, fp: 0 };
+    const calls = { err: [], json: [], tracks: 0, dims: 0, dur: 0, fp: 0, admin: 0 };
     const st = o.st || { isFile: () => true, size: 555 };
     const ctx = {
-      res: {}, u: new URL('http://x/api/probe' + (o.query || '')),
+      req: {}, res: {}, u: new URL('http://x/api/probe' + (o.query || '')),
       user: null,
+      requireAdmin: () => { calls.admin++; return { ok: o.admin === undefined ? true : !!o.admin }; },
       resolvePath: () => (o.abs === undefined ? 'X:\\media\\v.mp4' : o.abs),
       fsp: { stat: async () => { if (o.statErr) throw new Error('gone'); return st; } },
       probeFile: () => Object.assign({ container: 'mp4', width: 0, height: 0, durationSec: 0 }, o.base || {}),
@@ -1124,6 +1125,18 @@ const ok = (cond, label, extra) => {
   v = mkProbe({ tracks: { width: 640, height: 360, vprofile: 'High 10' }, base: { width: 640, height: 360, durationSec: 9 }, ff: '' });
   j = (await v.run(), v.calls.json[0][1]);
   ok(j.videoProfileBad === true && j.remux === false && j.ffmpeg === '', 'probe: High 10 标 videoProfileBad; 无 ffmpeg 时 remux false');
+  v = mkProbe({ kind: 'audio', tracks: { audio: 'alac' }, base: { durationSec: 5 }, ff: 'C:\\ffmpeg\\bin\\ffmpeg.exe' });
+  j = (await v.run(), v.calls.json[0][1]);
+  ok(v.calls.tracks === 1 && j.audioCodec === 'alac' && j.audioLabel === 'ALAC' && j.audioBad === true, 'probe (D-22): 音频分支 mediaTracks 只调用一次 (codec/label/bad 共用结果)');
+  v = mkProbe({ tracks: { width: 0, height: 0, vprofile: 'High 10' }, base: { width: 640, height: 360, durationSec: 9 } });
+  j = (await v.run(), v.calls.json[0][1]);
+  ok(v.calls.tracks === 1 && j.videoProfileBad === true, 'probe (D-22): 视频分支 mediaTracks 只调用一次');
+  v = mkProbe({ admin: false, base: { width: 640, height: 480, durationSec: 10 }, ff: 'C:\\ffmpeg\\bin\\ffmpeg.exe' });
+  j = (await v.run(), v.calls.json[0][1]);
+  ok(v.calls.admin === 1 && j.ffmpeg === '' && j.remux === true && j.width === 640, 'probe (D-23): 非管理员隐去 ffmpeg 绝对路径 (空串), remux 能力位保留');
+  v = mkProbe({ admin: true, base: { width: 640, height: 480, durationSec: 10 }, ff: 'C:\\ffmpeg\\bin\\ffmpeg.exe' });
+  j = (await v.run(), v.calls.json[0][1]);
+  ok(j.ffmpeg === 'C:\\ffmpeg\\bin\\ffmpeg.exe' && j.remux === true, 'probe (D-23): 管理员仍获得 ffmpeg 绝对路径');
 
   function mkInfo(opt) {
     const o = opt || {};
@@ -2662,6 +2675,7 @@ const ok = (cond, label, extra) => {
   ok(j.userCount === 1 && g.calls.getUsers >= 2 && j.authRequired === true && j.configBroken.folders === false && j.configBroken.users === false, 'config: 用户数取 getUsers().length, 有账号 -> authRequired true; 损坏标记来自运行时');
   ok(j.me.viaLocal === true && j.me.user && j.me.user.name === 'alice' && j.me.role === null && j.me.admin === false, 'config: 未通过管理员时 me 用 principal.viaLocal 与 user 对象, role null, admin false');
   ok(j.admin.remoteEnabled === false && j.admin.remotePerms.a === true && j.admin.myPerms === null && g.calls.lookup === null && g.calls.adminCfg === 2, 'config: 非管理员 myPerms null 不查 lookupUserPerms; getAdminCfg 调两次 (remoteEnabled/remotePerms)');
+  ok(j.search.indexFile === '' && j.search.scanError === '' && j.search.lastQuery === null, 'config (D-23): 非管理员隐去索引绝对路径/扫描错误/上次查询');
 
   g = mkCfg({ query: '?full=1', adm: { ok: true, viaLocal: false, user: 'bob', role: 'admin' }, user: null, principal: { viaLocal: true },
     roots: [{ name: 'root', path: 'R', hidden: ['x'], users: ['a'] }, { name: 'r2', path: 'R2' }],
@@ -4177,6 +4191,14 @@ function invoke(method, opts) {
   ok(pcSrc.includes("action: 'play/cancel'") && pcSrc.includes('c.req.__auditDetail = true'), 'play-cancel 200 出口写显式 play/cancel 审计并置 __auditDetail');
   const usSrc = fs.readFileSync(path.join(ROOT, 'src', 'routes', 'users.js'), 'utf8');
   ok(usSrc.includes("req.__auditAction = 'users.' + auditKind") && usSrc.includes('req.__auditTarget = name'), 'users 路由设置 __auditAction/__auditTarget 供通用钩子写目标账号与动作');
+  /* T-20261230-23 (D-20..D-23). */
+  const brSrc = fs.readFileSync(path.join(ROOT, 'src', 'routes', 'browse.js'), 'utf8');
+  const pvSrc = fs.readFileSync(path.join(ROOT, 'src', 'routes', 'probe.js'), 'utf8');
+  const svSrc = fs.readFileSync(path.join(ROOT, 'src', 'search-service.js'), 'utf8');
+  ok((src.match(/getBrowseOpts\(\)\.hideSystem/g) || []).length === 2 && brSrc.includes('const hideSystem = c.getBrowseOpts().hideSystem;') && !brSrc.includes('c.getBrowseOpts().hideSystem && isSys'), 'D-22: listSingle/listRecursive/browse 每批只取一次 getBrowseOpts, 不在条目循环内重复 statSync');
+  ok(pvSrc.includes('const getTracks = () =>') && (pvSrc.match(/c\.mediaTracks\(/g) || []).length === 1 && pvSrc.includes("const isAdmin = (typeof c.requireAdmin === 'function' && c.req)") && pvSrc.includes("ffmpeg: isAdmin ? (ff || '') : ''"), 'D-22/D-23: probe mediaTracks 只调用一处 (缓存复用), 非管理员对 ffmpeg 路径置空');
+  ok(svSrc.includes('const SYS_DIR_NAMES = new Set([') && !svSrc.includes("name.startsWith('$')") && svSrc.includes('visitedReal.add(') && svSrc.includes('it.isSymbolicLink()') && svSrc.includes('underAny(linkReal, cur.rootIdx)'), 'D-20: 扫描索引时 junction/符号链接目录跟随 + realpath 环检测 + 根边界, 不再无条件跳过 $ 开头条目');
+  ok(src.includes("const dirKey = (p) => (process.platform === 'win32' ? String(p).toLowerCase() : String(p));") && src.includes('const seenDirs = new Set([dirKey(baseReal)]);') && src.includes('owner: rootFor(abs) || owner'), 'D-21: listRecursive seenDirs 预置 baseReal, 子目录 owner 按当前层 rootFor 重算 (嵌套根 hidden)');
 }
 
 console.log('\n' + pass + ' 通过 / ' + fail + ' 失败');

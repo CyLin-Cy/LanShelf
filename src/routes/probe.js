@@ -27,14 +27,25 @@ const route = {
     const base = c.probeFile(abs, st);
     const ff = c.ffmpegPath();
     const kind = c.kindOf(abs);
+    /* T-20261230-23 (D-22): 同一文件的 mediaTracks 只嗅探一次, 宽高/音频/视频 profile 共用结果
+       (此前音频或视频分支最多会重复调用 3-4 次). */
+    let tracks = null;
+    let tracksReady = false;
+    const getTracks = () => {
+      if (!tracksReady) {
+        tracksReady = true;
+        try { tracks = c.mediaTracks(abs, st) || {}; } catch (_) { tracks = {}; }
+      }
+      return tracks;
+    };
+    /* T-20261230-23 (D-23): ffmpeg 绝对路径只给管理员身份; 内容用户只保留 remux 布尔能力位. */
+    const isAdmin = (typeof c.requireAdmin === 'function' && c.req) ? !!(c.requireAdmin(c.req) || {}).ok : true;
 
     let dims = { width: Number(base.width) || 0, height: Number(base.height) || 0 };
 
     if (kind === 'video' && (!dims.width || !dims.height)) {
-      try {
-        const tr = c.mediaTracks(abs, st);
-        if (tr && tr.width && tr.height) dims = { width: tr.width, height: tr.height };
-      } catch (_) { /* 嗅探失败不挡主流程 */ }
+      const tr = getTracks();
+      if (tr.width && tr.height) dims = { width: tr.width, height: tr.height };
     }
 
     let durationSec = Number(base.durationSec) || 0;
@@ -57,20 +68,20 @@ const route = {
     return c.sendJson(c.res, 200, Object.assign({
       rel,
       size: st.size,
-      ffmpeg: ff || '',
+      ffmpeg: isAdmin ? (ff || '') : '',
       remux: Boolean(ff),
     }, base, {
       width: dims.width || 0,
       height: dims.height || 0,
       durationSec: durationSec || null,
-      audioCodec: kind === 'audio' ? (c.mediaTracks(abs, st).audio || null) : null,
+      audioCodec: kind === 'audio' ? (getTracks().audio || null) : null,
       audioLabel: kind === 'audio'
-        ? (() => { const cc = c.mediaTracks(abs, st).audio; return cc ? (c.AUDIO_LABELS[String(cc).toLowerCase()] || String(cc).toUpperCase()) : ''; })()
+        ? (() => { const cc = getTracks().audio; return cc ? (c.AUDIO_LABELS[String(cc).toLowerCase()] || String(cc).toUpperCase()) : ''; })()
         : '',
       audioBad: kind === 'audio'
-        ? (() => { const cc = c.mediaTracks(abs, st).audio; return Boolean(cc && !c.MP4_NATIVE_AUDIO.has(String(cc).toLowerCase())); })()
+        ? (() => { const cc = getTracks().audio; return Boolean(cc && !c.MP4_NATIVE_AUDIO.has(String(cc).toLowerCase())); })()
         : false,
-      videoProfileBad: kind === 'video' ? c.badAvcProfile(c.mediaTracks(abs, st).vprofile) : false,
+      videoProfileBad: kind === 'video' ? c.badAvcProfile(getTracks().vprofile) : false,
     }));
   },
 };

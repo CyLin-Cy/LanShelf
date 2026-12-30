@@ -658,6 +658,48 @@ async function main() {
     ok(done18 && st18.scanGen === 3 && st18.scan.error === '' && st18.idx.size > 0, 'D-18: 旧链在世代变更后抛错 -> 不污染新扫描的 S.scan.error, 新扫描正常完成', JSON.stringify({ done: st18.scan.done, gen: st18.scanGen, err: st18.scan.error, size: st18.idx.size }));
     ok(!d18.logs.some((l) => l.includes('扫描出错 old-chain-boom')), 'D-18: 旧链异常不写 扫描出错 日志', JSON.stringify(d18.logs.filter((l) => l.includes('扫描出错'))));
   }
+
+  /* 15. T-20261230-23 (D-20): 扫描跟随 junction/符号链接目录 + realpath 环检测, 规则与列表对齐 */
+  {
+    const t23 = path.join(tmp, 't23scan');
+    const r23 = path.join(t23, 'root');
+    fs.mkdirSync(path.join(r23, 'sub'), { recursive: true });
+    fs.mkdirSync(path.join(r23, '$Recycle.Bin'), { recursive: true });
+    fs.mkdirSync(path.join(r23, '$mydir'), { recursive: true });
+    fs.writeFileSync(path.join(r23, 'sub', 'real.mkv'), 'r');
+    fs.writeFileSync(path.join(r23, '$keep.txt'), 'k');
+    fs.writeFileSync(path.join(r23, '$Recycle.Bin', 'hidden.txt'), 'h');
+    fs.writeFileSync(path.join(r23, '$mydir', 'nested.txt'), 'n');
+    try { fs.symlinkSync(path.join(r23, 'sub'), path.join(r23, 'linkdir'), 'junction'); } catch (_) {}
+    try { fs.symlinkSync(r23, path.join(r23, 'sub', 'loop'), 'junction'); } catch (_) {}
+    try { fs.symlinkSync(path.join(r23, 'sub'), path.join(r23, 'sub', 'selfloop'), 'junction'); } catch (_) {}
+    const IDX23 = path.join(t23, 'idx', 'search.idx');
+    const META23 = path.join(t23, 'idx', 'search.idx.meta');
+    fs.mkdirSync(path.dirname(IDX23), { recursive: true });
+    const toRel23 = (abs) => {
+      const rel = path.relative(r23, abs).replace(/\\/g, '/');
+      return rel ? 'T/' + rel : 'T';
+    };
+    const rootFor23 = (abs) => (abs === r23 || abs.startsWith(r23 + path.sep) ? { name: 'T', path: r23 } : null);
+    const d23 = makeDeps({
+      SEARCH_IDX_FILE: IDX23, SEARCH_IDX_META: META23,
+      getRoots: () => [{ name: 'T', path: r23 }],
+      toRel: toRel23, rootFor: rootFor23,
+      searchCfgEffective: () => ({ scanLimit: 0, staleHours: 24 }),
+      getSearchCfg: () => ({ engine: 'index', scanLimit: 0, staleHours: 24 }),
+    });
+    const s23 = createSearchService(d23); const st23 = s23.state;
+    s23.startSearchScan();
+    const done23 = await waitFor(() => st23.scan.done === true && st23.scan.running === false, 8000);
+    const keys23 = [...st23.idx.keys()];
+    ok(done23 && st23.scan.error === '', 'D-20: 含 junction 环与系统目录的根扫描正常完成, 无 error', JSON.stringify({ done: done23, err: st23.scan.error, keys: keys23 }));
+    ok(st23.idx.has('t/$keep.txt'), 'D-20: $ 开头的普通文件保留进索引 (不再无条件跳过)', JSON.stringify(keys23));
+    ok(st23.idx.has('t/$mydir/nested.txt'), 'D-20: $ 开头的普通目录及子文件保留进索引', JSON.stringify(keys23));
+    ok(!keys23.some((k) => k.includes('$recycle.bin')), 'D-20: 系统目录 $Recycle.Bin 仍跳过 (子文件不索引)', JSON.stringify(keys23));
+    ok(st23.idx.has('t/linkdir/real.mkv'), 'D-20: junction 目录被跟随并收录其内文件 (list 可达与索引一致)', JSON.stringify(keys23));
+    ok(st23.idx.has('t/sub/real.mkv') && !keys23.some((k) => k.includes('/loop')), 'D-20: 指回初始根目录的 junction 被环检测跳过 (无 loop 前缀条目)', JSON.stringify(keys23));
+    ok(keys23.length <= 20 && st23.scan.files <= 8, 'D-20: 环检测生效, 索引条目数有界', JSON.stringify({ n: keys23.length, files: st23.scan.files, keys: keys23 }));
+  }
 }
 
 main().catch((e) => { fail++; console.log('XX  unexpected: ' + (e && e.stack || e)); }).finally(() => {
