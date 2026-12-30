@@ -343,6 +343,45 @@ async function main() {
     const a = (h.calls[0] && h.calls[0].args) || [];
     ok(!err && argPair(a, '-ac', '6') && a.includes('640k'), 'M-02d channels=8 -> 640k / -ac 6 (7.1 降到 5.1)', JSON.stringify(a));
   }
+
+  /* 10. T-20261230-16 (M-08): 流不匹配失败的服务层自愈 (阻塞与状态查询共用) */
+  {
+    const abs8 = path.join(tmp, 'heal8.mkv');
+    fs.writeFileSync(abs8, 'x');
+    const st8 = { size: 1, mtimeMs: 1700000000000 };
+    const mk8 = (errMsg) => {
+      let subF = 0, audF = 0, argsSeen = null, runCount = 0;
+      const deps = makeDeps({
+        ffmpegPath: () => 'ffmpeg', ffmpegEncoderAvailable: () => true,
+        getThumbCfg: () => ({ transcoder: 'software', ffmpeg: '' }),
+        probeAudioInfo: async () => [{ index: 0, codec: 'truehd', channels: 6 }],
+        mediaTracks: () => ({ video: 'avc1', audio: 'truehd', channels: 6, width: 1920, height: 1080, audioCount: 1, vprofile: '', subs: [], subCount: 0 }),
+        runChild: async () => { runCount++; throw new Error(errMsg); },
+        forgetSubInfo: (a, s) => { subF++; argsSeen = [a, s]; },
+        forgetAudioInfo: (a, s) => { audF++; },
+      });
+      return { svc: createPlayService(deps), deps, forgot: () => [subF, audF, argsSeen, runCount] };
+    };
+    let h8 = mk8("Stream map '0:a:0' matches no streams");
+    let e8 = null;
+    try { await h8.svc.ensurePlayable(abs8, st8, { key: 'heal8-key', audioIdx: 0, force: false }); } catch (e) { e8 = e; }
+    const f8 = h8.forgot();
+    ok(e8 && /没有产出能播的文件/.test(e8.message), 'M-08 ensurePlayable: 全档失败仍向上抛出错误', e8 && e8.message);
+    ok(f8[0] === 1 && f8[1] === 1 && f8[2] && f8[2][0] === abs8 && f8[2][1] === st8 && f8[3] >= 1, 'M-08 ensurePlayable: 档位报 matches no streams 由服务层清字幕/音轨探测缓存 (一次转换只清一次)', JSON.stringify({ subF: f8[0], audF: f8[1], runs: f8[3] }));
+    h8 = mk8('does not contain any stream');
+    try { await h8.svc.ensurePlayable(abs8, st8, { key: 'heal8-key2', audioIdx: 0, force: false }); } catch (_) {}
+    ok(h8.forgot()[0] === 1 && h8.forgot()[1] === 1, 'M-08 ensurePlayable: does not contain any stream 同样触发两个 forget');
+    h8 = mk8('boom disk full');
+    try { await h8.svc.ensurePlayable(abs8, st8, { key: 'heal8-key3', audioIdx: 0, force: false }); } catch (_) {}
+    ok(h8.forgot()[0] === 0 && h8.forgot()[1] === 0, 'M-08 ensurePlayable: 一般错误不清探测缓存');
+    /* 状态查询命中旧失败记录 (job.error 含流不匹配) 时也触发自愈 */
+    h8 = mk8('noop');
+    const tk8 = h8.svc.playTarget(abs8, st8, 0, false).key;
+    h8.deps.playJobs.set(tk8, { startedAt: Date.now(), lastSeen: Date.now(), error: 'Stream map matches no streams', failedAt: Date.now(), cancelled: '', rel: 'heal8.mkv', abs: abs8, audioIdx: 0, force: false, owner: '', kind: 'remux' });
+    const ps8 = h8.svc.playStatus(abs8, st8, 0, { start: false });
+    ok(ps8.error && /matches no streams/.test(ps8.error) && h8.forgot()[0] === 1 && h8.forgot()[1] === 1, 'M-08 playStatus: 读取失败记录时自愈 (清字幕/音轨缓存)', JSON.stringify({ err: ps8.error, f: h8.forgot().slice(0, 2) }));
+    ok(h8.svc.healStaleProbes(abs8, st8, 'other') === false && h8.svc.healStaleProbes(abs8, st8, 'matches no streams') === true, 'M-08 healStaleProbes 导出: 仅流不匹配消息返回 true');
+  }
 }
 
 main().catch((e) => { fail++; console.log('XX  unexpected: ' + (e && e.stack || e)); }).finally(() => {

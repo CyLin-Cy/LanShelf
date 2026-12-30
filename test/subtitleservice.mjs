@@ -178,6 +178,25 @@ async function main() {
   try { await sNoFf.assToVtt(assFile, path.join(tmp, 'nof')); } catch (e) { noFfErr = e; }
   ok(noFfErr && /没有 ffmpeg/.test(noFfErr.message), 'assToVtt: 无 ffmpeg 抛出明确错误', noFfErr && noFfErr.message);
   ok(!fs.existsSync(path.join(tmp, 'nof.vtt')), 'assToVtt: 无 ffmpeg 不产生输出');
+  /* T-20261230-16 (M-09): 写临时 .ass 失败时也走 finally 清理 (登记摘除, 不留半截 tmp) */
+  {
+    let runCalledA = 0;
+    const fsThrowAss = Object.assign({}, fs, {
+      writeFileSync: (p, ...rest) => {
+        if (String(p).endsWith('.in.ass')) throw new Error('disk full ass');
+        return fs.writeFileSync(p, ...rest);
+      },
+    });
+    const dW = makeDeps({ fs: fsThrowAss, runChild: async () => { runCalledA++; return ''; } });
+    const sW = createSubtitleService(dW);
+    const wBase = path.join(tmp, 'assfail');
+    let wErr = null;
+    try { await sW.assToVtt(assFile, wBase); } catch (e) { wErr = e; }
+    ok(wErr && /disk full ass/.test(wErr.message), 'M-09 assToVtt: 写 tmpIn 失败错误向上抛出', wErr && wErr.message);
+    ok(runCalledA === 0, 'M-09 assToVtt: 写 tmpIn 失败不调用 ffmpeg');
+    ok(dW.assTmpPaths.size === 0, 'M-09 assToVtt: 写 tmpIn 失败后 assTmpPaths 登记清空 (无泄漏)', 'size=' + dW.assTmpPaths.size);
+    ok(!fs.existsSync(wBase + '.in.ass') && !fs.existsSync(wBase + '.part'), 'M-09 assToVtt: 写失败后不残留 .in.ass / .part 临时文件');
+  }
 
   /* 9. extractSubtitle: single-flight via real attachSubtitleWaiter */
   const abs = path.join(tmp, 'withsub.mkv');

@@ -3630,6 +3630,22 @@ const ok = (cond, label, extra) => {
   g = mkPlay({ ensureErr: new Error('boom'), query: '?rel=v.mp4' });
   let r = await g.run();
   ok(r === 'json' && g.calls.json[0][0] === 500 && g.calls.json[0][1].error === 'boom' && g.calls.json[0][1].ffmpeg === true && g.calls.log[0][0] === 'play 转封装失败:' && g.calls.log[0][1] === 'v.mp4' && g.calls.log[0][2] === 'boom' && g.calls.forgotSub.length === 0 && g.calls.forgetAudio === 0 && g.calls.touch.length === 0 && g.calls.serve === null && g.calls.resRemoved === 1, 'play: ensurePlayable 抛一般异常 -> 日志 play 转封装失败: rel msg + 500 {error, ffmpeg}, 不 touch 不 serve, finally 清理监听');
+  /* T-20261230-16 (M-11): 阻塞路径失败/取消记录不再 finally 立即删, 按 TTL 保留并写入原因 (与后台路径一致) */
+  {
+    const mFail = new Map();
+    const gF = mkPlay({ playJobs: mFail, ensureErr: Object.assign(new Error('boom'), { status: 500 }), query: '?rel=v.mp4', jt: { key: 'KFAIL', out: 'X' } });
+    await gF.run();
+    const recF = mFail.get('KFAIL');
+    ok(!!recF && recF.error === 'boom' && typeof recF.failedAt === 'number' && recF.cancelled === '', 'M-11 play: 阻塞路径失败后自建记录保留并写入 error/failedAt (TTL 后淘汰)', JSON.stringify(recF));
+    const mCanc = new Map();
+    const gC = mkPlay({ playJobs: mCanc, query: '?rel=v.mp4', jt: { key: 'KCANC', out: 'X' }, onEnsure: async (jopt) => {
+      jopt.job.cancelled = '你在网页取消了这次的转封装';
+      throw new Error('你在网页取消了这次的转封装');
+    } });
+    await gC.run();
+    const recC = mCanc.get('KCANC');
+    ok(!!recC && recC.cancelled === '你在网页取消了这次的转封装' && recC.error === '', 'M-11 play: 阻塞路径取消后记录保留 cancelled 原因 (不写 error), 供后续状态/取消查询', JSON.stringify(recC));
+  }
   g = mkPlay({ ensureErr: Object.assign(new Error(''), { status: 501 }), ff: '' });
   r = await g.run();
   ok(r === 'json' && g.calls.json[0][0] === 501 && g.calls.json[0][1].error === '转封装失败' && g.calls.json[0][1].ffmpeg === false, 'play: ensurePlayable 抛 status 501 且空 message -> 501 转封装失败, ffmpeg false');

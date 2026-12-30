@@ -485,6 +485,8 @@ const SUITES = [
   { id: 'evboundary', file: 'evboundary.mjs', base: false, note: 'D-07: searchViaEverything 命中经 resolvePathAsync 边界校验, 受限/越界 junction 丢弃, 正常命中/排序/limit 不变' },
   /* T-20261230-15 (M-06 + M-07): 活跃读流保护清缓存 (隔离实例 /file 暂停读取 -> clear scope=play 跳过 -> 关闭后删除). */
   { id: 'activecache', file: 'activecache.mjs', base: false, note: 'M-06/M-07: 活跃读流期间 clearCache 跳过活跃缓存文件, 读流关闭后可清; HEAD 不计入活跃' },
+  /* T-20261230-16 (M-10): probeSubInfo 无 ffprobe 时不缓存 quick 结论 (源码切片 vm). */
+  { id: 'probesub', file: 'probesub.mjs', base: false, note: 'M-10: probeSubInfo 无 ffprobe 不缓存 quick, ffprobe 可用后重新探测并缓存 language/title' },
   /* T-20261218-12 (Q-06 C2): 字幕领域服务独立模块边界 (直接 require src/subtitle-service.js, 注入桩端口). */
   { id: 'subtitleservice', file: 'subtitleservice.mjs', base: false, note: 'Q-06 C2: subtitle-service 直接 require 边界 (srt/vtt/ass 转换, 外挂/内嵌单飞, per-waiter 取消, 缓存校验)' },
   /* T-20261218-12 (Q-06 C3): 缩略图/缓存统计服务独立模块边界 (直接 require src/thumb-service.js, 注入桩端口). */

@@ -122,6 +122,12 @@ const route = {
       } catch (e) {
         const msg = (e && e.message) || '';
         c.log('play 转封装失败:', rel, msg);
+        /* T-20261230-16 (M-11): 阻塞路径失败也要把原因写进任务记录 (取消优先, 不改写已取消/已失败记录),
+           与后台路径一致按 TTL 保留, 后续状态查询/负缓存才能看到真实原因. */
+        if (jrec && !jrec.cancelled && !jrec.error) {
+          jrec.error = msg || '转封装失败';
+          jrec.failedAt = Date.now();
+        }
         // "这件事说明清单是错的"(ffmpeg 说没有这条流):两个探针的结论一起作废,
         // 下次 /api/fileinfo 会重新问 ffprobe -- 界面上的音轨/字幕菜单自己就修正了(见 forgetAudioInfo)
         if (/matches no streams|does not contain any stream/i.test(msg)) {
@@ -142,8 +148,17 @@ const route = {
       } finally {
         clearInterval(heartbeat);
         res.removeListener('close', onGone);
-        // 这一路自己建的记录自己收掉:留着会让右下角状态条永远显示一个不存在的任务.
-        if (ownJob && c.playJobs.get(jt.key) === jrec) c.playJobs.delete(jt.key);
+        /* T-20261230-16 (M-11): 成功时仍立刻收掉自建记录 (任务已结束, 不能永远挂着不存在的任务);
+           失败/取消记录按 PLAY_JOB_TTL_MS 保留 (与 playStatus 后台任务一致), 让后续状态查询看到原因并作为负缓存. */
+        if (ownJob && c.playJobs.get(jt.key) === jrec) {
+          if (jrec.error || jrec.cancelled) {
+            const keepMs = Number(c.PLAY_JOB_TTL_MS) > 0 ? Number(c.PLAY_JOB_TTL_MS) : 300000;
+            const ttlTimer = setTimeout(() => { if (c.playJobs.get(jt.key) === jrec) c.playJobs.delete(jt.key); }, keepMs);
+            if (ttlTimer && ttlTimer.unref) ttlTimer.unref();
+          } else {
+            c.playJobs.delete(jt.key);
+          }
+        }
       }
       // 真的要发这份产物了:刷一次 mtime -- 长片播放期间它就是"最近用过"的证据,
       // trimPlayCache / 自动清理按 mtime 挑最旧的那一份,不刷就会把正在看的片删掉(2026-10-17 审计提出).

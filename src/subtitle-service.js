@@ -227,8 +227,9 @@ async function assToVtt(subAbs, outBase) {
   const tmpOut = `${outBase}.part`;
   /* 2026-12-15 第 5 步: 名字不带 pid, 登记进 assTmpPaths 让关闭时的精确清理认得 (finally 摘掉). */
   assTmpPaths.add(tmpIn); assTmpPaths.add(tmpOut);
-  fs.writeFileSync(tmpIn, text, 'utf8');
   try {
+    /* T-20261230-16 (M-09): 写临时输入也放进 try, 写盘失败同样会在 finally 里清掉登记与可能留下的半截文件. */
+    fs.writeFileSync(tmpIn, text, 'utf8');
     await runChild(ff, [
       '-hide_banner', '-loglevel', 'error', '-nostats', '-y',
       '-sub_charenc', 'UTF-8',

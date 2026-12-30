@@ -53,6 +53,13 @@ const route = {
       const found = c.findPlayJob(abs, st, audioIdx, fForce);
       rec = found && found.rec;
       tkey = found && found.t && found.t.key ? found.t.key : '';
+      /* T-20261230-16 (M-11): 指定键上是旧的终态记录 (阻塞路径按 TTL 保留的取消/失败) 而另一键有活跃任务时,
+         取消要落到活跃任务上, 不能再次"取消"旧记录而放跑真正在跑的任务. */
+      if (rec && (rec.cancelled || rec.error)) {
+        const otherKey = c.playTarget(abs, st, audioIdx, !fForce).key;
+        const other = (c.playJobs && typeof c.playJobs.get === 'function') ? c.playJobs.get(otherKey) : null;
+        if (other && !other.cancelled && !other.error) { rec = other; tkey = otherKey; }
+      }
     }
     let adminOk = false;
     if (rec && !playOwner.owns(rec.owner, owner)

@@ -6990,6 +6990,7 @@ function getPlaySvc() {
       PLAY_CONCURRENCY, PLAY_JOB_TTL_MS, PLAY_ERR_TTL_MS, toRel,
       AUDIO_LABELS, BITMAP_SUBS, VIDEO_LABELS, badAvcProfile, isNativeVideoExt, rawPlayable,
       inFlight, playProg, playAbort, withPlaySlot, playQueueInfo, playJobs, playLoss, runningBlocking, fmtBytes,
+      forgetSubInfo, forgetAudioInfo,
     });
   }
   return playSvcInstance;
@@ -7960,7 +7961,9 @@ async function probeSubInfo(abs, st) {
   const hit = subInfoCache.get(key);
   if (hit) return hit;
   const fp = ffprobePath(ffmpegPath());
-  if (!fp) { subInfoCache.set(key, quick); return quick; }
+  /* T-20261230-16 (M-10): 没有 ffprobe 时不缓存 quick 结论 -- 否则装上 ffprobe 后
+     同文件仍一直拿到缺 language/title 的旧结果. 该分支与上面的 quick.subCount===0 快退一致, 每次只做 box 解析. */
+  if (!fp) return quick;
   let txt = '';
   try {
     // json 版而不是 csv:字幕轨还要 language(前端 <track srclang> 用它, 见 attachSubTrack 的 opts).
@@ -8924,6 +8927,7 @@ async function handle(req, res) {
         admPerm, readJsonBody, updateBrowseOpts, sendCfgSaveError, getBrowseOpts,
         resolvePath, user, kindOf, findPlayJob, playJobs, pathBasename: (p) => path.basename(p),
         getCovers, updateCovers, clampAudioIdx, probeAudioInfo, playProg, playTarget, cancelPlayJob, playStatus,
+        PLAY_JOB_TTL_MS, PLAY_ERR_TTL_MS,
         rawPlayable, playReason, playQueueInfo,
         coverCached, readImageSizeCached,
         probeFile, ffmpegPath, mediaTracks, ffprobePath, probeVideoDims, probeDurationSec,

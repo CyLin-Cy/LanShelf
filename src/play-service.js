@@ -19,7 +19,19 @@ function createPlayService(deps) {
     PLAY_CONCURRENCY, PLAY_JOB_TTL_MS, PLAY_ERR_TTL_MS, toRel,
     AUDIO_LABELS, BITMAP_SUBS, VIDEO_LABELS, badAvcProfile, isNativeVideoExt, rawPlayable,
     inFlight, playProg, playAbort, withPlaySlot, playQueueInfo, playJobs, playLoss, runningBlocking, fmtBytes,
+    forgetSubInfo, forgetAudioInfo,
   } = d;
+
+/* T-20261230-16 (M-08): ffmpeg 报 "matches no streams" / "does not contain any stream" 说明
+   音轨/字幕探测清单过期. 在服务层统一清理两处探测缓存, 阻塞入口与后台任务/状态查询共用,
+   play-status 路由不再需要自己处理. 依赖缺失时安全跳过 (旧测试桩兼容). */
+const STALE_PROBE_ERR_RE = /matches no streams|does not contain any stream/i;
+function healStaleProbes(abs, st, msg) {
+  if (!msg || !STALE_PROBE_ERR_RE.test(String(msg))) return false;
+  try { if (typeof forgetSubInfo === 'function') forgetSubInfo(abs, st); } catch (_) { /* ignore */ }
+  try { if (typeof forgetAudioInfo === 'function') forgetAudioInfo(abs, st); } catch (_) { /* ignore */ }
+  return true;
+}
 
 /** 转封装的缓存目标.
  *  键 = 源文件的**内容身份**:文件大小 + 修改时间(不含路径,源文件变了照样重新转).
@@ -354,6 +366,7 @@ async function convertPlayable(ff, abs, st, shard, out, onProgress, token, audio
   if (!tries.length) throw new Error('这部片没有可用的转档(ffmpeg 缺少重编码所需的编码器)');
   try {
     let ok = false;
+    let staleHealed = false;   // M-08: 一次转换内最多触发一次探测缓存自愈
     let commitInfo = null;
     // 队列可变:打了 hvc1 标签的那一档万一转不成 hvc1,会把"同一档,去掉 tag"的副本插到后面
     // 再试一次(见 catch 里的 tagFallback).用下标循环而不是 for...of,就是为了能 splice 进队列.
@@ -394,6 +407,8 @@ async function convertPlayable(ff, abs, st, shard, out, onProgress, token, audio
       } catch (e) {
         // 带 -progress 以后 e.message(整段 stderr)里混着一堆 progress key=value,日志里剥掉只留真正的报错
         const why = String(e.message || e).replace(/^(progress|frame|fps|stream_\d+_\d+|total_size|out_time\w*|dup_frames|drop_frames|speed|bitrate)=.*$/gm, '').trim();
+        // M-08: 某一档报流不匹配 (清单过期) -> 立即清理字幕/音轨探测缓存, 后续档位/下次请求重新探测.
+        if (!staleHealed && healStaleProbes(abs, st, why)) staleHealed = true;
         // 取消(用户点了取消 / 关了页面 / 离开太久)不是失败,也不该继续往下一档退.
         // cancelReason 是 runChild 的 abort() 特意保留下来的(它比 cancelled 活得久,见那里的注释).
         const whyCancel = (token && token.cancelled) || h.cancelReason || h.cancelled;
@@ -523,15 +538,21 @@ async function ensurePlayable(abs, st, tkey) {
   const cancelledError = () => new Error(token.cancelled || '已取消转封装');
   let task;
   task = (async () => {
-    // 只有确实需要起新任务时才做准入. 命中缓存或已有任务直接放行,
-    // 避免降低上限后原有产物无法播放, 也避免 /api/play 绕过 /api/play/status 的策略.
-    const gate = await admitPlay(path.join(cacheDir(), PLAY_CACHE_SUB), st.size);
-    if (!gate.ok && gate.reason !== 'trim') throw playAdmissionError(gate);
-    if (token.cancelled) throw cancelledError();
-    // 音轨清单(权威口径见 probeAudioInfo):起跑前算一次, 交给 convertPlayable 决定 -map 与档位
-    const audios = await probeAudioInfo(abs, st);
-    if (token.cancelled) throw cancelledError();
-    return withPlaySlot(() => convertPlayable(ff, abs, st, t.shard, t.out, (p) => playProg.set(t.key, p), token, audioIdx, audios, force), t.key);
+    try {
+      // 只有确实需要起新任务时才做准入. 命中缓存或已有任务直接放行,
+      // 避免降低上限后原有产物无法播放, 也避免 /api/play 绕过 /api/play/status 的策略.
+      const gate = await admitPlay(path.join(cacheDir(), PLAY_CACHE_SUB), st.size);
+      if (!gate.ok && gate.reason !== 'trim') throw playAdmissionError(gate);
+      if (token.cancelled) throw cancelledError();
+      // 音轨清单(权威口径见 probeAudioInfo):起跑前算一次, 交给 convertPlayable 决定 -map 与档位
+      const audios = await probeAudioInfo(abs, st);
+      if (token.cancelled) throw cancelledError();
+      return withPlaySlot(() => convertPlayable(ff, abs, st, t.shard, t.out, (p) => playProg.set(t.key, p), token, audioIdx, audios, force), t.key);
+    } catch (e) {
+      // M-08: 流不匹配类失败在服务层清探测缓存, 阻塞与后台两条入口一致自愈.
+      healStaleProbes(abs, st, (e && e.message) || '');
+      throw e;
+    }
   })().finally(() => {
     if (inFlight.get(t.key) === task) inFlight.delete(t.key);
     playProg.delete(t.key);
@@ -592,6 +613,29 @@ function playStatus(abs, st, audioIdx = 0, opts) {
     //   日志多一行"开始后台转封装", 最后 ready:true tier=2). "还在问"不等于"要重开".
     // 最后一个条件:上一次任务还在收尾(inFlight 里还有)时先别起第二个,免得两个任务抢同一个产物.
     if (!(opts && opts.retry) || inFlight.has(t.key)) {
+      /* T-20261230-16 (M-11): 阻塞路径按 TTL 保留取消记录后, 只读查询遇到旧键的取消记录时,
+         若另一键 (force/普通) 上仍有活跃任务在跑, 应如实回报该任务 (converting), 不被旧记录遮蔽. */
+      if (!mayStart) {
+        const otherCancelledKey = playTarget(abs, st, audioIdx, !force).key;
+        const ojC = playJobs.get(otherCancelledKey);
+        if (ojC && !ojC.cancelled && !ojC.error) {
+          ojC.lastSeen = Date.now();
+          const prC = playProg.get(otherCancelledKey) || {};
+          return {
+            ready: false, converting: true,
+            forced: !!ojC.force,
+            owned: isOwned(ojC),
+            kind: (ojC.kind === 'transcode' || ojC.kind === 'remux') ? ojC.kind : '',
+            taskKey: otherCancelledKey,
+            seconds: Math.round((Date.now() - (ojC.startedAt || Date.now())) / 1000),
+            tier: (typeof prC.tier === 'number' ? prC.tier : null),
+            stage: prC.stage || '',
+            pct: (typeof prC.pct === 'number' ? prC.pct : null),
+            speed: prC.speed || '',
+            ...playQueueInfo(t.key),
+          };
+        }
+      }
       return {
         ready: false, converting: false, cancelled: true,
         cancelledFrom: job.cancelFrom || '', error: job.cancelled,
@@ -614,6 +658,8 @@ function playStatus(abs, st, audioIdx = 0, opts) {
     // 源文件被占,看门狗判死)之后,用户点"重新转封装"完全没反应,只能重启服务.
     const age = Date.now() - (job.failedAt || job.startedAt);
     if (!(opts && opts.retry) && age < PLAY_ERR_TTL_MS) {
+      // M-08: 状态查询读到失败记录时同样触发一次自愈 (幂等), 旧记录也能清掉过期探测缓存.
+      healStaleProbes(abs, st, job.error);
       return { ready: false, converting: false, error: job.error, owned: isOwned(job) };
     }
     playJobs.delete(t.key);
@@ -687,6 +733,7 @@ function playStatus(abs, st, audioIdx = 0, opts) {
       } else {
         rec.error = msg;
         rec.failedAt = Date.now();     // playStatus 的负缓存按它算时效(见 PLAY_ERR_TTL_MS)
+        healStaleProbes(abs, st, msg);
         log('后台转封装失败:', path.basename(abs), msg);
       }
       // cancelled 残留也要有 TTL,不能一直挂在表里让状态永远返回"已取消"
@@ -813,6 +860,7 @@ function playPlan(abs, st, audios, audioIdx = 0) {
   return {
     playFingerprint, playTarget, touchPlayCache, playCacheHit, makePlayProgress,
     convertPlayable, ensurePlayable, playStatus, playReason, playPlan,
+    healStaleProbes,
     getLastTranscode: () => lastTranscode,
     getFpCache: () => fpCache,
   };
