@@ -5091,6 +5091,28 @@ const TRANSCODERS = new Set(['auto', 'software', 'hardware']);
    PLAY_CACHE_MAX(字节), 例如 40GB -> 42949672960. 只在启动时读一次. */
 const PLAY_CACHE_MAX = Number(process.env.PLAY_CACHE_MAX || 0);
 
+/* T-20261230-15 (M-07): 正在被 serveRaw 读取的文件 (含转封装缓存) 引用计数.
+   planTrim/applyTrim/clearCache 据此跳过活跃读流, 避免长片看到一半被 LRU 或手动清缓存删掉.
+   键按 path.resolve + Windows 小写归一, 与缓存遍历得到的路径口径一致. */
+const activeRawReads = new Map();
+function activeReadKey(abs) {
+  let p = String(abs || '');
+  try { p = path.resolve(p); } catch (_) { /* 保留原串 */ }
+  return process.platform === 'win32' ? p.toLowerCase() : p;
+}
+function isActiveRead(abs) { return (activeRawReads.get(activeReadKey(abs)) || 0) > 0; }
+function incActiveRead(abs) {
+  const k = activeReadKey(abs);
+  activeRawReads.set(k, (activeRawReads.get(k) || 0) + 1);
+  return k;
+}
+function decActiveRead(abs) {
+  const k = activeReadKey(abs);
+  const n = (activeRawReads.get(k) || 0) - 1;
+  if (n > 0) activeRawReads.set(k, n);
+  else activeRawReads.delete(k);
+}
+
 /* 缓存策略 (cache-policy): 生效上限, 清理计划, 执行, 准入判据与拒绝错误.
    依赖注入: thumbs 配置读取, 可用空间, 缓存遍历, 日志与统计失效回调仍由 server.js 提供. */
 const cachePolicy = createCachePolicy({
@@ -5100,6 +5122,7 @@ const cachePolicy = createCachePolicy({
   log: (...a) => log(...a),
   invalidateCacheStat: () => invalidateCacheStat(),
   playCacheMax: PLAY_CACHE_MAX,
+  isActiveRead: (p) => isActiveRead(p),
 });
 
 /* 任务注册与调度 (task-registry): 两类队列与转封装任务登记表. 依赖注入: 日志, 任务键 playTarget,
@@ -5859,7 +5882,7 @@ function getThumbSvc() {
     thumbSvcInstance = createThumbService({
       crypto, fsp, path, getThumbCfg, thumbFormatName, imageEngineFor, cacheDir,
       THUMB_QUALITY, THUMB_BG, THUMB_MEDIA, PLAY_CACHE_SUB,
-      CACHE_MEDIA_RE, CACHE_META_RE, CACHE_NAME_RE, CACHE_PLAY_RE, CACHE_PLAY_TMP_RE, CACHE_SHARD_RE,
+      CACHE_MEDIA_RE, CACHE_META_RE, CACHE_NAME_RE, CACHE_PLAY_RE, CACHE_PLAY_TMP_RE, CACHE_SHARD_RE, CACHE_TMP_RE,
       isCacheMediaDir, mapLimit, metaCache, META_CACHE_MAX,
       runImageThumb, runFfmpegThumb, ffmpegPath, log,
       inFlight, withGenSlot, taskRegistry,
@@ -5921,8 +5944,25 @@ const CLEAR_SCOPES = new Set(['all', 'image', 'video', 'cover', 'sub', 'play']);
 async function clearCache(root, scope) {
   const sc = CLEAR_SCOPES.has(scope) ? scope : 'all';
   let removed = 0, freed = 0, removedMeta = 0, removedTmp = 0, removedPlay = 0;
+  let keptActive = 0;
+  /* T-20261230-15 (M-06/M-07): 活跃读流 (正在播的缓存) 与当前进程写入中的转封装半成品不删.
+     活跃读流对应产物的 .meta 旁路文件一并保护, 避免删掉正在用缓存的元数据; 计入 keptActive. */
+  const convActive = taskRegistry.countActiveConversions();
+  const protectedFromClear = (p, n) => {
+    if (isActiveRead(p)) return true;
+    if (CACHE_PLAY_TMP_RE.test(n)) {
+      const pid = Number(String(n || '').split('.')[2]);
+      if (pid === process.pid && convActive > 0) return true;
+    }
+    if (CACHE_META_RE.test(n)) {
+      const base = p.slice(0, p.length - '.meta'.length);
+      if (isActiveRead(base)) return true;
+    }
+    return false;
+  };
   const wipe = async (base, match, skip) => {
     await eachCacheFile(base, match, async (p, n) => {
+      if (protectedFromClear(p, n)) { keptActive++; return; }
       let size = 0;
       try { size = (await fsp.stat(p)).size; } catch { /* ignore */ }
       try { await fsp.rm(p, { force: true }); } catch { return; }
@@ -5979,7 +6019,7 @@ async function clearCache(root, scope) {
     try { await fsp.rmdir(subRoot); } catch { /* 还有东西就算了 */ }
   }
   invalidateCacheStat();                               // 刚清过:设置页看到的数字必须立刻是新的
-  return { removed, freed, removedMeta, removedTmp, removedPlay, scope: sc };
+  return { removed, freed, removedMeta, removedTmp, removedPlay, keptActive, scope: sc };
 }
 
 /** 搜索索引的现状.它不在缩略图缓存目录里(是 CACHE_ROOT 下的一个单文件),所以
@@ -8294,8 +8334,18 @@ function serveRaw(req, res, abs, download) {
   if (!st.size) return res.end();
 
   const stream = fs.createReadStream(abs, { start, end });
-  stream.on('error', () => res.destroy());
-  res.on('close', () => stream.destroy());
+  /* T-20261230-15 (M-07): 流开始前登记活跃读引用, close/error 与 res close 各释放一次 (幂等).
+     304/HEAD/0 字节/错误分支在上面已返回, 不进入计数. */
+  incActiveRead(abs);
+  let readReleased = false;
+  const releaseRead = () => {
+    if (readReleased) return;
+    readReleased = true;
+    decActiveRead(abs);
+  };
+  stream.on('close', releaseRead);
+  stream.on('error', () => { releaseRead(); res.destroy(); });
+  res.on('close', () => { releaseRead(); stream.destroy(); });
   stream.pipe(res);
 }
 

@@ -42,6 +42,7 @@ function make(opt) {
     log: (...a) => logs.push(a.join(' ')),
     invalidateCacheStat: () => { invalidated++; },
     playCacheMax: o.playCacheMax === undefined ? 0 : o.playCacheMax,
+    isActiveRead: o.isActiveRead,
     fsp: o.fsp || {
       stat: async (fp) => { const f = files.find((x) => x.p === fp); if (!f) throw new Error('ENOENT'); return { size: f.size, mtimeMs: f.mtime }; },
       rm: async (fp) => { if (o.failRm && o.failRm.includes(fp)) throw new Error('EBUSY'); removed.push(fp); const i = files.findIndex((x) => x.p === fp); if (i >= 0) files.splice(i, 1); },
@@ -198,6 +199,69 @@ console.log('\n== applyTrim 执行计划 ==');
   const r3 = await st3.p.applyTrim(plan3);
   ok(r3.removed === 1 && r3.freed === 10 * MB && r3.skipped === 1, 'blocked 1 计入 skipped', JSON.stringify(r3));
   ok(plan3.need === 15 * MB && r3.freed === 10 * MB, '只删候选不够补满 need 时 freed < need');
+}
+
+/* ---------- 5b. T-20261230-15 (M-07): isActiveRead 活跃读流保护 ---------- */
+console.log('\n== 5b. isActiveRead 活跃读流保护 ==');
+{
+  const a = playFile(H('a'), 10 * MB, 60);      // 很旧 (超出 5 分钟保护), 但活跃
+  const b = playFile(H('b'), 10 * MB, 50);
+  const active = new Set([a.p]);
+  const st = make({ files: [a, b], isActiveRead: (p) => active.has(p) });
+  const plan = await st.p.planTrim('root', 0, 15 * MB);
+  ok(plan.total === 20 * MB && plan.need === 5 * MB && plan.victims.length === 1 && plan.victims[0].p === b.p && plan.freeable === 10 * MB && plan.blocked === 1, 'M-07 planTrim: 活跃读流文件被排除 (blocked 1), 只剩不活跃旧文件入 victims', JSON.stringify({ need: plan.need, freeable: plan.freeable, blocked: plan.blocked, victims: plan.victims.length }));
+  active.clear();
+  const plan2 = await st.p.planTrim('root', 0, 15 * MB);
+  ok(plan2.victims.length === 2 && plan2.blocked === 0 && plan2.freeable === 20 * MB, 'M-07 planTrim: 读流关闭后旧文件重新进入候选');
+
+  /* applyTrim 前再查: 计划已生成后文件才变活跃 -> 跳过并计 skipped */
+  let activeB2 = false;
+  const st2 = make({ files: [playFile(H('a'), 10 * MB, 60), playFile(H('b'), 10 * MB, 50), playFile(H('c'), 10 * MB, 40)], isActiveRead: (p) => activeB2 && p.endsWith(H('b') + '.mp4') });
+  const plan3 = await st2.p.planTrim('root', 0, 15 * MB);
+  ok(plan3.victims.length === 3 && plan3.victims[0].p.endsWith(H('a') + '.mp4') && plan3.victims[1].p.endsWith(H('b') + '.mp4') && plan3.victims[2].p.endsWith(H('c') + '.mp4') && plan3.blocked === 0, 'M-07 前提: 生成计划时尚未活跃 (a,b,c 均入 victims)');
+  activeB2 = true;
+  const r3 = await st2.p.applyTrim(plan3);
+  ok(r3.removed === 2 && r3.skipped === 1 && st2.files.length === 1 && st2.files[0].p.endsWith(H('b') + '.mp4'), 'M-07 applyTrim: rm 前复查跳过活跃 b (skipped 1), 继续删非活跃 a,c 满足 need', JSON.stringify({ r: r3, left: st2.files.map((f) => path.basename(f.p)) }));
+
+  /* 只活跃一个且容量不够: over=true, 活跃项不进 victims */
+  const st3 = make({ files: [playFile(H('a'), 10 * MB, 60), playFile(H('b'), 10 * MB, 50)], isActiveRead: (p) => p.endsWith(H('a') + '.mp4') });
+  const plan4 = await st3.p.planTrim('root', 0, 5 * MB);
+  ok(plan4.need === 15 * MB && plan4.freeable === 10 * MB && plan4.over === true && plan4.blocked === 1 && plan4.victims.length === 1, 'M-07 planTrim: 活跃项 blocked, 可删不足时 over=true', JSON.stringify({ need: plan4.need, freeable: plan4.freeable, blocked: plan4.blocked, over: plan4.over }));
+  const r4 = await st3.p.applyTrim(plan4);
+  ok(r4.removed === 1 && r4.skipped === 1 && st3.files.length === 1 && st3.files[0].p.endsWith(H('a') + '.mp4'), 'M-07 applyTrim: 只删不活跃 b, 活跃 a 留下 (skipped 含 blocked 1)');
+
+  /* 真实临时目录: trimPlayCache 对活跃读流同样保护, 关闭后下一轮清理 */
+  const dActive = path.join(OUT, 'active-trim');
+  fs.mkdirSync(dActive, { recursive: true });
+  const realA = path.join(dActive, H('a') + '.mp4');
+  const realB = path.join(dActive, H('b') + '.mp4');
+  fs.writeFileSync(realA, Buffer.alloc(1024 * 1024, 1));
+  fs.writeFileSync(realB, Buffer.alloc(1024 * 1024, 2));
+  const old2 = new Date(Date.now() - 60 * 60 * 1000);
+  fs.utimesSync(realA, old2, old2);
+  fs.utimesSync(realB, old2, old2);
+  let liveSet = new Set([realA]);
+  const pol = createCachePolicy({
+    getThumbCfg: () => ({ capMode: 'manual', capFixed: 1 }),
+    cacheFreeBytes: () => 300 * GB,
+    eachCacheFile: async (dir, match, fn) => {
+      for (const n of fs.readdirSync(dir)) if (match(n)) await fn(path.join(dir, n));
+    },
+    log: () => {},
+    invalidateCacheStat: () => {},
+    playCacheMax: 0,
+    isActiveRead: (p) => liveSet.has(p),
+    fsp: { stat: async (p) => { const st = fs.statSync(p); return { size: st.size, mtimeMs: st.mtimeMs }; }, rm: async (p) => fs.rmSync(p, { force: true }) },
+  });
+  const realPlan = await pol.planTrim(dActive, 0, 1 * MB);
+  ok(realPlan.victims.length === 1 && realPlan.victims[0].p === realB && realPlan.blocked === 1, 'M-07 真实目录 planTrim: 活跃 realA 排除, 仅非活跃 realB 入 victims', JSON.stringify({ victims: realPlan.victims.map((v) => path.basename(v.p)), blocked: realPlan.blocked }));
+  const realR = await pol.applyTrim(realPlan);
+  ok(realR.removed === 1 && realR.skipped === 1 && fs.existsSync(realA) && !fs.existsSync(realB), 'M-07 真实目录 applyTrim: realA 仍存在, realB 已删', JSON.stringify(realR));
+  liveSet = new Set();
+  const realPlan2 = await pol.planTrim(dActive, 0, 1);
+  ok(realPlan2.victims.length === 1 && realPlan2.victims[0].p === realA && realPlan2.blocked === 0, 'M-07 真实目录 planTrim: 关闭读流后旧产物重新进入候选');
+  const realR2 = await pol.applyTrim(realPlan2);
+  ok(realR2.removed === 1 && !fs.existsSync(realA), 'M-07 真实目录 applyTrim: 关闭读流后旧产物被删', JSON.stringify(realR2));
 }
 
 /* ---------- 6. admitPlay 四结论 ---------- */

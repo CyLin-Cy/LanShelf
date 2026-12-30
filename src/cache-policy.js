@@ -66,6 +66,8 @@ function createCachePolicy(deps) {
   const PLAY_CACHE_MAX = Number.isFinite(Number(d.playCacheMax)) ? Number(d.playCacheMax) : 0;
   const fmtBytes = typeof d.fmtBytes === 'function' ? d.fmtBytes : defaultFmtBytes;
   const CACHE_PLAY_RE = d.playRe || DEFAULT_PLAY_RE;
+  /* T-20261230-15 (M-07): 活跃读流判定 (server.js 注入 serveRaw 的引用计数); 未注入时视为不活跃. */
+  const isActiveRead = typeof d.isActiveRead === 'function' ? d.isActiveRead : () => false;
   let freeMissingLogged = false;
   for (const [name, fn] of Object.entries({ getThumbCfg, cacheFreeBytes, eachCacheFile, log, invalidateCacheStat })) {
     if (typeof fn !== 'function') throw new TypeError(`createCachePolicy: 缺少依赖 ${name}`);
@@ -150,6 +152,8 @@ function createCachePolicy(deps) {
       /* 刚被碰过 5 分钟以内的不当候选: 大概率是"正在播/刚播过"的那一份
          (播放路径每次取地址都会刷 mtime, 见 touchPlayCache 那段). */
       if (now - f.mtime < 5 * 60 * 1000) { blocked++; continue; }
+      /* 活跃读流 (serveRaw 正在读这一份) 一律不删, 计入 blocked; 关闭后可进入候选. */
+      if (isActiveRead(f.p)) { blocked++; continue; }
       victims.push(f);
       freeable += f.size;
     }
@@ -166,6 +170,8 @@ function createCachePolicy(deps) {
     let left = plan.need;
     for (const f of plan.victims) {
       if (left <= 0) break;                                        // 够了就停, 不多删
+      /* 计划生成后文件可能才被打开读取: rm 前再查一次, 活跃则跳过并计 skipped. */
+      if (isActiveRead(f.p)) { skipped++; continue; }
       try {
         await fsp.rm(f.p, { force: true });
         left -= f.size; removed++; freed += f.size;

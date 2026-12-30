@@ -14,12 +14,18 @@ function createThumbService(deps) {
     getThumbCfg, thumbFormatName, imageEngineFor, cacheDir,
     THUMB_QUALITY, THUMB_BG, THUMB_MEDIA, PLAY_CACHE_SUB,
     CACHE_MEDIA_RE, CACHE_META_RE, CACHE_NAME_RE, CACHE_PLAY_RE, CACHE_PLAY_TMP_RE, CACHE_SHARD_RE,
+    CACHE_TMP_RE,
     isCacheMediaDir, mapLimit, metaCache, META_CACHE_MAX,
     runImageThumb, runFfmpegThumb, ffmpegPath, log,
     inFlight, withGenSlot, taskRegistry,
   } = d;
 
   let lastGeneratedEngine = '';
+
+  /* T-20261230-15 (M-05): 缩略图半成品 <sha1>.(jpg|webp).<pid>.<ts>.tmp 的识别与 stale 判据.
+     本进程 pid 且 mtime 在阈值内视为"可能正在写", 其余 (异 pid 或本进程但过旧) 视为残留. */
+  const THUMB_TMP_RE = CACHE_TMP_RE || /^[0-9a-f]{40}\.(jpg|webp)\.\d+\.\d+\.tmp$/;
+  const THUMB_TMP_STALE_MS = Number(d.thumbTmpStaleMs) > 0 ? Number(d.thumbTmpStaleMs) : 10 * 60 * 1000;
 
   /* M-04 (T-20261230-14): every metaCache write goes through metaCacheSet so .meta file
      read-back and writeCacheMeta share one FIFO bound. Missing/invalid metaCache falls
@@ -106,6 +112,7 @@ async function cacheStat(root) {
         else if (CACHE_PLAY_RE.test(it.name) && full.startsWith(playBucket)) paths.push({ p: full, kind: 'play' });
         // 半成品带上文件名(2026-10-27): 靠它里面的 pid 分"正在写"与"上次留下的"两种状态.
         else if (CACHE_PLAY_TMP_RE.test(it.name) && full.startsWith(playBucket)) paths.push({ p: full, kind: 'playTmp', n: it.name });
+        else if (THUMB_TMP_RE.test(it.name)) paths.push({ p: full, kind: 'thumbTmp', n: it.name });
         continue;
       }
       if (!it.isDirectory()) continue;
@@ -120,13 +127,15 @@ async function cacheStat(root) {
   // 有界并发(24):旧实现是每个目录一整批并发, 全树瞬时几千个 stat -> 线程池被打满,
   // 相当一部分 stat 直接失败(被 catch 吞掉, 这就是上面②那个数字乱变的来源).
   const sizes = await mapLimit(paths, 24, async (f) => {
-    try { return (await fsp.stat(f.p)).size; } catch (_) { statFailed++; return 0; }
+    try { const st = await fsp.stat(f.p); return { size: st.size, mtimeMs: st.mtimeMs }; } catch (_) { statFailed++; return { size: 0, mtimeMs: 0 }; }
   });
   let files = 0, bytes = 0, metaFiles = 0, metaBytes = 0, playFiles = 0, playBytes = 0;
   let imgFiles = 0, imgBytes = 0, vidFiles = 0, vidBytes = 0;
   // 转封装的半成品(.tmp)单独一列:它**不是**缓存产物(别混进 playFiles),但必须能被看见 --
   // 2026-10-17 之前它连个数字都没有, 用户"清空了缓存却还是占了几个 GB"永远查不出来.
   let playTmpFiles = 0, playTmpBytes = 0;
+  /* T-20261230-15 (M-05): 缩略图半成品单独一列, 不混入 imgFiles/vidFiles 与 tmpStale* (后者仍是 playTmp 口径). */
+  let thumbTmpFiles = 0, thumbTmpBytes = 0, thumbTmpStaleFiles = 0, thumbTmpStaleBytes = 0;
   /* 半成品的两种状态(2026-10-27, 设置页"占用与清理"卡外那两行要用来分色):
        tmpStaleFiles/Bytes -- 上一个进程留下的(文件名里的 pid 不是当前进程), 或本进程里有
                               pid 但没有在途任务的(取消之后留下的). 这一种是**垃圾**.
@@ -137,7 +146,8 @@ async function cacheStat(root) {
   const convActive = taskRegistry.countActiveConversions();
   let tmpStaleFiles = 0, tmpStaleBytes = 0;
   for (let i = 0; i < paths.length; i++) {
-    const sz = sizes[i] || 0;
+    const sz = (sizes[i] && sizes[i].size) || 0;
+    const mt = (sizes[i] && sizes[i].mtimeMs) || 0;
     switch (paths[i].kind) {
       case 'img': imgFiles++; imgBytes += sz; files++; bytes += sz; break;
       case 'vid': vidFiles++; vidBytes += sz; files++; bytes += sz; break;
@@ -147,6 +157,14 @@ async function cacheStat(root) {
         // 文件名: <sha1>.mp4.<pid>.<时间戳>.tmp
         const pid = Number(String(paths[i].n || '').split('.')[2]);
         if (pid !== process.pid || !convActive) { tmpStaleFiles++; tmpStaleBytes += sz; }
+        break;
+      }
+      case 'thumbTmp': {
+        thumbTmpFiles++; thumbTmpBytes += sz;
+        // 文件名: <sha1>.(jpg|webp).<pid>.<时间戳>.tmp -- 异 pid 必残留; 本进程 pid 看年龄.
+        const tpid = Number(String(paths[i].n || '').split('.')[2]);
+        const old = !mt || (Date.now() - mt > THUMB_TMP_STALE_MS);
+        if (tpid !== process.pid || old) { thumbTmpStaleFiles++; thumbTmpStaleBytes += sz; }
         break;
       }
       default: playFiles++; playBytes += sz; break;      // 'play'
@@ -177,7 +195,8 @@ async function cacheStat(root) {
   if (statFailed) log(`缓存统计:${statFailed}/${paths.length} 个文件读不到大小(按 0 计, 数字会偏小)`);
   return { files, bytes, metaFiles, metaBytes, playFiles, playBytes, playTmpFiles, playTmpBytes,
     imgFiles, imgBytes, vidFiles, vidBytes, subFiles, subBytes,
-    tmpStaleFiles, tmpStaleBytes, convActive };
+    tmpStaleFiles, tmpStaleBytes, convActive,
+    thumbTmpFiles, thumbTmpBytes, thumbTmpStaleFiles, thumbTmpStaleBytes };
 }
 
 const CACHE_STAT_TTL_MS = 8000;

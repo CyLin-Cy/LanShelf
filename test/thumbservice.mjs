@@ -33,6 +33,7 @@ const CACHE_NAME_RE = /^[0-9a-f]{40}\.(jpg|webp)$/;
 const CACHE_META_RE = /^[0-9a-f]{40}\.(jpg|webp)\.meta$/;
 const CACHE_PLAY_RE = /^[0-9a-f]{40}\.mp4$/;
 const CACHE_PLAY_TMP_RE = /^[0-9a-f]{40}\.mp4\.\d+\.\d+\.tmp$/;
+const CACHE_TMP_RE = /^[0-9a-f]{40}\.(jpg|webp)\.\d+\.\d+\.tmp$/;
 const CACHE_SHARD_RE = /^[0-9a-f]{2}$/;
 const CACHE_MEDIA_RE = /^[0-9a-z]{2,12}$/;
 const isCacheMediaDir = (name) => CACHE_MEDIA_RE.test(name) && !CACHE_SHARD_RE.test(name);
@@ -53,7 +54,7 @@ function makeDeps(over) {
     imageEngineFor: (ext) => (['png', 'jpg', 'jpeg'].includes(ext) ? 'sharp' : 'legacy'),
     cacheDir: () => path.join(tmp, 'no-such-cache'),
     THUMB_QUALITY: 80, THUMB_BG: '0b0e12', THUMB_MEDIA, PLAY_CACHE_SUB,
-    CACHE_MEDIA_RE, CACHE_META_RE, CACHE_NAME_RE, CACHE_PLAY_RE, CACHE_PLAY_TMP_RE, CACHE_SHARD_RE,
+    CACHE_MEDIA_RE, CACHE_META_RE, CACHE_NAME_RE, CACHE_PLAY_RE, CACHE_PLAY_TMP_RE, CACHE_SHARD_RE, CACHE_TMP_RE,
     isCacheMediaDir, mapLimit,
     metaCache: new Map(), META_CACHE_MAX: 4000,
     runImageThumb: async (absIn, tmpOut, size, fmt, rel) => { fs.writeFileSync(tmpOut, 'IMG-' + fmt + '-' + size); return 'sharp'; },
@@ -86,6 +87,13 @@ async function main() {
   put(path.join('video', 'cc', 'dd', hex(2) + '.jpg'), 200);
   put(path.join('play', '11', '22', hex(3) + '.mp4'), 300);
   put(path.join('play', '11', '22', `${hex(4)}.mp4.999999.1700000000000.tmp`), 50);
+  /* M-05: 缩略图半成品 (.jpg/.webp .tmp): 异 pid / 本进程旧 / 本进程新 三种 */
+  put(path.join('jpg', 'aa', 'bb', `${hex(7)}.jpg.999999.1700000000000.tmp`), 30);
+  const ttFresh = put(path.join('video', 'cc', 'dd', `${hex(8)}.webp.${process.pid}.1700000000001.tmp`), 40);
+  const ttOld = put(path.join('jpg', 'ee', 'ff', `${hex(9)}.jpg.${process.pid}.1700000000002.tmp`), 25);
+  const oldT = new Date(Date.now() - 20 * 60 * 1000);
+  fs.utimesSync(ttOld, oldT, oldT);
+  void ttFresh;
   put(path.join('subs', 'abc.vtt'), 40);
   put(path.join('subs', 'abc.json'), 5);
   let convActive = 0;
@@ -95,6 +103,8 @@ async function main() {
   eq([r.files, r.bytes, r.metaFiles, r.metaBytes], [2, 300, 1, 10], 'cacheStat: files/bytes 只算缩略图 (img+vid), meta 单列');
   eq([r.imgFiles, r.imgBytes, r.vidFiles, r.vidBytes, r.playFiles, r.playBytes], [1, 100, 1, 200, 1, 300], 'cacheStat: img/vid/play 分桶');
   eq([r.playTmpFiles, r.playTmpBytes, r.tmpStaleFiles, r.tmpStaleBytes], [1, 50, 1, 50], 'cacheStat: 半成品单列; 非本进程 pid 的 .tmp 计为 stale');
+  eq([r.thumbTmpFiles, r.thumbTmpBytes, r.thumbTmpStaleFiles, r.thumbTmpStaleBytes], [3, 95, 2, 55], 'M-05 cacheStat: 缩略图半成品单列 (3 个 95B), 异 pid 与本进程旧文件计 stale (2 个 55B)');
+  ok(r.files === 2 && r.bytes === 300 && r.imgFiles === 1 && r.vidFiles === 1, 'M-05 cacheStat: 缩略图半成品不混入 img/vid 正式计数');
   eq([r.subFiles, r.subBytes], [1, 45], 'cacheStat: 字幕桶只数 .vtt 个数, 字节含配对 .json');
   eq([dC.logs.length], [0], 'cacheStat: 全部 stat 成功不写失败日志');
 
