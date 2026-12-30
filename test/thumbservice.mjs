@@ -251,7 +251,8 @@ async function main() {
     for (let i = 0; i < imgs.length; i++) {
       const r = await sM.ensureThumb('mc/' + i, imgs[i], 'image', 300, true, null);
       outs.push(r.out);
-      ok(r.fresh === true && fs.existsSync(r.out + '.meta'), 'M-04 生成 ' + (i + 1) + ': .meta 写出', r.out);
+      /* writeCacheMeta is intentionally fire-and-forget; wait for the async .meta write before asserting. */
+      ok(r.fresh === true && (await waitFile(r.out + '.meta')), 'M-04 生成 ' + (i + 1) + ': .meta 写出', r.out);
     }
     await sleep(30);
     ok(sharedMeta.size === 2, 'M-04 writeCacheMeta 后 metaCache 受 META_CACHE_MAX=2 约束', 'size=' + sharedMeta.size);
