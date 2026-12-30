@@ -2658,6 +2658,8 @@ if (mainEl) mainEl.addEventListener('scroll', () => {
 }, { passive: true });
 
 const enc = encodeURIComponent;
+/* T-20261230-27 (F-12): CSS url('...') 里单引号与括号会截断/破坏 URL; 统一百分号转义. */
+const cssUrlEsc = (u) => String(u || '').replace(/'/g, '%27').replace(/\(/g, '%28').replace(/\)/g, '%29');
 const fileUrl = (rel) => '/file?rel=' + enc(rel);
 // 视频缩略图取第几秒的画面(设置页"封面图 -> 视频封面"里可改,默认 4 秒)
 const videoThumbSec = () => {
@@ -2774,7 +2776,7 @@ const COVER_BG_W = 480;
    否则这两个常量迟早各改各的. 背景图没有 srcset, 宽度只跟缓存键里那个数字走.
    480 在 2 列的手机网格里(卡片 ~166 CSS px,dpr 3)够清,列表行 88px 更是绰绰有余. */
 const coverBgStyle = (cover) => (cover && cover.rel && cover.kind === 'image')
-  ? `background-image:url('${thumbUrl(cover.rel, COVER_BG_W)}')` : '';
+  ? `background-image:url('${cssUrlEsc(thumbUrl(cover.rel, COVER_BG_W))}')` : '';
 /** 封面异步到位后(applyCover):把 .thumb/.mini 的背景补上 */
 function setCoverBg(el, cover) {
   if (!el) return;
@@ -2804,7 +2806,7 @@ function thumbBgUrl(e, cssW) {
 }
 const thumbBgStyle = (e, cssW) => {
   const u = thumbBgUrl(e, cssW);
-  return u ? `background-image:url('${u}')` : '';
+  return u ? `background-image:url('${cssUrlEsc(u)}')` : '';
 };
 /** 手机端缩略图的标签:能铺背景就只给属性(一个媒体节点都不产生);铺不了才退回图标.
  *  ⚠ 视频这条**必须先删掉 .vthumb 那个真 <video>**:vthumbTag 会给出 <video>(或 .ts 已解帧时的
@@ -3563,7 +3565,7 @@ function pumpVideoThumbs() {
         // 别把一段 JSON 塞进 background-image(那样只会静默显示不出来,更难查).
         if (!r.ok || !/^image\//i.test(r.headers.get('content-type') || '')) throw new Error('not an image');
         vthumbUrlCache.set(job.key, job.url);
-        job.el.style.backgroundImage = `url('${job.url}')`;
+        job.el.style.backgroundImage = `url('${cssUrlEsc(job.url)}')`;
       })
       .catch(() => { /* 保持 🎬 图标 */ })
       .finally(() => { if (rec) vthumbAborts.delete(rec); vthumbActive--; pumpVideoThumbs(); });
@@ -11707,23 +11709,43 @@ async function spFetch(path, opts) {
        /api/covers 只清封面域; /api/thumbcache 按 action 清对应域; 未覆盖的情形回退到分区级. */
     let domain = '';
     let clearSec = '';
+    let clearFields = null;
     let action = '';
-    try { const jb = o.body ? JSON.parse(String(o.body)) : null; action = (jb && typeof jb.action === 'string') ? jb.action : ''; } catch (_) { action = ''; }
-    if (wp.indexOf('/api/searchcfg') === 0) clearSec = 'search';
-    else if (wp.indexOf('/api/playcfg') === 0) clearSec = 'play';
-    else if (wp.indexOf('/api/covers') === 0) domain = 'cover';
+    let jb = null;
+    try { jb = o.body ? JSON.parse(String(o.body)) : null; action = (jb && typeof jb.action === 'string') ? jb.action : ''; } catch (_) { jb = null; action = ''; }
+    /* T-20261230-17 (F-04): 写成功只清本次提交的字段/元素对应 dirty, 不再整分区清空.
+       未映射的 thumbcache action 与无可清输入的写 (roots/browseopts/权限/开关) 只释放挂起, 不动草稿. */
+    if (wp.indexOf('/api/searchcfg') === 0) {
+      clearSec = 'search';
+      if (action === 'set' && jb && jb.cfg && typeof jb.cfg === 'object') clearFields = Object.keys(jb.cfg);
+      else if (action === 'defaults') clearFields = '*';
+    } else if (wp.indexOf('/api/playcfg') === 0) {
+      clearSec = 'play';
+      if (action === 'ffmpeg') clearFields = ['spFfmpegPath'];
+    } else if (wp.indexOf('/api/covers') === 0) domain = 'cover';
     else if (wp.indexOf('/api/thumbcache') === 0) {
       if (action === 'cover' || action === 'covers') domain = 'cover';
       else if (action === 'cap') domain = 'cap';
       else if (action === 'auto') domain = 'auto';
       else if (action === 'setDir') domain = 'dir';
       else if (action === 'video') domain = 'video';
-      else clearSec = 'cache';
-    } else if (wp.indexOf('/api/users') === 0) clearSec = 'users';
-    else if (wp.indexOf('/api/admin/config') === 0) clearSec = 'admin';
-    else if (wp.indexOf('/api/roots') === 0 || wp.indexOf('/api/browseopts') === 0) clearSec = 'folders';
+      /* 其余 action (prevClear / clear* 等): 不映射到任何草稿域, 不清草稿. */
+    } else if (wp.indexOf('/api/users') === 0) {
+      clearSec = 'users';
+      clearFields = ['spf_name', 'spf_p1', 'spf_p2'];
+    } else if (wp.indexOf('/api/admin/config') === 0) {
+      clearSec = 'admin';
+      clearFields = [];
+      if (jb) {
+        if (jb.idleMinutes !== undefined) clearFields.push('spAdmIdle');
+        if (jb.maxMinutes !== undefined) clearFields.push('spAdmMax');
+      }
+    } else if (wp.indexOf('/api/roots') === 0 || wp.indexOf('/api/browseopts') === 0) {
+      clearSec = 'folders';
+      clearFields = [];
+    }
     if (domain) spSyncClearDirtyDomain(domain);
-    else if (clearSec) spSyncClearAllDirty(clearSec);
+    else if (clearFields && clearFields.length) spSyncClearDirtyFields(clearSec, clearFields);
     else spSyncRenderRelease();
   }
   return data;
@@ -12011,6 +12033,44 @@ function spSyncClearDirtyDomain(domain) {
     }
   }
 }
+
+/** T-20261230-17 (F-04): 按字段/元素清 dirty (写成功只清本次提交的字段).
+ *  fields === '*' 清该分区内带字段标识 (data-sk) 的全部 dirty 输入 (恢复默认). */
+function spSyncClearDirtyFields(sec, fields) {
+  const boxes = SyncWiring.containers[sec] || [];
+  const all = fields === '*';
+  const names = new Set((all ? [] : (fields || [])).map((x) => String(x).toLowerCase()));
+  for (const box of boxes) {
+    const root = SyncDom.querySelector(box);
+    if (!root) continue;
+    for (const el of root.querySelectorAll('[data-sync-dirty="1"]')) {
+      const f = String(el.getAttribute('data-sk') || el.getAttribute('data-sync-dirty-field') || el.id || el.name || '').toLowerCase();
+      if (all ? !!f : (f && names.has(f))) spSyncClearDirty(el);
+    }
+  }
+}
+
+/** T-20261230-17 (F-03): spLoadSec 切回分区时若该分区有未提交草稿/聚焦输入, 挂起本次重画;
+ *  草稿保存或清标后由 spSyncRenderRelease 补画. 返回 true 表示已挂起. */
+function spSyncHoldOnLoad(sec) {
+  if (!spSyncRenderHeld(sec)) return false;
+  const q = SyncBus.renderQ[sec] || (SyncBus.renderQ[sec] = { timer: 0, seq: 0, held: false });
+  q.held = true;
+  if (!q.heldAt) q.heldAt = Date.now();
+  return true;
+}
+
+/** T-20261230-17 (F-03/F-04): 动作保存后重画也经过 held 门: 同分区其它未提交草稿不被覆盖,
+ *  待草稿清标/保存后由 spSyncRenderRelease 补画. */
+function spSecRender(sec) {
+  if (spSyncHoldOnLoad(sec)) return false;
+  if (sec === 'thumb') spRenderThumb();
+  else if (sec === 'cache') spRenderCache();
+  else if (sec === 'play') spRenderPlay();
+  else if (sec === 'search') spRenderSearch();
+  else return false;
+  return true;
+}
 /* 事件委托: 五个分区容器内的输入框输入即打标.
    ★ blur 不解除 dirty (16 轮 R6 实现澄清): 计划 R5 场景要求"切到别的分区后未提交输入仍在",
      切分区正是 blur; 若 blur 就清标, 跨分区重画会立刻冲掉未提交内容, 与保护目标矛盾.
@@ -12132,6 +12192,7 @@ function spSyncRun(spec, opt) {
   if (!isStream) spec.busy = true;
   const g = SyncBus.gen;
   const s = spec.seq;
+  let committed = false;
 
   const task = (async () => {
     try {
@@ -12147,6 +12208,7 @@ function spSyncRun(spec, opt) {
         const patch = spec.pick ? spec.pick(d) : d;
         if (spSyncFrozen(spec) || g !== SyncBus.gen || s !== spec.seq) return;
         if (spec.apply) spec.apply(patch);
+        committed = true;
         if (!spec.done || spec.done(d)) {
           spec.pending = false; spec.nextAt = 0; spec.retryMs = 300;
         } else spSyncBackoff(spec);
@@ -12156,6 +12218,7 @@ function spSyncRun(spec, opt) {
       const patch = spec.pick ? spec.pick(d) : d;
       if (spSyncFrozen(spec) || g !== SyncBus.gen || s !== spec.seq) return;
       if (spec.apply) spec.apply(patch);
+      committed = true;
       const sig = spec.sig ? spec.sig() : undefined;
       /* 两个一次性标志在本轮消费, 不泄漏到下一轮远端变化. suppressRender 无论签名是否变化都清;
          immediateRender 只在没有触发渲染时清, 触发渲染时交给 spSyncRenderQueue 清. */
@@ -12192,7 +12255,8 @@ function spSyncRun(spec, opt) {
           }
         } catch (_) { /* 非浏览器宿主 (vm 测试) 忽略 */ }
       }
-      if (!isStream && !(spec.fail && spec.fail.msg) && spec.apply) spec.hadData = true;
+      /* T-20261230-27 (F-09): 只有本轮真正 apply 成功才置 hadData; 验号失败提前 return 不算. */
+      if (!isStream && !(spec.fail && spec.fail.msg) && committed) spec.hadData = true;
       /* busy 生命周期: 只在 seq 未变时复位, 旧轮 finally 不清掉 restart 后新轮的 busy. */
       if (!isStream && s === spec.seq) spec.busy = false;
       /* Q-07: 设置页内可见的域失败提示与重试入口. 状态变化才改 DOM; 非浏览器宿主忽略. */
@@ -12931,6 +12995,13 @@ function spAuthClear() {
   try { if (typeof doneAcked !== 'undefined' && doneAcked && doneAcked.clear) doneAcked.clear(); } catch (_) {}
   /* Q-07 D2 续: 清掉 SyncBus 各 spec 的 hadData, 新身份首次失败不复用上一身份的已加载状态. */
   try { resetSpecHadData(SyncBus.specs); } catch (_) { /* 非浏览器/vm 宿主忽略 */ }
+  /* T-20261230-17 (F-05): 身份清理同时释放 held 并清掉容器内 dirty 标记, 上一身份草稿不留给下一身份. */
+  try {
+    if (SyncBus && SyncBus.renderQ) {
+      for (const k of Object.keys(SyncBus.renderQ)) { const q = SyncBus.renderQ[k]; if (q) { q.held = false; q.heldAt = 0; } }
+    }
+  } catch (_) { /* ignore */ }
+  try { if (typeof spSyncClearAllDirty === 'function') spSyncClearAllDirty(); } catch (_) { /* ignore */ }
   try { if (typeof SP_EL !== 'undefined' && typeof SHELL !== 'undefined') for (const s of Object.keys(SP_EL)) SHELL.clear(s); } catch (_) { /* 身份清理一并隐藏分区状态条 */ }
 }
 
@@ -17818,7 +17889,7 @@ async function spAutoFlush(patch, opt) {
        防旧快照返回后把画面冲回旧值 (跨侧写回协调, 第 4/8 节). */
     spSyncRestart('cleancfg');
     if (o.rerender) {
-      spRenderCache();
+      spSecRender('cache');
       /* 重画之后旧节点已经不在文档里, 焦点掉到 body. 还回去. */
       if (o.focus) {
         const [act, key] = String(o.focus).split(':');
@@ -17866,7 +17937,7 @@ async function spCapFlush(patch, rerender) {
     toast((r.error || '操作失败') + ', 界面未保存, 请核对服务端值', 9000);
     /* T-20261229-07 (F-11): 保存失败时把界面恢复到服务端旧值 (SP.thumb 仍是旧值),
        不让分段控件停在未保存的乐观档位上. 重画会按 SP.thumb 重画分段与数值. */
-    try { spRenderCache(); } catch (_) {}
+    try { spSecRender('cache'); } catch (_) {}
     return false;
   }
   const d = r.data || {};
@@ -17878,7 +17949,7 @@ async function spCapFlush(patch, rerender) {
   }
   if (d.capModeEffective !== undefined) SP.thumb.capMode = d.capModeEffective;
   spSyncRestart('cleancfg');
-  if (rerender) spRenderCache();
+  if (rerender) spSecRender('cache');
   toast('已保存', 1800);
   return true;
 }
@@ -17987,7 +18058,7 @@ function spCovStartRename(row) {
     }
     SP.cfg.covers = r.data.covers;
     SP.cfg.coverAuto = r.data.auto;
-    spRenderThumb();
+    spSecRender('thumb');
     toast('已保存', 1800);
   };
   inp.addEventListener('keydown', (e) => {
@@ -18013,7 +18084,7 @@ async function spCovOrderTo(from, to, anchor) {
   if (r.ok) {
     SP.cfg.covers = r.data.covers;
     SP.cfg.coverAuto = r.data.auto;
-    spRenderThumb();
+    spSecRender('thumb');
     toast('已调整顺序', 1800);
   }
 }
@@ -20845,7 +20916,12 @@ async function spLoadSec(sec) {
          的对象(key 不重名所以看不出问题). 现在显式读回, 行为才可预期 -- 否则
          "缓存页的面板状态跟着封面图页走"这条会一直藏着.
        ⚠ 四处必须一起改, 漏一处就是"这个分区记不住", 而它不报错, 只会静默变回全展开. */
-    if (sec === 'thumb') { await spLoadThumb(); SP.acc = spAccLoad(); spRenderThumb(); return; }
+    if (sec === 'thumb') {
+      await spLoadThumb(); SP.acc = spAccLoad();
+      /* T-20261230-17 (F-03): 切回时走 held 门, 未提交草稿不被覆盖; 清标后由 spSyncRenderRelease 补画. */
+      if (spSyncHoldOnLoad('thumb')) return;
+      spSecRender('thumb'); return;
+    }
     /* 首帧统一走 restart (15b): await 两域新轮 apply 落地再整块画, 避免 Invalid Date;
        noRender 抑制首帧局部画, 画面由下面整块 spRenderCache 一次产出, 不双画.
        thumb spec 未注册前 restart('thumb') 直接 resolve, 不阻塞 cleancfg 切片. */
@@ -20856,21 +20932,23 @@ async function spLoadSec(sec) {
       SP.acc = spAccLoad();
       /* Q-07: 手动切回分区同样经过 dirty 门; 有未提交输入时挂起重画, 待提交/清标后由
          spSyncRenderRelease 补画, 不能用服务端新值覆盖草稿并遗留 dirtyAt. */
-      if (spSyncRenderHeld('cache')) {
-        const q = SyncBus.renderQ.cache;
-        if (q) { q.held = true; if (!q.heldAt) q.heldAt = Date.now(); }
-        return;
-      }
-      spRenderCache(); return;
+      if (spSyncHoldOnLoad('cache')) return;
+      spSecRender('cache'); return;
     }
     if (sec === 'play') {
       await spLoadThumb();
       SP.acc = spAccLoad();
-      spRenderPlay();
+      /* T-20261230-17 (F-03): play 切回同样经过 held 门 (草稿挂起, 清标后补画). */
+      if (!spSyncHoldOnLoad('play')) spSecRender('play');
       await spLoadJobs();
       return;
     }
-    if (sec === 'search') { await spLoadSearch(); SP.acc = spAccLoad(); spRenderSearch(); return; }
+    if (sec === 'search') {
+      await spLoadSearch(); SP.acc = spAccLoad();
+      /* T-20261230-17 (F-03): search 切回同样经过 held 门 (草稿挂起, 清标后补画). */
+      if (spSyncHoldOnLoad('search')) return;
+      spSecRender('search'); return;
+    }
     if (sec === 'status') {
       SP.acc = spAccLoad();
       spRenderStatus();
@@ -20893,11 +20971,19 @@ async function spLoadSec(sec) {
       return;
     }
   } catch (e) {
-    /* Q-07 D2: 分区显示错误与 [重试], 不把失败画成空数据. */
-    try { SHELL.notice(sec, '加载失败: ' + (e && e.message ? e.message : e), 'error'); } catch (_) {}
-    const box = $(SP_EL[sec]);
-    const body = box ? box.querySelector('div[id$="Body"]') : null;
-    if (body) body.innerHTML = '<div class="sp-empty">' + spEsc(e.message) + '</div>';
+    /* Q-07 D2: 分区显示错误与 [重试], 不把失败画成空数据.
+       T-20261230-27 (F-10): 已有旧数据时刷新失败显示 stale 提示并保留原画面, 首次失败才显示 error 与空态. */
+    const msg = (e && e.message) ? e.message : String(e || '');
+    let prior = false;
+    try {
+      prior = Object.keys(SyncBus.specs).some((k) => { const sp2 = SyncBus.specs[k]; return sp2 && sp2.sec === sec && sp2.hadData; });
+    } catch (_) { prior = false; }
+    try { const cls = firstFailure(prior); SHELL.notice(sec, cls.label + ': ' + msg, cls.kind); } catch (_) {}
+    if (!prior) {
+      const box = $(SP_EL[sec]);
+      const body = box ? box.querySelector('div[id$="Body"]') : null;
+      if (body) body.innerHTML = '<div class="sp-empty">' + spEsc(msg) + '</div>';
+    }
   }
 }
 
@@ -23327,7 +23413,7 @@ async function spSharpReset(b, t) {
     + '<p class="occ-conv">探测未匹配时会回退到系统自带的那一套, 图片缩略图可能变差; 手填路径随时可以再填回来.</p>';
   if (!(await spPermAsk('回到自动探测', '', '', '确认', 2, null, sharpBody))) { refillSharp(); return; }
   const r = await spAct(b, () => spFetch('/api/thumbcache', { method: 'POST', json: { action: 'sharp', path: '' } }));
-  if (r.ok) { await spLoadThumb(); spRenderThumb(); toast('已恢复默认', 1800); }
+  if (r.ok) { await spLoadThumb(); spSecRender('thumb'); toast('已恢复默认', 1800); }
 }
 
 /* 封面图页的事件委托(spOnThumb 拆页后的封面图一半, 缓存一半在 spOnCache).
@@ -23417,7 +23503,7 @@ async function spOnCover(b) {
     }));
     if (r.ok) { SP.cfg.covers = r.data.covers; SP.cfg.coverAuto = r.data.auto; toast(r.data.auto ? '已开启' : '已关闭'); }
     await spLoadThumb();
-    spRenderThumb();
+    spSecRender('thumb');
     return;
   }
 
@@ -23428,20 +23514,20 @@ async function spOnCover(b) {
     const v = b.dataset.v;
     if (group.indexOf('引擎') >= 0) {
       const r = await spAct(b, () => spFetch('/api/thumbcache', { method: 'POST', json: { action: 'engine', engine: v } }));
-      if (r.ok) { await spLoadThumb(); spRenderThumb(); toast('引擎已切换'); }
+      if (r.ok) { await spLoadThumb(); spSecRender('thumb'); toast('引擎已切换'); }
       return;
     }
     if (group.indexOf('格式') >= 0) {
       // 置灰只提醒不动手: 配置可以照旧存着, 服务器对 legacy 一律回退 jpg(thumbFormatName)
       if (b.getAttribute('aria-disabled') === 'true') { toast(FMT_WHY); return; }
       const r = await spAct(b, () => spFetch('/api/thumbcache', { method: 'POST', json: { action: 'format', format: v } }));
-      if (r.ok) { await spLoadThumb(); spRenderThumb(); toast('已切换'); }
+      if (r.ok) { await spLoadThumb(); spSecRender('thumb'); toast('已切换'); }
       return;
     }
     if (group.indexOf('卡片') >= 0) {
       // 2026-10-25 拆搭车保存: seg 只管 source, 阈值由 spBrowseMB 自己的 change 提交
       const r = await spAct(b, () => spFetch('/api/thumbcache', { method: 'POST', json: { action: 'browse', source: v } }));
-      if (r.ok) { await spLoadThumb(); spRenderThumb(); toast('已保存', 1800); }
+      if (r.ok) { await spLoadThumb(); spSecRender('thumb'); toast('已保存', 1800); }
       return;
     }
     return;
@@ -23458,7 +23544,7 @@ async function spOnCover(b) {
     const r = await spAct(b, () => spFetch('/api/covers', {
       method: 'POST', json: { covers: next, auto: !!SP.cfg.coverAuto },
     }));
-    if (r.ok) { SP.cfg.covers = r.data.covers; SP.cfg.coverAuto = r.data.auto; spRenderThumb(); toast('已添加'); }
+    if (r.ok) { SP.cfg.covers = r.data.covers; SP.cfg.coverAuto = r.data.auto; spSecRender('thumb'); toast('已添加'); }
     return;
   }
   if (a === 'cov-rename') { spCovStartRename(b.closest('.cov-row')); return; }
@@ -23475,7 +23561,7 @@ async function spOnCover(b) {
       /* 移除也要说一句(8.4.8): 改前删完只重画, 界面少一行却没有任何反馈,
          而"添加"那边是有 toast 的 -- 两种动作两种待遇. */
       if (r.ok) {
-        SP.cfg.covers = r.data.covers; SP.cfg.coverAuto = r.data.auto; spRenderThumb();
+        SP.cfg.covers = r.data.covers; SP.cfg.coverAuto = r.data.auto; spSecRender('thumb');
         toast('已移除', 1800);
       }
       return;
@@ -23505,7 +23591,7 @@ async function spOnCover(b) {
        setcheck 的动作覆盖率按 a==='xxx') 切分支, 合并写法两个动作都会被判成"渲染了但没人接". */
     if (!v) return spSharpReset(b, t);
     const r = await spAct(b, () => spFetch('/api/thumbcache', { method: 'POST', json: { action: 'sharp', path: v } }));
-    if (r.ok) { await spLoadThumb(); spRenderThumb(); toast('已保存', 1800); }
+    if (r.ok) { await spLoadThumb(); spSecRender('thumb'); toast('已保存', 1800); }
     return;
   }
   if (a === 'sharp-reset') { return spSharpReset(b, t); }
@@ -23572,7 +23658,7 @@ async function spOnCache(b) {
     const r = await spAct(null, () => post({ action: 'setDir', dir }));
     if (!r.ok) { refillDir(); return; }      // 失败: 回填 + spAct 已经报过原因
     await spLoadThumb();
-    spRenderCache();
+    spSecRender('cache');
     /* 旧位置有残留时必须说一句: 提示条就在面板里, 但保存之后视线在路径框上, 不一定往下看. */
     toast((r.data && r.data.prevDir)
       ? '已保存 · 旧位置的缓存没搬走, 见下方提示' : '缓存位置已保存');
@@ -23647,7 +23733,7 @@ async function spOnCache(b) {
     if (okv !== true) return;
     const r = await spAct(null, () => post({ action: 'prevClear' }));
     if (r.ok) {
-      await spLoadThumb(); spRenderCache();
+      await spLoadThumb(); spSecRender('cache');
       const rd = r.data || {};
       toast('已删除 ' + (rd.removed || 0) + ' 个, 腾出 ' + spSize(rd.freed || 0));
     }
@@ -23690,7 +23776,7 @@ async function spOnCache(b) {
     const body = $('spCacheBody');
     const typing = !!(ae && body && body.contains(ae)
       && /^(INPUT|TEXTAREA)$/.test(ae.tagName));
-    if (!typing) spRenderCache();
+    if (!typing) spSecRender('cache');
     const j = (SP.thumb && SP.thumb.prevMove) || null;
     if (j && (j.state === 'done' || j.state === 'partial')) {
       let msg = '搬完了 ' + j.moved + ' 个';
@@ -23838,7 +23924,7 @@ async function spOnCache(b) {
     const scope = kind === 'img' ? 'image' : kind;
     const r = await spAct(null, () => post({ action: 'clear', scope }));
     if (r.ok) {
-      await spLoadThumb(); spRenderCache();
+      await spLoadThumb(); spSecRender('cache');
       const rd = r.data || {};
       let msg = '已清 ' + (rd.removed || 0) + ' 个' + NAME[kind] + ', 腾出 ' + spSize(rd.freed);
       if ((kind === 'play' || kind === 'all') && (t.convActive || 0) > 0) {
@@ -23857,7 +23943,7 @@ async function spOnCache(b) {
     这几样散在三块面板的头与正文里, 重画才能刷新读数. */
 async function spFfSave(b, v) {
   const r = await spAct(b, () => spFetch('/api/playcfg', { method: 'POST', json: { action: 'ffmpeg', path: v } }));
-  if (r.ok) { await spLoadThumb(); spRenderPlay(); toast(v ? '已保存' : '已改回自动查找'); }
+  if (r.ok) { await spLoadThumb(); spSecRender('play'); toast(v ? '已保存' : '已改回自动查找'); }
 }
 
 /* FFmpeg 空值+保存 与 [恢复默认](ff-auto) 的共用流程(2026-10-30 从 spOnPlay 内联提出):
@@ -23904,7 +23990,7 @@ async function spOnPlay(b) {
     const r = await spAct(b, () => spFetch('/api/playcfg', {
       method: 'POST', json: { action: 'transcoder', transcoder: b.dataset.v },
     }));
-    if (r.ok) { await spLoadThumb(); spRenderPlay(); toast('转码器档位已改'); }
+    if (r.ok) { await spLoadThumb(); spSecRender('play'); toast('转码器档位已改'); }
     return;
   }
   if (a === 'ff-pick') {
@@ -23928,7 +24014,7 @@ async function spOnPlay(b) {
   if (a === 'ff-probe') {
     const r = await spAct(b, () => spFetch('/api/playcfg', { method: 'POST', json: { action: 'probe' } }));
     if (r.ok) {
-      await spLoadThumb(); spRenderPlay();
+      await spLoadThumb(); spSecRender('play');
       toast('检测完成: 硬件编码可用 ' + (r.data.ok || 0) + '/' + (r.data.probed || 0));
     }
     return;
@@ -23975,7 +24061,7 @@ async function spOnSearch(b) {
       method: 'POST', json: { action: 'set', cfg: { engine: b.dataset.v } },
     }));
     if (r.ok) {
-      await spLoadSearch(); spRenderSearch(); toast('搜索引擎已切换');
+      await spLoadSearch(); spSecRender('search'); toast('搜索引擎已切换');
       /* 助手是**异步**拉起来的, 上面这一次探活拿到的多半还是"正在启动". 等它自己就绪,
          别让用户去点[刷新](2026-10-29). 只在 changed 里真有 engine 时才等: 这条分支本来
          只改引擎, 但判据写明白, 以后谁往这里塞别的字段也不会顺带触发两秒轮询.
@@ -23992,7 +24078,7 @@ async function spOnSearch(b) {
     const cfg = spSrCfgFromDom();
     if (!cfg) return;
     const r = await spAct(b, () => spFetch('/api/searchcfg', { method: 'POST', json: { action: 'set', cfg } }));
-    if (r.ok) { await spLoadSearch(); spRenderSearch(); toast('已保存', 1800); }
+    if (r.ok) { await spLoadSearch(); spSecRender('search'); toast('已保存', 1800); }
     return;
   }
   if (a === 'sr-default') {
@@ -24001,7 +24087,7 @@ async function spOnSearch(b) {
       '六个数值(文件上限 / 结果条数 / 偏旧阈值 / 自动重建 / 问 Everything / 失败冷却)全部回到默认.'
       + ' 引擎档位不在这个面板, 保持不动.', '恢复', 1))) return;
     const r = await spAct(b, () => spFetch('/api/searchcfg', { method: 'POST', json: { action: 'defaults' } }));
-    if (r.ok) { await spLoadSearch(); spRenderSearch(); toast('已恢复默认', 1800); }
+    if (r.ok) { await spLoadSearch(); spSecRender('search'); toast('已恢复默认', 1800); }
     return;
   }
   if (a === 'sr-refresh') {
@@ -24012,7 +24098,7 @@ async function spOnSearch(b) {
        "主程序 已连上, 当前引擎还说搜不了". 点[刷新]的人此刻不该正在改数值框, 所以
        一致性优先, 改回整段重建.
        焦点要还给[刷新]: 重建把按钮节点换掉了, 不还就等于焦点掉回 body. */
-    spRenderSearch();
+    spSecRender('search');
     const nb = document.querySelector('#spSearchBody [data-a="sr-refresh"]');
     if (nb) nb.focus();
     return;
@@ -24024,7 +24110,7 @@ async function spOnSearch(b) {
       '会在后台重新扫一遍所有共享文件夹, 大目录要几分钟. 期间搜索结果是旧的, 扫完自动恢复.',
       '重建', 2))) return;
     const r = await spAct(b, () => spFetch('/api/searchcfg', { method: 'POST', json: { action: 'reindex' } }));
-    if (r.ok) { await spLoadSearch(); spRenderSearch(); toast('已开始重建'); }
+    if (r.ok) { await spLoadSearch(); spSecRender('search'); toast('已开始重建'); }
     return;
   }
   if (a === 'sr-del') {
@@ -24038,7 +24124,7 @@ async function spOnSearch(b) {
         : '不会自动重建; 下次搜索会重新扫一遍, 大目录要几分钟.',
       '删除', 3))) return;
     const r = await spAct(b, () => spFetch('/api/searchcfg', { method: 'POST', json: { action: 'deleteidx' } }));
-    if (r.ok) { await spLoadSearch(); spRenderSearch(); toast('已删除'); }
+    if (r.ok) { await spLoadSearch(); spSecRender('search'); toast('已删除'); }
     return;
   }
   if (a === 'sr-copy') { spCopy(((SP.search || {}).status || {}).indexFile || '', '搜索索引文件'); }
@@ -25530,6 +25616,8 @@ const SET_HASH = '#set';
 function isSetHash() { return location.hash === SET_HASH; }
 
 window.addEventListener('hashchange', () => {
+  /* T-20261230-27 (F-11): /settings 独立文档没有 #crumbs/#main, hash 变化不导航主页. */
+  if (HOST !== 'home') return;
   // ~n = 历史栈条目的标记 hash(见 spFrameUrl): 返回/前进路过我们的记录时 hash 会
   // 掠过这些值, 它们不是目录名, 直接忽略 -- 等真正落回书架的目录 hash 再导航.
   if (location.hash.charAt(1) === '~') return;

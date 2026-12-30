@@ -40,7 +40,9 @@ function createSyncWiring(renderImpl) {
   }
   return {
     render: {
-      cache: () => { r.spRenderCache(); r.spRenderThumb(); },
+      /* T-20261230-17 (F-04): cache 与 thumb 独立容器/独立挂起; cache 域重画时 thumb 若被 dirty 挂起则跳过. */
+      cache: () => { r.spRenderCache(); if (typeof spSyncRenderHeld !== 'function' || !spSyncRenderHeld('thumb')) r.spRenderThumb(); },
+      thumb: () => r.spRenderThumb(),
       search: () => r.spRenderSearch(),
       play: () => r.spRenderPlay(),
       admin: () => r.spRenderAdmin(),
@@ -50,7 +52,8 @@ function createSyncWiring(renderImpl) {
       users: () => r.spRenderUsers(),
     },
     containers: {
-      cache: ['#spCacheBody', '#spThumbBody'],
+      cache: ['#spCacheBody'],
+      thumb: ['#spThumbBody'],
       search: ['#spSearchBody'], play: ['#spPlayBody'],
       admin: ['#spAdminBody'], log: ['#spLogBody'],
       folders: ['#spFoldersBody'], users: ['#spUsersBody'],

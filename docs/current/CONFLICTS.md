@@ -295,6 +295,6 @@
 ## T-20261230 整改批次记录 (A-05..A-14 / D-09..D-23 / M-12..M-19 / H-03..H-12)
 
 - 本批次按桌面 12.30 审查结论与整改任务计划执行, 逐任务证据见 docs/work/T-20261230-NN/ (brief/status/report/verdict). 已落地并关闭的条目: A-01/A-02/A-03/A-04/A-05/A-07/A-08/A-09/A-10/A-11/A-12/A-13/A-14, D-01..D-23, M-01..M-19, H-01..H-12 (H-09 为仓库行尾归一化, 无内容 diff). 行为口径以 docs/current/ARCHITECTURE.md 末尾 2026-12-30 批次摘要与对应测试为准.
-- 未完成残余: T17 (F-03/F-04/F-05 前端 held 门与 dirty 域) 与 T27 (F-09..F-12 前端同步状态与 CSS url 转义) 尚待实施, 详见任务包.
+- 前端收口 (T17/T27): F-03/F-04/F-05 与 F-09..F-12 已落码, 证据见 docs/work/T-20261230-17/ 与 docs/work/T-20261230-27/ (q07behavior 154/0, q07syncfail 36/0, q07stores 81/0, syncwiringcheck 26/0, setcheck 669/0).
 - 已知取舍 (不阻塞): 退避表满降级后本次校验成本仍发生; 时限变更会重置存活会话 created/last (续期一次); SYS_DIR_NAMES 在 server.js 与 search-service.js 各一份需同步维护; /api/thumbcache 的 ffmpeg 路径字段仍对内容用户可见; listRecursive 权限过滤仍按原根逻辑 rel.
 - 未跑完整 --iso 全量门禁; 各任务定向回归与 quick/doc/fwlint 门禁均通过, 具体数字见任务包 report.md.

@@ -225,5 +225,37 @@ console.log('== 3. shell helpers (public/sp-shell.js) ==');
   ok(html.indexOf("state: () => SP.covercfg") < 0 && html.indexOf("state: () => SP.playcfg") < 0 && html.indexOf("state: () => SP.jobs") < 0, 'migrated specs no longer derive sig from inline state');
 }
 
+
+/* T-20261230-17 (F-03/F-04/F-05) and T-20261230-27 (F-09..F-12): host frontend contract checks. */
+{
+  console.log('\n9. T17/T27 host sync and escaping contracts');
+  const html = fs.readFileSync(path.join(ROOT, 'public', 'index.html'), 'utf8');
+  const shell = fs.readFileSync(path.join(ROOT, 'public', 'sp-shell.js'), 'utf8');
+  const sliceFn = (name) => {
+    const i = html.indexOf('function ' + name + '(');
+    if (i < 0) return '';
+    const rest = html.slice(i + 10);
+    const m = rest.search(/\n(?:async )?function |\n\/\* -+ /);
+    return m < 0 ? rest : rest.slice(0, m);
+  };
+  const loadSec = sliceFn('spLoadSec');
+  const authClear = sliceFn('spAuthClear');
+  const syncRun = sliceFn('spSyncRun');
+  const clearFieldsFn = sliceFn('spSyncClearDirtyFields');
+  const secRender = sliceFn('spSecRender');
+  ok(loadSec.includes("if (spSyncHoldOnLoad('thumb')) return;") && loadSec.includes("if (spSyncHoldOnLoad('cache')) return;") && loadSec.includes("if (!spSyncHoldOnLoad('play')) spSecRender('play');") && loadSec.includes("if (spSyncHoldOnLoad('search')) return;"), 'F-03: spLoadSec gates thumb/cache/play/search through held check');
+  ok(secRender.includes('spSyncHoldOnLoad(sec)') && secRender.includes('spRenderThumb()') && secRender.includes('spRenderCache()') && secRender.includes('spRenderPlay()') && secRender.includes('spRenderSearch()'), 'F-03: spSecRender checks held before direct section renders');
+  ok(clearFieldsFn.includes('data-sync-dirty="1"') && clearFieldsFn.includes('data-sk') && html.includes('spSyncClearDirtyFields(clearSec, clearFields)'), 'F-04: per-field dirty clear helper is wired into spFetch');
+  ok(html.includes("clearFields = ['spFfmpegPath']") && html.includes("clearFields = ['spf_name', 'spf_p1', 'spf_p2']") && html.includes("clearFields = '*'"), 'F-04: ffmpeg/users/defaults clear only their own fields');
+  ok(authClear.includes('q.held = false') && authClear.includes('spSyncClearAllDirty()') && authClear.indexOf('q.held = false') < authClear.indexOf('spSyncClearAllDirty()'), 'F-05: spAuthClear releases held before clearing dirty marks');
+  ok(syncRun.includes('let committed = false') && syncRun.includes('committed = true') && syncRun.includes('&& committed) spec.hadData = true'), 'F-09: hadData only set after spec.apply committed');
+  ok(html.includes('firstFailure(prior)') && loadSec.includes('sp2.hadData') && loadSec.includes('if (!prior)') && loadSec.includes('SHELL.notice(sec, cls.label'), 'F-10: spLoadSec catch picks stale/error from prior hadData');
+  const hashIdx = html.indexOf("addEventListener('hashchange'");
+  const hashSeg = hashIdx < 0 ? '' : html.slice(hashIdx, hashIdx + 260);
+  ok(hashSeg.includes("if (HOST !== 'home') return;"), 'F-11: hashchange handler returns early outside home host');
+  ok(html.includes("const cssUrlEsc = (u) => String(u || '').replace(/'/g, '%27')"), 'F-12: cssUrlEsc helper defined');
+  ok(html.includes('cssUrlEsc(thumbUrl(cover.rel, COVER_BG_W))') && html.includes('cssUrlEsc(u)') && html.includes('cssUrlEsc(job.url)') && !html.includes("backgroundImage = `url('${job.url}')") && !html.includes("background-image:url('${u}')"), 'F-12: CSS url sites all escape quotes and parentheses');
+  ok(shell.includes("thumb: () => r.spRenderThumb()") && shell.includes("thumb: ['#spThumbBody']") && shell.includes("cache: ['#spCacheBody']"), 'T17: sp-shell keeps thumb render and container separate from cache');
+}
 console.log(`\nq07stores: ${pass} 通过 / ${fail} 失败`);
 process.exit(fail ? 1 : 0);

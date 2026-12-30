@@ -4,8 +4,8 @@
   "note": "Document ownership of top-level functions (architecture review 3.1+3.2 item B-1). Static reference-graph closure over function bodies only; top-level bootstrap code and IIFEs are not in the graph. See header of tools/dev/parts.mjs for limits.",
   "counts": {
     "home": 90,
-    "set": 352,
-    "both": 316
+    "set": 356,
+    "both": 318
   },
   "funcs": {
     "ackDoneEvent": "both",
@@ -561,6 +561,7 @@
     "spSecLockNote": "set",
     "spSecLockWhy": "set",
     "spSecReadonly": "set",
+    "spSecRender": "set",
     "spSeekScene": "set",
     "spSeg": "set",
     "spSegLockAttrs": "set",
@@ -636,10 +637,12 @@
     "spSyncClearAllDirty": "set",
     "spSyncClearDirty": "set",
     "spSyncClearDirtyDomain": "set",
+    "spSyncClearDirtyFields": "set",
     "spSyncConnect": "set",
     "spSyncDedupFetch": "both",
     "spSyncDisconnect": "set",
     "spSyncFrozen": "both",
+    "spSyncHoldOnLoad": "set",
     "spSyncIdx": "set",
     "spSyncInvalidate": "set",
     "spSyncKick": "both",

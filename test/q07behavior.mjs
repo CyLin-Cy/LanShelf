@@ -770,9 +770,9 @@ try {
   ok(clickPlay === 'clicked', '点击视频播放分区转码器[软件]保存', clickPlay);
   ms = await waitFor(async () => await EV(`(function(){
     var el = document.getElementById('spFfmpegPath');
-    return !!(SP.thumb && SP.thumb.transcoder === 'software' && el && !el.hasAttribute('data-sync-dirty'));
+    return !!(SP.thumb && SP.thumb.transcoder === 'software' && el && el.getAttribute('data-sync-dirty') === '1' && el.value === 'C:/q07-draft/ffmpeg.exe');
   })()`), 6000);
-  ok(ms >= 0, '播放分区保存成功并重画清除该域 dirty', ms);
+  ok(ms >= 0, 'T17 F-04: 保存转码器只清本域, 不清同分区未提交的 ffmpeg 路径草稿', ms);
   const afterPlaySave = JSON.parse(await EV(`(function(){
     function st(el, ref) {
       if (!el) return null;
@@ -791,9 +791,19 @@ try {
       transcoder: (SP.thumb || {}).transcoder || ''
     });
   })()`) || '{}');
-  ok(afterPlaySave.transcoder === 'software' && afterPlaySave.playOldKeyInAt === false
-    && !!(afterPlaySave.play && afterPlaySave.play.dirty === '' && afterPlaySave.play.val !== 'C:/q07-draft/ffmpeg.exe'),
-    '保存 play 只清播放域 dirty 并重画为服务端值', JSON.stringify(afterPlaySave));
+  ok(afterPlaySave.transcoder === 'software' && afterPlaySave.playOldKeyInAt === true
+    && !!(afterPlaySave.play && afterPlaySave.play.dirty === '1' && afterPlaySave.play.val === 'C:/q07-draft/ffmpeg.exe' && afterPlaySave.play.keyInAt === true && afterPlaySave.play.sameNode), 'T17 F-04: 转码器保存后 ffmpeg 路径草稿与 dirtyAt 完整保留 (未被重画覆盖)', JSON.stringify(afterPlaySave));
+  await EV(`spFetch('/api/playcfg', { method: 'POST', json: { action: 'ffmpeg', path: '' } })`);
+  ms = await waitFor(async () => await EV(`(function(){
+    var el = document.getElementById('spFfmpegPath');
+    return !!(el && !el.hasAttribute('data-sync-dirty') && el.value !== 'C:/q07-draft/ffmpeg.exe');
+  })()`), 6000);
+  ok(ms >= 0, 'T17 F-04: 提交 ffmpeg 字段后只清该字段 dirty 并重画为服务端值', ms);
+  const afterFfSave = JSON.parse(await EV(`(function(){
+    var el = document.getElementById('spFfmpegPath');
+    return JSON.stringify({ dirty: el ? (el.getAttribute('data-sync-dirty') || '') : 'gone', val: el ? el.value : '', oldKeyInAt: Object.prototype.hasOwnProperty.call(SyncBus.dirtyAt, ${JSON.stringify(playDraft.key)}) });
+  })()`) || '{}');
+  ok(afterFfSave.dirty === '' && afterFfSave.val !== 'C:/q07-draft/ffmpeg.exe' && afterFfSave.oldKeyInAt === false, 'T17 F-04: ffmpeg 字段保存后旧 dirtyAt 键清除', JSON.stringify(afterFfSave));
   ok(!!(afterPlaySave.cache && afterPlaySave.cache.val === '777'
     && afterPlaySave.cache.dirty === '1' && afterPlaySave.cache.keyInAt === true && afterPlaySave.cache.sameNode),
     '保存 play 后 cache 未提交输入仍保留 data-sync-dirty', JSON.stringify(afterPlaySave.cache));

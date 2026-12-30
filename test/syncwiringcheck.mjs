@@ -37,21 +37,22 @@ const calls = [];
 const wiring = createSyncWiring(makeImpl(calls));
 ok(wiring && typeof wiring === 'object', 'createSyncWiring 返回对象');
 
-const wantRenderKeys = ['cache', 'search', 'play', 'admin', 'log', 'global', 'folders', 'users'];
-ok(JSON.stringify(Object.keys(wiring.render)) === JSON.stringify(wantRenderKeys), 'render 8 键同名同序', Object.keys(wiring.render).join(','));
+const wantRenderKeys = ['cache', 'thumb', 'search', 'play', 'admin', 'log', 'global', 'folders', 'users'];
+ok(JSON.stringify(Object.keys(wiring.render)) === JSON.stringify(wantRenderKeys), 'render 9 键同名同序 (T-20261230-17: 新增 thumb 独立渲染)', Object.keys(wiring.render).join(','));
 const wantContainers = {
-  cache: ['#spCacheBody', '#spThumbBody'],
+  cache: ['#spCacheBody'],
+  thumb: ['#spThumbBody'],
   search: ['#spSearchBody'], play: ['#spPlayBody'],
   admin: ['#spAdminBody'], log: ['#spLogBody'],
   folders: ['#spFoldersBody'], users: ['#spUsersBody'],
 };
-ok(JSON.stringify(Object.keys(wiring.containers)) === JSON.stringify(Object.keys(wantContainers)), 'containers 7 键同名同序', Object.keys(wiring.containers).join(','));
+ok(JSON.stringify(Object.keys(wiring.containers)) === JSON.stringify(Object.keys(wantContainers)), 'containers 8 键同名同序 (#spThumbBody 拆为独立 thumb 容器)', Object.keys(wiring.containers).join(','));
 for (const k of Object.keys(wantContainers)) {
   ok(JSON.stringify(wiring.containers[k]) === JSON.stringify(wantContainers[k]), 'containers.' + k + ' 值一致', JSON.stringify(wiring.containers[k]));
 }
 
 const expectMap = {
-  cache: ['spRenderCache', 'spRenderThumb'], search: ['spRenderSearch'], play: ['spRenderPlay'],
+  cache: ['spRenderCache', 'spRenderThumb'], thumb: ['spRenderThumb'], search: ['spRenderSearch'], play: ['spRenderPlay'],
   admin: ['spRenderAdmin'], log: ['spRenderLog'], global: ['spBgChipRender'],
   folders: ['spFoldersSyncRefresh'], users: ['spRenderUsers'],
 };
@@ -79,7 +80,7 @@ a.render.log();
 ok(callsA.join(',') === 'spRenderLog' && callsB.length === 0, '两个实例的渲染回调互不串用', callsA.join(',') + ' / ' + callsB.join(','));
 ok(a.containers !== b.containers && a.containers.cache !== b.containers.cache, '每个实例有独立 containers 对象/数组');
 a.containers.cache.push('#extra');
-ok(b.containers.cache.length === 2, '修改一个实例的容器表不影响另一个实例');
+ok(b.containers.cache.length === 1 && b.containers.thumb.length === 1, '修改一个实例的容器表不影响另一个实例 (cache 1 / thumb 1)');
 
 console.log(`\nsyncwiringcheck: 通过 ${pass} 条, 失败 ${fail} 条`);
 process.exit(fail ? 1 : 0);
