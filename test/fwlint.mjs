@@ -19,6 +19,7 @@
        程序不该替人改; 扫它们等于要求用户改名.
      - logs/ backup/ Temp/: 运行产物与备份.
      - `.workbuddy/`: 本地样板, 不进发布包.
+     - `.trae/`: 本地 IDE / agent 工具缓存 (attachments), 不进发布包.
      - 汉字本身, 以及 U+00B7(间隔号): 后者不是全角字符(East Asian Width = Ambiguous),
        在界面文案里是有意的分隔符. 注释内部按 commentlint 的规矩也不许用它, 但那是
        commentlint 的口径, 这里不重复判.
@@ -38,7 +39,7 @@ const EXTS = new Set(['.js', '.mjs', '.html', '.css', '.ps1', '.vbs', '.md', '.j
   '.yml', '.yaml', '.ini', '.bat', '.cmd']);
 
 /* 目录级跳过. config/ 是运行时配置 (用户的真实数据), 与 SKIP_FILES 同一类理由. */
-const SKIP_DIRS = new Set(['node_modules', '.git', 'backup', 'logs', 'Temp', '.workbuddy', 'test-manual', 'config']);
+const SKIP_DIRS = new Set(['node_modules', '.git', 'backup', 'logs', 'Temp', '.workbuddy', '.trae', 'test-manual', 'config']);
 
 /* 文件级跳过: 运行时数据(用户的真实配置), 扫了也没法改.
    2026-12-11 起配置收在 config/ 子目录, 目录级一并跳过 (见 SKIP_DIRS). */
