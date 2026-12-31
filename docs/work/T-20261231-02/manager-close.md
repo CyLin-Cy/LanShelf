@@ -25,11 +25,12 @@
 
 当前契约已同步到 `docs/current/ARCHITECTURE.md` 的 "配置类告警 (T-20261231-02)" 条目.
 
-## 3. 保留的后续项 (非阻断, 未关闭)
+## 3. 后续项 (已由 T-20270101-01 关闭, 2027-01-01)
 
-- N1: 真实远程管理员会话 HTTP E2E (当前由 `q06routes` 路由单测与 `configwarn` 页面内模拟覆盖).
-- N2: `appDirWritable=false` 真实只读程序目录实例 E2E; 用户已允许在需要时启用降权运行环境.
-- N4: 真实 bfcache 后退 E2E (`pageshow.persisted` 接线由源码核对与既有测试佐证).
+- N1: 真实远程管理员会话 HTTP E2E. 已由 `test/configwarnplus.mjs` 覆盖 (LAN IP 非回环来源, fb-sid + SCRAM x-admin-sid, HTTP 字段收敛与设置页无告警条/告警色).
+- N2: `appDirWritable=false` 真实只读程序目录实例 E2E. 已由 `test/configwarnplus.mjs` 在临时程序副本 (NTFS 拒绝 WD,AD) 上覆盖, 程序信息两行与配置落数据目录均有真实运行证据.
+- N4: 真实 bfcache 后退 E2E. 已由 `test/configwarnplus.mjs` 覆盖 (两次浏览器返回先过既有守卫, 同文档 token + pageshow.persisted=true, 主页自动重拉配置).
+- 证据与独立验收见 `docs/work/T-20270101-01/`.
 
 ## 4. 提交状态
 
