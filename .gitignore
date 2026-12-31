@@ -60,3 +60,7 @@ desktop.ini
 node_modules/
 Thumbs.db
 .DS_Store
+
+# ---------------------------------------------------------------- 本地工具缓存
+# IDE / agent 工具生成的 attachments 与 mcp-schemas, 不进发布包; fwlint 已跳过该目录.
+.trae/
