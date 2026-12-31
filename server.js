@@ -1432,7 +1432,7 @@ function readRootsFile() {
   try { data = JSON.parse(raw); }
   catch {
     rootsBroken = true;
-    warnOnce('roots', '警告:folders.json 不是合法 JSON,已停用所有文件夹(在设置页的"共享文件夹"里点一次保存就能修好)');
+    warnOnce('roots', '警告:folders.json 不是合法 JSON,已停用所有文件夹(请在设置页的"共享文件夹"中重新添加文件夹以修复)');
     return null;
   }
   let folders = null;
@@ -1446,7 +1446,7 @@ function readRootsFile() {
   }
   if (folders === null) {
     rootsBroken = true;
-    warnOnce('roots-shape', '警告:folders.json 结构无法识别,已停用所有文件夹(在设置页的"共享文件夹"里点一次保存就能修好)');
+    warnOnce('roots-shape', '警告:folders.json 结构无法识别,已停用所有文件夹(请在设置页的"共享文件夹"中重新添加文件夹以修复)');
     return null;
   }
   return { folders, overrides: normalizeOverrides(ovRaw) };
@@ -3803,7 +3803,7 @@ function sendConfigBroken(req, res) {
     '<p style="color:#9aa7b8;margin:0">' +
     '为防止 "配置坏了 = 免密放行", 这台服务已经拒绝其它设备的访问.' +
     '请在<b>运行这个服务的那台电脑</b>上修复: 用浏览器打开本机地址, 进设置页的"用户与账号", ' +
-    '重新保存一次用户; 或直接修好 users.json 后刷新本页.<br>' +
+    '新增或修改一个账号以重建该文件; 或直接修好 users.json 后刷新本页.<br>' +
     '那台电脑本机不受影响, 仍然可以免密打开.' +
     '</p></div></body>', 'utf8');
   res.writeHead(503, {

@@ -113,11 +113,11 @@ const GROUPS = {
          admui 的三条置灰规则 -> 归 settings 的权限语境
          tierlint 拼 HTML+CSS 做档位对拍 -> 归 legacy
          dpcheck 拼 HTML+CSS 查"定义恰好一套" -> 归 legacy */
-  ui: ['mobilecheck', 'widecheck', 'landscapecheck', 'p1check', 'tmodel', 'spgrid', 'ovgrid', 'cardmenustyle', 'imgplaceholder', 'homecardprefs', 'sbprobe2', 'sbdeskfull', 'sbrepaint', 'cssvar', 'themedark', 'e2e', 'sbrealtime', 'bomlint', 'setcheck', 'cuecheck', 'logpoll', 'gzipcheck', 'docacheck', 'commentlint', 'fwlint', 'playerstage', 'playmodes', 'subtitlepos', 'bgpanel'],
+  ui: ['mobilecheck', 'widecheck', 'landscapecheck', 'p1check', 'tmodel', 'spgrid', 'ovgrid', 'cardmenustyle', 'imgplaceholder', 'homecardprefs', 'configwarn', 'sbprobe2', 'sbdeskfull', 'sbrepaint', 'cssvar', 'themedark', 'e2e', 'sbrealtime', 'bomlint', 'setcheck', 'cuecheck', 'logpoll', 'gzipcheck', 'docacheck', 'commentlint', 'fwlint', 'playerstage', 'playmodes', 'subtitlepos', 'bgpanel'],
   phone: ['mobilecheck', 'mobmenu', 'landscapecheck', 'homecardprefs', 'commentlint'],
   folders: ['setcheck', 'commentlint'],
   overlay: ['setovroot', 'commentlint'],
-  settings: ['setcheck', 'setovroot', 'dlgback', 'guardback', 'landscapecheck', 'logpoll', 'logboundcheck', 'logselectcheck', 'homecardprefs', 'commentlint'],
+  settings: ['setcheck', 'setovroot', 'dlgback', 'guardback', 'landscapecheck', 'logpoll', 'logboundcheck', 'logselectcheck', 'homecardprefs', 'configwarn', 'commentlint'],
   /* sec 只放"没进默认全量"的那两支. admcheck / admui / synclive 已经在默认表里,
      不必重复列 -- 列了也只是再跑一遍, 白花时间. */
   sec: ['admsec', 'admcrypto'],
@@ -293,6 +293,10 @@ const SUITES = [
   /* 主页卡片显示偏好 (T-20261224-02): 本地 15 状态 + 设置分区/预览/批量/恢复默认 +
      主页网格五类显隐与进度让位/菜单锚点/文字回收/范围排除/窄屏/多标签同步. 自起实例 + Chrome. */
   { id: 'homecardprefs', file: 'homecardprefs.mjs', base: false, note: '主页卡片偏好: 15 状态/分区预览/批量/恢复默认/主页显隐与菜单锚点/窄屏/多标签同步(自起实例)' },
+  /* 配置告警迁入设置页分区 (T-20261231-02): 自起临时实例 (损坏的 folders.json / users.json) + Chrome.
+     覆盖无旧黄条与 warnings / folders 与 users 告警条与关闭及复发语义 / 保存修复后消失 /
+     远程内容响应字段收敛与远程管理员视角无告警色 / 程序信息两行 / 主页损坏与健康空态对照. */
+  { id: 'configwarn', file: 'configwarn.mjs', base: false, note: '配置告警分区: folders/users 告警条与关闭修复/远程视角/程序信息/主页空态(自起实例 + Chrome)' },
   /* 滚动条残留 (2026-12-11 纳入). 背景: 用户报"移动端滚动条并非全面隐藏干净".
      修完六容器后做**二次枚举**发现还漏三处(.vmenu.dp-panel / .ov-link /
      #vChoose .vc-card 各占 11px), 一并补掉.

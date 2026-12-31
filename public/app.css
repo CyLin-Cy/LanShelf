@@ -285,7 +285,7 @@
      position:fixed + 挂在 header 外面:header 上有 backdrop-filter,它和 transform 一样
      会给后代里的 fixed 元素造一个新的参照物 -- 菜单放在 header 里就会跟着头一起动.
      [hidden] 必须显式写一条:下面给 .vmenu 设了 display:flex,作者样式会盖掉浏览器默认的
-     [hidden]{display:none},于是"关着"的菜单也会占位(和之前黄条那条空条是同一个坑). */
+     [hidden]{display:none},于是"关着"的菜单也会占位. */
   /* 宽度交给内容:原来写死 min-width:176px,而一行真正只需要 103.6px
      (左内边距 12 + 文字 55.6 + 右内边距 12);多出来的 62px 全被 .vtxt 的 flex:1
      吃进"文字右边",变成一整条死白.
@@ -488,8 +488,7 @@
     clip:rect(0 0 0 0);white-space:nowrap;border:0}
 
   /* ---------- 一次性提示条 ----------
-     和顶部那条黄条(#cfgWarn)分工不同:黄条是"服务端一直有问题",关不掉;
-     这个是"有件事必须让用户知道,但说完就该消失"(比如浏览器不让存主题偏好),
+     有件事必须让用户知道,但说完就该消失(比如浏览器不让存主题偏好);
      自己会消失,也不占版面. */
   /* --toast-lift: 由 layoutBgChipStack() 写入; 底部通知栏/任务面板可见时把一次性提示抬到它们上方, 避免重叠. */
   .toast{position:fixed;left:50%;bottom:calc(22px + var(--toast-lift, 0px) + env(safe-area-inset-bottom, 0px));transform:translateX(-50%);z-index:130;
@@ -757,12 +756,41 @@
     display:flex;align-items:center;gap:10px}
   .warn span{flex:1;min-width:0}
   /* .warn-x(那条可关闭提示的 x 按钮)随提示条一起去掉了,见 init() 里的说明. */
-  /* 配置文件损坏时的提示条:钉在 header 下面(不能被滚走,也不让用户关掉) */
-  .cfgwarn{flex:0 0 auto;margin:0;border-radius:0;border-left:none;border-right:none;border-top:none;
-    font-size:12.5px;padding:7px 16px;align-items:flex-start}
+  /* 内联告警条 (T-20261231-02): 设置页 folders / users 分区使用, 不复用 .warn. */
+  .warnbar{display:flex;align-items:center;gap:8px;
+    padding:8px 10px 8px 12px;border-radius:9px;margin-bottom:14px;
+    font-size:12.5px;line-height:1.5;
+    background:var(--warn-bg);border:1px solid var(--warn-bd);color:var(--warn-fg);
+    animation:warnIn .18s ease-out}
+  @keyframes warnIn{from{opacity:0;transform:translateY(-4px)}to{opacity:1;transform:none}}
+  @media (prefers-reduced-motion:reduce){.warnbar{animation:none}}
+  .warnbar .wic{flex:0 0 auto;display:inline-flex;margin-top:2px}
+  .warnbar .wtxt{flex:1 1 auto;min-width:0}
+  .warnbar .wact{flex:0 0 auto;display:flex;gap:6px;align-items:center;margin-left:auto}
+  .wbtn{border:1px solid var(--line-hover);background:rgba(255,255,255,.04);color:var(--fg2);
+    border-radius:8px;min-height:32px;padding:0 10px;font:inherit;font-size:12px;cursor:pointer;
+    white-space:nowrap}
+  .wbtn:hover{color:var(--fg);border-color:var(--fg3)}
+  .wbtn.ghost{background:transparent;border-color:transparent;color:var(--fg3)}
+  .wbtn.ghost:hover{color:var(--fg2);border-color:var(--line-hover)}
+  .wbtn:focus-visible{outline:2px solid var(--acc);outline-offset:2px}
+  @media (max-width:560px){
+    .warnbar{flex-wrap:wrap;align-items:flex-start}
+    .warnbar .wtxt{flex:1 1 100%;padding-left:0}
+    .warnbar .wact{flex:1 1 100%;justify-content:flex-end}
+    .wbtn{min-height:36px;padding:0 14px}
+  }
+  /* 分区标题 / 导航项的告警色独立于告警条是否被关闭. */
+  .sp-sec.sec-warn .sp-sechd h2{color:var(--warn-fg)}
+  .sp-sec.sec-warn .sp-sechd-ic{background:var(--warn-bg);color:var(--warn)}
+  .sp-nav button.nav-warn:not([aria-current="true"]) .nvi{background:var(--warn-bg);color:var(--warn)}
+  .sp-nav button.nav-warn:hover:not(:disabled):not([aria-current="true"]) .nvi{background:var(--warn-bg);color:var(--warn)}
+  .sp-nav button.nav-warn .nvl{color:var(--warn-fg)}
+  .sp-nav button.nav-warn[aria-current="true"] .nvi{background:var(--warn);color:#fff}
+  #spStatusBody .sp-path{font-family:ui-monospace,Consolas,monospace;font-size:12px;overflow-wrap:anywhere}
   /* hidden 属性必须真的藏住元素:浏览器默认的 [hidden]{display:none} 在**用户代理样式表**里,
      本文件里任何 display 声明都会盖过它(.warn 就写了 display:flex),
-     结果 #cfgWarn 在"没有故障"时也照样画出一条 15px 高的空黄条.这条把它拉回来. */
+     结果带 hidden 的提示条也会被作者样式顶开.这条把它拉回来. */
   [hidden]{display:none !important}
 
   /* ---------- 右下角"回到顶部"浮动按钮 ---------- */
@@ -3403,8 +3431,8 @@
     font-size:10px;line-height:14px;letter-spacing:.3px;white-space:nowrap}
   .sp-frow .p{font-size:var(--sp-sfs,11px);color:var(--fg3);overflow:hidden;
     text-overflow:ellipsis;white-space:nowrap}
-  /* ⚠ 这一列挂过 .warn 类, 而全局另有一条同名规则(第 678 行, 首页那条可关闭的
-     警告横幅: 背景 + 1px 边框 + padding 8px 14px + 圆角 9 + display:flex).
+  /* ⚠ 这一列挂过 .warn 类, 而全局另有一条同名规则(.warn: 背景 + 1px 边框 +
+     padding 8px 14px + 圆角 9 + display:flex; tag.warn 仍在用).
      不在这里重置, 这一列就会变成一颗 36px 高的橙色药丸, 还把整行从 54 顶到 66 --
      2026-11-01 用户截图指认("可见用户列的[仅本机]尺寸太大").
      ⚠ 重置写在 .who 上而不是 .who.warn 上: 以后横幅那条再加属性也污染不到这里.
@@ -3794,7 +3822,7 @@
   /* 旧位置面板整块走警告色: 与其他三个面板区分, 一眼看出"这块是真占了盘的东西".
      不整块染橙底 -- 它可能长期存在(用户就是不搬也不删), 整片橙色会变成常驻警报,
      用户很快免疫. 三层轻量标记: 橙边 + 标题区淡橙底 + 标题前的三角图标.
-     ⚠ 类名是 acc-warn **不是** warn: 全局那条 .warn(配置文件损坏的横幅)带
+     ⚠ 类名是 acc-warn **不是** warn: 全局那条 .warn(tag.warn 等仍在用)带
        display:flex + padding + margin-bottom, 两个类撞在一起会把整个折叠面板变成
        横排 -- 实测表现是标题挤成左边一个小方块, 正文跑到右边一列, 而面板看起来还在.
        以后给 .acc 加修饰类都别用 warn / ok / err 这类通用词. */
@@ -4521,7 +4549,7 @@
   .sp-urd em{font-style:normal;color:var(--acc)}
   .sp-uhint{font-size:11.5px;color:var(--fg3);margin:6px 0 0}
   /* 无账号说明用琥珀: 状态说明而非错误, 与 .sp-overoot 同语义; 红仍只留给不可逆动作.
-     ⚠ 同样要挡全局 .warn 那条横幅(背景/边框/padding/圆角/flex): 这里只要颜色,
+     ⚠ 同样要挡全局 .warn 规则(背景/边框/padding/圆角/flex): 这里只要颜色,
      否则一句 11.5px 的小字会变成一颗橙色药丸(与 .sp-frow .who 是同一个坑). */
   .sp-uhint.warn{color:var(--warn);background:none;border:0;border-radius:0;padding:0;
     display:block}

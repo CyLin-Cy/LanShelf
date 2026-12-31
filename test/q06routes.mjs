@@ -2634,7 +2634,7 @@ const ok = (cond, label, extra) => {
       APP_VERSION: '1.2.3', PORT: 8787, THEME_MODES: ['auto', 'light', 'dark'], THEME_FILE: 'C:\\theme.json', THUMB_BG: '0b0e12',
       LIST_LIMIT: 5000, SEARCH_IDX_FILE: 'C:\\search.idx',
       getOverrides: () => { calls.overrides++; return o.overrides || { 'r/a': { users: ['x'] } }; },
-      getUsers: () => { calls.getUsers++; if (o.usersSetsBroken) rtState.usersBroken = true; return o.users === undefined ? [{ name: 'x' }] : o.users; },
+      getUsers: () => { calls.getUsers++; if (o.usersSetsBroken) rtState.usersBroken = true; if (o.usersSetsRootsBroken) rtState.rootsBroken = true; return o.users === undefined ? [{ name: 'x' }] : o.users; },
       publicUsers: (full) => { calls.pub.push(full); return [{ name: 'x', role: 'admin' }]; },
       getAdminCfg: () => { calls.adminCfg++; return o.cfgAdmin || { remoteEnabled: false, remotePerms: { a: true }, userPerms: { bob: { log: true } } }; },
       lookupUserPerms: (map, name) => { calls.lookup = [map, name]; return o.myPerms || { log: true }; },
@@ -2674,8 +2674,9 @@ const ok = (cond, label, extra) => {
   g = mkCfg({ adm: { ok: false, reason: 'denied' }, principal: { viaLocal: true }, user: { name: 'alice' } });
   let j = (await g.run(), g.out());
   ok(g.calls.json[0][0] === 200 && g.calls.covers === 1 && g.calls.roots === 1 && g.calls.rootsFor && g.calls.rootsFor.name === 'alice' && j.folders.length === 1 && j.folders[0].name === 'v' && j.folders[0].path === 'V' && Object.keys(j.folders[0]).join(',') === 'name,path' && j.overrides === undefined && 'overrides' in j && j.users === undefined && 'users' in j && g.calls.overrides === 0 && g.calls.pub.length === 0, 'config: 非 full 且未通过管理员 -> 过滤为空 visibleRoots: 只回 {name,path}, 不给 overrides/users (键存在值 undefined), 不查 overrides/publicUsers');
-  ok(j.version === '1.2.3' && j.rootLabel === '首页' && j.dataDir === 'C:\\data' && j.appDirWritable === true && j.lanUrls[0] === 'http://192.168.0.2:8787' && j.port === 8787 && j.warnings.length === 0 && j.listLimit === 5000 && j.thumbBg === '#0b0e12', 'config: 顶层版本/标签/数据目录/可写/局域网地址/端口/警告/列表上限/缩略图底色透传');
-  ok(j.userCount === 1 && g.calls.getUsers >= 2 && j.authRequired === true && j.configBroken.folders === false && j.configBroken.users === false, 'config: 用户数取 getUsers().length, 有账号 -> authRequired true; 损坏标记来自运行时');
+  ok(j.version === '1.2.3' && j.rootLabel === '首页' && j.lanUrls[0] === 'http://192.168.0.2:8787' && j.port === 8787 && !('warnings' in j) && j.listLimit === 5000 && j.thumbBg === '#0b0e12' && j.foldersBroken === false, 'config: 顶层版本/标签/局域网地址/端口/列表上限/缩略图底色透传; 无 warnings 键; foldersBroken 为布尔 false');
+  ok(!('configBroken' in j) && !('dataDir' in j) && !('appDirWritable' in j), 'config: 非管理员响应不含 configBroken/dataDir/appDirWritable 三个键');
+  ok(j.userCount === 1 && g.calls.getUsers >= 2 && j.authRequired === true && typeof j.foldersBroken === 'boolean', 'config: 用户数取 getUsers().length, 有账号 -> authRequired true; foldersBroken 恒为布尔');
   ok(j.me.viaLocal === true && j.me.user && j.me.user.name === 'alice' && j.me.role === null && j.me.admin === false, 'config: 未通过管理员时 me 用 principal.viaLocal 与 user 对象, role null, admin false');
   ok(j.admin.remoteEnabled === false && j.admin.remotePerms.a === true && j.admin.myPerms === null && g.calls.lookup === null && g.calls.adminCfg === 2, 'config: 非管理员 myPerms null 不查 lookupUserPerms; getAdminCfg 调两次 (remoteEnabled/remotePerms)');
   ok(j.search.indexFile === '' && j.search.scanError === '' && j.search.lastQuery === null, 'config (D-23): 非管理员隐去索引绝对路径/扫描错误/上次查询');
@@ -2699,11 +2700,12 @@ const ok = (cond, label, extra) => {
   ok(j.search.enabled === true && j.search.indexed === 11 && j.search.dirs === 4 && j.search.ready === false && j.search.scanning === true && j.search.stale === true && j.search.max === 321 && j.search.engine === 'index' && j.search.engineApplied === 'auto' && j.search.enginePendingRestart === true && j.search.indexFile === 'C:\\search.idx' && j.search.scanLimit === 9000 && j.search.hitLimit === true && j.search.limitUsed === 9000 && j.search.scanError === 'disk', 'config: search 计数/状态/引擎/待重启/上限/触顶/错误映射正确');
   ok(j.search.indexLoaded === false && j.search.dirsDone === 8 && j.search.pendingDirs === 2 && j.search.staleHours === 12 && j.search.rebuildHours === 6 && j.search.indexMaintained === true && j.search.indexRoots.join(',') === 'r1,r2' && j.search.indexCoversRoots === false && j.search.indexScanMs === 55 && j.search.size === 99 && j.search.savedAt === 22 && j.search.everything.ver === '2.0', 'config: search 进度/可用率/索引根/覆盖判定/indexStat 展开/everything 透传正确');
   ok(j.search.lastQuery.engine === 'index' && j.search.lastQuery.ms === 8 && j.search.lastQuery.at === 99 && j.search.lastQuery.q === 'abc' && j.search.lastQuery.err === 'e' && j.search.lastQuery.fellBack === true && j.search.lastQuery.fails === 3 && g.calls.eff === 4 && g.calls.mode === 3 && g.calls.srt === 1, 'config: lastQuery 映射完整; searchCfgEffective 调 4 次, searchEngineMode 调 3 次, 运行时只读一次');
-  ok(j.listLimit === 5000 && j.appDirWritable === false && j.lanUrls[0] === 'http://10.0.0.5:8787' && j.warnings.length === 0, 'config: 常量和运行时值按本次 fixture 透传');
+  ok(j.listLimit === 5000 && j.lanUrls[0] === 'http://10.0.0.5:8787' && !('warnings' in j) && !('configBroken' in j) && !('dataDir' in j) && !('appDirWritable' in j) && j.foldersBroken === false, 'config: 远程管理员不含 configBroken/dataDir/appDirWritable 与 warnings; 常量和运行时值按本次 fixture 透传');
 
   g = mkCfg({ query: '?full=0', adm: { ok: true, viaLocal: true, user: null, role: 'admin' }, principal: null, user: null });
   j = (await g.run(), g.out());
   ok(g.calls.overrides === 0 && j.users === undefined && g.calls.pub.length === 0 && j.folders[0].name === 'v' && j.folders[0].path === 'V' && g.calls.rootsFor === null && g.calls.lookup === null && j.admin.myPerms === null && j.me.viaLocal === true && j.me.user === null && j.me.role === 'admin' && j.me.admin === true, 'config: full=0 等同未 full (过滤根, 不给 overrides/users); 本机管理员 myPerms null 不查 lookup');
+  ok(j.configBroken && j.configBroken.folders === false && j.configBroken.users === false && j.dataDir === 'C:\\data' && j.appDirWritable === true && !('warnings' in j), 'config: 本机管理员 (ok 且 viaLocal=true) 返回 configBroken/dataDir/appDirWritable, 无 warnings 键');
 
   g = mkCfg({ adm: { ok: false, reason: 'denied' }, principal: null, user: null, users: [] });
   j = (await g.run(), g.out());
@@ -2712,23 +2714,23 @@ const ok = (cond, label, extra) => {
   g = mkCfg({ query: '', adm: { ok: true, viaLocal: false, user: 'carol', role: 'admin' }, user: null, principal: null, myPerms: { log: true } });
   j = (await g.run(), g.out());
   ok(j.overrides === undefined && j.users === undefined && g.calls.overrides === 0 && g.calls.pub.length === 0 && JSON.stringify(j.admin.myPerms) === JSON.stringify({ log: true }) && g.calls.lookup[1] === 'carol' && g.calls.adminCfg === 3 && j.me.viaLocal === false && j.me.user === 'carol', 'config: 非 full 的远程管理员仍按调用人给 myPerms (lookupUserPerms), 但不给 full 才有的 overrides/users');
+  ok(!('configBroken' in j) && !('dataDir' in j) && !('appDirWritable' in j) && !('warnings' in j), 'config: 非 full 的远程管理员同样不含 configBroken/dataDir/appDirWritable 与 warnings');
 
   g = mkCfg({ rtState: { usersBroken: true, rootsBroken: false, sharpMod: {} }, users: [{ name: 'x' }] });
   j = (await g.run(), g.out());
-  ok(j.warnings.length === 1 && j.warnings[0] === 'users.json 损坏, 已拒绝所有访问. 请在设置页的"用户与账号"中重新保存' && j.authRequired === true && j.configBroken.users === true && j.configBroken.folders === false && g.calls.getUsers === 1, 'config: usersBroken=true -> 顶部仅 users 警告; authRequired 短路不调 getUsers, 仅 userCount 调一次');
+  ok(!('warnings' in j) && j.authRequired === true && j.configBroken.users === true && j.configBroken.folders === false && j.foldersBroken === false && g.calls.getUsers === 1, 'config: usersBroken=true -> 无 warnings 键; authRequired 短路不调 getUsers, 仅 userCount 调一次; 本机管理员 configBroken 反射运行时状态');
 
-  const savedSharpDisable = process.env.SHARP_DISABLE;
-  delete process.env.SHARP_DISABLE;
+  g = mkCfg({ rtState: { rootsBroken: false, usersBroken: false, sharpMod: null } });
+  j = (await g.run(), g.out());
+  ok(!('warnings' in j) && typeof j.foldersBroken === 'boolean', 'config: sharpMod 缺失也不再生成 warnings 字段 (无 warnings 键)');
+
   g = mkCfg({ relocated: true, dataDir: 'D:\\lsdata', rtState: { rootsBroken: false, usersBroken: false, sharpMod: null }, rootsSetsBroken: true, usersSetsBroken: true, users: [{ name: 'x' }] });
   j = (await g.run(), g.out());
-  ok(j.warnings.length === 3 && j.warnings[0] === '程序目录不可写, 配置已改放在 D:\\lsdata. 如需固定位置, 请设置环境变量 LANSHELF_DATA' && j.warnings[1] === 'folders.json 损坏, 文件夹列表已停用. 请在设置页的"共享文件夹"中保存一次以修复' && /^未安装 sharp, 图片缩略图正由 Windows 自带引擎生成/.test(j.warnings[2]) && j.warnings[2].includes('npm i -g sharp'), 'config: 警告按 DATA_DIR_RELOCATED -> rootsBroken(在 getRoots 后刷新) -> usersBroken(在 getUsers 前快照, 故不含) -> sharp 缺失 顺序与文案正确');
-  ok(j.configBroken.folders === true && j.configBroken.users === true && j.authRequired === true, 'config: getUsers 在 authRequired 中把 usersBroken 置真后, configBroken 通过 getter 读到最新 true (非旧快照)');
+  ok(!('warnings' in j) && j.foldersBroken === true && j.authRequired === true && j.configBroken.folders === true && j.configBroken.users === true && j.dataDir === 'D:\\lsdata' && 'appDirWritable' in j, 'config: 无 warnings 键; foldersBroken 与 configBroken 在 getRoots 与 authRequired/getUsers 刷新后读到 true; 本机管理员带 dataDir/appDirWritable');
 
-  process.env.SHARP_DISABLE = '1';
-  g = mkCfg({ rtState: { sharpMod: null } });
+  g = mkCfg({ usersSetsRootsBroken: true, users: [{ name: 'x' }] });
   j = (await g.run(), g.out());
-  ok(j.warnings.length === 1 && j.warnings[0] === 'SHARP_DISABLE 已设置, 图片缩略图强制使用 Windows 自带引擎', 'config: sharp 缺失且 SHARP_DISABLE 已设 -> 只提示 SHARP_DISABLE 强制 Windows 引擎, 不提示未安装');
-  if (savedSharpDisable === undefined) delete process.env.SHARP_DISABLE; else process.env.SHARP_DISABLE = savedSharpDisable;
+  ok(j.foldersBroken === true && j.configBroken.folders === true, 'config: foldersBroken 在 authRequired/getUsers 之后读取 (getUsers 更新 rootsBroken 后可见)');
 
   g = mkCfg({ ff: '', thumbOpt: { videoSecond: 1 } });
   j = (await g.run(), g.out());

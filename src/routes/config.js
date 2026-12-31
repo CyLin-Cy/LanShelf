@@ -8,35 +8,35 @@
      - wantFull = ?full=1; adm = requireAdmin(req); wantFull && !adm.ok -> 403
        需要管理员: 本机页面,托盘令牌,或已登录的远程管理员;
      - cs = getCovers(); folderList = getRoots(); visibleRoots = wantFull ? folderList : rootsFor(user);
-     - warnings (computed before the response object, after getRoots): DATA_DIR_RELOCATED ->
-       relocated warning; rootsBroken -> folders.json warning; usersBroken -> users.json warning;
-       !sharpMod && !SHARP_DISABLE -> sharp missing warning; else !sharpMod && SHARP_DISABLE ->
-       SHARP_DISABLE warning;
-     - 200 object field order/values identical. Mutable module flags (rootsBroken, usersBroken,
-       sharpMod) are read through getConfigRuntime() at the same points as the original live
-       variables: a snapshot after getRoots for warnings, then fresh reads for authRequired
-       (before getUsers, preserving || short-circuit/update order) and configBroken (after).
+     - T-20261231-02: the old top-banner payload is gone (the two sharp long strings were removed
+       with it). configBroken, dataDir and appDirWritable are returned only to the local
+       administrator (adm.ok && adm.viaLocal);
+       remote admins and ordinary content viewers do not receive those fields. foldersBroken is
+       a public boolean for every content viewer (no path/filename) so the home empty state can
+       distinguish broken config from a healthy empty folder list.
+     - 200 object field order/values kept for remaining fields. Mutable module flags are read
+       through getConfigRuntime(): authRequired preserves the || short-circuit before getUsers,
+       then one fresh snapshot supplies foldersBroken/configBroken (after getUsers updates).
        Search runtime state comes from getSearchRuntime() (searchScan/searchIdxLoaded/
        searchEngineApplied/searchLast) captured just before building the response.
      - per-request principal/user come from the dispatch context.
-     - returns everything: version/folders/overrides/rootLabel/authRequired/configBroken/dataDir/
-       appDirWritable/lanUrls/port/warnings/users/userCount/me/admin/covers/videoThumbSecond/
-       videoThumbs/remux/transcoder/encoders/imageThumbs/thumbs/thumbBg/theme/listLimit/search/
-       queues. */
+      - returns: version/folders/overrides/rootLabel/authRequired/foldersBroken/lanUrls/port/users/
+        userCount/me/admin/covers/videoThumbSecond/videoThumbs/remux/transcoder/encoders/
+        imageThumbs/thumbs/thumbBg/theme/listLimit/search/queues; local-admin-only additions:
+        configBroken/dataDir/appDirWritable. */
 
 const route = {
   path: '/api/config',
   methods: ['GET', 'HEAD'],
   auth: 'content',
   perm: null,
-  note: 'settings bootstrap snapshot: roots filtering by full, warnings, me/admin, covers, thumb/themes/search capabilities, queues',
+  note: 'settings bootstrap snapshot: roots filtering by full, foldersBroken, me/admin, covers, thumb/themes/search capabilities, queues; local-admin-only configBroken/dataDir/appDirWritable',
   handler(ctx) {
     const c = ctx || {};
     const req = c.req;
     const res = c.res;
     const u = c.u;
     const user = c.user;
-    const DATA_DIR = c.DATA_DIR;
     // 设置页要全量清单(用来编辑权限):?full=1,判定走 requireAdmin -- 本机页面 / 托盘令牌 /
     // 已登录的远程管理员三条都认. ★ 这里以前写的是"只认本机 + 托盘令牌", 那是 1.10.0 之前的
     // 旧话: 当时注释和 403 文案一起改了, 唯独这两行没跟上, 于是注释比代码严了一整版.
@@ -54,30 +54,15 @@ const route = {
     const folderList = c.getRoots();          // 读一次,顺带刷新 rootsBroken(handle 开头也读过一次,这里是缓存命中)
     // 这个用户看得见的那些文件夹(本机 / full = 全量)
     const visibleRoots = wantFull ? folderList : c.rootsFor(user);
-    // 需要在页面上提示的问题(顶部的黄条):可写性 / 配置损坏
-    const warnings = [];
-    const wr = c.getConfigRuntime();
-    if (c.DATA_DIR_RELOCATED) {
-      warnings.push(`程序目录不可写, 配置已改放在 ${DATA_DIR}. `
-        + '如需固定位置, 请设置环境变量 LANSHELF_DATA');
-    }
-    if (wr.rootsBroken) warnings.push('folders.json 损坏, 文件夹列表已停用. 请在设置页的"共享文件夹"中保存一次以修复');
-    if (wr.usersBroken) warnings.push('users.json 损坏, 已拒绝所有访问. 请在设置页的"用户与账号"中重新保存');
-    // 没装 sharp:功能不受影响,但缩略图慢得多(实测约 15 倍),体积大一倍.
-    // 这种情况以前只在日志里有一行,用户永远不知道 -- 页面上必须说一句,并给出怎么修.
-    if (!wr.sharpMod && !process.env.SHARP_DISABLE) {
-      warnings.push('未安装 sharp, 图片缩略图正由 Windows 自带引擎生成(速度约慢 15 倍, 文件体积约大一倍). '
-        + '如需提升性能, 可安装 sharp: 执行 npm i -g sharp(全局安装, 安装到 Program Files 无需管理员权限), '
-        + '或放入项目的 node_modules. 也可通过 SHARP_PATH 指定 sharp 路径, 程序会自动查找');
-    } else if (!wr.sharpMod && process.env.SHARP_DISABLE) {
-      warnings.push('SHARP_DISABLE 已设置, 图片缩略图强制使用 Windows 自带引擎');
-    }
     const srt = c.getSearchRuntime();
     const searchScan = srt.searchScan || {};
     const searchIdxLoaded = srt.searchIdxLoaded;
     const searchEngineApplied = srt.searchEngineApplied;
     const searchLast = srt.searchLast || {};
     const principal = c.principal;
+    const authRequired = (c.getConfigRuntime().usersBroken || c.getUsers().length > 0);
+    const wrNow = c.getConfigRuntime();
+    const localAdmin = !!(admOk && adm.viaLocal);
     return c.sendJson(res, 200, {
       version: c.APP_VERSION,
       // full 时把 users 一起给出(权限窗口要按名单渲染);过滤后的清单不带名单,免得把
@@ -88,17 +73,19 @@ const route = {
       // 覆盖表只在 ?full=1(即 requireAdmin 通过)时给出
       overrides: wantFull ? c.getOverrides() : undefined,
       rootLabel: '首页',
-      authRequired: (c.getConfigRuntime().usersBroken || c.getUsers().length > 0),
-      // 哪些配置文件是坏的(老字段,前端仍兼容)
-      configBroken: { folders: c.getConfigRuntime().rootsBroken, users: c.getConfigRuntime().usersBroken },
-      // 数据目录 / 可写性:装到 Program Files 这类只读位置时,托盘和页面都要提醒
-      dataDir: c.DATA_DIR,
-      appDirWritable: c.APP_DIR_WRITABLE,
+      authRequired,
+      // 公开布尔: 不含路径 / 文件名, 供所有内容访问者区分"损坏"与"健康为空".
+      foldersBroken: !!wrNow.rootsBroken,
+      // 以下三项只给本机管理员; 远程管理员与普通内容访问者不返回键.
+      ...(localAdmin ? {
+        configBroken: { folders: !!wrNow.rootsBroken, users: !!wrNow.usersBroken },
+        dataDir: c.DATA_DIR,
+        appDirWritable: c.APP_DIR_WRITABLE,
+      } : {}),
       // 局域网地址(托盘菜单"复制局域网地址"的网页等价物).页面顶栏/设置页显示它,
       // 手机用户不用回电脑前看托盘才知道该输哪个地址.
       lanUrls: c.lanUrls(),
       port: c.PORT,
-      warnings,
       // 账号名单只在 wantFull 时给(那是管理视角). 过滤后的清单只给个数 --
       // 托盘气泡需要"有没有账号"这一个数, 而"这台机器上还有哪些账号"不该泄给局域网浏览者.
       // (2026-10-21 之前是无条件 publicUsers(), 等于把账号名表发给任何能通过 Basic 的人.)

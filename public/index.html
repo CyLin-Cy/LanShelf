@@ -183,7 +183,6 @@
   <div class="status" id="status" aria-live="polite"></div>
 </header>
 
-<div id="cfgWarn" class="warn cfgwarn" role="status" hidden></div>
 
 <!-- ☰ 更多菜单:视图(形式 × 档位) / 排序 / 主题 / 刷新当前目录,四节合成**一个**菜单.
      为什么合成一个:原来"排序 / 查看 / 主题"三个按钮各自弹一个菜单,光按钮本身就占 190px,
@@ -3875,20 +3874,30 @@ function render(opts) {
     // 虚拟根(所有文件夹的总览)要分三种情况说,别把"这一类里没有内容"也说成"还没添加文件夹"
     if (!state.dir && !state.q) {
       const kindName = state.filter === 'image' ? '图片' : (state.filter === 'video' ? '视频' : '');
-      if (!((state.cfg && state.cfg.folders) || []).length) {
+      const cfgH = state.cfg || {};
+      const meH = cfgH.me || {};
+      const localAdminH = Boolean(meH.admin && meH.viaLocal);
+      const foldersBrokenH = Boolean(
+        (cfgH.configBroken && cfgH.configBroken.folders) || cfgH.foldersBroken === true);
+      if (!(cfgH.folders || []).length) {
         icon = '📁';
-        // 这里**必须**给一颗真按钮: 一个文件夹都没有时页面上没有任何文件可点, 而灯箱里的
-        // "高级设置..."只有在灯箱里才摸得到(灯箱靠点文件打开) -- 只写一句"去哪里设"就是死路.
-        // data-open-set="folders" 让 openSetPage 之后直接切到共享文件夹分区, 少点一次.
-        // 远程(2026-10-24 C 档)没有那个分区(导航已藏), 给按钮就是死路 -- 换一种说法,
-        // 指回那台电脑. 这条提示只在"零共享"时出现, 远程设备能看到的是同一台服务器的空态.
-        const remote = Boolean(state.cfg && state.cfg.me && state.cfg.me.viaLocal === false);
-        msg = remote
-          ? '尚未添加任何文件夹<br><span style="font-size:13px;opacity:.75">' +
-            '共享文件夹要在服务器那台电脑上添加, 这台设备上无法操作</span>'
-          : '尚未添加任何文件夹<br><span style="font-size:13px;opacity:.75">' +
+        const remote = Boolean(meH.viaLocal === false);
+        if (foldersBrokenH && localAdminH) {
+          icon = '⚠️';
+          msg = '文件夹配置损坏, 列表已停用<br><span style="font-size:13px;opacity:.75">' +
+            'folders.json 无法读取. 到设置页"共享文件夹"重新添加文件夹即可修复</span>' +
+            '<br><button type="button" class="btn" data-open-set="folders">去设置页修复</button>';
+        } else if (foldersBrokenH) {
+          msg = '暂无可用文件夹<br><span style="font-size:13px;opacity:.75">' +
+            '共享文件夹要在服务器那台电脑上管理, 这台设备上无法操作</span>';
+        } else if (remote) {
+          msg = '尚未添加任何文件夹<br><span style="font-size:13px;opacity:.75">' +
+            '共享文件夹要在服务器那台电脑上添加, 这台设备上无法操作</span>';
+        } else {
+          msg = '尚未添加任何文件夹<br><span style="font-size:13px;opacity:.75">' +
             '点下面这颗按钮即可添加(托盘图标右键 -> "打开设置..." 也能进)</span>' +
             '<br><button type="button" class="btn" data-open-set="folders">添加文件夹</button>';
+        }
       } else if (kindName) {
         icon = '🔍';
         msg = `这些文件夹里没有${kindName}<br><span style="font-size:13px;opacity:.75">` +
@@ -10713,7 +10722,7 @@ window.addEventListener('pageshow', (e) => {
   spSyncStart();
   spSyncConnect();                            // pagehide 已断连, bfcache 复活必须重建
   spSyncCatchUp();
-  if (HOST === 'home') spSyncKick('bgchip');
+  if (HOST === 'home') { spSyncKick('bgchip'); spRefreshHomeConfig(); }
   if (HOST === 'settings') spResumeMaybeShow('pageshow:bfcache');
 });
 window.addEventListener('visibilitychange', () => {
@@ -11556,6 +11565,7 @@ const SyncBus = createSyncBus();
 const SP = {
   cfg: null,        // /api/config 的返回(full 优先, 拿不到就是过滤版)
   admin: false,     // 本机管理可用
+  warnOnce: new Set(), // 告警条"暂不提示"的当前页面记录; 重新进入对应分区或刷新即清
   sec: 'cue',       // 当前分区
   status: { data: null, updatedAt: 0, busy: false, error: '', qOpen: false }, // /api/stats 的最近一次成功快照
   thumb: {},        // /api/thumbcache; 首帧前也是合法空对象, 注入式断言不会撞 null
@@ -13210,6 +13220,130 @@ async function spAct(btn, fn) {
  *  cfg 还没到手(undefined)时按"未知"处理 = 不当远程, 免得本机配置读失败的瞬间把分区藏掉. */
 function spIsRemotePage() {
   return Boolean(SP.cfg && SP.cfg.me && SP.cfg.me.viaLocal === false);
+}
+
+/* ---------- 配置损坏告警条 (T-20261231-02) ----------
+   本机管理员在设置页 folders / users 分区看到告警条; 远程管理员与普通用户
+   不显示告警条与标题/导航告警色. configBroken 只存在于本机管理员的响应;
+   foldersBroken 是不含路径的公开布尔, 只用于主页空态区分损坏与健康为空. */
+const SP_WARN_LS = 'fb-sp-warn-dismiss-v1';
+const SP_WARN_IDS = ['folders-broken', 'users-broken'];
+const SP_WARN_TEXT = {
+  'folders-broken': 'folders.json 损坏, 文件夹列表已停用. 请在设置页的"共享文件夹"中重新添加文件夹以修复',
+  'users-broken': 'users.json 损坏, 局域网访问已拒绝. 请在设置页的"用户与账号"中新增或修改一个账号以重建该文件',
+};
+
+/** 读 / 写"不再提示"列表; 不传参数时读, 传数组时写. 读写失败按未关闭处理. */
+function spWarnStore(list) {
+  if (list === undefined) {
+    try {
+      const raw = JSON.parse(localStorage.getItem(SP_WARN_LS) || '[]');
+      return Array.isArray(raw) ? raw.filter((x) => SP_WARN_IDS.indexOf(x) >= 0) : [];
+    } catch (_) { return []; }
+  }
+  const uniq = SP_WARN_IDS.filter((x) => list.indexOf(x) >= 0);
+  try { localStorage.setItem(SP_WARN_LS, JSON.stringify(uniq)); } catch (_) {}
+  return uniq;
+}
+
+/** 从配置对象取告警状态. adminView 只有在 configBroken 存在时才算管理员视角. */
+function spWarnState(cfg) {
+  const c = cfg || {};
+  const me = c.me || {};
+  const cb = (c.configBroken && typeof c.configBroken === 'object') ? c.configBroken : null;
+  const broken = {
+    'folders-broken': cb ? !!cb.folders : c.foldersBroken === true,
+    'users-broken': cb ? !!cb.users : false,
+  };
+  return { adminView: !!cb, localAdmin: Boolean(me.admin && me.viaLocal), broken: broken };
+}
+
+/** 生成内联告警条; 非本机管理员 / 未损坏 / 已被关闭时返回空串. */
+function spWarnBar(cfg, id) {
+  const st = spWarnState(cfg);
+  if (!st.localAdmin || !st.broken[id]) return '';
+  if (SP.warnOnce.has(id) || spWarnStore().indexOf(id) >= 0) return '';
+  const node = id === 'folders-broken' ? 'wbFolders' : 'wbUsers';
+  return '<div class="warnbar" id="' + node + '" role="note">'
+    + '<span class="wic" aria-hidden="true">⚠</span>'
+    + '<span class="wtxt" id="' + node + 'Txt">' + spEsc(SP_WARN_TEXT[id]) + '</span>'
+    + '<span class="wact" role="group" aria-label="告警操作">'
+    + '<button type="button" class="wbtn ghost" data-warn-dismiss="forever" data-warn-id="' + id
+    + '" title="问题修复前不再提示">不再提示</button>'
+    + '<button type="button" class="wbtn" data-warn-dismiss="once" data-warn-id="' + id
+    + '" title="只隐藏本次, 下次进入仍会出现">暂不提示</button>'
+    + '</span></div>';
+}
+
+/** 只同步标题与导航告警色; 独立于告警条是否被关闭. */
+function spWarnSync(cfg) {
+  const st = spWarnState(cfg);
+  for (const id of SP_WARN_IDS) {
+    const on = Boolean(st.localAdmin && st.broken[id]);
+    const sec = id === 'folders-broken' ? 'folders' : 'users';
+    const secEl = document.getElementById(SP_EL[sec]);
+    if (secEl) secEl.classList.toggle('sec-warn', on);
+    const nav = document.querySelector('#spNav button[data-sec="' + sec + '"]');
+    if (nav) nav.classList.toggle('nav-warn', on);
+  }
+}
+
+/** 管理员视角收到完整 configBroken 时清掉已恢复项的关闭记录; 字段缺失不清理. */
+function spWarnReconcile(cfg) {
+  const c = cfg || {};
+  const cb = (c.configBroken && typeof c.configBroken === 'object') ? c.configBroken : null;
+  if (cb && typeof cb.folders === 'boolean' && typeof cb.users === 'boolean') {
+    const broken = { 'folders-broken': cb.folders, 'users-broken': cb.users };
+    const saved = spWarnStore();
+    let changed = false;
+    for (const id of SP_WARN_IDS) {
+      if (!broken[id]) {
+        SP.warnOnce.delete(id);
+        const at = saved.indexOf(id);
+        if (at >= 0) { saved.splice(at, 1); changed = true; }
+      }
+    }
+    if (changed) spWarnStore(saved);
+  }
+  spWarnSync(c);
+}
+
+function spWarnDismiss(id, mode) {
+  if (SP_WARN_IDS.indexOf(id) < 0) return;
+  if (mode === 'once') {
+    SP.warnOnce.add(id);
+  } else if (mode === 'forever') {
+    const saved = spWarnStore();
+    if (saved.indexOf(id) < 0) saved.push(id);
+    spWarnStore(saved);
+    SP.warnOnce.delete(id);
+  } else return;
+  if (id === 'folders-broken') spRenderFolders(); else spRenderUsers();
+}
+
+/** 每次进入分区视为新的一次提示机会; 暂不提示不跨分区进入/刷新保留. */
+function spWarnEnter(sec) {
+  if (sec === 'folders') SP.warnOnce.delete('folders-broken');
+  else if (sec === 'users') SP.warnOnce.delete('users-broken');
+}
+
+/** 主页从 bfcache 恢复时重拉配置并同步页眉与虚拟根空态.
+ *  独立设置页 [#spBack] 回主页走 location.replace('/') 整页重载, 不经过这里. */
+async function spRefreshHomeConfig() {
+  if (HOST !== 'home') return;
+  let cfg;
+  try { cfg = await (await fetch('/api/config')).json(); } catch (_) { return; }
+  state.cfg = cfg;
+  if (cfg && cfg.search && cfg.search.enabled) {
+    state.searchReady = !!cfg.search.ready;
+    state.indexedCount = cfg.search.indexed || 0;
+    state.dirCount = cfg.search.dirs || 0;
+  }
+  spWarnReconcile(cfg);
+  updateFindBtns();
+  if (!state.dir && !state.q) {
+    try { await load('', { fromHistory: true, skipMemo: true }); } catch (_) {}
+  }
 }
 
 /* 未登录只读空态(2026-11-17 重设计): 与权限不足空态 spSecLockNote 同一套视觉语言 --
@@ -15398,6 +15532,9 @@ function spRenderBrowse() {
 function spRenderFolders() {
   const box = $('spFoldersBody');
   if (!box || !SP.cfg) return;
+  spWarnSync(SP.cfg);
+  const fSec = $('spFolders');
+  if (fSec) fSec.removeAttribute('aria-describedby');
   box.classList.remove('sp-lockhost');   /* 换回正常内容: 正文恢复普通块布局 */
   /* 标题行工具位是静态 DOM, 三种早退分支(远程无权限 / 非管理员 / 骨架)也要清干净,
      否则上一次进目录层留下的开关会挂在只读页面上. 各正常分支随后各自重填. */
@@ -15446,6 +15583,10 @@ function spRenderFolders() {
       ? '<button type="button" class="sp-btn pri" data-a="add">+ 添加文件夹</button>' : '';
   }
   if (SP.browse) { spRenderBrowse(); return; }
+  const wstate = spWarnState(SP.cfg);
+  const foldersBroken = Boolean(wstate.localAdmin && wstate.broken['folders-broken']);
+  const warnHtml = spWarnBar(SP.cfg, 'folders-broken');
+  if (fSec && warnHtml) fSec.setAttribute('aria-describedby', 'wbFoldersTxt');
   const d = spFolderData();
   const view = spFolderView();
   /* 首页也是一行(定案): 静态首段 + [查看]. 首段是按钮 --
@@ -15471,7 +15612,9 @@ function spRenderFolders() {
     ? (view === 'grid' ? spFolderCards(d) : spFolderRows(d))
     : '<div class="sp-emptycard">'
       + '<p class="big">暂无文件夹</p>'
-      + '<p class="st">添加后文件会出现在首页, 一次可以选择多个目录</p>'
+      + '<p class="st">' + (foldersBroken
+        ? '清单读取失败. 点下方按钮添加文件夹即可修复.'
+        : '添加后文件会出现在首页, 一次可以选择多个目录') + '</p>'
       + '<button type="button" class="sp-btn pri" data-a="add-empty">添加文件夹</button>'
       + '</div>';
   /* 2026-10-22 晚: 底部那两段操作说明(p.sp-note)删掉(用户要求). 说明文字留在代码注释里,
@@ -15482,7 +15625,7 @@ function spRenderFolders() {
     + '<div class="acts"><button type="button" class="sp-btn" data-a="ovdel" data-k="' + spEsc(k) + '">移除</button></div>'
     + '</div>');
   box.innerHTML =
-    tools + body
+    warnHtml + tools + body
     + (d.orphans.length ? '<h3>找不到对应文件夹的规则</h3><div class="sp-card">' + orphanRows.join('') + '</div>' : '');
   spSelPaint();
 }
@@ -17608,8 +17751,7 @@ async function spSaveFolders(folders, btn) {
   // 算错了就 400.
   const r = await spAct(btn, () => spFetch('/api/roots', { method: 'POST', json: { folders } }));
   if (!r.ok) return false;
-  SP.cfg.folders = r.data.folders || [];
-  SP.cfg.overrides = r.data.overrides || {};
+  await spLoadConfig();
   spRenderFolders();
   return true;
 }
@@ -17623,8 +17765,7 @@ async function spSaveOverrides(overrides, btn, folders) {
     json: { folders: folders || SP.cfg.folders, overrides },
   }));
   if (!r.ok) return false;
-  SP.cfg.folders = r.data.folders || SP.cfg.folders;
-  SP.cfg.overrides = r.data.overrides || {};
+  await spLoadConfig();
   spRenderFolders();
   return true;
 }
@@ -17648,7 +17789,14 @@ function spFlipCard(card, open) {
 function spRenderUsers() {
   const box = $('spUsersBody');
   if (!box || !SP.cfg) return;
+  spWarnSync(SP.cfg);
+  const uSec = $('spUsers');
+  if (uSec) uSec.removeAttribute('aria-describedby');
   if (!SP.admin) { box.innerHTML = spReadonlyNote(); return; }
+  const wstate = spWarnState(SP.cfg);
+  const usersBroken = Boolean(wstate.localAdmin && wstate.broken['users-broken']);
+  const warnHtml = spWarnBar(SP.cfg, 'users-broken');
+  if (uSec && warnHtml) uSec.setAttribute('aria-describedby', 'wbUsersTxt');
   const us = SP.cfg.users || [];
   /* 登录名只有远程管理员会话才有(me.user); 本机免密没有"登录人这回事", 不猜 -- (你) 不标 */
   const meName = String((SP.cfg.me || {}).user || '');
@@ -17730,14 +17878,16 @@ function spRenderUsers() {
      头像/色条角色字承担, 不再切两张卡. 添加卡坐在墙尾, 空态卡独立(文案 2026-10-24 定稿). */
   const order = us.map((u, i) => i)
     .sort((a, b) => (us[a].role === 'admin' ? 0 : 1) - (us[b].role === 'admin' ? 0 : 1));
-  box.innerHTML = (us.length
+  box.innerHTML = warnHtml + (us.length
     ? '<div class="u-wall">' + order.map((i) => card(us[i], i)).join('')
       + '<button type="button" class="u-add" id="spUserAdd">'
       + '<span class="plus" aria-hidden="true">+</span><span>添加账号</span></button></div>'
     /* 空态文案 2026-10-24 用户定稿: server 零账号时对局域网一律拒绝(checkAuth), 本机免密 --
        原句"任何人打开网页都能直接看"与行为相反. */
       : '<div class="sp-uempty"><p class="big">暂无账号</p>'
-        + '<p class="st">暂无账号, 仅本机允许查看网页内容</p>'
+        + '<p class="st">' + (usersBroken
+          ? '账号名单读取失败. 添加一个账号后会重建 users.json.'
+          : '暂无账号, 仅本机允许查看网页内容') + '</p>'
       + '<button type="button" class="sp-btn pri" id="spUserAdd">添加第一个账号</button></div>');
   const add = $('spUserAdd');
   if (add) add.onclick = () => spAddUser(add);
@@ -19261,9 +19411,17 @@ function spStatusHtml() {
   const miss = '<span class="src">暂无数据</span>';
   const up = num(s.uptime);
   const po = num(s.port);
+  const cfgSt = SP.cfg || {};
+  const dirTxt = cfgSt.dataDir
+    ? '<span class="sp-path">' + spEsc(String(cfgSt.dataDir)) + '</span>' : miss;
+  const appTxt = cfgSt.appDirWritable === true ? '可写'
+    : (cfgSt.appDirWritable === false
+      ? '<span class="no">不可写</span> <span class="src">· 配置已放在数据目录</span>' : miss);
   const infoBody = row('程序版本', (s.version !== null && s.version !== undefined && String(s.version) !== '') ? spEsc(String(s.version)) : miss)
     + row('运行时长', up !== null ? spEsc(spStatusUptime(up)) : miss)
-    + row('监听端口', po !== null ? spEsc(String(po)) : miss);
+    + row('监听端口', po !== null ? spEsc(String(po)) : miss)
+    + row('数据目录', dirTxt)
+    + row('程序目录', appTxt);
   const rv = num(mem.rssMB);
   const pv = num(loop.p95Ms);
   const rss = rv !== null ? rv.toFixed(1) + ' MB' : miss;
@@ -20886,6 +21044,7 @@ function spApplySec(sec) {
   }
 }
 function spShowSec(sec) {
+  spWarnEnter(sec);
   spApplySec(sec);
   spLoadSec(sec);
 }
@@ -20990,9 +21149,11 @@ async function spLoadSec(sec) {
 /** 读配置. 先试 full: 成功 = 本机管理员, 一次把 users / overrides 全拿到;
  *  403 = 手机或局域网访问, 退成过滤版(只有能看的文件夹), 并把 admin 置 false. */
 async function spLoadConfig() {
+  let fresh = null;
   try {
     SP.cfg = await spFetch('/api/config?full=1');
     SP.admin = true;
+    fresh = SP.cfg;
     /* T-20261229-07 (F-13): 服务端明确说不是管理员 (me.admin=false) 时, 本地残留的 sid 已无效,
        清掉本地登录态, 胶囊与正文都回到只读/未登录, 不再显示"已登录"假象. */
     if (SP.cfg && SP.cfg.me && SP.cfg.me.admin === false && SP.auth) spAuthClear();
@@ -21004,8 +21165,9 @@ async function spLoadConfig() {
     if (SP.auth) spAuthClear();
     // 退回基础清单. 连它都读不到(会话刚过期)时不能让设置页整个白掉:
     // 保留上一次的 cfg, 让用户至少能看到内容 + 登录条.
-    try { SP.cfg = await spFetch('/api/config'); } catch (_) { SP.cfg = SP.cfg || {}; }
+    try { SP.cfg = await spFetch('/api/config'); fresh = SP.cfg; } catch (_) { SP.cfg = SP.cfg || {}; }
   }
+  if (fresh) spWarnReconcile(fresh); else spWarnSync({});
   /* spNavNote(侧栏顶部说明文字)2026-10-24 整个移除(用户定案): 三种文案
      (本机 / 远程已登录 / 只读)都删, 本机与远程都不再显示. 它想说的
      "只读时怎么拿到管理权" 由登录条(spAuthRender)自己表达. */
@@ -22857,6 +23019,10 @@ function spCloseTopLayer() {
 /* ---------------------------------------------------------------- 各分区的动作 */
 
 async function spOnFolders(b, e) {
+  if (b.dataset && b.dataset.warnDismiss) {
+    spWarnDismiss(b.dataset.warnId, b.dataset.warnDismiss);
+    return;
+  }
   const a = b.dataset.a;
   /* ---- 方案 C §4.3: 长按/连选之后抬手, 浏览器会补发一次合成 click ----
      不吞的后果是"长按选中一项, 界面同时跳进了那个目录". 必须在**第一行**:
@@ -23164,6 +23330,10 @@ document.addEventListener('click', (e) => {
 }, true);
 
 async function spOnUsers(b) {
+  if (b.dataset && b.dataset.warnDismiss) {
+    spWarnDismiss(b.dataset.warnId, b.dataset.warnDismiss);
+    return;
+  }
   const a = b.dataset.a;
   /* 门禁卡翻面(2026-11-02 重做): 正面整面 data-a="card" = 翻开; 背面空白区
      data-a="unflip" 与 [收起操作](u-unflip, 刻意不带 data-a, 免得混进测试的动作计数)
@@ -25628,27 +25798,6 @@ window.addEventListener('hashchange', () => {
 });
 
 /* ------------------------------------------------------------------ boot */
-/** 服务端报的问题(配置损坏 / 程序目录不可写)用顶部黄条显示:钉在 header 下面,不让关.
- *  服务端已经把所有要说的话放在 cfg.warnings 里,这里优先用它;没有这个字段时(兜底),
- *  就退回用 configBroken 自己拼. */
-function showConfigWarning(cfg) {
-  const el = $('cfgWarn');
-  if (!el) return;
-  let bits = (cfg && Array.isArray(cfg.warnings)) ? cfg.warnings.filter(Boolean) : [];
-  if (!bits.length) {
-    const cb = (cfg && cfg.configBroken) || null;
-    if (cb && cb.folders) {
-      bits.push('folders.json 损坏, 文件夹列表已停用. 请在设置页的"共享文件夹"中保存一次以修复');
-    }
-    if (cb && cb.users) {
-      bits.push('users.json 损坏, 已拒绝所有访问. 请在设置页的"用户与账号"中重新保存');
-    }
-  }
-  if (!bits.length) { el.hidden = true; return; }
-  el.textContent = '⚠ ' + bits.join(';');
-  el.hidden = false;
-}
-
 /** 采纳**用户选的那一档**.
  *  head 里那段脚本已经把结果算好放在 window.__fbTheme 上了(偏好来自
  *  localStorage -> 服务端注入的 cookie/默认主题 -> auto),这里直接接过来.
@@ -26044,7 +26193,7 @@ playerGlue.init();
     if (HOST === 'home') spSyncKick('bgchip');  // 主文档角标域激活; 无任务时 gate 自然挡住
     try {
       state.cfg = await (await fetch('/api/config')).json();
-      showConfigWarning(state.cfg);
+      spWarnReconcile(state.cfg);
       // 缩略图衬底:见 applyTheme() -- 那里按"服务端底色 vs 主题默认"决定用哪个.
       // 以前是在这一行直接 setProperty 钉死服务端底色,结果**白天主题也被刷成暗色衬底**
       // (暗色衬底是服务端把透明图压成 JPEG 时铺的底色,浅色主题下看着就是一块黑边).
@@ -26060,8 +26209,8 @@ playerGlue.init();
       // 这里以前会插一条"图片直接加载原图..."的提示条(带一个不再提示的 x,存在
       // localStorage 的 fb-note-hidden 里).2026-09 按用户要求**整条移除**:
       // 它占着页面上方一条,而说的都是本来就看得出来的事(缩略图只进缓存目录,不动源文件).
-      // 真正的故障提示不在这里 -- 那是 showConfigWarning()(配置损坏 / 目录不可写),
-      // 只有真出问题才出现,保留.
+      // 2026-12-31: 主页全局故障黄条已移除; 配置损坏由设置页分区与主页空态承接,
+      // 复发重置统一走 spWarnReconcile().
     } catch (_) { state.cfg = { rootLabel: '首页', folders: [], videoThumbs: false }; }
     // 主题落 DOM.配置读得到时上面 try 里已经落过一次了(那次是为了缩略图衬底),
     // 这一次是保证"配置读不到"那条路也落.偏好**不在这里读**:state.theme 在 init 最开头

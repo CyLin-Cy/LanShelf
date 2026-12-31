@@ -355,6 +355,41 @@ try {
     "Stop-ExitWatch",
     "ok ($script:ExitWatchTimer -eq $null -and $wt[0].handle.Stopped -and $wt[0].handle.Disposed) 'Stop-ExitWatch stops and disposes timer'",
     "$script:UiCalls.Clear(); $env:LANSHELF_EXIT_WATCH='0'; Start-ExitWatch; ok ($script:ExitWatchTimer -eq $null -and @($script:UiCalls | Where-Object { $_.kind -eq 'timer' }).Count -eq 0) 'LANSHELF_EXIT_WATCH=0 disables exit watch'; Remove-Item Env:LANSHELF_EXIT_WATCH",
+    /* ---- 1f. Get-ConfigSummary: configBroken 派生提示, 不读旧 warnings (T-20261231-02) ---- */
+    "function New-CfgRes([string]$cbJson, [string]$dataDir, [string[]]$legacyWarnings) {",
+    "  $data = [ordered]@{ folders = @([pscustomobject]@{ path = 'C:\\lan' }); userCount = 1; appDirWritable = $false }",
+    "  if ($null -ne $cbJson) { $data['configBroken'] = ($cbJson | ConvertFrom-Json) }",
+    "  if ($null -ne $dataDir) { $data['dataDir'] = $dataDir }",
+    "  if ($null -ne $legacyWarnings) { $data['warnings'] = @($legacyWarnings) }",
+    "  return @{ ok = $true; data = [pscustomobject]$data }",
+    "}",
+    "$script:RootWritable = $true",
+    "$foldersNote = 'folders.json 损坏, 文件夹列表已停用. 请在设置页的\"共享文件夹\"中重新添加文件夹以修复'",
+    "$usersNote = 'users.json 损坏, 局域网访问已拒绝. 请在设置页的\"用户与账号\"中新增或修改一个账号以重建该文件'",
+    "$s = Get-ConfigSummary (New-CfgRes '{\"folders\":true,\"users\":true}' 'D:\\lsdata' @('旧警告'))",
+    "ok ($s.Notes.Count -eq 2) 'configBroken both true -> exactly 2 notes (legacy warnings ignored)'",
+    "ok ($s.Notes -contains $foldersNote) 'folders broken note matches brief wording exactly'",
+    "ok ($s.Notes -contains $usersNote) 'users broken note matches brief wording exactly'",
+    "ok (-not (($s.Notes -join '|') -match '旧警告')) 'legacy warnings text does not enter Notes when configBroken present'",
+    "$s = Get-ConfigSummary (New-CfgRes '{\"folders\":true,\"users\":false}' 'D:\\lsdata' @('旧警告'))",
+    "ok ($s.Notes.Count -eq 1 -and $s.Notes[0] -eq $foldersNote) 'configBroken folders only -> only folders note'",
+    "$s = Get-ConfigSummary (New-CfgRes '{\"folders\":false,\"users\":true}' 'D:\\lsdata' $null)",
+    "ok ($s.Notes.Count -eq 1 -and $s.Notes[0] -eq $usersNote) 'configBroken users only -> only users note'",
+    "$s = Get-ConfigSummary (New-CfgRes '{\"folders\":false,\"users\":false}' 'D:\\lsdata' @('旧警告'))",
+    "ok ($s.Notes.Count -eq 0) 'configBroken both false + legacy warnings -> no notes'",
+    "$s = Get-ConfigSummary (New-CfgRes $null 'D:\\lsdata' @('旧警告'))",
+    "ok ($s.Notes.Count -eq 0) 'configBroken missing + legacy warnings -> no notes (missing is not broken)'",
+    "$s = Get-ConfigSummary (New-CfgRes 'null' 'D:\\lsdata' @('旧警告'))",
+    "ok ($s.Notes.Count -eq 0) 'configBroken null + legacy warnings -> no notes'",
+    "$script:RootWritable = $false",
+    "$s = Get-ConfigSummary (New-CfgRes '{\"folders\":false,\"users\":false}' 'D:\\lsdata' @('旧警告'))",
+    "ok ($s.Notes.Count -eq 1) 'RootWritable false -> exactly one note'",
+    "ok ($s.Notes[0] -match '^程序目录不可写') 'RootWritable false note starts with 程序目录不可写'",
+    "ok ($s.Notes[0].Contains('D:\\lsdata')) 'RootWritable false note carries dataDir from response'",
+    "ok (-not $s.Notes[0].Contains('旧警告')) 'RootWritable false note does not use legacy warnings'",
+    "$s = Get-ConfigSummary (New-CfgRes '{\"folders\":true,\"users\":true}' 'D:\\lsdata' @('旧警告'))",
+    "ok ($s.Notes.Count -eq 3 -and ($s.Notes -join '|').Contains('D:\\lsdata')) 'RootWritable false + both broken -> 3 notes incl. dataDir'",
+    "$script:RootWritable = $true",
     "Write-Host 'UNIT_DONE'",
   ].join('\n');
   fs.writeFileSync(psTest, unit, 'utf8');
@@ -404,6 +439,7 @@ try {
   const dupInTray = supNames.filter((n) => new RegExp('^function\\s+' + n + '\\b', 'm').test(traySrc2));
   ok(dupInTray.length === 0, 'tray.ps1 不再重复定义这 ' + supNames.length + ' 个函数 (无二义性)', dupInTray.join(','));
   ok(/Start-ExitWatch/.test(traySrc2) && /Stop-ExitWatch/.test(traySrc2), 'tray.ps1 主流程启动并停止退出监督定时器');
+  ok(!/warnings/i.test(traySrc2), 'tray.ps1 不再引用 warnings 字面 (Notes 由 configBroken 派生)');
 
   /* ---------- 2. 真机: 临时目录里的 tray.ps1 + server.js ---------- */
   console.log('\n真托盘 (端口 ' + PORT + ', 临时目录)');

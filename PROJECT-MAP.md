@@ -8,9 +8,9 @@
 
 ## server.js
 
-`server.js` 共 9625 行, 431 个顶层函数, 34 个分区.
+`server.js` 共 9932 行, 441 个顶层函数, 34 个分区.
 
-归属来自 `tools/dev/sections.mjs` 的函数名精确匹配 (365/431 已归类).
+归属来自 `tools/dev/sections.mjs` 的函数名精确匹配 (365/441 已归类).
 
 > 注意: 函数在文件里的**物理顺序与分区不一致** (例如 `writeFileAtomic` 属 utilities,
 > 但物理位置排在 ffmpeg 家族之后). 所以下表是"逻辑归属", 不是"物理边界".
@@ -52,7 +52,7 @@
 | raw files: 静态文件 | 8 | `acceptGzip` `staticGz` `derivedDocGet` `derivedDocPut` `readStaticCached` `serveIndex` `serveSettings` `serveStatic` |
 | 路由 | 2 | `handleContentLogin` `handle` |
 | 初始化 | 2 | `consoleSupportsUtf8` `main` |
-| (未归类) | 66 | `canonicalDataDirKey` `instanceLockPipeName` `probeInstanceLockHolder` `acquireInstanceLock` `anyAutoOn` `exitAfterLogFlush` `cleanLogText` `redactLogSecrets` `sanitizeReqUrlForLog` `winPathNorm` `isDriveAbsoluteLocal` `pathUnder` `toolTempRoots` `toolTrustedRoots` `canonicalToolPath` `inspectSharpCandidate` `inspectFfmpegCandidate` `verifyFfmpegExe` `updateBrowseOpts` `updateRootsCfg` `resolveCandidate` `resolvePathUnfilteredAsync` `resolvePathAsync` `userKeyEpoch` `updateAdminCfg` `auditHealthInfo` `appendAuditRaw` `scheduleAuditRetry` `flushAuditRetry` `adminAuditStrict` `auditToolPath` `isLoopbackIp` `verifyLocalToken` `evaluateSource` `isTrustedLocalSource` `resolvePrincipal` `isDocumentRoutePath` `persistCfgOrThrow` `updateSearchCfg` `getSearchSvc` `sSt` `updateCovers` `updateThumbCfg` `effectiveCapMode` `effectiveCapLimit` `readCapState` `eventLoopStats` `memoryStats` `getThumbSvc` `autoCutoffMs` `planTrim` `applyTrim` `admitPlay` `playAdmissionError` `getPlaySvc` `getLastTranscode` `getSubSvc` `mp4AudioChannels` `mp4AacChannels` `parseAscChannels` `rawContentPolicy` `contentDispositionName` `sendMethodNotAllowed` `sendCfgSaveError` `validateHostShell` `validateHostShellOnce` |
+| (未归类) | 76 | `canonicalDataDirKey` `instanceLockPipeName` `probeInstanceLockHolder` `acquireInstanceLock` `anyAutoOn` `exitAfterLogFlush` `cleanLogText` `redactLogSecrets` `sanitizeReqUrlForLog` `winPathNorm` `isDriveAbsoluteLocal` `pathUnder` `toolTempRoots` `toolTrustedRoots` `canonicalToolPath` `inspectSharpCandidate` `inspectFfmpegCandidate` `verifyFfmpegExe` `updateBrowseOpts` `updateRootsCfg` `normRelPath` `relFromReal` `rootForReal` `canAccessReal` `resolveCandidate` `resolvePathUnfilteredAsync` `resolvePathAsync` `userKeyEpoch` `updateAdminCfg` `normAdminName` `rateLimitName` `auditHealthInfo` `appendAuditRaw` `scheduleAuditRetry` `flushAuditRetry` `adminAuditStrict` `auditToolPath` `isLoopbackIp` `verifyLocalToken` `evaluateSource` `isTrustedLocalSource` `resolvePrincipal` `isDocumentRoutePath` `persistCfgOrThrow` `updateSearchCfg` `getSearchSvc` `sSt` `updateCovers` `activeReadKey` `isActiveRead` `incActiveRead` `decActiveRead` `updateThumbCfg` `effectiveCapMode` `effectiveCapLimit` `readCapState` `eventLoopStats` `memoryStats` `getThumbSvc` `autoCutoffMs` `planTrim` `applyTrim` `admitPlay` `playAdmissionError` `getPlaySvc` `getLastTranscode` `getSubSvc` `mp4AudioChannels` `mp4AacChannels` `parseAscChannels` `rawContentPolicy` `contentDispositionName` `sendMethodNotAllowed` `sendCfgSaveError` `validateHostShell` `validateHostShellOnce` |
 
 ### 代码里的锚点路标
 
@@ -94,13 +94,26 @@
 
 ## public/index.html
 
-`public/index.html` 共 23263 行, 732 个函数, 105 个分区 (含文件头).
+`public/index.html` 共 26312 行, 922 个函数, 122 个分区 (含文件头).
 
 这里的归属按锚点区间算 -- index.html 的锚点是逐段写的, 物理顺序与逻辑分区基本一致.
 
 | 分区 | 函数数 | 函数 |
 | --- | --- | --- |
 | (文件头) | 1 | `themeResolve` |
+| pure helpers */ | 33 | `pad2` `formatTime` `formatAriaTime` `mapDragToDelta` `seekableRanges` `clampSeekTarget` `applySeekPreview` `gestureStep` `detectPlayerMode` `finiteOr` `hasValue` `videoContentRect` `subtitleGeometry` `normalizeSubPos` `stepSubPos` `normalizeSubFont` `stepSubFont` `subtitleFontPx` `shouldAutoHide` `resolveVisible` `resolveStage` `isHevcCodec` `probeHevcDecode` `silentVideoFailure` `normalizeMode` `readStoredMode` `writeStoredMode` `randInt` `shuffleCopy` `shuffleReset` `shuffleNext` `videoQueueIndices` `modeMenuHtml` |
+| controller */ | 3 | `createController` `now` `buildDom` |
+| visibility ---- */ | 12 | `snapshot` `inChromeFocus` `setInert` `fullscreenActive` `videoFsOn` `applyChrome` `syncVisible` `clearHideTimer` `scheduleHide` `showControls` `toggleControls` `hideControls` |
+| playback mode selector ---- */ | 10 | `modeMeta` `renderModeButton` `syncModePanelSelection` `applyMode` `focusModeItem` `placeModeMenu` `openModeMenu` `closeModeMenu` `toggleModeMenu` `setAutoNext` |
+| HUD ---- */ | 4 | `hideHudNow` `paintHud` `showPreview` `fadeHud` |
+| UI sync ---- */ | 7 | `updatePlayUi` `updateMuteUi` `updateFsUi` `updateBuffer` `updateProgress` `startRaf` `stopRaf` |
+| media events ---- */ | 13 | `onPlay` `onPause` `onEnded` `onPlaying` `onWaiting` `onReady` `onMeta` `onTime` `onProgress` `onSeek` `onVolume` `onError` `onEmptied` |
+| commands ---- */ | 4 | `togglePlay` `toggleMute` `seekTo` `seekBy` |
+| fullscreen ---- */ | 7 | `fsElement` `isFullscreenLike` `enterPseudoFs` `exitPseudoFs` `onFsChange` `toggleFullscreen` `refreshLayout` |
+| video gestures ---- */ | 7 | `rectOfVideo` `onVideoPointerDown` `onVideoPointerMove` `onVideoPointerUp` `onVideoPointerCancel` `onVideoClick` `handleVideoTap` |
+| progress slider ---- */ | 8 | `ratioAt` `targetAt` `paintDragPreview` `onProgDown` `onProgMove` `onProgUp` `onProgCancel` `onProgKey` |
+| bind / unbind ---- */ | 4 | `resetState` `bind` `unbind` `setEnabled` |
+| mount ---- */ | 5 | `mount` `destroy` `reset` `setVideoKind` `onViewerClose` |
 | 滚动位置记忆 + 右下角"回到顶部"按钮 */ | 9 | `readScrollMap` `scrollKey` `rememberScroll` `recallScroll` `applyScroll` `setFab` `scrollToTop` `goUp` `thumbSrcset` |
 | 浏览图源:图片卡片/列表取缩略图还是原图 | 2 | `useThumbFor` `listImageThumb` |
 | 缩略图禁令(手机端):via 之类的国产浏览器会自己拦截长按 <img> | 1 | `setCoverBg` |
@@ -119,13 +132,15 @@
 | viewer */ | 1 | `revokeViewerBlob` |
 | 灯箱"下载"按钮 | 2 | `getDlAnchor` `handleDownload` |
 | 灯箱预加载(Phase 1:图片) | 19 | `vprePlan` `vpreSaveData` `vpreKeepable` `vpreAllowed` `vpreWarm` `vprePump` `vpreKick` `vpreTake` `vphPick` `vphMode` `cardThumbSrc` `vpreReset` `setViewerControls` `setConvertBar` `convertBarOff` `adoptStatusCard` `paintStatusCard` `refreshConvertPos` `placeViewerToast` |
-| 转封装任务状态条 | 13 | `expectJobSoon` `bgToast` `openRel` `bgNow` `jobKindWord` `convertWord` `renderBgChip` `pollBgJobs` `refreshJobsNow` `syncJobs` `patchJobBadges` `jobFor` `checkPlayDone` |
+| 转封装任务状态条 | 6 | `expectJobSoon` `playClientId` `openRel` `bgNow` `jobKindWord` `convertWord` |
+| #bgChip: 收起态圆形 + 展开态后台任务面板 (T-20261228-07 / 08) | 20 | `bgcPrefersCollapsed` `bgcSaveCollapsed` `ensureBgChipDom` `bgcSetCollapsed` `updateBgChipFade` `captureBgFocus` `bgcFocusRow` `restoreBgFocus` `bgcFocusAfterCancel` `flashRelCard` `bgcOpenJob` `bgcCancelJob` `onBgChipClick` `renderBgChipPanel` `renderBgChip` `pollBgJobs` `refreshJobsNow` `syncJobs` `patchJobBadges` `jobFor` |
+| 布局联动 (T-20261228-06 / 07 / 08) | 1 | `layoutBgChipStack` |
+| 底部常驻完成通知栏 (T-20261228-06, 与 07/08 联动) | 13 | `doneTaskKey` `doneAckedTrim` `ackPlayDone` `doneLabel` `ensureDoneDock` `doneHtml` `captureDoneFocus` `restoreDoneFocus` `renderDoneDock` `ackDoneEvent` `afterDockAction` `onDoneDockClick` `checkPlayDone` |
 | "进入电影"的选择框 | 11 | `showChooseDialog` `hideChooseDialog` `showViewerCard` `showViewerCancelled` `hideViewerCancelled` `showViewerRefused` `measureViewerTexts` `showViewerHint` `hideViewerHint` `showViewerPctParts` `hideViewerPct` |
 | 浮层里的 .ts MSE 播放器(同一时刻最多一个) | 28 | `stopTsPlayer` `tsSleep` `tsAheadSec` `startTsPlayer` `tsProbe` `tsAnchor` `tsFetchLoop` `tsAppendLoop` `tsTrim` `tsSeekGuard` `tsPlayerFail` `remuxReason` `openLinkUrl` `openGoHref` `loadOpenInfo` `loadOpenInfoFailed` `applyOpenInfo` `revealOpenBtn` `jumpOpen` `hideOpenLink` `shortName` `fillOpenLink` `showOpenLink` `copyPlainText` `linkPanelShouldExit` `vOpenToast` `openViewer` `showCurrent` |
 | 字幕(3.3) | 1 | `subCacheSet` |
-| 三行标题的读数文案 | 4 | `subNudgeText` `subFontText` `subFontChanged` `subPref` |
-| 按片记忆(2026-10-21 定案): 键 fb-vsub:<rel>, 值 { t, o, n } | 24 | `vSubKey` `loadVideoSubPrefs` `saveVideoSubPrefs` `beginVideoSubPrefs` `tryRestoreSubTrack` `snapshotCueBaseline` `applySubOffset` `applySubStyle` `resetCuePosition` `applySubFont` `setSubOffset` `nudgeSubLine` `resetSubLine` `syncSubMenu` `setSubFont` `subHint` `hideSubHint` `subOpen` `closeSubMenu` `syncSubScroll` `clearSubTrack` `applySubsInfo` `subNameSpans` `renderSubMenu` |
-| 字幕字号: 这一组才是真正的三选一, 所以三格是 menuitemradio(带 aria-checked) | 2 | `attachSubTrack` `loadSubtitle` |
+| 标题读数 | 6 | `subNudgeText` `subFontText` `subFontChanged` `subPosChanged` `normalizeSubPos` `normalizeSubFont` |
+| 按片记忆(2026-12-27 重设计): 键 fb-vsub:<rel>, 值 { t, o, p } | 28 | `vSubKey` `loadVideoSubPrefs` `saveVideoSubPrefs` `beginVideoSubPrefs` `tryRestoreSubTrack` `snapshotCueBaseline` `applySubOffset` `refreshSubtitleLayer` `applySubFont` `setSubOffset` `nudgeSubLine` `resetSubLine` `saveSubFontSize` `stepSubFont` `setSubFont` `resetSubFont` `syncSubMenu` `subHint` `hideSubHint` `subOpen` `closeSubMenu` `syncSubScroll` `clearSubTrack` `applySubsInfo` `subNameSpans` `renderSubMenu` `attachSubTrack` `loadSubtitle` |
 | 外挂字幕(.srt / .vtt) | 8 | `langTag` `guessLangFromName` `loadExtSubtitle` `switchAudio` `step` `closeViewer` `focusablesIn` `trapTab` |
 | 手机:手指左右滑 = 上一张 / 下一张 | 4 | `vSeekProbe` `vSeekMoved` `vSwipeDecide` `vSeekAbort` |
 | 多选态的返回键 | 1 | `onCrumbClick` |
@@ -141,11 +156,12 @@
 | 预览窗: 三段场景在同一个文件里, 靠 seek 切 | 4 | `spSeekScene` `startSpPreview` `stopSpPreview` `spShowMissing` |
 | 自绘调色浮层: 打开/关闭, 当前色 + 十六进制, 2D 色域板, 色相滑杆, 最近使用 ---- */ | 5 | `cuePopOpen` `openCuePop` `closeCuePop` `cueFieldPointer` `commitCueHexInput` |
 | 设置页: 管理分区 | 1 | `spFetch` |
-| 统一数据-画面同步总线 SyncBus | 27 | `spSyncMerge` `spSyncStable` `spSyncStableKey` `spBrowseVisibleAncestor` `spFoldersSyncRefresh` `spFoldersPendingConsume` `spSyncRenderQueue` `spSyncRenderHeld` `spSyncRenderFlush` `spSyncRenderRelease` `spSyncRenderFocusTimeout` `spSyncMarkDirty` `spSyncClearDirty` `spSyncClearAllDirty` `spSyncWatchDirty` `spSyncDedupFetch` `spSyncFrozen` `spSyncTick` `spSyncStart` `spSyncBackoff` `spSyncRun` `spSyncKick` `spSyncRestart` `spSyncPause` `spSyncLeave` `spSyncStop` `spSyncCatchUp` |
+| 统一数据-画面同步总线 SyncBus | 31 | `spSyncMerge` `spSyncStable` `spSyncStableKey` `spBrowseVisibleAncestor` `spFoldersSyncRefresh` `spFoldersPendingConsume` `spSyncRenderQueue` `spSyncRenderHeld` `spSyncRenderFlush` `spSyncRenderRelease` `spSyncRenderFocusTimeout` `spSyncMarkDirty` `spSyncClearDirty` `spSyncClearAllDirty` `spSyncClearDirtyDomain` `spSyncClearDirtyFields` `spSyncHoldOnLoad` `spSecRender` `spSyncWatchDirty` `spSyncDedupFetch` `spSyncFrozen` `spSyncTick` `spSyncStart` `spSyncBackoff` `spSyncRun` `spSyncKick` `spSyncRestart` `spSyncPause` `spSyncLeave` `spSyncStop` `spSyncCatchUp` |
 | 失效信号长连接 | 5 | `spSyncDisconnect` `spSyncScheduleRetry` `spSyncAuthLeave` `spSyncConnect` `spSyncInvalidate` |
 | 数据域 spec 注册表 | 1 | `spSyncReg` |
 | 局部渲染壳 | 9 | `spSearchSlot` `spIdxHtml` `spBgChipApply` `spBgChipRender` `spEverythingDone` `spJobsPick` `spConvPick` `spSessPick` `spSyncRegisterSpecs` |
-| 管理员登录 | 14 | `spAuthLoad` `spAuthSave` `spAuthClear` `spRandB64` `spLogin` `spAuthRender` `spAuthPopClose` `spAuthPopOpen` `spOnLogin` `spLogout` `spAct` `spIsRemotePage` `spReadonlyNote` `spCopy` |
+| 管理员登录 | 12 | `spAuthLoad` `spAuthSave` `spAuthClear` `spRandB64` `spLogin` `spAuthRender` `spAuthPopClose` `spAuthPopOpen` `spOnLogin` `spLogout` `spAct` `spIsRemotePage` |
+| 配置损坏告警条 (T-20261231-02) | 10 | `spWarnStore` `spWarnState` `spWarnBar` `spWarnSync` `spWarnReconcile` `spWarnDismiss` `spWarnEnter` `spRefreshHomeConfig` `spReadonlyNote` `spCopy` |
 | 浮层的键盘焦点 | 19 | `spFocusLayerRoot` `spRestoreFocus` `spDialog` `spDialogClose` `spAsk` `spDefaultLock` `spPermLock` `spNumLock` `spSecDenied` `spSecLockNote` `spSecLockWhy` `spNeed` `spNeedInput` `spNeedNumDisabled` `spLockHost` `spSrResetLock` `spSeg` `spSegLockAttrs` `spPickUsers` |
 | 目录选择浮层 | 20 | `spNormDir` `spInDir` `spPickGo` `spPickJump` `spPickInput` `dirBoxes` `spCrumbList` `spPickDir` `spBrowseOpen` `spBrowseExit` `spBrowseRemember` `spBrowseRestore` `spBrowseUp` `spBrowseGo` `spBrowseJump` `spBrowseLeave` `spBrowseAnno` `spBrowseLoad` `spBrowseMore` `spBrowseCrumbSegs` |
 | 覆盖表的 key(给分区浏览用, 与 server.js 同口径) */ | 6 | `spRelIn` `spOvKeyFor` `spDirClose` `spDirLoad` `spDirRepaint` `spDirPaint` |
@@ -187,7 +203,8 @@
 | 六份菜单的开关:选完 / 外点 / 滚动 / 视口变化都从 closeAllMenus 走 | 1 | `closeAllMenus` |
 | 视口变了就得重新量卡片/行高 | 10 | `handleViewportChange` `searchOpen` `searchActive` `syncSearchBtn` `openSearch` `closeSearch` `updateFindBtns` `leaveServerSearch` `runSearch` `dirFromHash` |
 | #set | 1 | `isSetHash` |
-| boot */ | 5 | `showConfigWarning` `adoptThemePref` `bootShared` `bootSettings` `bootHome` |
+| boot */ | 1 | `adoptThemePref` |
+| T-20261227-01: custom subtitle overlay ---------------- */ | 34 | `subModeOn` `ensureSubLayer` `hideSubOverlay` `subOverlayAllowed` `playerGlueBlocked` `appendCueRich` `renderSubContent` `layoutSubOverlay` `refreshSubOverlay` `onSubTrackCueChange` `onSubVideoTime` `onSubVideoSeek` `onSubVideoMeta` `onSubVideoEmptied` `onSubVideoError` `bindSubEventsOnce` `bindSubVideo` `rebindSubTrack` `ensureSubLayerReady` `modeOf` `videoQueue` `resetBag` `onModeChange` `onManualNav` `onViewerCloseGlue` `dismissTransientForMode` `replayCurrent` `currentVideoEntry` `willAutoContinue` `onNaturalEnded` `init` `bootShared` `bootSettings` `bootHome` |
 
 ## 路由表 (server.js 的 /api 与静态入口)
 

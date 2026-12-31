@@ -6734,9 +6734,11 @@ ok(/okText: okText \|\| '确认'/.test(HTML_SRC)
   && (HTML_SRC.match(/okText: okText \|\| '确定'/g) || []).length === 1
   && /id="spAskOk"[^>]*>确定</.test(HTML_SRC),
   '计划B 顺位1: 保留 07:17 定案(spPermAsk 确认 / spAsk 确定)', '');
-ok(/folders\.json 损坏, 文件夹列表已停用\. 请在设置页的"共享文件夹"中保存一次以修复/.test(HTML_SRC)
-  && /users\.json 损坏, 已拒绝所有访问\. 请在设置页的"用户与账号"中重新保存/.test(HTML_SRC),
-  '计划B 顺位1: 前端兜底黄条文案已与 server.js 同步', '');
+ok(HTML_SRC.indexOf('folders.json 损坏, 文件夹列表已停用. 请在设置页的"共享文件夹"中保存一次以修复') < 0
+  && HTML_SRC.indexOf('users.json 损坏, 已拒绝所有访问. 请在设置页的"用户与账号"中重新保存') < 0
+  && HTML_SRC.indexOf('folders.json 损坏, 文件夹列表已停用. 请在设置页的"共享文件夹"中重新添加文件夹以修复') >= 0
+  && HTML_SRC.indexOf('users.json 损坏, 局域网访问已拒绝. 请在设置页的"用户与账号"中新增或修改一个账号以重建该文件') >= 0,
+  '2026-12-31 (T-20261231-02): 旧前端兜底黄条文案已移除, 新 folders/users 告警条文案在页面中', '');
 /* 计划B 顺位3 (B3): 开发者词清出界面. 注释里的同形串按 §3 保留, 所以只钉界面串原文,
    不用全文 grep -- 源码里 "解不了" / "兜底" 在注释里还有多处 (TS_FAIL_HTML 上方说明 /
    forceRemux 那段 / evFallbackNote / PowerShell 等). */

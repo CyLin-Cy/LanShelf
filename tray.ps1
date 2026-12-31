@@ -252,8 +252,12 @@ function Get-ConfigSummary($res) {
   if ($res -and $res.ok) {
     foreach ($f in @($res.data.folders)) { if ($f -and $f.path) { $folderList += [string]$f.path } }
     if (-not $folderList.Count) { $noFolder = $true }
-    # 服务端报的问题(程序目录不可写,配置损坏...)也带一句
-    foreach ($w in @($res.data.warnings)) { if ($w) { $notes += [string]$w } }
+    # 配置损坏态从 configBroken 派生; 字段缺失时不派生, 也不把缺失当损坏.
+    $cb = $res.data.configBroken
+    if ($cb) {
+      if ($cb.folders) { $notes += 'folders.json 损坏, 文件夹列表已停用. 请在设置页的"共享文件夹"中重新添加文件夹以修复' }
+      if ($cb.users) { $notes += 'users.json 损坏, 局域网访问已拒绝. 请在设置页的"用户与账号"中新增或修改一个账号以重建该文件' }
+    }
     # 账号数单独给一个 userCount: 过滤后的 /api/config 不再带账号名单(那是管理视角的东西,
     # 不给局域网浏览者), 但托盘气泡只需要"有没有账号"这一个数.
     if ([int]($res.data.userCount) -le 0) { $noAccount = $true }
@@ -263,7 +267,9 @@ function Get-ConfigSummary($res) {
   }
   # 程序目录不可写时,托盘自己的日志也已经改到用户目录了,这里一并说明
   if (-not $script:RootWritable) {
-    $notes = @('程序目录不可写(配置/日志已放到用户目录)') + $notes
+    $where = ''
+    if ($res -and $res.ok -and $res.data.dataDir) { $where = '; 数据目录: ' + [string]$res.data.dataDir }
+    $notes = @("程序目录不可写(日志已放到用户目录$where)") + $notes
   }
   # 提醒靠**气泡图标**表达(Warning 图标 -> 左边黄三角 + 蓝框),正文里不写警告字符:
   #   "未添加文件夹 / 未设置登录账号"里**有一项还没弄**,或者有真问题 -> Warning 图标;

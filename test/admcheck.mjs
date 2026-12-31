@@ -310,31 +310,31 @@ const UI_SRC = SRV_SRC + '\n' + UI_ROUTE_SRC + '\n' + UI_SERVICE_SRC;
   ok(!/无法播放这个 \.ts\(/.test(IDX_SRC) && /无法播放这个 TS 视频/.test(IDX_SRC),
     'TS 失败提示不写死 .ts(三种 TS 扩展共用)', '');
 
-  /* 计划 B 顺位 1: server.js 顶部黄条 5 条按定案改写, 且与前端兜底逐字一致.
-     2026-12-11: 第 1 条随配置目录改布局而改口径 -- 配置已固定收在 config/ 子目录,
-     不再是"程序目录不可写才搬走"; 触发条件也从 !APP_DIR_WRITABLE 改为 DATA_DIR_RELOCATED.
-     缓存本来就不在这一层(见 CACHE_ROOT), 旧文案"配置和缩略图缓存已改放在"是错的. */
-  const warnNew = [
+  /* 2026-12-31 (T-20261231-02): /api/config 不再下发 warnings; folders/users 损坏告警条迁入
+     设置页分区, 服务端不再下发长文案. 旧的 5 条顶部黄条文案 (含 sharp 两条) 与旧损坏两条兜底
+     文案不得再出现在服务端路由或 public/index.html; 新的两条告警条文案只要求在 public/index.html
+     存在. 只核对界面串原文, 注释里的同形描述不在本断言范围. */
+  const warnOld = [
     '程序目录不可写, 配置已改放在 ${DATA_DIR}. ',
     '如需固定位置, 请设置环境变量 LANSHELF_DATA',
     'folders.json 损坏, 文件夹列表已停用. 请在设置页的"共享文件夹"中保存一次以修复',
     'users.json 损坏, 已拒绝所有访问. 请在设置页的"用户与账号"中重新保存',
     '未安装 sharp, 图片缩略图正由 Windows 自带引擎生成(速度约慢 15 倍, 文件体积约大一倍). ',
     'SHARP_DISABLE 已设置, 图片缩略图强制使用 Windows 自带引擎',
-  ];
-  const warnOld = ['没装 sharp,图片缩略图正用', '想要更快:装上 sharp 就行 -- ',
+    '没装 sharp,图片缩略图正用', '想要更快:装上 sharp 就行 -- ',
     '程序目录不可写,配置和缩略图缓存', '配置和缩略图缓存已改放在', '点一次保存即可修好',
-    '强制走 Windows 自带引擎(排查用)'];
-  ok(warnNew.every((x) => UI_SRC.indexOf(x) >= 0) && warnOld.every((x) => UI_SRC.indexOf(x) < 0),
-    '计划B 顺位1: server.js 顶部黄条 5 条已按定案改写',
-    JSON.stringify({ missing: warnNew.filter((x) => !UI_SRC.includes(x)),
-      left: warnOld.filter((x) => UI_SRC.includes(x)) }));
-  const warnPair = [
-    'folders.json 损坏, 文件夹列表已停用. 请在设置页的"共享文件夹"中保存一次以修复',
-    'users.json 损坏, 已拒绝所有访问. 请在设置页的"用户与账号"中重新保存',
+    '强制走 Windows 自带引擎(排查用)',
   ];
-  ok(warnPair.every((x) => UI_SRC.indexOf(x) >= 0 && IDX_SRC.indexOf(x) >= 0),
-    '计划B 顺位1: 两条损坏提示在 server.js 与前端兜底逐字一致(不再跳字)', '');
+  ok(warnOld.every((x) => UI_SRC.indexOf(x) < 0 && IDX_SRC.indexOf(x) < 0),
+    '计划B 顺位1 (2026-12-31 更新): 旧 5 条黄条文案与旧损坏两条兜底文案在服务端与前端均已清除',
+    JSON.stringify({ left: warnOld.filter((x) => UI_SRC.includes(x) || IDX_SRC.includes(x)) }));
+  const warnBars = [
+    'folders.json 损坏, 文件夹列表已停用. 请在设置页的"共享文件夹"中重新添加文件夹以修复',
+    'users.json 损坏, 局域网访问已拒绝. 请在设置页的"用户与账号"中新增或修改一个账号以重建该文件',
+  ];
+  ok(warnBars.every((x) => IDX_SRC.indexOf(x) >= 0),
+    '2026-12-31: 新 folders/users 告警条文案在 public/index.html 存在 (config.js 不再下发长文案)',
+    JSON.stringify({ missing: warnBars.filter((x) => !IDX_SRC.includes(x)) }));
   /* 计划B 顺位3 (B3): server.js 下发的界面串同样清掉开发者词.
      只钉界面串原文; 日志 (log / evFallbackNote) 与注释里的同形串按 §3 保留.
      2026-11-18 无锚点文案收口: 本机未开启远程管理 -> 服务器本机管理通道尚未开启远程管理. */
