@@ -1,0 +1,377 @@
+<!doctype html>
+<!-- 文档属性: historical -->
+<!-- 历史说明: 本文件只用于追溯历史, 不构成当前架构约束. -->
+<!-- 归档说明: 原文来自桌面 12.31 目录, 2027-01-01 归档; 标点已归一为 ASCII, 换行统一为 LF. 实施与验收见 docs/work/T-20261231-02/. -->
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>临时样板 · 告警迁入设置页(内联告警条,未改动项目)</title>
+<style>
+  :root{
+    --bg:#0e1116; --bg2:#151a21; --bg3:#1c232c; --line:#2a333f; --line-hover:#3a4654;
+    --fg:#e6ebf2; --fg2:#9aa7b8; --fg3:#6b7889;
+    --acc:#4c9aff; --acc2:#2f7ae5; --warn:#ffb020;
+    --warn-fg:#ffd489; --warn-bg:rgba(255,176,32,.1); --warn-bd:rgba(255,176,32,.35);
+  }
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg);color:var(--fg);font:14px/1.6 "Segoe UI","Microsoft YaHei",system-ui,sans-serif}
+  [hidden]{display:none !important}
+  .mock-hd{position:sticky;top:0;z-index:10;background:rgba(14,17,22,.94);backdrop-filter:blur(8px);
+    border-bottom:1px solid var(--line);padding:10px 18px;display:flex;flex-wrap:wrap;align-items:center;gap:10px}
+  .mock-hd b{font-size:14px}
+  .mock-hd .tag{font-size:11.5px;color:var(--fg3);border:1px solid var(--line);border-radius:999px;padding:1px 9px}
+  .states{display:flex;flex-wrap:wrap;gap:6px;margin-left:auto}
+  .states button{border:1px solid var(--line);background:var(--bg2);color:var(--fg2);border-radius:8px;
+    padding:5px 10px;font-size:12px;cursor:pointer}
+  .states button.on{border-color:var(--acc);color:var(--fg);background:var(--bg3)}
+  main{max-width:860px;margin:0 auto;padding:18px 16px 60px}
+  .mock-block{margin:0 0 26px}
+  .mock-block > h3{font-size:13px;font-weight:600;color:var(--fg2);margin:0 0 10px;letter-spacing:.2px}
+  .mock-note{font-size:11.5px;color:var(--fg3);margin:8px 0 0}
+  .panel{border:1px solid var(--line);border-radius:12px;background:var(--bg2);overflow:hidden}
+  /* 主页空态 */
+  .shelf-empty{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:10px;
+    min-height:210px;padding:26px 16px;text-align:center;color:var(--fg3)}
+  .shelf-empty .big{font-size:42px;opacity:.4}
+  .shelf-empty .msg{font-size:14px;color:var(--fg2)}
+  .shelf-empty .sub{font-size:12.5px;opacity:.8;color:var(--fg3)}
+  .btn{border:1px solid var(--line);background:var(--bg3);color:var(--fg);border-radius:8px;
+    padding:7px 14px;font-size:13px;cursor:pointer}
+  .btn.pri{background:var(--acc);border-color:var(--acc);color:#fff}
+  .btn.pri:hover{background:var(--acc2)}
+  /* 设置页分区 */
+  .sp-sec{max-width:620px}
+  .sp-sechd{display:flex;align-items:center;gap:10px;height:44px;border-bottom:1px solid var(--line);margin-bottom:12px}
+  .sp-sechd h2{margin:0;font-size:17px;font-weight:650}
+  .sp-sechd .ic{width:18px;height:18px;display:inline-flex;align-items:center;justify-content:center;color:var(--fg2)}
+  .sp-sechd.warn .ic{color:var(--warn)}
+  .sp-sechd.warn h2{color:var(--warn-fg)}
+  /* ---------- 内联告警条 inline banner(非模态,内容流内) ---------- */
+  .warnbar{
+    display:flex; align-items:center; gap:8px;
+    padding:8px 10px 8px 12px; border-radius:9px; margin-bottom:14px;
+    font-size:12.5px; line-height:1.5;
+    background:var(--warn-bg); border:1px solid var(--warn-bd); color:var(--warn-fg);
+    animation:warnIn .18s ease-out;
+  }
+  @keyframes warnIn{from{opacity:0;transform:translateY(-4px)}to{opacity:1;transform:none}}
+  @media (prefers-reduced-motion:reduce){.warnbar{animation:none}}
+  .warnbar .wic{flex:0 0 auto; display:inline-flex; margin-top:2px}
+  .warnbar .wtxt{flex:1 1 auto; min-width:0}
+  .warnbar .wact{flex:0 0 auto; display:flex; gap:6px; align-items:center; margin-left:auto}
+  .wbtn{
+    border:1px solid var(--line-hover); background:rgba(255,255,255,.04); color:var(--fg2);
+    border-radius:8px; min-height:32px; padding:0 10px; font:inherit; font-size:12px; cursor:pointer;
+    white-space:nowrap;
+  }
+  .wbtn:hover{color:var(--fg); border-color:var(--fg3)}
+  .wbtn.ghost{background:transparent; border-color:transparent; color:var(--fg3)}
+  .wbtn.ghost:hover{color:var(--fg2); border-color:var(--line-hover)}
+  .wbtn:focus-visible{outline:2px solid var(--acc); outline-offset:2px}
+  @media (max-width:560px){
+    .warnbar{flex-wrap:wrap; align-items:flex-start}
+    .warnbar .wtxt{flex:1 1 100%; padding-left:0}
+    .warnbar .wact{flex:1 1 100%; justify-content:flex-end}
+    .wbtn{min-height:36px; padding:0 14px}
+  }
+  .sp-warn{font-size:12px;color:var(--warn);line-height:1.6;margin:6px 0 0}
+  .acc{border:1px solid var(--line);border-radius:10px;background:var(--bg2);margin:0 0 10px;overflow:hidden}
+  .acc > .hd{display:flex;align-items:center;gap:8px;padding:9px 12px;font-size:13.5px;background:var(--bg3)}
+  .acc .wico{color:var(--warn);display:inline-flex}
+  .acc .tri{margin-left:auto;color:var(--fg3)}
+  .acc .bd{padding:10px 12px 12px}
+  .sp-linerow{display:flex;gap:10px;padding:5px 0;font-size:13px}
+  .sp-linerow .lab{flex:0 0 84px;color:var(--fg3)}
+  .sp-linerow .grow{flex:1 1 auto;min-width:0;color:var(--fg2);word-break:break-all}
+  .sp-linerow .grow.mono{font-family:Consolas,monospace;font-size:12.5px}
+  .sp-linerow .grow.bad{color:var(--warn)}
+  .sp-cur .src{color:var(--fg3)}
+  .emptyline{color:var(--fg3);font-size:12.5px;padding:8px 0}
+  .mock-table{width:100%;border-collapse:collapse;font-size:12px;color:var(--fg3)}
+  .mock-table td,.mock-table th{border:1px solid var(--line);padding:5px 8px;text-align:left}
+  .mock-table th{color:var(--fg2);background:var(--bg2)}
+  .demo-status{display:flex;flex-wrap:wrap;gap:8px;align-items:center;font-size:12px;color:var(--fg3);
+    border:1px dashed var(--line);border-radius:10px;padding:9px 12px;margin-top:10px}
+  .demo-status code{font-family:Consolas,monospace;color:var(--fg2)}
+  .chip{display:inline-block;border:1px solid var(--line);border-radius:999px;padding:1px 8px;font-size:11.5px;color:var(--fg3)}
+  .chip.on{border-color:var(--warn-bd);color:var(--warn-fg);background:var(--warn-bg)}
+  .kbd{border:1px solid var(--line);border-radius:4px;padding:0 5px;font-family:Consolas,monospace;font-size:11px;color:var(--fg2)}
+</style>
+</head>
+<body data-state="folders">
+<header class="mock-hd">
+  <b>临时样板 · 告警迁入设置页</b>
+  <span class="tag">内联告警条 inline banner · 未改动项目</span>
+  <div class="states" id="states">
+    <button type="button" data-s="normal">正常</button>
+    <button type="button" data-s="folders">folders.json 损坏</button>
+    <button type="button" data-s="users">users.json 损坏</button>
+    <button type="button" data-s="appdir">程序目录不可写</button>
+    <button type="button" data-s="remote">远程 / 普通用户视角</button>
+  </div>
+</header>
+
+<main>
+  <!-- ============ 一,主页空态 ============ -->
+  <section class="mock-block">
+    <h3>一,主页 · 空态(仅本机管理员看到"配置损坏"原因)</h3>
+    <div class="panel">
+      <div class="shelf-empty" data-when="normal users appdir">
+        <div class="big">📁</div>
+        <div class="msg">尚未添加任何文件夹</div>
+        <div class="sub">点下面这颗按钮即可添加(托盘图标右键 -&gt; "打开设置..." 也能进)</div>
+        <button type="button" class="btn">添加文件夹</button>
+      </div>
+      <div class="shelf-empty" data-when="folders">
+        <div class="big">⚠️</div>
+        <div class="msg">文件夹配置损坏,列表已停用</div>
+        <div class="sub">folders.json 无法读取.到设置页"共享文件夹"重新添加文件夹即可修复</div>
+        <button type="button" class="btn pri">去设置页修复</button>
+      </div>
+      <div class="shelf-empty" data-when="remote">
+        <div class="big">📁</div>
+        <div class="msg">暂无可用文件夹</div>
+        <div class="sub">共享文件夹要在服务器那台电脑上管理,这台设备上无法操作</div>
+      </div>
+    </div>
+    <p class="mock-note">说明:folders.json 损坏时,普通远程用户不再看到"尚未添加任何文件夹"的误导文案,也不暴露配置文件细节;只有本机管理员看到"配置损坏 + 去设置页修复".</p>
+  </section>
+
+  <!-- ============ 二,设置页 · 共享文件夹 ============ -->
+  <section class="mock-block">
+    <h3>二,设置页 · 共享文件夹</h3>
+    <div class="panel" style="padding:14px 16px">
+      <div class="sp-sec">
+        <div class="sp-sechd" data-when="folders" data-hd-warn="folders-broken">
+          <span class="ic" aria-hidden="true">▲</span><h2>共享文件夹</h2>
+        </div>
+        <div class="sp-sechd" data-when="normal users appdir remote">
+          <span class="ic" aria-hidden="true">▦</span><h2>共享文件夹</h2>
+        </div>
+
+        <!-- 内联告警条:普通 div + role="note";图标 aria-hidden;两个真 button -->
+        <div class="warnbar" id="wbFolders" data-warn="folders-broken" data-when="folders" role="note">
+          <span class="wic" aria-hidden="true">⚠</span>
+          <span class="wtxt" id="wbFoldersTxt">folders.json 损坏, 文件夹列表已停用. 请在设置页的"共享文件夹"中重新添加文件夹以修复</span>
+          <span class="wact" role="group" aria-label="告警操作">
+            <button type="button" class="wbtn ghost" data-dismiss="forever" title="问题修复前不再提示">不再提示</button>
+            <button type="button" class="wbtn" data-dismiss="once" title="只隐藏本次,下次进入仍会出现">暂不提示</button>
+          </span>
+        </div>
+
+        <div data-when="folders" aria-describedby="wbFoldersTxt">
+          <div class="emptyline">清单读取失败.点下方按钮添加文件夹即可修复.</div>
+          <button type="button" class="btn pri">+ 添加文件夹</button>
+        </div>
+        <div data-when="normal users appdir remote">
+          <div class="emptyline">暂无文件夹</div>
+          <button type="button" class="btn pri">+ 添加文件夹</button>
+        </div>
+      </div>
+    </div>
+    <p class="mock-note">说明:内联告警条(非模态,内容流内)+ 分区标题告警色.关掉条后标题仍保持告警色,不会完全失明.保存成功后状态恢复,条自动消失并清掉关闭记录.</p>
+  </section>
+
+  <!-- ============ 三,设置页 · 用户与账号 ============ -->
+  <section class="mock-block">
+    <h3>三,设置页 · 用户与账号</h3>
+    <div class="panel" style="padding:14px 16px">
+      <div class="sp-sec">
+        <div class="sp-sechd" data-when="users" data-hd-warn="users-broken">
+          <span class="ic" aria-hidden="true">▲</span><h2>用户与账号</h2>
+        </div>
+        <div class="sp-sechd" data-when="normal folders appdir remote">
+          <span class="ic" aria-hidden="true">◎</span><h2>用户与账号</h2>
+        </div>
+
+        <div class="warnbar" id="wbUsers" data-warn="users-broken" data-when="users" role="note">
+          <span class="wic" aria-hidden="true">⚠</span>
+          <span class="wtxt" id="wbUsersTxt">users.json 损坏, 局域网访问已拒绝. 请在设置页的"用户与账号"中新增或修改一个账号以重建该文件</span>
+          <span class="wact" role="group" aria-label="告警操作">
+            <button type="button" class="wbtn ghost" data-dismiss="forever" title="问题修复前不再提示">不再提示</button>
+            <button type="button" class="wbtn" data-dismiss="once" title="只隐藏本次,下次进入仍会出现">暂不提示</button>
+          </span>
+        </div>
+
+        <div data-when="users" aria-describedby="wbUsersTxt">
+          <div class="emptyline">账号名单读取失败.添加一个账号后会重建 users.json.</div>
+          <button type="button" class="btn pri">+ 添加账号</button>
+        </div>
+        <div data-when="normal folders appdir remote">
+          <div class="emptyline">暂无账号</div>
+          <button type="button" class="btn pri">+ 添加账号</button>
+        </div>
+      </div>
+    </div>
+    <p class="mock-note">说明:仅本机管理员看到该告警条;远程侧在 users.json 损坏时已被服务端拒绝访问(fail closed),不会看到此页面.</p>
+  </section>
+
+  <!-- ============ 四,设置页 · 程序信息 ============ -->
+  <section class="mock-block">
+    <h3>四,设置页 · 程序信息(数据目录与可写性)</h3>
+    <div class="panel" style="padding:14px 16px">
+      <div class="sp-sec">
+        <div class="acc">
+          <div class="hd">
+            <span>程序信息</span>
+            <span class="tri" aria-hidden="true">▲</span>
+          </div>
+          <div class="bd">
+            <div class="sp-linerow"><span class="lab">程序版本</span><div class="grow sp-cur">1.12.0</div></div>
+            <div class="sp-linerow"><span class="lab">运行时长</span><div class="grow sp-cur">3 天 4 小时</div></div>
+            <div class="sp-linerow"><span class="lab">监听端口</span><div class="grow sp-cur">8787</div></div>
+            <div class="sp-linerow"><span class="lab">数据目录</span>
+              <div class="grow mono" data-when="normal folders users remote">E:\LanShelf\config</div>
+              <div class="grow mono" data-when="appdir">C:\Users\CyLin\AppData\Local\LanShelf\data</div>
+            </div>
+            <div class="sp-linerow"><span class="lab">程序目录</span>
+              <div class="grow sp-cur" data-when="normal folders users remote">可写</div>
+              <div class="grow bad" data-when="appdir">不可写 <span class="src" style="color:var(--fg3)">· 配置已放在数据目录</span></div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+    <p class="mock-note">说明:程序目录不可写不是故障,不放横幅;只展示两行只读信息,程序目录的值标黄提示,数据目录显示当前真实路径.</p>
+  </section>
+
+  <!-- ============ 五,关闭状态演示 ============ -->
+  <section class="mock-block">
+    <h3>五,关闭状态演示(仅本样板用于观察逻辑)</h3>
+    <div class="demo-status" id="demoStatus">
+      <span>当前状态:<code id="dsState">folders</code></span>
+      <span>持久关闭:<span id="dsForever"></span></span>
+      <span>暂不提示:<span id="dsOnce"></span></span>
+      <button type="button" class="wbtn" id="dsReset" style="margin-left:auto">重置全部关闭记录</button>
+    </div>
+    <p class="mock-note">规则演示:"暂不提示"只隐藏到本次页面刷新;"不再提示"写入 localStorage;切换到正常(或该告警不再成立)时会自动清掉对应关闭记录,再次损坏会重新出现.</p>
+  </section>
+
+  <!-- ============ 六,控件选型说明 ============ -->
+  <section class="mock-block">
+    <h3>六,控件选型(本样板采用)</h3>
+    <table class="mock-table">
+      <thead><tr><th>部分</th><th>采用</th><th>说明</th></tr></thead>
+      <tbody>
+        <tr><td>容器</td><td>内联 <code>div.warnbar</code> + <code>role="note"</code></td><td>非模态,在内容流里,不遮罩,不抢焦点;已定案不采用 <code>role="status"</code>(若以后确需动态插入,只给文字 span 挂)</td></tr>
+        <tr><td>图标</td><td><code>span.wic</code> + <code>aria-hidden="true"</code></td><td>⚠ 只做视觉提示,不进读屏文本</td></tr>
+        <tr><td>文案</td><td><code>span.wtxt</code>(flex:1; min-width:0)</td><td>一行或两行,不截断;内容容器用 <code>aria-describedby</code> 关联</td></tr>
+        <tr><td>操作区</td><td><code>span.wact role="group"</code> + 两个真 <code>&lt;button type="button"&gt;</code></td><td>左"不再提示"(弱化,低频),右"暂不提示"(默认,最常用);不用单独的 ✕ 图标</td></tr>
+        <tr><td>非告警类信息</td><td>不放横幅,仅只读信息行</td><td>程序目录不可写:数据目录 / 程序目录两行,程序目录值标黄</td></tr>
+        <tr><td>键盘</td><td>Tab 可达 + <code>:focus-visible</code>;不绑定 Esc</td><td>Esc 已被设置页弹窗/浮层/输入框占用,全局绑定会冲突;不设 focus trap</td></tr>
+        <tr><td>未采用</td><td>Toast / Modal / Popover / Tooltip / details</td><td>Toast 会自动消失且浮动;Modal 阻断;Popover 手机无 hover;均不匹配常驻状态告警</td></tr>
+      </tbody>
+    </table>
+  </section>
+
+  <!-- ============ 七,状态对照 ============ -->
+  <section class="mock-block">
+    <h3>七,状态与落点对照</h3>
+    <table class="mock-table">
+      <thead><tr><th>状态</th><th>主页空态</th><th>共享文件夹</th><th>用户与账号</th><th>程序信息</th></tr></thead>
+      <tbody>
+        <tr><td>正常</td><td>尚未添加任何文件夹</td><td>正常</td><td>正常</td><td>数据目录 + 可写</td></tr>
+        <tr><td>folders.json 损坏</td><td>配置损坏 + 去修复(本机管理员)</td><td>内联告警条(可关)</td><td>正常</td><td>正常</td></tr>
+        <tr><td>users.json 损坏</td><td>尚未添加任何文件夹</td><td>正常</td><td>内联告警条(可关)</td><td>正常</td></tr>
+        <tr><td>程序目录不可写</td><td>不变</td><td>正常</td><td>正常</td><td>两行只读信息:数据目录迁移 + 程序目录标黄</td></tr>
+        <tr><td>远程 / 普通用户</td><td>暂无可用文件夹(通用)</td><td>无标语</td><td>无标语</td><td>不显示管理分区</td></tr>
+      </tbody>
+    </table>
+  </section>
+</main>
+
+<script>
+(function () {
+  var body = document.body;
+  var btns = document.querySelectorAll('#states button');
+  var STORE_KEY = 'mock-lanshelf-warn-dismiss-v1';
+  var ALERTS = ['folders-broken', 'users-broken'];
+  var STATE_ALERT = { folders: 'folders-broken', users: 'users-broken' };
+
+  var forever = new Set();
+  var once = new Set();
+  try {
+    var raw = localStorage.getItem(STORE_KEY);
+    if (raw) JSON.parse(raw).forEach(function (id) { forever.add(id); });
+  } catch (_) {}
+
+  function saveForever() {
+    try { localStorage.setItem(STORE_KEY, JSON.stringify(Array.from(forever))); } catch (_) {}
+  }
+
+  function activeAlert(state) { return STATE_ALERT[state] || ''; }
+
+  function renderStatus(state) {
+    var f = document.getElementById('dsForever');
+    var o = document.getElementById('dsOnce');
+    document.getElementById('dsState').textContent = state;
+    f.innerHTML = ALERTS.map(function (id) {
+      return '<span class="chip' + (forever.has(id) ? ' on' : '') + '">' + id + '</span>';
+    }).join(' ');
+    o.innerHTML = ALERTS.map(function (id) {
+      return '<span class="chip' + (once.has(id) ? ' on' : '') + '">' + id + '</span>';
+    }).join(' ');
+  }
+
+  function apply(state) {
+    body.setAttribute('data-state', state);
+    btns.forEach(function (b) { b.classList.toggle('on', b.getAttribute('data-s') === state); });
+
+    // 复发重置:该告警在当前状态下不成立 -> 清掉它的本次/持久关闭记录
+    ALERTS.forEach(function (id) {
+      if (activeAlert(state) !== id) {
+        once.delete(id);
+        if (forever.delete(id)) saveForever();
+      }
+    });
+
+    document.querySelectorAll('[data-when]').forEach(function (el) {
+      var list = (el.getAttribute('data-when') || '').split(/\s+/);
+      var show = list.indexOf(state) >= 0;
+      if (el.classList.contains('sp-sechd')) el.style.display = show ? 'flex' : 'none';
+      else el.hidden = !show;
+    });
+
+    // 告警条:状态成立 且 未被本次/持久关闭
+    document.querySelectorAll('[data-warn]').forEach(function (el) {
+      var id = el.getAttribute('data-warn');
+      var isActive = activeAlert(state) === id;
+      el.hidden = !(isActive && !once.has(id) && !forever.has(id));
+    });
+
+    // 分区标题告警色:只要状态成立就保留(关掉条也不失明)
+    document.querySelectorAll('[data-hd-warn]').forEach(function (el) {
+      el.classList.toggle('warn', activeAlert(state) === el.getAttribute('data-hd-warn'));
+    });
+
+    renderStatus(state);
+  }
+
+  btns.forEach(function (b) {
+    b.addEventListener('click', function () { apply(b.getAttribute('data-s')); });
+  });
+
+  document.addEventListener('click', function (e) {
+    var b = e.target.closest('[data-dismiss]');
+    if (!b) return;
+    var bar = b.closest('[data-warn]');
+    if (!bar) return;
+    var id = bar.getAttribute('data-warn');
+    if (b.getAttribute('data-dismiss') === 'once') once.add(id);
+    else { forever.add(id); saveForever(); }
+    apply(body.getAttribute('data-state'));
+  });
+
+  document.getElementById('dsReset').addEventListener('click', function () {
+    once.clear();
+    forever.clear();
+    saveForever();
+    apply(body.getAttribute('data-state'));
+  });
+
+  apply('folders');
+})();
+</script>
+</body>
+</html>

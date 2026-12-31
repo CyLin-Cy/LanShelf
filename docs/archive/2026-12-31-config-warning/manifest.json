@@ -1,0 +1,31 @@
+{
+  "source": "C:\\Users\\CyLin\\Desktop\\12.31",
+  "archivedAt": "2027-01-01",
+  "relatedTask": "docs/work/T-20261231-02",
+  "files": [
+    {
+      "name": "调整计划-告警迁入设置页分区.md",
+      "origBytes": 20057,
+      "archBytes": 18867,
+      "origSha": "6C14686696F5A854B9E91BCCC77424636AE535214918F39F7EB616E7268AD562",
+      "archSha": "7D0D560D138F7D03D364C8C3F317C5B3C3F1047900C8580FF06ECE767ADA3036",
+      "mapped": 738
+    },
+    {
+      "name": "移除计划-cfgWarn主页黄条.md",
+      "origBytes": 14687,
+      "archBytes": 14019,
+      "origSha": "94E7C3F29E08CEF0799A88939A0443FB7EB4B1FBD1C62410A1F8654EB25099B9",
+      "archSha": "A0993E62D71607A9D93E9D8D6BB76CA8E4FDD7374BCBAB95E5D3608BBF7F4CC0",
+      "mapped": 479
+    },
+    {
+      "name": "样板-告警迁入设置页.html",
+      "origBytes": 20721,
+      "archBytes": 20727,
+      "origSha": "928889C3674311C1589BB2239950FC9F7CC2A3960B4CAE2A9E77E5795D08E889",
+      "archSha": "B3240B6C8406FCD73CF0DDE1209FE186A86AE477CBF05F521CE18AF7A6FC338E",
+      "mapped": 139
+    }
+  ]
+}
