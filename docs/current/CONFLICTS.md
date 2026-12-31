@@ -294,7 +294,7 @@
 
 ## T-20261230 整改批次记录 (A-05..A-14 / D-09..D-23 / M-12..M-19 / H-03..H-12)
 
-- 本批次按桌面 12.30 审查结论与整改任务计划执行, 逐任务证据见 docs/work/T-20261230-NN/ (brief/status/report/verdict). 已落地并关闭的条目: A-01/A-02/A-03/A-04/A-05/A-07/A-08/A-09/A-10/A-11/A-12/A-13/A-14, D-01..D-23, M-01..M-19, H-01..H-12 (H-09 为仓库行尾归一化, 无内容 diff). 行为口径以 docs/current/ARCHITECTURE.md 末尾 2026-12-30 批次摘要与对应测试为准.
+- 本批次按 docs/archive/2026-12-30-rectification/ 归档的 2026-12-30 审查结论与整改任务计划执行, 逐任务证据见 docs/work/T-20261230-NN/ (brief/status/report/verdict). 已落地并关闭的条目: A-01/A-02/A-03/A-04/A-05/A-07/A-08/A-09/A-10/A-11/A-12/A-13/A-14, D-01..D-23, M-01..M-19, H-01..H-12 (H-09 为仓库行尾归一化, 无内容 diff). 行为口径以 docs/current/ARCHITECTURE.md 末尾 2026-12-30 批次摘要与对应测试为准.
 - 前端收口 (T17/T27): F-03/F-04/F-05 与 F-09..F-12 已落码, 证据见 docs/work/T-20261230-17/ 与 docs/work/T-20261230-27/ (q07behavior 154/0, q07syncfail 36/0, q07stores 81/0, syncwiringcheck 26/0, setcheck 669/0).
 - 已知取舍 (不阻塞): 退避表满降级后本次校验成本仍发生; 时限变更会重置存活会话 created/last (续期一次); SYS_DIR_NAMES 在 server.js 与 search-service.js 各一份需同步维护; /api/thumbcache 的 ffmpeg 路径字段仍对内容用户可见; listRecursive 权限过滤仍按原根逻辑 rel.
 - 完整门禁: 2026-12-31 `node tools/dev/gate.mjs --full` 通过 (iso-full 117/118 通过 + 1 跳过 p1check, 0 失败); 门禁期间测试侧跟进 (synclive 静态断言, mobilecheck/playerstage 按 F-07 媒体灯箱箭头隐藏, q05taskstate 异步日志等待, gracetailcheck 自动空闲端口, thumbservice 等待异步 .meta, fwlint 跳过 .trae) 见 docs/work/T-20261231-01/ 与提交 b3b5a12/a3b2da8/eddd2ad/748ac85.
