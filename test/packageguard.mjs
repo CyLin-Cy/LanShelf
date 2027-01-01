@@ -74,17 +74,26 @@ eq(reason('\\\\server\\share\\repo2', '\\\\server\\share\\repo'), '', 'UNC sibli
 
 console.log('== 3. pure guard: relative paths and external outputs ==');
 const cwd0 = process.cwd();
+/* Own fixture at a fixed shape (<tmp>/a/b/LanShelf) so relative-path semantics do not
+   depend on the real repository's depth or directory name (CI / deep clones). */
+const relTmp = fs.mkdtempSync(path.join(os.tmpdir(), 'ls-packageguard-rel-'));
+const relRepo = path.join(relTmp, 'a', 'b', 'LanShelf');
+fs.mkdirSync(path.join(relRepo, 'src'), { recursive: true });
+fs.mkdirSync(path.join(relRepo, 'public'), { recursive: true });
 try {
-  process.chdir(ROOT);
-  eq(reason('src', ROOT), '仓库子树', 'relative path src resolves inside repo');
-  eq(reason('.\\src\\..\\public', ROOT), '仓库子树', 'relative dot segments resolve inside repo');
-  eq(reason('..', ROOT), '盘根', 'relative parent resolves to drive root');
-  eq(reason('..\\..', ROOT), '盘根', 'relative double parent stays at drive root');
-  eq(reason('..\\LanShelf\\src', ROOT), '仓库子树', 'relative path returning into repo blocked');
-  eq(reason('..\\LanShelf-other', ROOT), '', 'relative external sibling allowed');
+  process.chdir(relRepo);
+  eq(reason('src', relRepo), '仓库子树', 'relative path src resolves inside fixture repo');
+  eq(reason('.\\src\\..\\public', relRepo), '仓库子树', 'relative dot segments resolve inside fixture repo');
+  eq(reason('..', relRepo), '仓库根的祖先', 'relative parent resolves to fixture repo ancestor');
+  eq(reason('..\\..', relRepo), '仓库根的祖先', 'relative double parent stays a fixture repo ancestor');
+  eq(reason('..\\LanShelf\\src', relRepo), '仓库子树', 'relative path returning into fixture repo blocked');
+  eq(reason('..\\LanShelf-other', relRepo), '', 'relative external sibling allowed');
 } finally {
   process.chdir(cwd0);
+  try { fs.rmSync(relTmp, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }); }
+  catch (e) { console.log('  WARN cleanup relative fixture failed: ' + e.message); }
 }
+ok(!fs.existsSync(relTmp), 'relative-path fixture removed after cwd restored');
 const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'ls-packageguard-'));
 eq(reason(path.join(tmpRoot, 'release-out'), ROOT), '', 'external temp output allowed');
 eq(reason(path.join(tmpRoot, 'nested', 'deeper'), ROOT), '', 'external nested temp output allowed');

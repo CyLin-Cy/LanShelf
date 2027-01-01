@@ -39,8 +39,11 @@ import fs from 'node:fs';
 import path from 'node:path';
 
 const ROOT = path.resolve(import.meta.dirname, '..');
+/* dist 是 .gitignore 忽略的发布打包输出 (由 tools/dev/package.mjs 生成, 可随时重建);
+   其中的 tray*.ps1 是带 BOM 的源码副本, 不属于仓库源文件, 不参与 BOM 体检.
+   源码根的 tray.ps1 / tray-supervisor.ps1 与 tools/ 的两个脚本仍由下方 BOM_OK 强制核对. */
 const SKIP_DIRS = new Set([
-  '.git', 'node_modules', 'backup', 'logs', 'config', 'cache', 'test-manual',
+  '.git', 'node_modules', 'dist', 'backup', 'logs', 'config', 'cache', 'test-manual',
   'debug-output', 'artifacts', 'tools',
 ]);
 const EXTS = new Set(['.js', '.mjs', '.cjs', '.css', '.html', '.json', '.md', '.txt', '.ps1', '.vbs', '.bat']);
