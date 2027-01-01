@@ -1,0 +1,111 @@
+{
+  "source": "C:\\Users\\CyLin\\Desktop\\1.1",
+  "archivedAt": "2027-01-01",
+  "relatedTask": "docs/work/T-20270101-02, docs/work/T-20270101-03, docs/work/T-20270101-04, docs/work/T-20270101-05",
+  "files": [
+    {
+      "name": "整改方案-告警条按钮.md",
+      "origBytes": 13832,
+      "archBytes": 13976,
+      "origSha": "E25A611BA8B1E015B6D37A3E528595E694790BCECB8A23581FA225E2C1C42192",
+      "archSha": "44FF097A30A04328E371541110BBDED5520BAC62306BCE38A0B314857869DEDF",
+      "mapped": 115
+    },
+    {
+      "name": "整改方案-左侧分区告警符号.md",
+      "origBytes": 12674,
+      "archBytes": 12950,
+      "origSha": "0B3080BD2F151CEB5658A0A3C281A261FED79E947B9BB24FE5B34618EF5F29E1",
+      "archSha": "55931B7FC238BAE7DB83427D4F35FF9FCEBC508F892317009CC8E747E11714F9",
+      "mapped": 49
+    },
+    {
+      "name": "样板-告警条-C浅色-手机361.png",
+      "origBytes": 89364,
+      "archBytes": 89364,
+      "origSha": "D6C5641803C6BEBBA9BCC72DEBC7D14F0A231A4FA445A6481539ADDE62AF492B",
+      "archSha": "D6C5641803C6BEBBA9BCC72DEBC7D14F0A231A4FA445A6481539ADDE62AF492B",
+      "mapped": 0
+    },
+    {
+      "name": "样板-告警条-C浅色-现状调色.png",
+      "origBytes": 88869,
+      "archBytes": 88869,
+      "origSha": "4DB85A3B65303CEB1E6B18EC5832C8A330C89BFE030B5E57C4F190D8BB1AE170",
+      "archSha": "4DB85A3B65303CEB1E6B18EC5832C8A330C89BFE030B5E57C4F190D8BB1AE170",
+      "mapped": 0
+    },
+    {
+      "name": "样板-告警条-C深色-手机361.png",
+      "origBytes": 89214,
+      "archBytes": 89214,
+      "origSha": "6365B1F61D4BFB581C0E9B0AAFFD53572F9B52C50F72A3FB26BB54B4925B763C",
+      "archSha": "6365B1F61D4BFB581C0E9B0AAFFD53572F9B52C50F72A3FB26BB54B4925B763C",
+      "mapped": 0
+    },
+    {
+      "name": "样板-告警条-C深色-现状调色.png",
+      "origBytes": 88897,
+      "archBytes": 88897,
+      "origSha": "8C609009DFED7BA134C80B8ECD4F34C57ACBA05096CC480E6958D75350603BD6",
+      "archSha": "8C609009DFED7BA134C80B8ECD4F34C57ACBA05096CC480E6958D75350603BD6",
+      "mapped": 0
+    },
+    {
+      "name": "样板-告警条按钮.html",
+      "origBytes": 12799,
+      "archBytes": 13043,
+      "origSha": "7EE0B71CD0DDF41EE3D4300708D859FA61BC60D5D70264F0B315293A7A00AEFE",
+      "archSha": "1CD6FE15C49066D7E709FA8AC07369D7C57AED7285E23C5C3C69C6E7A756688D",
+      "mapped": 65
+    },
+    {
+      "name": "样板-左侧分区告警符号.html",
+      "origBytes": 24986,
+      "archBytes": 25280,
+      "origSha": "CF8212AF274EDEC68EB6C8D4E4B77D7BE5A7F61A4E8138250E80334534FFBED5",
+      "archSha": "A2168AE622B268FBE920AC7196440DABF651C2CCB9CAB4805782D390D31F44B4",
+      "mapped": 40
+    },
+    {
+      "name": "样板-预览-浅色-当前项.png",
+      "origBytes": 108602,
+      "archBytes": 108602,
+      "origSha": "CFEDD4FD1E4F3BA6E87959CDD3F0394CFE4BE6C44671D4D22364B570C09E24F0",
+      "archSha": "CFEDD4FD1E4F3BA6E87959CDD3F0394CFE4BE6C44671D4D22364B570C09E24F0",
+      "mapped": 0
+    },
+    {
+      "name": "样板-预览-浅色-推荐.png",
+      "origBytes": 108937,
+      "archBytes": 108937,
+      "origSha": "C39E717E1BFF45D905148C78129B44DFE46A47A7BA5CD6ACCEA54FFC5E75EA87",
+      "archSha": "C39E717E1BFF45D905148C78129B44DFE46A47A7BA5CD6ACCEA54FFC5E75EA87",
+      "mapped": 0
+    },
+    {
+      "name": "样板-预览-深色-当前损坏项.png",
+      "origBytes": 108422,
+      "archBytes": 108422,
+      "origSha": "475B433AD0E78BEC39A6F686BAB332D64AA1C8FE8C903E4A10E6E26972C499C6",
+      "archSha": "475B433AD0E78BEC39A6F686BAB332D64AA1C8FE8C903E4A10E6E26972C499C6",
+      "mapped": 0
+    },
+    {
+      "name": "样板-预览-深色-推荐.png",
+      "origBytes": 108888,
+      "archBytes": 108888,
+      "origSha": "E70685ABBAC61A36D34F9AAE72AF88E1C1B251078949578D06DAF7F45C4B1011",
+      "archSha": "E70685ABBAC61A36D34F9AAE72AF88E1C1B251078949578D06DAF7F45C4B1011",
+      "mapped": 0
+    },
+    {
+      "name": "样板-预览-窄屏示意.png",
+      "origBytes": 109299,
+      "archBytes": 109299,
+      "origSha": "CFCCD6ABCB8C75455C701A3B83FCB05B1FE46F671BB9446A348462E9863744B7",
+      "archSha": "CFCCD6ABCB8C75455C701A3B83FCB05B1FE46F671BB9446A348462E9863744B7",
+      "mapped": 0
+    }
+  ]
+}

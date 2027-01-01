@@ -1,0 +1,454 @@
+<!doctype html>
+<!-- 文档属性: historical -->
+<!-- 历史说明: 本文件只用于追溯历史, 不构成当前架构约束. -->
+<!-- 归档说明: 原文来自桌面 1.1 目录, 2027-01-01 归档; 标点已归一为 ASCII, 换行统一为 LF. 实施见 docs/work/T-20270101-02/ 与 docs/work/T-20270101-03/, 验收见 docs/work/T-20270101-04/, 维护见 docs/work/T-20270101-05/. -->
+<html lang="zh-CN" data-theme="light">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>样板 · 左侧分区告警符号</title>
+<style>
+  :root{
+    --bg:#f4f6fa; --bg2:#fff; --bg3:#eaeef5; --line:#d7dee8; --line-hover:#b9c3d1;
+    --fg:#1b2430; --fg2:#5a6675; --fg3:#8b97a6; --muted:#7d8a9b;
+    --acc:#2f7ae5; --acc2:#2568cc; --acc-soft:rgba(47,122,229,.105); --acc-line:rgba(47,122,229,.5);
+    --warn:#b26a00; --warn-fg:#8a5200; --warn-bg:rgba(255,176,32,.14); --warn-bd:rgba(178,106,0,.38);
+    --shadow:0 8px 28px rgba(20,30,45,.14);
+  }
+  html[data-theme="dark"]{
+    --bg:#0e1116; --bg2:#151a21; --bg3:#1c232c; --line:#2a333f; --line-hover:#3a4757;
+    --fg:#e6ebf2; --fg2:#9aa7b8; --fg3:#6b7889; --muted:#95a2b3;
+    --acc:#4c9aff; --acc2:#2f7ae5; --acc-soft:rgba(76,154,255,.14); --acc-line:rgba(76,154,255,.42);
+    --warn:#ffb020; --warn-fg:#ffd489; --warn-bg:rgba(255,176,32,.1); --warn-bd:rgba(255,176,32,.35);
+    --shadow:0 12px 30px rgba(0,0,0,.55);
+  }
+  *{box-sizing:border-box}
+  html,body{margin:0}
+  body{
+    background:var(--bg); color:var(--fg); min-height:100vh;
+    font-family:"Segoe UI","Microsoft YaHei UI","Microsoft YaHei",system-ui,-apple-system,sans-serif;
+    font-size:14px; line-height:1.5; -webkit-font-smoothing:antialiased;
+  }
+  button{font:inherit}
+
+  /* ---------------- demo controls ---------------- */
+  .demo-bar{
+    position:sticky; top:0; z-index:30; display:flex; flex-wrap:wrap; align-items:center; gap:10px 28px;
+    padding:13px 26px; background:var(--bg2); border-bottom:1px solid var(--line);
+  }
+  .demo-bar h1{font-size:14px; font-weight:600; margin:0; white-space:nowrap; color:var(--fg)}
+  .demo-bar h1 span{font-size:12px; font-weight:400; color:var(--fg2); margin-left:8px}
+  .ctl{display:flex; flex-wrap:wrap; align-items:center; gap:6px}
+  .ctl>label{font-size:11px; color:var(--fg3); letter-spacing:.04em; margin-right:2px}
+  .ctl button{
+    border:1px solid var(--line); background:var(--bg); color:var(--fg2); border-radius:8px;
+    padding:5px 10px; font-size:12px; line-height:1.4; cursor:pointer;
+  }
+  .ctl button:hover{border-color:var(--line-hover); color:var(--fg)}
+  .ctl button[aria-pressed="true"]{background:var(--acc-soft); border-color:var(--acc-line); color:var(--acc2); font-weight:600}
+  html[data-theme="dark"] .ctl button[aria-pressed="true"]{color:var(--acc)}
+
+  /* ---------------- stage / frame ---------------- */
+  .stage{padding:22px 24px 6px; max-width:1240px; margin:0 auto}
+  .frame{
+    display:flex; flex-direction:column; height:748px; overflow:hidden;
+    background:var(--bg); border:1px solid var(--line); border-radius:14px; box-shadow:var(--shadow);
+  }
+  .sp-top{
+    flex:0 0 auto; height:50px; display:flex; align-items:center; gap:14px; padding:0 22px;
+    background:var(--bg2); border-bottom:1px solid var(--line); color:var(--fg2); font-size:13px;
+  }
+  .sp-top .back{color:var(--fg2)}
+  .sp-top .hint{color:var(--fg3); font-size:12px}
+  .sp-body{flex:1 1 auto; display:grid; grid-template-columns:252px minmax(0,1fr); min-height:0}
+
+  /* ---------------- nav (from current app.css) ---------------- */
+  .sp-nav{
+    padding:10px 12px 14px; border-right:1px solid var(--line); background:var(--bg2);
+    overflow-y:auto; overflow-x:hidden;
+  }
+  .navgrp{
+    display:flex; align-items:center; gap:9px; padding:11px 9px 6px;
+    font-size:10.5px; font-weight:600; letter-spacing:.11em; color:var(--fg3);
+  }
+  .navgrp:first-child{padding-top:1px}
+  .navgrp::after{content:""; flex:1 1 auto; height:1px; background:var(--line)}
+  .sp-nav button{
+    display:grid; grid-template-columns:32px minmax(0,1fr); align-items:center; gap:11px;
+    width:100%; text-align:left; padding:8px 9px; margin:0 0 3px;
+    border:1px solid transparent; border-radius:10px; background:none; color:var(--fg2);
+    cursor:pointer; position:relative; transition:background .13s ease, border-color .13s ease;
+  }
+  .sp-nav button:last-child{margin-bottom:0}
+  .nvi{
+    width:32px; height:32px; border-radius:9px; display:grid; place-items:center; flex:0 0 auto;
+    background:var(--bg3); color:var(--fg2); transition:background .13s ease, color .13s ease;
+  }
+  .nvi svg{width:16px; height:16px; stroke:currentColor; fill:none; stroke-width:1.6; stroke-linecap:round; stroke-linejoin:round}
+  .nvt{min-width:0; display:flex; flex-direction:column; gap:1px}
+  .nvl{
+    font-size:13px; line-height:1.35; color:var(--fg2); white-space:nowrap;
+    overflow:hidden; text-overflow:ellipsis; transition:color .13s ease;
+  }
+  .nvd{font-size:10.8px; line-height:1.4; color:var(--muted); white-space:nowrap; overflow:hidden; text-overflow:ellipsis}
+  html[data-theme="light"] .nvl{color:var(--fg)}
+  html[data-theme="dark"] .nvl{color:var(--fg2)}
+  .sp-nav button:hover:not([aria-current="true"]){background:var(--bg3); border-color:var(--line)}
+  .sp-nav button:hover:not([aria-current="true"]) .nvl{color:var(--fg)}
+  .sp-nav button:hover:not([aria-current="true"]) .nvi{background:var(--line); color:var(--fg)}
+
+  .sp-nav button[aria-current="true"]{background:var(--acc-soft); border-color:var(--acc-line)}
+  .sp-nav button[aria-current="true"] .nvi{background:var(--acc); color:#fff}
+  .sp-nav button[aria-current="true"] .nvl{color:var(--fg); font-weight:600}
+  .sp-nav button[aria-current="true"] .nvd{color:var(--fg2)}
+
+  /* current warning colors (kept unchanged) */
+  .sp-nav button.nav-warn:not([aria-current="true"]) .nvi{background:var(--warn-bg); color:var(--warn)}
+  .sp-nav button.nav-warn:hover:not([aria-current="true"]) .nvi{background:var(--warn-bg); color:var(--warn)}
+  .sp-nav button.nav-warn .nvl{color:var(--warn-fg)}
+  /* 当前告警项: 瓦片保持告警浅底 (--warn-bg/--warn), 不再用实心 --warn 瓦片;
+     否则压在瓦片角上的琥珀 ⚠ 会与实心琥珀底几乎同色. 行选中仍由蓝色胶囊+边框表示. */
+  .sp-nav button.nav-warn[aria-current="true"] .nvi{background:var(--warn-bg); color:var(--warn)}
+  /* 对齐当前产品层叠: [aria-current="true"] .nvl 与 .nav-warn .nvl 同优先级, 后者在前, 选中项标题回到正文色 */
+  .sp-nav button[aria-current="true"] .nvl{color:var(--fg); font-weight:600}
+
+  /* recommended: icon top-right corner, pure ⚠ (no circle, no background) on desktop too */
+  .nvw,.nvw-sr{display:none}
+  .sp-nav button.nav-warn .nvw{
+    display:inline-flex; position:absolute; left:31px; top:1px;
+    margin:0; width:15px; height:15px; align-items:center; justify-content:center;
+    font-size:13px; line-height:1; font-weight:400; color:var(--warn-fg); z-index:2;
+  }
+  .sp-nav button.nav-warn .nvw-sr{
+    display:block; position:absolute; width:1px; height:1px; padding:0; margin:-1px;
+    overflow:hidden; clip:rect(0 0 0 0); white-space:nowrap; border:0;
+  }
+  /* ---------------- main placeholder ---------------- */
+  .sp-main{padding:26px 34px; overflow:auto; background:var(--bg); min-width:0}
+  .sp-sec{max-width:820px}
+  .sp-sechd{display:flex; align-items:center; gap:10px; margin:0 0 18px}
+  .sp-sechd-ic{
+    width:32px; height:32px; border-radius:9px; display:grid; place-items:center; flex:0 0 auto;
+    background:var(--acc-soft); color:var(--acc);
+  }
+  .sp-sechd-ic svg{width:16px; height:16px; stroke:currentColor; fill:none; stroke-width:1.6; stroke-linecap:round; stroke-linejoin:round}
+  .sp-sechd h2{font-size:17px; line-height:1.3; margin:0; font-weight:600; color:var(--fg)}
+  .sp-secsub{font-size:11.5px; color:var(--fg3); margin-top:2px}
+  .sp-sec.sec-warn .sp-sechd h2{color:var(--warn-fg)}
+  .sp-sec.sec-warn .sp-sechd-ic{background:var(--warn-bg); color:var(--warn)}
+
+  .warnbar{
+    display:flex; align-items:center; gap:8px; padding:8px 10px 8px 12px; border-radius:9px; margin-bottom:14px;
+    font-size:12.5px; line-height:1.5; background:var(--warn-bg); border:1px solid var(--warn-bd); color:var(--warn-fg);
+  }
+  .warnbar .wic{flex:0 0 auto; display:inline-flex}
+  .warnbar .wtxt{flex:1 1 auto; min-width:0}
+  .warnbar .wact{flex:0 0 auto; display:flex; gap:6px; align-items:center; margin-left:auto}
+  .wbtn{
+    border:1px solid var(--line-hover); border-radius:8px; padding:4px 10px; font-size:12px; line-height:1.4;
+    background:var(--bg2); color:var(--fg); cursor:default; white-space:nowrap;
+  }
+  .wbtn.ghost{background:transparent; border-color:transparent; color:var(--fg2)}
+
+  .sp-emptycard{
+    border:1px solid var(--line); border-radius:12px; background:var(--bg2);
+    padding:30px 20px; text-align:center;
+  }
+  .sp-emptycard .big{font-size:15px; font-weight:600; margin:0 0 6px; color:var(--fg)}
+  .sp-emptycard .st{font-size:12px; color:var(--fg2); margin:0 0 16px}
+  .sp-btn.pri{
+    border:0; border-radius:8px; padding:8px 14px; font-size:12px; font-weight:600; color:#fff;
+    background:var(--acc2); cursor:default;
+  }
+  .mock-card{
+    border:1px solid var(--line); border-radius:12px; background:var(--bg2); padding:20px 22px;
+    color:var(--fg2); font-size:13px; line-height:1.75;
+  }
+  .mock-card b{color:var(--fg); font-weight:600}
+  .mock-preview{
+    height:170px; border:1px solid var(--line); border-radius:9px; overflow:hidden;
+    display:grid; grid-template-columns:1fr 1fr; margin-bottom:14px; background:var(--bg3);
+  }
+  .mock-preview .half{display:grid; place-items:center; font-size:20px; font-weight:700; letter-spacing:.08em; color:rgba(20,30,45,.72)}
+  .mock-preview .half.dark{background:#0e1116; color:rgba(255,255,255,.86)}
+  .mock-preview .half.light{background:#eef1f5; color:#1b2430}
+  .mock-note{font-size:12px; color:var(--fg2); line-height:1.7; margin:0}
+
+  .spec-row{display:flex; flex-wrap:wrap; gap:8px; margin-top:12px}
+  .spec-chip{
+    display:inline-flex; align-items:center; gap:6px; padding:4px 10px; border-radius:999px;
+    background:var(--bg2); border:1px solid var(--line); color:var(--fg2); font-size:11.5px;
+  }
+  .spec-chip code{font-family:ui-monospace,Consolas,"Courier New",monospace; color:var(--fg); font-size:11px}
+
+  /* ---------------- mobile preview ---------------- */
+  .mobile-section{max-width:1240px; margin:8px auto 46px; padding:0 24px}
+  .mobile-section h2{font-size:15px; margin:0 0 6px; color:var(--fg)}
+  .mobile-section>p{font-size:12px; color:var(--fg2); margin:0 0 14px; max-width:780px; line-height:1.7}
+  .mobile-row{display:flex; flex-wrap:wrap; align-items:flex-start; gap:22px}
+  .mobile-stage{
+    background:var(--bg); border:1px solid var(--line); border-radius:14px; padding:10px 12px 12px;
+    box-shadow:var(--shadow);
+  }
+  .mobile-caption{font-size:11px; color:var(--fg3); margin:0 0 8px 3px; font-family:ui-monospace,Consolas,monospace}
+  .sp-nav-mobile{padding:10px; border:1px solid var(--line-hover); border-radius:12px; background:var(--bg2)}
+  .sp-nav-mobile .sp-nav{
+    display:grid; position:static; grid-template-columns:repeat(3,minmax(0,1fr)); gap:6px;
+    padding:0; border:0; background:transparent; overflow:visible;
+  }
+  .sp-nav-mobile .sp-nav .navgrp{grid-column:1/-1; padding:6px 3px 3px; letter-spacing:.09em}
+  .sp-nav-mobile .sp-nav .navgrp:first-child{padding-top:0}
+  .sp-nav-mobile .sp-nav .navgrp::after{display:none}
+  .sp-nav-mobile .sp-nav button{grid-template-columns:20px minmax(0,1fr); gap:4px; padding:6px; margin:0; border-radius:9px}
+  .sp-nav-mobile .sp-nav .nvi{width:20px; height:20px; border-radius:6px}
+  .sp-nav-mobile .sp-nav .nvi svg{width:13px; height:13px; stroke-width:1.7}
+  .sp-nav-mobile .sp-nav .nvl{font-size:11px; line-height:1.3}
+  .sp-nav-mobile .sp-nav .nvd{display:none}
+  .sp-nav-mobile .sp-nav button[data-sec="admin"]{grid-column:span 2}
+  /* 窄屏: 只保留一个纯 ⚠ (无圆圈,无底), 放在图标右上角, 不占标题宽度 */
+  .sp-nav-mobile .sp-nav button.nav-warn .nvw{
+    right:auto; left:21px; top:0; transform:none; margin:0; width:14px; height:14px;
+    font-size:12px; z-index:2;
+  }
+
+  @media (max-width:900px){
+    .frame{height:auto}
+    .sp-body{grid-template-columns:216px minmax(0,1fr)}
+    .sp-main{padding:22px 20px}
+  }
+</style>
+</head>
+<body>
+
+<div class="demo-bar">
+  <h1>左侧分区告警符号 <span>样板 · 静态示意,不接入真实服务</span></h1>
+  <div class="ctl" role="group" aria-label="数据状态">
+    <label>数据状态</label>
+    <button type="button" data-state="both" aria-pressed="true">两个损坏</button>
+    <button type="button" data-state="folders" aria-pressed="false">仅 folders.json</button>
+    <button type="button" data-state="users" aria-pressed="false">仅 users.json</button>
+    <button type="button" data-state="healthy" aria-pressed="false">全部健康</button>
+  </div>
+  <div class="ctl" role="group" aria-label="主题">
+    <label>主题</label>
+    <button type="button" data-theme-btn="light" aria-pressed="true">浅色</button>
+    <button type="button" data-theme-btn="dark" aria-pressed="false">深色</button>
+  </div>
+</div>
+
+<div class="stage">
+  <div class="frame">
+    <div class="sp-top">
+      <span class="back">← 返回</span>
+      <span class="hint">设置 / 高级设置(样板)</span>
+    </div>
+    <div class="sp-body">
+      <nav class="sp-nav" id="spNav" aria-label="设置分区">
+        <div class="navgrp" role="presentation">常用</div>
+        <button type="button" data-sec="cue" aria-current="true">
+          <span class="nvi"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="2.5"/><path d="M7 15h4M13 15h4M7 11h10"/></svg></span>
+          <span class="nvt"><span class="nvl">字幕样式</span><span class="nvd">字号 / 颜色 / 描边</span></span>
+        </button>
+        <button type="button" data-sec="homegrid">
+          <span class="nvi"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3.5" y="4" width="7" height="7" rx="1.4"/><rect x="13.5" y="4" width="7" height="7" rx="1.4"/><rect x="3.5" y="14" width="7" height="7" rx="1.4"/><rect x="13.5" y="14" width="7" height="7" rx="1.4"/></svg></span>
+          <span class="nvt"><span class="nvl">主页卡片</span><span class="nvd">预览 / 角标 / 更多操作按钮</span></span>
+        </button>
+        <div class="navgrp" role="presentation">管理</div>
+        <button type="button" data-sec="folders">
+          <span class="nvi"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 8a2 2 0 012-2h3.4l1.8 2.2H19a2 2 0 012 2V18a2 2 0 01-2 2H5a2 2 0 01-2-2V8z"/></svg></span>
+          <span class="nvt"><span class="nvl">共享文件夹</span><span class="nvd">路径 / 权限</span></span>
+          <span class="nvw" aria-hidden="true">⚠</span><span class="nvw-sr">配置异常</span>
+        </button>
+        <button type="button" data-sec="users">
+          <span class="nvi"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="8.6" r="3.4"/><path d="M5.2 20c.7-3.5 3.4-5.4 6.8-5.4s6.1 1.9 6.8 5.4"/></svg></span>
+          <span class="nvt"><span class="nvl">用户与账号</span><span class="nvd">登录 / 会话</span></span>
+          <span class="nvw" aria-hidden="true">⚠</span><span class="nvw-sr">配置异常</span>
+        </button>
+        <button type="button" data-sec="thumb">
+          <span class="nvi"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="2.5"/><circle cx="8.6" cy="10" r="1.3"/><path d="M21 16.5l-4.6-4.6L9 19.5"/></svg></span>
+          <span class="nvt"><span class="nvl">封面图</span><span class="nvd">抓取 / 替换</span></span>
+        </button>
+        <button type="button" data-sec="cache">
+          <span class="nvi"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M9.5 7V5h5v2M6.5 7l.9 12.2h9.2L17.5 7"/></svg></span>
+          <span class="nvt"><span class="nvl">缓存与清理</span><span class="nvd">占用 / 清理</span></span>
+        </button>
+        <button type="button" data-sec="play">
+          <span class="nvi"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4.5" width="18" height="15" rx="3"/><path d="M10.2 9.3l5 2.7-5 2.7z" fill="currentColor" stroke="none"/></svg></span>
+          <span class="nvt"><span class="nvl">视频播放</span><span class="nvd">起播 / 记忆 / 倍速</span></span>
+        </button>
+        <button type="button" data-sec="search">
+          <span class="nvi"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6"/><path d="M15.8 15.8L20 20"/></svg></span>
+          <span class="nvt"><span class="nvl">搜索与索引</span><span class="nvd">重建 / 范围</span></span>
+        </button>
+        <button type="button" data-sec="status">
+          <span class="nvi"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12h4l2.2-5 4.1 10 2.3-5H21"/></svg></span>
+          <span class="nvt"><span class="nvl">运行状态</span><span class="nvd">版本 / 资源 / 队列</span></span>
+        </button>
+        <button type="button" data-sec="log">
+          <span class="nvi"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4.5" width="18" height="15" rx="2.5"/><path d="M7 10l2.4 2L7 14M12.5 15h4.5"/></svg></span>
+          <span class="nvt"><span class="nvl">运行日志</span><span class="nvd">查看 / 导出</span></span>
+        </button>
+        <button type="button" data-sec="admin">
+          <span class="nvi"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3.2l6.8 2.9v5.6c0 4.1-2.8 7.3-6.8 8.8-4-1.5-6.8-4.7-6.8-8.8V6.1z"/><path d="M9.2 12.1l1.9 1.9 3.7-3.7"/></svg></span>
+          <span class="nvt"><span class="nvl">管理员与远程访问</span><span class="nvd">权限 / 审计</span></span>
+        </button>
+      </nav>
+      <main class="sp-main" id="spMain"></main>
+    </div>
+  </div>
+  <div class="spec-row">
+    <span class="spec-chip"><code>位置</code> 桌面与窄屏统一:绝对定位在图标右上角(纯 ⚠,无圆圈无底色)</span>
+    <span class="spec-chip"><code>符号</code> ⚠ U+26A0,文本呈现(不加 VS16)</span>
+    <span class="spec-chip"><code>颜色</code> var(--warn-fg),浅色 #8a5200 / 深色 #ffd489</span>
+    <span class="spec-chip"><code>尺寸</code> 桌面 15px 槽 / 13px ⚠;窄屏 14px 槽 / 12px ⚠</span>
+    <span class="spec-chip"><code>当前项</code> 告警瓦片保持 --warn-bg 浅底(不再实心琥珀);行选中仍用蓝色胶囊</span>
+    <span class="spec-chip"><code>读屏</code> 视觉隐藏文本"配置异常"</span>
+    <span class="spec-chip"><code>状态</code> 只由 .nav-warn 驱动,关闭告警条不隐藏</span>
+  </div>
+</div>
+
+<section class="mobile-section">
+  <h2>窄屏胶囊导航示意(≤560px)</h2>
+<p>汉堡菜单展开后的胶囊导航,副标题隐藏.窄屏与桌面一样在图标右上角放纯 ⚠(无圆圈,无底色),只是尺寸更小(12px),不占标题宽度;"管理员与远程访问"跨两列的行为保持不变.</p>
+  <div class="mobile-row">
+    <div class="mobile-stage" style="width:361px">
+      <div class="mobile-caption">361px 视口 / 导航宽 337px</div>
+      <div class="sp-nav-mobile" data-mount="mobile"></div>
+    </div>
+    <div class="mobile-stage" style="width:320px">
+      <div class="mobile-caption">320px 视口 / 导航宽 296px</div>
+      <div class="sp-nav-mobile" data-mount="mobile"></div>
+    </div>
+  </div>
+</section>
+
+<script>
+(function(){
+  var state = 'both';
+  var activeSec = 'cue';
+  var theme = 'light';
+  var info = {
+    cue: { title: '字幕样式', sub: '字号 / 颜色 / 描边' },
+    homegrid: { title: '主页卡片', sub: '预览 / 角标 / 更多操作按钮' },
+    folders: { title: '共享文件夹', sub: '路径 / 权限' },
+    users: { title: '用户与账号', sub: '登录 / 会话' },
+    thumb: { title: '封面图', sub: '抓取 / 替换' },
+    cache: { title: '缓存与清理', sub: '占用 / 清理' },
+    play: { title: '视频播放', sub: '起播 / 记忆 / 倍速' },
+    search: { title: '搜索与索引', sub: '重建 / 范围' },
+    status: { title: '运行状态', sub: '版本 / 资源 / 队列' },
+    log: { title: '运行日志', sub: '查看 / 导出' },
+    admin: { title: '管理员与远程访问', sub: '权限 / 审计' }
+  };
+  var FOLDER_WARN = 'folders.json 损坏, 文件夹列表已停用. 请在设置页的"共享文件夹"中重新添加文件夹以修复';
+  var USERS_WARN = 'users.json 损坏, 局域网访问已拒绝. 请在设置页的"用户与账号"中新增或修改一个账号以重建该文件';
+
+  function damaged(sec){
+    if (sec !== 'folders' && sec !== 'users') return false;
+    if (state === 'both') return true;
+    if (state === 'folders') return sec === 'folders';
+    if (state === 'users') return sec === 'users';
+    return false;
+  }
+
+  function warnbar(text){
+    return '<div class="warnbar" role="note">'
+      + '<span class="wic" aria-hidden="true">⚠</span>'
+      + '<span class="wtxt">' + text + '</span>'
+      + '<span class="wact" role="group" aria-label="告警操作">'
+      + '<button type="button" class="wbtn ghost" title="样板: 静态占位">不再提示</button>'
+      + '<button type="button" class="wbtn" title="样板: 静态占位">暂不提示</button>'
+      + '</span></div>';
+  }
+
+  function syncNav(){
+    var navs = document.querySelectorAll('.sp-nav button[data-sec]');
+    for (var i = 0; i < navs.length; i++) {
+      var b = navs[i];
+      if (b.dataset.sec === activeSec) b.setAttribute('aria-current', 'true');
+      else b.removeAttribute('aria-current');
+      if (b.dataset.sec === 'folders' || b.dataset.sec === 'users') {
+        b.classList.toggle('nav-warn', damaged(b.dataset.sec));
+      }
+    }
+  }
+
+  function renderMain(){
+    var main = document.getElementById('spMain');
+    var cur = info[activeSec] || { title: activeSec, sub: '' };
+    var srcIcon = document.querySelector('#spNav button[data-sec="' + activeSec + '"] .nvi');
+    var icon = srcIcon ? srcIcon.innerHTML : '';
+    var warn = damaged(activeSec);
+    var body;
+    if (activeSec === 'folders' && warn) {
+      body = warnbar(FOLDER_WARN)
+        + '<div class="sp-emptycard"><p class="big">暂无文件夹</p>'
+        + '<p class="st">清单读取失败. 点下方按钮添加文件夹即可修复.</p>'
+        + '<button type="button" class="sp-btn pri" title="样板: 静态占位">添加文件夹</button></div>';
+    } else if (activeSec === 'users' && warn) {
+      body = warnbar(USERS_WARN)
+        + '<div class="sp-emptycard"><p class="big">暂无账号</p>'
+        + '<p class="st">账号名单读取失败. 添加一个账号后会重建 users.json.</p>'
+        + '<button type="button" class="sp-btn pri" title="样板: 静态占位">添加账号</button></div>';
+    } else {
+      body = '<div class="mock-card">'
+        + (activeSec === 'cue'
+          ? '<div class="mock-preview"><div class="half light">字幕样式</div><div class="half dark">字幕样式</div></div>'
+          : '')
+        + '<p><b>' + cur.title + '</b> 分区内容占位</p>'
+        + '<p class="mock-note">本样板只演示左侧导航的告警形态.这里是分区内容的静态占位,不代表最终界面;告警条与关闭按钮也不连接真实逻辑.</p>'
+        + '</div>';
+    }
+    main.innerHTML = '<section class="sp-sec' + (warn ? ' sec-warn' : '') + '">'
+      + '<div class="sp-sechd"><span class="sp-sechd-ic">' + icon + '</span>'
+      + '<div><h2>' + cur.title + '</h2><div class="sp-secsub">' + cur.sub + '</div></div></div>'
+      + '<div class="sp-secbody">' + body + '</div></section>';
+  }
+
+  function press(sel, attr, val){
+    var bs = document.querySelectorAll(sel);
+    for (var i = 0; i < bs.length; i++) {
+      bs[i].setAttribute('aria-pressed', String(bs[i].getAttribute(attr) === val));
+    }
+  }
+
+  document.addEventListener('click', function(e){
+    var b = e.target && e.target.closest ? e.target.closest('.sp-nav button[data-sec]') : null;
+    if (!b) return;
+    activeSec = b.dataset.sec;
+    syncNav();
+    renderMain();
+  });
+
+  var stateBtns = document.querySelectorAll('[data-state]');
+  for (var i = 0; i < stateBtns.length; i++) {
+    stateBtns[i].addEventListener('click', function(){
+      state = this.getAttribute('data-state');
+      press('[data-state]', 'data-state', state);
+      syncNav();
+      renderMain();
+    });
+  }
+  var themeBtns = document.querySelectorAll('[data-theme-btn]');
+  for (var k = 0; k < themeBtns.length; k++) {
+    themeBtns[k].addEventListener('click', function(){
+      theme = this.getAttribute('data-theme-btn');
+      document.documentElement.setAttribute('data-theme', theme);
+      press('[data-theme-btn]', 'data-theme-btn', theme);
+    });
+  }
+
+  var mounts = document.querySelectorAll('[data-mount="mobile"]');
+  for (var m = 0; m < mounts.length; m++) {
+    var clone = document.getElementById('spNav').cloneNode(true);
+    clone.removeAttribute('id');
+    clone.setAttribute('aria-label', '设置分区(窄屏示意)');
+    mounts[m].appendChild(clone);
+  }
+
+  syncNav();
+  renderMain();
+})();
+</script>
+</body>
+</html>

@@ -1,0 +1,241 @@
+<!doctype html>
+<!-- 文档属性: historical -->
+<!-- 历史说明: 本文件只用于追溯历史, 不构成当前架构约束. -->
+<!-- 归档说明: 原文来自桌面 1.1 目录, 2027-01-01 归档; 标点已归一为 ASCII, 换行统一为 LF. 实施见 docs/work/T-20270101-02/ 与 docs/work/T-20270101-03/, 验收见 docs/work/T-20270101-04/, 维护见 docs/work/T-20270101-05/. -->
+<html lang="zh-CN" data-theme="light">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>样板 · 告警条按钮</title>
+<style>
+  :root{
+    --bg:#0e1116; --bg2:#151a21; --bg3:#1c232c; --line:#2a333f; --line-hover:#3a4757;
+    --fg:#e6ebf2; --fg2:#9aa7b8; --fg3:#6b7889; --muted:#95a2b3;
+    --acc:#4c9aff; --acc2:#2f7ae5; --acc-soft:rgba(76,154,255,.14); --acc-line:rgba(76,154,255,.42);
+    --warn:#ffb020; --warn-fg:#ffd489; --warn-bg:rgba(255,176,32,.1); --warn-bd:rgba(255,176,32,.35);
+    --warn-line:rgba(255,176,32,.55);
+    --shadow:0 12px 30px rgba(0,0,0,.55);
+  }
+  html[data-theme="light"]{
+    --bg:#f4f6fa; --bg2:#fff; --bg3:#eaeef5; --line:#d7dee8; --line-hover:#b9c3d1;
+    --fg:#1b2430; --fg2:#5a6675; --fg3:#8b97a6; --muted:#7d8a9b;
+    --acc:#2f7ae5; --acc2:#2568cc; --acc-soft:rgba(47,122,229,.105); --acc-line:rgba(47,122,229,.5);
+    --warn:#b26a00; --warn-fg:#8a5200; --warn-bg:rgba(255,176,32,.14); --warn-bd:rgba(178,106,0,.38);
+    --warn-line:rgba(178,106,0,.55);
+    --shadow:0 8px 28px rgba(20,30,45,.14);
+  }
+  *{box-sizing:border-box}
+  html,body{margin:0}
+  body{
+    background:var(--bg); color:var(--fg); min-height:100vh;
+    font-family:"Segoe UI","Microsoft YaHei UI","Microsoft YaHei",system-ui,-apple-system,sans-serif;
+    font-size:14px; line-height:1.5; -webkit-font-smoothing:antialiased;
+  }
+  button{font:inherit}
+
+  /* ---------------- demo controls ---------------- */
+  .demo-bar{
+    position:sticky; top:0; z-index:30; display:flex; flex-wrap:wrap; align-items:center; gap:10px 26px;
+    padding:13px 26px; background:var(--bg2); border-bottom:1px solid var(--line);
+  }
+  .demo-bar h1{font-size:14px; font-weight:600; margin:0; white-space:nowrap; color:var(--fg)}
+  .demo-bar h1 span{font-size:12px; font-weight:400; color:var(--fg2); margin-left:8px}
+  .ctl{display:flex; flex-wrap:wrap; align-items:center; gap:6px}
+  .ctl>label{font-size:11px; color:var(--fg3); letter-spacing:.04em; margin-right:2px}
+  .ctl button{
+    border:1px solid var(--line); background:var(--bg); color:var(--fg2); border-radius:8px;
+    padding:5px 10px; font-size:12px; line-height:1.4; cursor:pointer;
+  }
+  .ctl button:hover{border-color:var(--line-hover); color:var(--fg)}
+  .ctl button[aria-pressed="true"]{background:var(--acc-soft); border-color:var(--acc-line); color:var(--acc2); font-weight:600}
+  html[data-theme="dark"] .ctl button[aria-pressed="true"]{color:var(--acc)}
+
+  /* ---------------- stage ---------------- */
+  .stage{padding:22px 24px 6px; max-width:1120px; margin:0 auto}
+  .frame{
+    max-width:980px; margin:0 auto; background:var(--bg); border:1px solid var(--line);
+    border-radius:14px; box-shadow:var(--shadow); overflow:hidden; transition:max-width .15s ease;
+  }
+  body.phone .frame{max-width:361px}
+  .sp-main{padding:26px 30px 30px; background:var(--bg); min-width:0}
+  body.phone .sp-main{padding:18px 14px 22px}
+  .sp-sechd{display:flex; align-items:center; gap:10px; margin:0 0 18px}
+  .sp-sechd-ic{
+    width:32px; height:32px; border-radius:9px; display:grid; place-items:center; flex:0 0 auto;
+    background:var(--acc-soft); color:var(--acc);
+  }
+  .sp-sechd-ic svg{width:16px; height:16px; stroke:currentColor; fill:none; stroke-width:1.6; stroke-linecap:round; stroke-linejoin:round}
+  .sp-sechd h2{font-size:17px; line-height:1.3; margin:0; font-weight:600; color:var(--fg)}
+  .sp-secsub{font-size:11.5px; color:var(--fg3); margin-top:2px}
+  .sp-sec.sec-warn .sp-sechd h2{color:var(--warn-fg)}
+  .sp-sec.sec-warn .sp-sechd-ic{background:var(--warn-bg); color:var(--warn)}
+
+  /* ---------------- warnbar (current base, from app.css) ---------------- */
+  .warnbar{
+    display:flex; align-items:center; gap:8px;
+    padding:8px 10px 8px 12px; border-radius:9px; margin-bottom:14px;
+    font-size:12.5px; line-height:1.5;
+    background:var(--warn-bg); border:1px solid var(--warn-bd); color:var(--warn-fg);
+  }
+  .warnbar .wic{flex:0 0 auto; display:inline-flex; margin-top:2px}
+  .warnbar .wtxt{flex:1 1 auto; min-width:0}
+  .warnbar .wact{flex:0 0 auto; display:flex; gap:6px; align-items:center; margin-left:auto}
+
+  /* ---------------- final: C 现状调色 + 琥珀中 ---------------- */
+  .wbtn{
+    display:inline-flex; align-items:center; justify-content:center;
+    min-height:32px; padding:0 10px; border-radius:8px; border:1px solid var(--warn-line);
+    background:rgba(255,255,255,.04); color:var(--fg);
+    font:inherit; font-size:12px; line-height:1; cursor:pointer; white-space:nowrap;
+    transition:background-color .13s ease, border-color .13s ease, color .13s ease;
+  }
+  .wbtn:hover{color:var(--fg); border-color:var(--warn)}
+  .wbtn.ghost{background:transparent; border-color:transparent; color:var(--fg)}
+  .wbtn.ghost:hover{background:var(--warn-bg); border-color:var(--warn-bd); color:var(--fg)}
+  .wbtn:focus-visible{outline:2px solid var(--acc); outline-offset:2px}
+
+  /* ---------------- mobile wrap (<=560px, same as current app.css) ---------------- */
+  body.phone .warnbar{flex-wrap:wrap; align-items:flex-start}
+  body.phone .warnbar .wtxt{flex:1 1 100%; padding-left:0}
+  body.phone .warnbar .wact{flex:1 1 100%; justify-content:flex-end}
+  body.phone .wbtn{min-height:36px; padding:0 14px}
+
+  /* ---------------- placeholder content ---------------- */
+  .sp-emptycard{
+    border:1px solid var(--line); border-radius:12px; background:var(--bg2);
+    padding:30px 20px; text-align:center;
+  }
+  .sp-emptycard .big{font-size:15px; font-weight:600; margin:0 0 6px; color:var(--fg)}
+  .sp-emptycard .st{font-size:12px; color:var(--fg2); margin:0}
+  .sp-btn.pri{
+    border:0; border-radius:8px; padding:8px 14px; margin-top:14px; font-size:12px; font-weight:600;
+    color:#fff; background:var(--acc2); cursor:default;
+  }
+  .demo-status{
+    display:none; align-items:center; gap:10px; padding:10px 12px; margin-bottom:14px;
+    border:1px dashed var(--warn-bd); border-radius:9px; font-size:12.5px; color:var(--warn-fg);
+  }
+  .demo-status.show{display:flex; flex-wrap:wrap}
+  .demo-status button{
+    border:1px solid var(--warn-bd); background:transparent; color:var(--warn-fg);
+    border-radius:8px; padding:4px 10px; font-size:12px; cursor:pointer;
+  }
+  .demo-status button:hover{background:var(--warn-bg)}
+
+  .spec-row{display:flex; flex-wrap:wrap; gap:8px; max-width:980px; margin:14px auto 0}
+  .spec-chip{
+    display:inline-flex; align-items:center; gap:6px; padding:4px 10px; border-radius:999px;
+    background:var(--bg2); border:1px solid var(--line); color:var(--fg2); font-size:11.5px;
+  }
+  .spec-chip code{font-family:ui-monospace,Consolas,"Courier New",monospace; color:var(--fg); font-size:11px}
+
+  .notes{max-width:980px; margin:22px auto 46px; padding:0 4px; color:var(--fg2); font-size:12.5px; line-height:1.8}
+  .notes h2{font-size:14px; color:var(--fg); margin:0 0 6px}
+  .notes ul{margin:0; padding-left:18px}
+  .notes code{font-family:ui-monospace,Consolas,"Courier New",monospace; font-size:11.5px; color:var(--fg)}
+</style>
+</head>
+<body>
+
+<div class="demo-bar">
+  <h1>告警条按钮 <span>样板 · 已定案 C 现状调色 + 琥珀中 · 不接入真实服务</span></h1>
+  <div class="ctl" role="group" aria-label="主题">
+    <label>主题</label>
+    <button type="button" data-theme-btn="light" aria-pressed="true">浅色</button>
+    <button type="button" data-theme-btn="dark" aria-pressed="false">深色</button>
+  </div>
+  <div class="ctl" role="group" aria-label="预览宽度">
+    <label>宽度</label>
+    <button type="button" data-width="desktop" aria-pressed="true">桌面</button>
+    <button type="button" data-width="phone" aria-pressed="false">手机 361px</button>
+  </div>
+</div>
+
+<div class="stage">
+  <div class="frame">
+    <main class="sp-main">
+      <section class="sp-sec sec-warn">
+        <div class="sp-sechd">
+          <span class="sp-sechd-ic"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 8a2 2 0 012-2h3.4l1.8 2.2H19a2 2 0 012 2V18a2 2 0 01-2 2H5a2 2 0 01-2-2V8z"/></svg></span>
+          <div><h2>共享文件夹</h2><div class="sp-secsub">路径 / 权限</div></div>
+        </div>
+        <div id="barHost"></div>
+        <div class="sp-emptycard">
+          <p class="big">暂无文件夹</p>
+          <p class="st">清单读取失败. 点下方按钮添加文件夹即可修复.</p>
+          <button type="button" class="sp-btn pri" title="样板: 静态占位">添加文件夹</button>
+        </div>
+      </section>
+    </main>
+  </div>
+  <div class="spec-row">
+    <span class="spec-chip"><code>高度</code> 桌面 32px / 窄屏 36px(与现状一致)</span>
+    <span class="spec-chip"><code>文字</code> 两个按钮都用 var(--fg):浅 #1b2430 / 深 #e6ebf2</span>
+    <span class="spec-chip"><code>边框</code> 暂不提示用 var(--warn-line):浅 rgba(178,106,0,.55) / 深 rgba(255,176,32,.55)</span>
+    <span class="spec-chip"><code>不再提示</code> 透明底,无边框;hover 出现 --warn-bg 浅底与 --warn-bd 边框</span>
+    <span class="spec-chip"><code>焦点</code> 2px var(--acc) 外环,偏移 2px</span>
+    <span class="spec-chip"><code>title</code> 两颗按钮均无 title,悬停无原生提示框</span>
+  </div>
+</div>
+
+<div class="notes">
+  <h2>方案说明(已定案)</h2>
+  <ul>
+    <li><b>最终方案:C 现状调色 + 边框"琥珀中"</b>.结构与项目现状一致(中性按钮 + 文字按钮),只调颜色.两个按钮文字都由灰色改为 <code>var(--fg)</code>(浅色 #1b2430 / 深色 #e6ebf2,近黑而非纯黑 #000);"暂不提示"边框由 --line-hover 灰改为琥珀 <code>var(--warn-line)</code>,hover 加深为 --warn;"不再提示"透明底,无边框,hover 时出现 --warn-bg 浅底与 --warn-bd 边框.</li>
+    <li>按钮顺序与功能不变:左"不再提示"对应 data-warn-dismiss="forever",右"暂不提示"对应 "once";两颗按钮的 title 属性已移除,悬停不再出现原生提示框.</li>
+    <li>窄屏(≤560px)沿用现有换行:说明文字独占一行,按钮行右对齐;按钮高度 36px,内边距 0 14px.</li>
+    <li>可点击按钮体验:点击后本样板会隐藏告警条并显示一行演示状态,可点"重新显示告警条"恢复(仅样板行为,不代表项目实现).</li>
+  </ul>
+</div>
+
+<script>
+(function(){
+  var hiddenBy = '';
+  var FOLDER_WARN = 'folders.json 损坏, 文件夹列表已停用. 请在设置页的"共享文件夹"中重新添加文件夹以修复';
+
+  function renderBar(){
+    var host = document.getElementById('barHost');
+    if (hiddenBy) {
+      var label = hiddenBy === 'once' ? '已点击"暂不提示":本次进入分区内隐藏(重新进入或刷新后恢复)' : '已点击"不再提示":问题修复前不再显示(配置恢复后被清除)';
+      host.innerHTML = '<div class="demo-status show"><span>' + label + '</span><button type="button" id="barReset">重新显示告警条</button></div>';
+      return;
+    }
+    host.innerHTML = '<div class="warnbar" id="wbFolders" role="note">'
+      + '<span class="wic" aria-hidden="true">⚠</span>'
+      + '<span class="wtxt" id="wbFoldersTxt">' + FOLDER_WARN + '</span>'
+      + '<span class="wact" role="group" aria-label="告警操作">'
+      + '<button type="button" class="wbtn ghost" data-warn-dismiss="forever">不再提示</button>'
+      + '<button type="button" class="wbtn" data-warn-dismiss="once">暂不提示</button>'
+      + '</span></div>';
+  }
+
+  document.addEventListener('click', function(e){
+    var t = e.target;
+    if (!t || !t.closest) return;
+    var dismiss = t.closest('[data-warn-dismiss]');
+    if (dismiss) { hiddenBy = dismiss.getAttribute('data-warn-dismiss'); renderBar(); return; }
+    if (t.closest('#barReset')) { hiddenBy = ''; renderBar(); return; }
+  });
+
+  var themeBtns = document.querySelectorAll('[data-theme-btn]');
+  for (var k = 0; k < themeBtns.length; k++) {
+    themeBtns[k].addEventListener('click', function(){
+      var th = this.getAttribute('data-theme-btn');
+      document.documentElement.setAttribute('data-theme', th);
+      for (var j = 0; j < themeBtns.length; j++) themeBtns[j].setAttribute('aria-pressed', String(themeBtns[j].getAttribute('data-theme-btn') === th));
+    });
+  }
+  var widthBtns = document.querySelectorAll('[data-width]');
+  for (var m = 0; m < widthBtns.length; m++) {
+    widthBtns[m].addEventListener('click', function(){
+      var w = this.getAttribute('data-width');
+      document.body.classList.toggle('phone', w === 'phone');
+      for (var j = 0; j < widthBtns.length; j++) widthBtns[j].setAttribute('aria-pressed', String(widthBtns[j].getAttribute('data-width') === w));
+    });
+  }
+
+  renderBar();
+})();
+</script>
+</body>
+</html>
