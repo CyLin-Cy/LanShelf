@@ -48,6 +48,7 @@
     --chip-bd:rgba(255,255,255,.28);
     --scroll:#333d4a; --scroll-hover:#485667;   /* 滚动条滑块 */
     --warn-fg:#ffd489; --warn-bg:rgba(255,176,32,.1); --warn-bd:rgba(255,176,32,.35);
+    --warn-line:rgba(255,176,32,.55);
     /* 危险实底(2026-11-14): "致命"这一档的实心红, 全站三处共用 --
        致命徽标(.lvb.deep) / 读数行胶囊(.sp-cur .pt.deep) / 账号卡[删除账号](.sp-btn.lv3.solid).
        为什么收成变量: 三处各写字面量时, 暗色只给前两处写了"描边提亮一档", 账号卡那条漏了,
@@ -80,6 +81,7 @@
     --chip-bd:transparent;                     /* 白天:不需要边(见 :root 里那段) */
     --scroll:#c3ccd9; --scroll-hover:#a9b4c4;
     --warn-fg:#8a5200; --warn-bg:rgba(255,176,32,.14); --warn-bd:rgba(178,106,0,.38);
+    --warn-line:rgba(178,106,0,.55);
     --danger-solid-line:#c0392b;               /* 白天: 描边与底色同色, 实心块没有可见边 */
     --danger:#d13438; --danger-line:rgba(209,52,56,.45); --danger-soft:rgba(209,52,56,.08);
     --menu-shadow:0 12px 30px rgba(20,30,45,.18);
@@ -767,12 +769,12 @@
   .warnbar .wic{flex:0 0 auto;display:inline-flex;margin-top:2px}
   .warnbar .wtxt{flex:1 1 auto;min-width:0}
   .warnbar .wact{flex:0 0 auto;display:flex;gap:6px;align-items:center;margin-left:auto}
-  .wbtn{border:1px solid var(--line-hover);background:rgba(255,255,255,.04);color:var(--fg2);
+  .wbtn{border:1px solid var(--warn-line);background:rgba(255,255,255,.04);color:var(--fg);
     border-radius:8px;min-height:32px;padding:0 10px;font:inherit;font-size:12px;cursor:pointer;
     white-space:nowrap}
-  .wbtn:hover{color:var(--fg);border-color:var(--fg3)}
-  .wbtn.ghost{background:transparent;border-color:transparent;color:var(--fg3)}
-  .wbtn.ghost:hover{color:var(--fg2);border-color:var(--line-hover)}
+  .wbtn:hover{color:var(--fg);border-color:var(--warn)}
+  .wbtn.ghost{background:transparent;border-color:transparent;color:var(--fg)}
+  .wbtn.ghost:hover{background:var(--warn-bg);border-color:var(--warn-bd);color:var(--fg)}
   .wbtn:focus-visible{outline:2px solid var(--acc);outline-offset:2px}
   @media (max-width:560px){
     .warnbar{flex-wrap:wrap;align-items:flex-start}
@@ -786,7 +788,20 @@
   .sp-nav button.nav-warn:not([aria-current="true"]) .nvi{background:var(--warn-bg);color:var(--warn)}
   .sp-nav button.nav-warn:hover:not(:disabled):not([aria-current="true"]) .nvi{background:var(--warn-bg);color:var(--warn)}
   .sp-nav button.nav-warn .nvl{color:var(--warn-fg)}
-  .sp-nav button.nav-warn[aria-current="true"] .nvi{background:var(--warn);color:#fff}
+  /* 当前告警项的瓦片保持告警浅底: 纯 ⚠ 跨在瓦片右上角, 实心琥珀瓦片上 --warn-fg 几乎不可见.
+     行选中仍由蓝色胶囊底/边框与加粗标题表示, 非告警当前项仍为蓝色实心瓦片. */
+  .sp-nav button.nav-warn[aria-current="true"] .nvi{background:var(--warn-bg);color:var(--warn)}
+  /* 导航告警角标 (T-20270101-03): 仅由既有 .nav-warn 派生显隐, 不另设状态.
+     纯 U+26A0 文本, 无圆圈/底色/描边/阴影; 读屏文本随 .nav-warn 一起进入无障碍树. */
+  .nvw,.nvw-sr{display:none}
+  .sp-nav button.nav-warn .nvw{display:inline-flex;position:absolute;left:31px;top:1px;
+    margin:0;width:15px;height:15px;align-items:center;justify-content:center;
+    font-size:13px;line-height:1;font-weight:400;color:var(--warn-fg);z-index:2}
+  .sp-nav button.nav-warn .nvw-sr{display:block;position:absolute;width:1px;height:1px;
+    padding:0;margin:-1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap;border:0}
+  @media (max-width:560px){
+    .sp-nav button.nav-warn .nvw{left:21px;top:0;width:14px;height:14px;font-size:12px}
+  }
   #spStatusBody .sp-path{font-family:ui-monospace,Consolas,monospace;font-size:12px;overflow-wrap:anywhere}
   /* hidden 属性必须真的藏住元素:浏览器默认的 [hidden]{display:none} 在**用户代理样式表**里,
      本文件里任何 display 声明都会盖过它(.warn 就写了 display:flex),
@@ -1962,7 +1977,7 @@
   .navgrp:first-child{padding-top:1px}
   /* 组标题后面一条细线收尾: 让"组"有边界, 又不用画一整根横线 */
   .navgrp::after{content:"";flex:1 1 auto;height:1px;background:var(--line)}
-  .sp-nav button{display:grid;grid-template-columns:32px minmax(0,1fr);align-items:center;gap:11px;
+  .sp-nav button{position:relative;display:grid;grid-template-columns:32px minmax(0,1fr);align-items:center;gap:11px;
     width:100%;text-align:left;font:inherit;padding:8px 9px;margin:0 0 3px;
     border:1px solid transparent;border-radius:10px;background:none;color:var(--fg2);
     cursor:pointer;transition:background .13s ease,border-color .13s ease}
@@ -4623,6 +4638,10 @@
     /* 7 个字的"管理员与远程访问"在 117 的格子里差 9px, 让它跨 2 列 --
        顺带把管理组最后一行的空格填满 (7 项 + 这一格 = 正好 3 列) */
     .sp-nav button[data-sec="admin"]{grid-column:span 2}
+    /* T-20270101-03 (管理者决策 2027-01-01 07:04): 窄导航面板在本媒体块即使用 20px 瓦片,
+       告警角标同步切到窄规格, 否则 15px / left:31px 的桌面规格会落在标题列上.
+       定案要求的独立 <=560px 规则另行保留, 与本条同值. */
+    .sp-nav button.nav-warn .nvw{left:21px;top:0;width:14px;height:14px;font-size:12px}
   }
   /* ===== 排版族: 仍只 <=560, 一行都没跟着中间档放大 ===== */
   @media (max-width:560px){

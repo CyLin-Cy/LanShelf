@@ -419,8 +419,11 @@ async function scenarioN1() {
         var s = document.getElementById(sec === 'folders' ? 'spFolders' : 'spUsers');
         var b = document.getElementById(sec === 'folders' ? 'spFoldersBody' : 'spUsersBody');
         var nav = document.querySelector('#spNav button[data-sec="' + sec + '"]');
+        var v = nav ? nav.querySelector('.nvw') : null;
+        var sr = nav ? nav.querySelector('.nvw-sr') : null;
         return { bar: !!(b && b.querySelector('.warnbar')), secWarn: !!(s && s.classList.contains('sec-warn')),
-          navWarn: !!(nav && nav.classList.contains('nav-warn')) };
+          navWarn: !!(nav && nav.classList.contains('nav-warn')),
+          nvwDisplay: v ? getComputedStyle(v).display : '', srDisplay: sr ? getComputedStyle(sr).display : '' };
       }
       var cfg = SP.cfg || {};
       return { f: hit('folders'), u: hit('users'), admin: SP.admin, sid: !!(SP.auth && SP.auth.sid), me: cfg.me,
@@ -436,8 +439,9 @@ async function scenarioN1() {
       'settings SP.cfg from real remote admin omits private fields',
       { cb: sf.hasConfigBroken, dd: sf.hasDataDir, aw: sf.hasAppDirWritable, w: sf.hasWarnings });
     ok(sf.foldersBroken === true, 'settings SP.cfg keeps public foldersBroken=true', sf.foldersBroken);
-    ok(sf.f.bar === false && sf.f.secWarn === false && sf.f.navWarn === false,
-      'remote admin folders section has no warnbar, no sec-warn, no nav-warn', sf.f);
+    ok(sf.f.bar === false && sf.f.secWarn === false && sf.f.navWarn === false
+      && sf.f.nvwDisplay === 'none' && sf.f.srDisplay === 'none',
+      'remote admin folders section has no warnbar, no sec-warn, no nav-warn and no nav warning symbol', sf.f);
 
     await chrome.click('#spNav button[data-sec="users"]');
     ms = await chrome.waitFor(() => chrome.EV('SP.sec === "users" && !document.getElementById("spUsers").hidden'), 8000, 120);
@@ -445,11 +449,15 @@ async function scenarioN1() {
     const su = JSON.parse(await chrome.EV(`JSON.stringify((function(){
       var b = document.getElementById('spUsersBody'); var s = document.getElementById('spUsers');
       var nav = document.querySelector('#spNav button[data-sec="users"]');
+      var v = nav ? nav.querySelector('.nvw') : null;
+      var sr = nav ? nav.querySelector('.nvw-sr') : null;
       return { bar: !!(b && b.querySelector('.warnbar')), secWarn: !!(s && s.classList.contains('sec-warn')),
-        navWarn: !!(nav && nav.classList.contains('nav-warn')) };
+        navWarn: !!(nav && nav.classList.contains('nav-warn')),
+        nvwDisplay: v ? getComputedStyle(v).display : '', srDisplay: sr ? getComputedStyle(sr).display : '' };
     })())`));
-    ok(ms >= 0 && su.bar === false && su.secWarn === false && su.navWarn === false,
-      'remote admin users section rendered without warnbar or warn colors', su);
+    ok(ms >= 0 && su.bar === false && su.secWarn === false && su.navWarn === false
+      && su.nvwDisplay === 'none' && su.srDisplay === 'none',
+      'remote admin users section rendered without warnbar, warn colors or nav warning symbol', su);
 
     ok(chrome.exceptions.length === 0, 'N1 no Runtime.exceptionThrown', chrome.exceptions.slice(0, 3).join(' | '));
     const winErrs = await chrome.EV('JSON.stringify(window.__errs || [])');
@@ -611,10 +619,14 @@ async function scenarioN2() {
       var s = document.getElementById('spFolders'); var b = document.getElementById('spFoldersBody');
       var nav = document.querySelector('#spNav button[data-sec="folders"]');
       return { bar: !!(b && b.querySelector('.warnbar')), secWarn: s.classList.contains('sec-warn'),
-        navWarn: nav.classList.contains('nav-warn'), text: b ? b.innerText.slice(0, 180) : '' };
+        navWarn: nav.classList.contains('nav-warn'), text: b ? b.innerText.slice(0, 180) : '',
+        nvwAll: [].slice.call(document.querySelectorAll('#spNav .nvw')).map(function(v){ return getComputedStyle(v).display; }),
+        srAll: [].slice.call(document.querySelectorAll('#spNav .nvw-sr')).map(function(v){ return getComputedStyle(v).display; }) };
     })())`));
-    ok(ms >= 0 && fo.bar === false && fo.secWarn === false && fo.navWarn === false && fo.text.includes('rofix'),
-      'folders section on read-only instance: no warnbar / warn colors and lists rofix', fo);
+    ok(ms >= 0 && fo.bar === false && fo.secWarn === false && fo.navWarn === false && fo.text.includes('rofix')
+      && Array.isArray(fo.nvwAll) && fo.nvwAll.length === 2 && fo.nvwAll.every(function(d){ return d === 'none'; })
+      && Array.isArray(fo.srAll) && fo.srAll.length === 2 && fo.srAll.every(function(d){ return d === 'none'; }),
+      'folders section on read-only healthy instance: no warnbar / warn colors / nav symbols and lists rofix', fo);
 
     await chrome.click('#spBack');
     ms = await chrome.waitFor(() => chrome.EV('location.pathname === "/" && document.readyState === "complete"'
@@ -703,6 +715,13 @@ async function scenarioN4() {
     ms = await chrome.waitFor(() => chrome.EV('!!SP.cfg && !!(SP.cfg.configBroken && SP.cfg.configBroken.folders === false)'
       + ' && document.getElementById("spFoldersBody").innerText.indexOf("bfcachefix") >= 0'), 12000, 150);
     ok(ms >= 0, 'settings shows the folder repair succeeded before navigating back', ms);
+    const n4Nav = JSON.parse(await chrome.EV(`JSON.stringify((function(){
+      var f = document.querySelector('#spNav button[data-sec="folders"]');
+      var v = f ? f.querySelector('.nvw') : null;
+      return { warn: !!(f && f.classList.contains('nav-warn')), display: v ? getComputedStyle(v).display : '' };
+    })())`));
+    ok(n4Nav.warn === false && n4Nav.display === 'none',
+      'after bfcache repair in settings: folders nav warning symbol hidden', n4Nav);
 
     /* 设置页有既有的两次返回守卫 (见 test/guardback.mjs A): 第一击留在 /settings,
        第二击才跨文档回主页. 这里按真实用户路径连按两次. */

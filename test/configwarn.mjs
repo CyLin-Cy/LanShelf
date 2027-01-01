@@ -277,6 +277,12 @@ try {
   const probe = async (sec) => JSON.parse(await EV('JSON.stringify(__cw.warn(' + JSON.stringify(sec) + '))'));
   const lsList = async () => JSON.parse(await EV('JSON.stringify(__cw.ls())'));
   const hasId = (arr, k) => Array.isArray(arr) && arr.indexOf(k) >= 0;
+  const navSym = async (sec) => JSON.parse(await EV(`(function(){
+    var b = document.querySelector('#spNav button[data-sec="${sec}"]');
+    if (!b) return JSON.stringify(null);
+    var v = b.querySelector('.nvw'); var sr = b.querySelector('.nvw-sr');
+    return JSON.stringify({ warn: b.classList.contains('nav-warn'), display: v ? getComputedStyle(v).display : '', text: v ? v.textContent : '', ariaHidden: v ? v.getAttribute('aria-hidden') : '', srText: sr ? sr.textContent : '', srDisplay: sr ? getComputedStyle(sr).display : '' });
+  })()`));
 
   await cmd('Page.enable');
   await cmd('Runtime.enable');
@@ -297,11 +303,14 @@ try {
       '      var nav = document.querySelector("#spNav button[data-sec=\\"" + sec + "\\"]");',
       '      var out = { secWarn: !!(s && s.classList.contains("sec-warn")), navWarn: !!(nav && nav.classList.contains("nav-warn")), bar: null, first: false };',
       '      if (w) {',
-      '        var btns = [].slice.call(w.querySelectorAll("button")).map(function(b){ var r = b.getBoundingClientRect(); return { text: b.textContent.trim(), title: b.getAttribute("title") || "", mode: b.getAttribute("data-warn-dismiss") || "", id: b.getAttribute("data-warn-id") || "", ghost: b.classList.contains("ghost"), left: r.left, top: r.top }; });',
+      '        var btns = [].slice.call(w.querySelectorAll("button")).map(function(b){ var r = b.getBoundingClientRect(); return { text: b.textContent.trim(), title: b.getAttribute("title"), hasTitle: b.hasAttribute("title"), mode: b.getAttribute("data-warn-dismiss") || "", id: b.getAttribute("data-warn-id") || "", ghost: b.classList.contains("ghost"), left: r.left, top: r.top }; });',
       '        var txt = w.querySelector(".wtxt");',
       '        out.first = !!(body && body.firstElementChild === w);',
       '        out.bar = { id: w.id || "", cls: w.className, role: w.getAttribute("role") || "", ariaLive: w.hasAttribute("aria-live"), childStatus: !!w.querySelector("[role=status]"), childLive: !!w.querySelector("[aria-live]"), txtId: txt ? txt.id : "", text: txt ? txt.textContent.trim() : "", btns: btns };',
       '      }',
+      '      var nvw = nav ? nav.querySelector(".nvw") : null;',
+      '      var nvwSr = nav ? nav.querySelector(".nvw-sr") : null;',
+      '      out.nvw = nvw ? { present: true, text: nvw.textContent, ariaHidden: nvw.getAttribute("aria-hidden"), display: getComputedStyle(nvw).display, srText: nvwSr ? nvwSr.textContent : "", srDisplay: nvwSr ? getComputedStyle(nvwSr).display : "" } : null;',
       '      return out;',
       '    }',
       '  };',
@@ -364,17 +373,23 @@ try {
     === true, 'settings page has no legacy yellow bar');
   let fw = await probe('folders');
   ok(fw.secWarn && fw.navWarn, 'folders broken: section has .sec-warn and nav has .nav-warn', fw);
+  const fSym0 = await navSym('folders');
+  const uSym0 = await navSym('users');
+  ok(fSym0 && uSym0 && fSym0.warn && uSym0.warn && fSym0.display !== 'none' && uSym0.display !== 'none'
+    && fSym0.text === '\u26A0' && uSym0.text === '\u26A0' && fSym0.ariaHidden === 'true' && uSym0.ariaHidden === 'true'
+    && fSym0.srText === '配置异常' && uSym0.srText === '配置异常' && fSym0.srDisplay === 'block' && uSym0.srDisplay === 'block',
+    'both configs broken: folders and users nav symbols visible with 配置异常 sr text', { f: fSym0, u: uSym0 });
   ok(fw.bar && fw.first, 'folders .warnbar is the first child of #spFoldersBody', fw.bar);
   ok(fw.bar && fw.bar.role === 'note' && fw.bar.ariaLive === false && fw.bar.childStatus === false && fw.bar.childLive === false,
     'folders warnbar is role=note without role=status / aria-live', fw.bar);
   ok(fw.bar && fw.bar.id === 'wbFolders' && fw.bar.txtId === 'wbFoldersTxt' && fw.bar.text === FOLDER_WARN,
     'folders warnbar text matches brief exactly', fw.bar);
   ok(fw.bar && fw.bar.btns.length === 2
-    && fw.bar.btns[0].text === '不再提示' && fw.bar.btns[0].title === '问题修复前不再提示'
+    && fw.bar.btns[0].text === '不再提示' && fw.bar.btns[0].hasTitle === false && fw.bar.btns[0].title === null
     && fw.bar.btns[0].mode === 'forever' && fw.bar.btns[0].id === 'folders-broken' && fw.bar.btns[0].ghost === true
-    && fw.bar.btns[1].text === '暂不提示' && fw.bar.btns[1].title === '只隐藏本次, 下次进入仍会出现'
+    && fw.bar.btns[1].text === '暂不提示' && fw.bar.btns[1].hasTitle === false && fw.bar.btns[1].title === null
     && fw.bar.btns[1].mode === 'once' && fw.bar.btns[1].id === 'folders-broken' && fw.bar.btns[1].ghost === false,
-    'folders warnbar buttons: left forever ghost / right once default, copy and titles exact', fw.bar && fw.bar.btns);
+    'folders warnbar buttons: left forever ghost / right once default, copy exact, no title', fw.bar && fw.bar.btns);
   ok(fw.bar && fw.bar.btns.length === 2 && fw.bar.btns[0].left < fw.bar.btns[1].left,
     'folders warnbar buttons laid out left to right (forever then once)', fw.bar && fw.bar.btns);
   ok(await EV('document.getElementById("spFoldersBody").innerText.indexOf("清单读取失败. 点下方按钮添加文件夹即可修复.") >= 0') === true,
@@ -388,6 +403,9 @@ try {
   fw = await probe('folders');
   ok(fw.bar === null && fw.secWarn && fw.navWarn,
     'once: warnbar hidden while sec-warn / nav-warn stay', fw);
+  const fSym1 = await navSym('folders');
+  ok(fSym1.display !== 'none' && fSym1.warn && fSym1.srDisplay === 'block',
+    'once: folders nav warning symbol stays visible after warnbar is dismissed', fSym1);
   let ls = await lsList();
   ok(!hasId(ls, 'folders-broken'), 'once: folders-broken not written to localStorage', ls);
   await EV('spRenderFolders(); true');
@@ -410,6 +428,8 @@ try {
   ok(fw.bar === null && fw.secWarn && fw.navWarn,
     'forever: warnbar hidden while sec-warn / nav-warn stay', fw);
   ok(hasId(ls, 'folders-broken'), 'forever: localStorage stores folders-broken', ls);
+  const fSym2 = await navSym('folders');
+  ok(fSym2.display !== 'none' && fSym2.warn, 'forever: folders nav warning symbol stays visible after warnbar is dismissed', fSym2);
   ok(await click('#spNav button[data-sec="cue"]') === true, 'switch to cue after forever dismiss');
   ok(await waitEval('SP.sec === "cue"', 4000) >= 0, 'cue section active after forever dismiss');
   ok(await click('#spNav button[data-sec="folders"]') === true, 're-enter folders after forever dismiss');
@@ -431,6 +451,9 @@ try {
   fw = await probe('folders');
   ok(ms >= 0 && fw.bar === null && fw.secWarn && fw.navWarn && hasId(await lsList(), 'folders-broken'),
     'forever: after page reload folders warnbar still hidden, warn colors on, record stored', fw);
+  const fSym3 = await navSym('folders');
+  ok(fSym3.display !== 'none' && fSym3.warn && fSym3.srDisplay === 'block',
+    'forever: after page reload folders nav warning symbol stays visible', fSym3);
 
   /* 通过 spSaveFolders 修复 folders.json. */
   const fixedFolder = await EV('(async function(){ return await spSaveFolders([{ name: "msgfix", path: '
@@ -444,6 +467,11 @@ try {
     && document.getElementById("spFoldersBody").innerText.indexOf("msgfix") >= 0
     && document.getElementById("spFoldersBody").innerText.indexOf("清单读取失败") < 0`), 12000, 150);
   ok(ms >= 0, 'after folder repair: warnbar / sec-warn / nav-warn gone, list shows msgfix', ms);
+  const fSym4 = await navSym('folders');
+  const uSym4 = await navSym('users');
+  ok(fSym4.warn === false && fSym4.display === 'none' && fSym4.srDisplay === 'none'
+    && uSym4.warn === true && uSym4.display !== 'none' && uSym4.srDisplay === 'block',
+    'after folder repair: folders nav symbol hidden, users nav symbol still visible (users.json still broken)', { f: fSym4, u: uSym4 });
   ls = await lsList();
   ok(!hasId(ls, 'folders-broken'), 'after folder repair: folders-broken cleared from localStorage', ls);
 
@@ -506,6 +534,9 @@ try {
   await sleep(200);
   let uw = await probe('users');
   ok(uw.secWarn && uw.navWarn, 'users broken: section has .sec-warn and nav has .nav-warn', uw);
+  const uSym5 = await navSym('users');
+  ok(uSym5.warn && uSym5.display !== 'none' && uSym5.text === '\u26A0' && uSym5.srText === '配置异常',
+    'users broken: users nav warning symbol visible', uSym5);
   ok(uw.bar && uw.first && uw.bar.role === 'note' && uw.bar.ariaLive === false && uw.bar.childStatus === false && uw.bar.childLive === false,
     'users warnbar is first child, role=note, no role=status / aria-live', uw.bar);
   ok(uw.bar && uw.bar.id === 'wbUsers' && uw.bar.txtId === 'wbUsersTxt' && uw.bar.text === USERS_WARN,
@@ -513,8 +544,9 @@ try {
   ok(uw.bar && uw.bar.btns.length === 2
     && uw.bar.btns[0].text === '不再提示' && uw.bar.btns[0].mode === 'forever' && uw.bar.btns[0].id === 'users-broken' && uw.bar.btns[0].ghost === true
     && uw.bar.btns[1].text === '暂不提示' && uw.bar.btns[1].mode === 'once' && uw.bar.btns[1].id === 'users-broken' && uw.bar.btns[1].ghost === false
-    && uw.bar.btns[0].title === '问题修复前不再提示' && uw.bar.btns[1].title === '只隐藏本次, 下次进入仍会出现',
-    'users warnbar buttons: left forever ghost / right once default, copy and titles exact', uw.bar && uw.bar.btns);
+    && uw.bar.btns[0].hasTitle === false && uw.bar.btns[0].title === null
+    && uw.bar.btns[1].hasTitle === false && uw.bar.btns[1].title === null,
+    'users warnbar buttons: left forever ghost / right once default, copy exact, no title', uw.bar && uw.bar.btns);
   ok(await EV('document.getElementById("spUsersBody").innerText.indexOf("账号名单读取失败. 添加一个账号后会重建 users.json.") >= 0') === true,
     'users damaged empty-state copy present');
   ok(await EV('JSON.stringify({ n: (SP.cfg.users || []).length, auth: SP.cfg.authRequired, broken: !!(SP.cfg.configBroken && SP.cfg.configBroken.users) })')
@@ -527,6 +559,8 @@ try {
   ls = await lsList();
   ok(uw.bar === null && uw.secWarn && uw.navWarn && hasId(ls, 'users-broken') && !hasId(ls, 'folders-broken'),
     'users forever: warnbar hidden, warn colors on, localStorage stores only users-broken', { uw, ls });
+  const uSym6 = await navSym('users');
+  ok(uSym6.display !== 'none' && uSym6.warn, 'users forever: users nav warning symbol stays visible after warnbar is dismissed', uSym6);
   ok(await click('#spNav button[data-sec="cue"]') === true, 'switch to cue before users re-enter');
   ok(await waitEval('SP.sec === "cue"', 4000) >= 0, 'cue section active');
   ok(await click('#spNav button[data-sec="users"]') === true, 're-enter users section');
@@ -548,6 +582,11 @@ try {
     && document.getElementById("spUsersBody").innerText.indexOf("WarnFix") >= 0
     && document.getElementById("spUsersBody").innerText.indexOf("账号名单读取失败") < 0`), 12000, 150);
   ok(ms >= 0, 'after user repair: warnbar / sec-warn / nav-warn gone, WarnFix listed, empty copy gone', ms);
+  const fSym7 = await navSym('folders');
+  const uSym7 = await navSym('users');
+  ok(fSym7.warn === false && fSym7.display === 'none' && uSym7.warn === false && uSym7.display === 'none'
+    && fSym7.srDisplay === 'none' && uSym7.srDisplay === 'none',
+    'after user repair: both nav warning symbols and sr spans hidden', { f: fSym7, u: uSym7 });
   ls = await lsList();
   ok(!hasId(ls, 'users-broken') && !hasId(ls, 'folders-broken'),
     'after user repair: users-broken and folders-broken cleared from localStorage', ls);
@@ -605,19 +644,24 @@ try {
     return JSON.stringify(out);
   })()`));
   const ra = simAdmin.remoteAdmin;
-  ok(ra.f.bar === null && ra.u.bar === null && !ra.f.secWarn && !ra.f.navWarn && !ra.u.secWarn && !ra.u.navWarn,
-    'simulated remote admin (me.admin=true, viaLocal=false) gets no warnbars and no warn colors', ra);
+  ok(ra.f.bar === null && ra.u.bar === null && !ra.f.secWarn && !ra.f.navWarn && !ra.u.secWarn && !ra.u.navWarn
+    && ra.f.nvw && ra.f.nvw.display === 'none' && ra.u.nvw && ra.u.nvw.display === 'none'
+    && ra.f.nvw.srDisplay === 'none' && ra.u.nvw.srDisplay === 'none',
+    'simulated remote admin (me.admin=true, viaLocal=false) gets no warnbars, no warn colors and no nav symbols', ra);
   const ru = simAdmin.remoteUser;
-  ok(ru.f.bar === null && ru.u.bar === null && !ru.f.secWarn && !ru.f.navWarn && !ru.u.secWarn && !ru.u.navWarn && ru.barF === '',
-    'simulated ordinary remote user gets no warnbar / warn colors even with foldersBroken=true', ru);
+  ok(ru.f.bar === null && ru.u.bar === null && !ru.f.secWarn && !ru.f.navWarn && !ru.u.secWarn && !ru.u.navWarn && ru.barF === ''
+    && ru.f.nvw && ru.f.nvw.display === 'none' && ru.u.nvw && ru.u.nvw.display === 'none',
+    'simulated ordinary remote user gets no warnbar / warn colors / nav symbols even with foldersBroken=true', ru);
   await EV('(async function(){ await spLoadConfig(); spRenderFolders(); spRenderUsers(); return true; })()');
   ms = await waitFor(async () => EV('SP.cfg && SP.cfg.me && SP.cfg.me.viaLocal === true'
     + ' && !!(SP.cfg.configBroken && SP.cfg.configBroken.users === false)'), 8000, 120);
   ok(ms >= 0, 'real local config restored after remote-view simulation', ms);
   const restoredView = JSON.parse(await EV('JSON.stringify({ f: __cw.warn("folders"), u: __cw.warn("users") })'));
   ok(restoredView.f.bar === null && restoredView.u.bar === null && !restoredView.f.secWarn && !restoredView.f.navWarn
-    && !restoredView.u.secWarn && !restoredView.u.navWarn,
-    'after repairs both sections stay free of warnbars and warn colors', restoredView);
+    && !restoredView.u.secWarn && !restoredView.u.navWarn
+    && restoredView.f.nvw && restoredView.f.nvw.display === 'none'
+    && restoredView.u.nvw && restoredView.u.nvw.display === 'none',
+    'after repairs both sections stay free of warnbars, warn colors and nav symbols', restoredView);
 
   /* ---------------- 8. 程序信息两行 ---------------- */
   console.log('\n== 8. status program info rows ==');

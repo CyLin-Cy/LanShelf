@@ -414,10 +414,12 @@
       <button type="button" data-sec="folders">
         <span class="nvi"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 8a2 2 0 012-2h3.4l1.8 2.2H19a2 2 0 012 2V18a2 2 0 01-2 2H5a2 2 0 01-2-2V8z"/></svg></span>
         <span class="nvt"><span class="nvl">共享文件夹</span><span class="nvd">路径 / 权限</span></span>
+        <span class="nvw" aria-hidden="true">⚠</span><span class="nvw-sr">配置异常</span>
       </button>
       <button type="button" data-sec="users">
         <span class="nvi"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="8.6" r="3.4"/><path d="M5.2 20c.7-3.5 3.4-5.4 6.8-5.4s6.1 1.9 6.8 5.4"/></svg></span>
         <span class="nvt"><span class="nvl">用户与账号</span><span class="nvd">登录 / 会话</span></span>
+        <span class="nvw" aria-hidden="true">⚠</span><span class="nvw-sr">配置异常</span>
       </button>
       <button type="button" data-sec="thumb">
         <span class="nvi"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="2.5"/><circle cx="8.6" cy="10" r="1.3"/><path d="M21 16.5l-4.6-4.6L9 19.5"/></svg></span>
@@ -13269,9 +13271,9 @@ function spWarnBar(cfg, id) {
     + '<span class="wtxt" id="' + node + 'Txt">' + spEsc(SP_WARN_TEXT[id]) + '</span>'
     + '<span class="wact" role="group" aria-label="告警操作">'
     + '<button type="button" class="wbtn ghost" data-warn-dismiss="forever" data-warn-id="' + id
-    + '" title="问题修复前不再提示">不再提示</button>'
+    + '">不再提示</button>'
     + '<button type="button" class="wbtn" data-warn-dismiss="once" data-warn-id="' + id
-    + '" title="只隐藏本次, 下次进入仍会出现">暂不提示</button>'
+    + '">暂不提示</button>'
     + '</span></div>';
 }
 

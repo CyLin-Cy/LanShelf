@@ -113,11 +113,11 @@ const GROUPS = {
          admui 的三条置灰规则 -> 归 settings 的权限语境
          tierlint 拼 HTML+CSS 做档位对拍 -> 归 legacy
          dpcheck 拼 HTML+CSS 查"定义恰好一套" -> 归 legacy */
-  ui: ['mobilecheck', 'widecheck', 'landscapecheck', 'p1check', 'tmodel', 'spgrid', 'ovgrid', 'cardmenustyle', 'imgplaceholder', 'homecardprefs', 'configwarn', 'configwarnplus', 'sbprobe2', 'sbdeskfull', 'sbrepaint', 'cssvar', 'themedark', 'e2e', 'sbrealtime', 'bomlint', 'setcheck', 'cuecheck', 'logpoll', 'gzipcheck', 'docacheck', 'commentlint', 'fwlint', 'playerstage', 'playmodes', 'subtitlepos', 'bgpanel'],
+  ui: ['mobilecheck', 'widecheck', 'landscapecheck', 'p1check', 'tmodel', 'spgrid', 'ovgrid', 'cardmenustyle', 'imgplaceholder', 'homecardprefs', 'configwarn', 'configwarnplus', 'warnbtnstyle', 'warnnav', 'sbprobe2', 'sbdeskfull', 'sbrepaint', 'cssvar', 'themedark', 'e2e', 'sbrealtime', 'bomlint', 'setcheck', 'cuecheck', 'logpoll', 'gzipcheck', 'docacheck', 'commentlint', 'fwlint', 'playerstage', 'playmodes', 'subtitlepos', 'bgpanel'],
   phone: ['mobilecheck', 'mobmenu', 'landscapecheck', 'homecardprefs', 'commentlint'],
   folders: ['setcheck', 'commentlint'],
   overlay: ['setovroot', 'commentlint'],
-  settings: ['setcheck', 'setovroot', 'dlgback', 'guardback', 'landscapecheck', 'logpoll', 'logboundcheck', 'logselectcheck', 'homecardprefs', 'configwarn', 'configwarnplus', 'commentlint'],
+  settings: ['setcheck', 'setovroot', 'dlgback', 'guardback', 'landscapecheck', 'logpoll', 'logboundcheck', 'logselectcheck', 'homecardprefs', 'configwarn', 'configwarnplus', 'warnbtnstyle', 'warnnav', 'commentlint'],
   /* sec 只放"没进默认全量"的那两支. admcheck / admui / synclive 已经在默认表里,
      不必重复列 -- 列了也只是再跑一遍, 白花时间. */
   sec: ['admsec', 'admcrypto'],
@@ -300,6 +300,15 @@ const SUITES = [
   /* 配置告警补测 (T-20270101-01): T-20261231-02 验收附注 N1 / N2 / N4 的真实环境覆盖.
      N1 经 LAN IP 真实远程管理员会话; N2 程序副本 NTFS 拒绝写; N4 history.back() 命中 bfcache. */
   { id: 'configwarnplus', file: 'configwarnplus.mjs', base: false, note: '配置告警补测: N1 真实远程管理员会话 / N2 真实只读程序目录实例 / N4 真实 bfcache 后退(自起实例 + Chrome)' },
+  /* 告警条按钮定案样式 (T-20270101-02): 浅/深主题 x 桌面 1280 / 361px 视口下 .wbtn 与
+     .wbtn.ghost 计算样式; 真实指针 hover 与真实 Tab :focus-visible; 尺寸 70x32 / 78x36,
+     告警条高度 50px; 两颗按钮无 title 属性. 自起实例 + 临时数据 + headless Chrome. */
+  { id: 'warnbtnstyle', file: 'warnbtnstyle.mjs', base: false, note: '告警条按钮样式: 浅/深 x 桌面/361 计算色与几何/hover/focus-visible/无 title(自起实例 + Chrome)' },
+  /* 左侧设置分区导航告警符号 (T-20270101-03): 浅/深主题 x 1278/930/700/900-touch/560/361/320 几何;
+     700 桌面窗口与 900 触控模拟按管理者决策 2027-01-01 07:04 采用窄导航面板 20px 瓦片 + 14px 角标;
+     两侧 / 单侧损坏与健康状态, 当前告警项浅底与蓝色胶囊, 非告警当前项蓝色实心;
+     符号 aria-hidden + U+26A0 无 VS16, 读屏 配置异常; 真实 AX 树与点击符号命中. */
+  { id: 'warnnav', file: 'warnnav.mjs', base: false, note: '导航告警符号: 两主题多宽度几何/状态转换/当前与诊断色/无障碍树/点击符号(自起实例 + Chrome)' },
   /* 滚动条残留 (2026-12-11 纳入). 背景: 用户报"移动端滚动条并非全面隐藏干净".
      修完六容器后做**二次枚举**发现还漏三处(.vmenu.dp-panel / .ov-link /
      #vChoose .vc-card 各占 11px), 一并补掉.
