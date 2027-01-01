@@ -50,4 +50,13 @@
 - 任务包: `docs/work/T-20270101-02/`, `docs/work/T-20270101-03/`, `docs/work/T-20270101-04/`.
 - 桌面两份计划, 样板与截图保持只读原件, 未改.
 - 测试重写的已跟踪截图已全部显式恢复到基线; 最终工作区只含本任务文件.
-- 按仓库纪律未执行 `git commit` / `git push`; 改动待用户决定是否提交.
+- 用户 2027-01-01 18:48 明确同意提交并推送后, 已执行提交 `fe8e29e` 与 `git push origin main`; 远端 `main` 与本地一致, 工作区干净. 详见第 6 节.
+
+## 6. 提交与推送记录
+
+- 提交: `fe8e29e2e32ca67683b1fc697dac8ec4b53b5442` (`fe8e29e`)
+- 提交信息: `feat(config): refine warnbar buttons and add nav warning badges (T-20270101-02, T-20270101-03)`
+- 提交范围: 19 个文件, 2306 插入 / 32 删除; 仅两份计划的产品改动, 测试, 契约, 报告与任务包.
+- 推送: `git push origin main` 退出 0; `git ls-remote origin refs/heads/main` 返回 `fe8e29e2e32ca67683b1fc697dac8ec4b53b5442`, 本地 `main` 与 `origin/main` 为 0 ahead / 0 behind.
+- 推送后工作区: `git status --short --branch` 仅显示 `## main...origin/main`, 无未提交改动.
+- CI: 已触发 GitHub Actions `lanshelf-gate` 的前置条件满足, 但本机 `gh run list` 因 GitHub CLI 凭据过期返回 HTTP 401, 未能读取本次运行状态; CI 结果尚待查看.
