@@ -59,4 +59,5 @@
 - 提交范围: 19 个文件, 2306 插入 / 32 删除; 仅两份计划的产品改动, 测试, 契约, 报告与任务包.
 - 推送: `git push origin main` 退出 0; `git ls-remote origin refs/heads/main` 返回 `fe8e29e2e32ca67683b1fc697dac8ec4b53b5442`, 本地 `main` 与 `origin/main` 为 0 ahead / 0 behind.
 - 推送后工作区: `git status --short --branch` 仅显示 `## main...origin/main`, 无未提交改动.
-- CI: 已触发 GitHub Actions `lanshelf-gate` 的前置条件满足, 但本机 `gh run list` 因 GitHub CLI 凭据过期返回 HTTP 401, 未能读取本次运行状态; CI 结果尚待查看.
+- CI: 初次查看经公共 GitHub API 完成. `e298731` 的 run `53127909316` 失败于 Quick static tier; 基线 `16f7321` 同为失败, 复现为既有 `packageguard` 相对路径夹具依赖真实仓库深度/名称.
+- 2027-01-01 19:06 后续修复: T-20270101-05 提交 `73c043d` 推送后, GitHub Actions run `53129525119` (对应 `73c043d`) 结论为 success; Quick static tier, Documentation tier, Package smoke 三步全部 success.
